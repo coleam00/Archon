@@ -227,7 +227,7 @@ function keptHosts(install: InstallTriggerHost): string[] {
  * The hosts a drain from this install covers, and judges a removed trigger file on, with the
  * trigger files that did not read: the install host, its adopted ids and every host a trigger
  * file or a binding of an observing event source has named (`rememberFileHosts`, which this
- * read keeps current). `executorHost` is the `--host` of a `trigger execute` process, for its
+ * read keeps current). `executorHost` is the `--host` of a `start execute` process, for its
  * run end only: a drain of that host handed it its run.
  */
 export async function installHosts(

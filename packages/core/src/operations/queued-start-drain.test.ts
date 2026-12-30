@@ -68,6 +68,7 @@ test('a drain that throws is a reported failure that drained no host, redacted',
 
 test('a refused start is reported with its retry, and only the other failures of its host are left to drain again', () => {
   const start = {
+    startId: null,
     receiptId: 'r-1',
     bindingId: 'timer',
     hostId: 'a',
@@ -90,7 +91,7 @@ test('a refused start is reported with its retry, and only the other failures of
   expect(both.hostIds).toEqual([]);
   expect(both.failures).toEqual([{ hostId: 'a', error: 'clone failed' }]);
   expect(both.refusedStarts[0]?.lines.join('\n')).toContain(
-    'archon trigger retry --receipt r-1 --binding timer'
+    'archon start retry --start r-1 --binding timer'
   );
 });
 

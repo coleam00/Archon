@@ -92,7 +92,7 @@ type Queued = ItemRead['queued'][number];
 function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
   if (queued.blockedBy !== null)
     return {
-      text: `Queued behind start ${queued.blockedBy}, whose record does not read; archon trigger withdraw --request ${queued.blockedBy} removes it`,
+      text: `Queued behind start ${queued.blockedBy}, whose record does not read; archon start withdraw --start ${queued.blockedBy} removes it`,
     };
   if (queued.heldBehind !== null) return behind(queued.heldBehind);
   if (queued.waitsForRunLimit && read.runLimit !== null)
@@ -144,7 +144,7 @@ function checkoutHeldWords(held: NonNullable<RefusedStart['checkoutHeld']>): Sta
   const why: Record<NonNullable<typeof held.waitingFor> | 'held', string> = {
     held: `${run} held its checkout`,
     preparation: `${run} had promised its checkout to a start being prepared`,
-    capacity: `${run} had promised its checkout to queued start ${held.requestId ?? ''}; archon trigger withdraw --request ${held.requestId ?? '<request-id>'} releases it`,
+    capacity: `${run} had promised its checkout to queued start ${held.requestId ?? ''}; archon start withdraw --start ${held.requestId ?? '<start-id>'} releases it`,
     asks: `${run} left open asks that promise its checkout to another start; answer or withdraw them on item ${item}`,
     waits: `${run} left open waits that promise its checkout to another start (item ${item})`,
   };

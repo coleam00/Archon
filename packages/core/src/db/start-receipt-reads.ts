@@ -1,7 +1,7 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * (`archon trigger list` and `start inspect`). Both the receipt read and the host's
  * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
  * row cannot hide its siblings or every pending start on the host.
  */
@@ -11,6 +11,7 @@ import {
   storedBindingRefusalSchema,
 } from '@archon/workflows/schemas/binding-refusal';
 import {
+  startIdOf,
   startWithdrawalSchema,
   startWithdrawn,
   validateStartReceiptLimit,
@@ -25,12 +26,14 @@ import type {
 import type {
   ResourceStartBindingIntent,
   ResourceStartDisposition,
+  ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CLAIMABLE_START_BINDING_STATUSES,
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  readResourceStartOrigin,
   resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
@@ -46,6 +49,7 @@ import { retryingReceiptSql } from './retry-chain';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
+import { readableLaunch } from './unreadable-queue';
 
 export interface RequestRow {
   id: string;
@@ -141,6 +145,10 @@ function readForgeRefusal(stored: unknown): ForgeRefusal | null {
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
+/** The start's id from its row, with its request's id when the read joined it (`request_id`). */
+const rowStartId = (row: Record<string, unknown>): string | null =>
+  startIdOf({ requestId: textOrNull(row.request_id), recordedId: textOrNull(row.start_id) });
+
 function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
   // Null when the join found no request, or one with a status this binary does not know.
   const requestStatus = resourceStartRequestStatusSchema.safeParse(row.request_status).data ?? null;
@@ -170,6 +178,8 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     bindingRevision: textOrNull(row.binding_revision),
     hostId: textOrNull(row.host_id),
     status: row.preparation_status as StartBindingInspection['status'],
+    startId: rowStartId(row),
+    codebaseId: textOrNull(row.codebase_id),
     ownerId: textOrNull(row.preparation_owner),
     error: textOrNull(row.preparation_error),
     forgeRefusal: readForgeRefusal(row.forge_refusal),
@@ -252,7 +262,11 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
   const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
   for (const entry of bindings.rows.map(readBindingRow)) {
     if ('document' in entry)
-      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+      damagedBindings.push({
+        bindingId: entry.bindingId,
+        startId: entry.startId,
+        error: entry.error.message,
+      });
     else readable.push(entry);
   }
   await markMessageKept(id, readable);
@@ -277,6 +291,38 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
     bindings: readable,
     damagedBindings,
   };
+}
+
+/** See `IResourceStartStore.findStart`. */
+export async function findStart(id: string): Promise<ResourceStartRunMetadata | null> {
+  const db = getDatabase();
+  try {
+    const recorded = await db.query<{ receipt_id: string; binding_id: string }>(
+      `SELECT CAST(receipt_id AS TEXT) AS receipt_id, binding_id
+         FROM remote_agent_start_receipt_bindings WHERE start_id = $1`,
+      [id]
+    );
+    const [row] = recorded.rows;
+    if (row) return { receiptId: row.receipt_id, bindingId: row.binding_id };
+    const requests = await db.query<{
+      receipt_id: string | null;
+      binding_id: string | null;
+      launch: unknown;
+    }>(
+      `SELECT CAST(receipt_id AS TEXT) AS receipt_id, binding_id, launch
+         FROM remote_agent_resource_start_requests WHERE id = $1`,
+      [id]
+    );
+    const [request] = requests.rows;
+    if (request === undefined) return null;
+    if (request.receipt_id !== null && request.binding_id !== null)
+      return { receiptId: request.receipt_id, bindingId: request.binding_id };
+    // A request that was sent back is detached from its binding; its launch still names it.
+    return readResourceStartOrigin(readableLaunch(request.launch)?.run.metadata) ?? null;
+  } catch (error) {
+    if (isNotAUuid(error)) return null;
+    throw error;
+  }
 }
 
 export async function listStartReceipts(
@@ -358,7 +404,7 @@ export async function listPendingStartBindings(options: {
 /** One binding row, or the damaged entry naming it when it does not read. */
 function readBindingRow(
   row: Record<string, unknown>
-): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string; startId: string | null }) {
   try {
     return inspectBinding(row);
   } catch (cause) {
@@ -369,6 +415,7 @@ function readBindingRow(
       document: `remote_agent_start_receipt_bindings(${receiptId}, ${bindingId})`,
       receiptId,
       bindingId,
+      startId: rowStartId(row),
       error: new Error(
         `Unreadable start binding '${bindingId}' of receipt '${receiptId}': ${cause instanceof Error ? cause.message : String(cause)}; repair or remove that row of remote_agent_start_receipt_bindings`,
         { cause }

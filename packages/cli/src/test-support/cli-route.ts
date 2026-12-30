@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { clearConfigCache } from '@archon/core/config/config-loader';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
-import { runAi, runPack, runTrigger, runValidate } from '../routes/commands';
+import { runAi, runPack, runStart, runTrigger, runValidate } from '../routes/commands';
 import { type CliRouteContext, unservedCommand } from '../routes/context';
 import {
   prepareWorkflowRoute,
@@ -40,6 +40,7 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
 /** The routes the in-process specs call, by the command each serves. */
 export const route = {
   trigger: runTrigger,
+  start: runStart,
   pack: runPack,
   validate: runValidate,
   ai: runAi,
@@ -58,7 +59,7 @@ export const route = {
   resume: workflowRoute(unservedCommand),
   // `workflow restart` is an operation only.
   restart: workflowRoute(unservedCommand),
-  // `trigger retry` is an operation only; dispatch always selects it.
+  // `start retry` and `trigger retry-hand-off` are operations only; dispatch always selects them.
   retry: workflowRoute(unservedCommand),
   // `capacity list` and `capacity set` are operations only.
   capacity: workflowRoute(unservedCommand),

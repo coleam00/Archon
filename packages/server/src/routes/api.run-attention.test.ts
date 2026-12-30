@@ -751,10 +751,10 @@ describe('stopped items over HTTP', () => {
         expect.stringContaining('archon workflow restart --run run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
-        expect.stringContaining('archon trigger retry --receipt receipt-1')
+        expect.stringContaining('archon start retry --start receipt-1')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
-        expect.stringContaining('archon trigger inspect receipt-1')
+        expect.stringContaining('archon start inspect receipt-1')
       );
     } finally {
       mockListStoppedItemRuns.mockImplementation(async () => []);
@@ -1045,6 +1045,8 @@ mock.module('@archon/core/db/refused-starts', () => ({
 test('a linked refused start keeps the run that caused it in the body and its lines', async () => {
   mockListStoredRefusedStarts.mockImplementation(async () => [
     {
+      startId: null,
+      codebaseId: null,
       receiptId: 'receipt-7',
       bindingId: 'judge-order',
       hostId: 'host',
@@ -1083,6 +1085,8 @@ test('a linked refused start keeps the run that caused it in the body and its li
 test("a refused start's reasonText names the file setting it could not use, not only the code", async () => {
   mockListStoredRefusedStarts.mockImplementation(async () => [
     {
+      startId: null,
+      codebaseId: null,
       receiptId: 'receipt-8',
       bindingId: 'review-on-plan',
       hostId: 'host',

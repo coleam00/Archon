@@ -1,13 +1,16 @@
 import { z } from 'zod';
-import { operatorStartCommand, withdrawCommand } from '../trigger-commands';
+import type { RecordedStart } from '../recorded-starts';
+import { operatorStartCommand, startSubject, withdrawCommand } from '../start-commands';
 import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
+import { startIdSchema } from './start-id';
 
 /**
  * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
- * `runId` is the run it admitted or queued, else null.
+ * `runId` is the run it admitted or queued, else null: the start's id, which it has all along.
  */
 export const startStandingSchema = z.object({
+  startId: startIdSchema,
   status: z.enum(['admitted', 'queued', 'pending']),
   runId: z.string().nullable(),
 });
@@ -18,7 +21,9 @@ export type StartStanding = z.infer<typeof startStandingSchema>;
  * or the run it admitted is live. `receiptId` is the restart's. See
  * `IStartAcceptanceStore.openRestarts`.
  */
-export const openRestartSchema = startStandingSchema.extend({ receiptId: z.string() });
+export const openRestartSchema = startStandingSchema.extend({
+  receiptId: z.string(),
+});
 export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /**
@@ -30,11 +35,11 @@ export const reportedOpenRestartSchema = openRestartSchema.extend({
 });
 export type ReportedOpenRestart = z.infer<typeof reportedOpenRestartSchema>;
 
-/** The one place that decides whether an open restart can be withdrawn, and by which id. */
+/** The one place that decides whether an open restart can be withdrawn. */
 export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
   return restart.status === 'admitted'
     ? restart
-    : { ...restart, withdrawCommand: withdrawCommand(restart.runId ?? restart.receiptId) };
+    : { ...restart, withdrawCommand: withdrawCommand(restart) };
 }
 
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */
@@ -47,10 +52,10 @@ export class ItemStartsMovedError extends Error {
 
 /** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
 export class RefusedStartWithdrawnError extends Error {
-  constructor(receiptId: string, bindingId: string) {
-    const command = operatorStartCommand(bindingId);
+  constructor(refused: RecordedStart) {
+    const command = operatorStartCommand(refused.bindingId);
     super(
-      `The refused start of binding ${bindingId} on receipt ${receiptId} was withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
+      `${startSubject(refused)} was refused and then withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
     );
     this.name = 'RefusedStartWithdrawnError';
   }

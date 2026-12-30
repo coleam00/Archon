@@ -3,7 +3,7 @@
  * `archon capacity set --resource <name> --limit <n>` as it ships: the CLI's dispatch builds
  * the operation's production deps, so the set writes the install config and drains the hosts
  * the install's trigger files name, handing each start that now fits to its executor (here the
- * in-process one, which queues it instead of spawning `trigger execute`).
+ * in-process one, which queues it instead of spawning `start execute`).
  */
 import '../test-support/in-process-executor';
 import { afterAll, beforeAll, expect, test } from 'bun:test';

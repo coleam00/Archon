@@ -1,7 +1,6 @@
 /**
- * `archon trigger withdraw`: which start an id names, and whether it can still be withdrawn. The
- * id is a queued start request's, or the receipt's that `archon workflow run` prints. A start is
- * withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
+ * `archon start withdraw`: whether the start an id names (`startTarget`) can still be withdrawn. A
+ * start is withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
  * once it was refused and stops no item; each is one compare-and-set, so a start another process
  * took is left to it. With `sameFault` the id names one message its rule refused, and every
  * message attention lists with it is withdrawn, up to that one. Everything else is refused with
@@ -23,24 +22,30 @@ import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
 import { refusalStandingText } from '@archon/workflows/schemas/start-grant';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
+  inspectStartCommand,
   recoverPreparationCommand,
   refusalRetryCommand,
+  startSubject,
+  startText,
+  type StartName,
   withdrawCommand,
-} from '@archon/workflows/trigger-commands';
+} from '@archon/workflows/start-commands';
 import {
   hasBinding,
   listedBindings,
   noSuchBindingText,
   refusedMessageEntry,
 } from './refused-message-entry';
-import { startStateOf, type StartState } from './start-state';
+import { type NotItsBinding, startStateOf, startTarget, type StartState } from './start-state';
 import { withdrawQueuedStart, type WithdrawnSource } from './queued-launch-source';
 
 export type WithdrawStartStore = Pick<
   IWorkflowStore,
   | 'withdrawQueuedResourceStart'
   | 'withdrawStartBinding'
+  | 'findStart'
   | 'getStartReceipt'
   | 'refusedStartStanding'
   | 'refusedMessagesUpTo'
@@ -52,8 +57,9 @@ type NotWithdrawn =
       code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item' | 'no_message_fault';
       message: string;
     }
+  | NotItsBinding
   | { code: 'binding_required'; message: string; bindings: string[] }
-  | { code: 'start_unreadable'; message: string; receiptId: string };
+  | { code: 'start_unreadable'; message: string; startId: string | null; receiptId: string };
 
 /**
  * What was withdrawn: a queued request with its source, or a start that had captured none, either
@@ -61,8 +67,11 @@ type NotWithdrawn =
  * share its fault.
  */
 type Withdrawn =
-  | ({ requestId: string } & WithdrawnSource)
-  | ({ source: 'not_captured'; messages?: number } & Omit<BindingWithdrawal, 'act'>);
+  | ({ startId: string; requestId: string } & WithdrawnSource)
+  | ({ source: 'not_captured'; startId: string | null; messages?: number } & Omit<
+      BindingWithdrawal,
+      'act'
+    >);
 
 /**
  * Withdraw the start `id` names, by `act`; `bindingId` picks one of a receipt that made several.
@@ -74,19 +83,21 @@ export async function withdrawStart(
   id: string,
   bindingId?: string
 ): Promise<Withdrawn | NotWithdrawn> {
+  const target = await startTarget(store, id, bindingId);
+  if ('code' in target) return target;
   const queued = await withdrawQueuedStart(store, id);
   if (queued !== null) {
-    if ('source' in queued) return { requestId: id, ...queued };
+    if ('source' in queued) return { startId: id, requestId: id, ...queued };
     // A drain may have taken the start back to preparation, which leaves its request withdrawn:
     // its receipt says whether it still waits.
     if (queued.status === 'withdrawn' && queued.origin !== null)
       return withdrawFromReceipt(store, act, queued.origin.receiptId, queued.origin.bindingId);
     return {
       code: 'not_queued',
-      message: `Start request ${id} cannot be withdrawn: it was ${queued.status === 'withdrawn' ? 'already withdrawn' : queued.status}. ${readIt(id)}`,
+      message: `Start ${id} cannot be withdrawn: it was ${queued.status === 'withdrawn' ? 'already withdrawn' : queued.status}. ${readIt({ startId: id })}`,
     };
   }
-  return withdrawFromReceipt(store, act, id, bindingId);
+  return withdrawFromReceipt(store, act, target.receiptId, target.bindingId);
 }
 
 /**
@@ -101,10 +112,12 @@ export async function withdrawSameFault(
   id: string,
   named?: string
 ): Promise<Withdrawn | NotWithdrawn> {
-  const entry = await refusedMessageEntry(store, id, named);
+  const target = await startTarget(store, id, named);
+  if ('code' in target) return target;
+  const entry = await refusedMessageEntry(store, target.receiptId, target.bindingId);
   if ('code' in entry)
     switch (entry.code) {
-      case 'unknown_receipt':
+      case 'unknown_start':
       case 'unknown_binding':
         return { code: 'unknown_start', message: entry.message };
       case 'binding_required':
@@ -112,10 +125,11 @@ export async function withdrawSameFault(
       case 'no_message_fault':
         return {
           code: entry.code,
-          message: `${entry.message}, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand(id, entry.bindingId)}).`,
+          message: `${entry.message}, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand({ ...target, bindingId: entry.bindingId })}).`,
         };
     }
-  const { bindingId, receiptIds } = entry;
+  const { startId, bindingId, receiptIds } = entry;
+  const start = { startId, receiptId: target.receiptId, bindingId };
   let messages = 0;
   for (const receiptId of receiptIds)
     if (await store.withdrawStartBinding({ receiptId, bindingId, from: 'refused', act }))
@@ -123,9 +137,14 @@ export async function withdrawSameFault(
   return messages === 0
     ? {
         code: 'not_queued',
-        message: `No message that binding ${bindingId} refused for this fault up to receipt ${id} is left to withdraw: each was started, refused again or withdrawn. ${readIt(id)}`,
+        message: `No message that binding ${bindingId} refused for this fault up to ${startText(start)} is left to withdraw: each was started, refused again or withdrawn. ${readIt(start)}`,
       }
-    : { source: 'not_captured', receiptId: id, bindingId, from: 'refused', messages };
+    : {
+        ...start,
+        source: 'not_captured',
+        from: 'refused',
+        messages,
+      };
 }
 
 /** Withdraw the start of receipt `id`: unprepared, queued, or refused and stopping no item. */
@@ -148,7 +167,7 @@ async function withdrawFromReceipt(
   if ('code' in moved) return moved;
   return {
     code: 'preparing',
-    message: `Another process took the start of receipt ${id} (binding ${start.bindingId}) meanwhile, so nothing was withdrawn. Try again (on the CLI: ${withdrawCommand(id, start.bindingId)}).`,
+    message: `Another process took ${startText(start)} meanwhile, so nothing was withdrawn. Try again (on the CLI: ${withdrawCommand(start)}).`,
   };
 }
 
@@ -156,7 +175,7 @@ async function withdrawFromReceipt(
 async function withdrawBinding(
   store: WithdrawStartStore,
   act: ItemAct,
-  { receiptId, bindingId, status, disposition }: StartBindingInspection
+  { startId, receiptId, bindingId, status, disposition }: StartBindingInspection
 ): Promise<Withdrawn | null> {
   if (disposition?.status !== 'queued') {
     const start = {
@@ -165,12 +184,14 @@ async function withdrawBinding(
       from: status === 'rejected' ? ('refused' as const) : ('unprepared' as const),
     };
     return (await store.withdrawStartBinding({ ...start, act }))
-      ? { ...start, source: 'not_captured' }
+      ? { ...start, startId, source: 'not_captured' }
       : null;
   }
   const { requestId } = disposition;
   const withdrawn = await withdrawQueuedStart(store, requestId);
-  return withdrawn !== null && 'source' in withdrawn ? { requestId, ...withdrawn } : null;
+  return withdrawn !== null && 'source' in withdrawn
+    ? { startId: requestId, requestId, ...withdrawn }
+    : null;
 }
 
 /**
@@ -180,13 +201,14 @@ async function withdrawBinding(
  */
 async function onItsItem(
   store: Pick<WithdrawStartStore, 'refusedStartStanding'>,
-  { receiptId, bindingId, intent, messageKept }: StartBindingInspection,
+  start: StartBindingInspection,
   refusal: BindingRefusal
 ): Promise<NotWithdrawn | null> {
+  const { receiptId, bindingId, intent, messageKept } = start;
   const found = await store.refusedStartStanding(receiptId, bindingId);
   if (found === null) return null;
   const { item, standing } = found;
-  const refused = `The refused start of binding ${bindingId} on receipt ${receiptId}`;
+  const refused = `Refused ${startText(start)}`;
   if (standing.state === 'moved_on' || standing.state === 'ended')
     return {
       code: 'not_queued',
@@ -194,7 +216,7 @@ async function onItsItem(
     };
   const held = standing.state === 'held' ? ` (now ${refusalStandingText(standing, item.key)})` : '';
   const again = refusalRetryable({ intent, refusal, messageKept })
-    ? `Retry it once its cause allows it (on the CLI: ${refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal)})`
+    ? `Retry it once its cause allows it (on the CLI: ${refusalRetryCommand(start, refusal)})`
     : `It is not retried: ${refusalRouteLine(refusal)}`;
   return {
     code: 'stops_item',
@@ -210,18 +232,19 @@ async function startOf(
 ): Promise<StartBindingInspection | NotWithdrawn> {
   const receipt = await store.getStartReceipt(id);
   return receipt === null
-    ? { code: 'unknown_start', message: `No start receipt and no start request has id ${id}.` }
-    : withdrawableStart(receipt, bindingId);
+    ? { code: 'unknown_start', message: `No start and no start receipt has id ${id}.` }
+    : withdrawableStart(store, receipt, bindingId);
 }
 
-const readIt = (id: string): string =>
-  `Read where it stands (on the CLI: archon trigger inspect ${id}).`;
+const readIt = (start: StartName): string =>
+  `Read where it stands (on the CLI: ${inspectStartCommand(start)}).`;
 
 /** The start a withdrawal of `receipt` is for: the binding named, or the only one it can take. */
-function withdrawableStart(
+async function withdrawableStart(
+  store: Pick<WithdrawStartStore, 'getStartReceipt'>,
   receipt: StartReceiptInspection,
   bindingId: string | undefined
-): StartBindingInspection | NotWithdrawn {
+): Promise<StartBindingInspection | NotWithdrawn> {
   const named = <T extends { bindingId: string }>(bindings: readonly T[]): T[] =>
     bindingId === undefined
       ? [...bindings]
@@ -245,40 +268,58 @@ function withdrawableStart(
       bindings: open.map(binding => binding.bindingId),
     };
   const preparing = bindings.find(binding => binding.status === 'preparing');
-  if (preparing) return beingPrepared(receipt.id, preparing);
+  if (preparing) return beingPrepared(preparing);
   const [unread] = damaged;
   if (unread)
     return {
       code: 'start_unreadable',
-      message: `Receipt ${receipt.id} has a start that does not read, so it was not withdrawn: ${unread.error}`,
+      message: `${startSubject({ ...unread, receiptId: receipt.id })} does not read, so it was not withdrawn: ${unread.error}`,
+      startId: unread.startId,
       receiptId: receipt.id,
     };
-  const stand = bindings.map(
-    ({ bindingId: id, retriedBy }) =>
-      `binding ${id} ${pastWithdrawal(startStateOf(receipt, id))}${retriedBy === null ? '' : ` and retried as receipt ${retriedBy}`}`
+  const [asked] = bindings;
+  if (bindingId !== undefined && asked !== undefined)
+    return {
+      code: 'not_queued',
+      message: `${startSubject(asked)} cannot be withdrawn: it ${await pastWithdrawal(store, receipt, asked)}. ${readIt(asked)}`,
+    };
+  const stand = await Promise.all(
+    bindings.map(
+      async binding =>
+        `binding ${binding.bindingId} ${await pastWithdrawal(store, receipt, binding)}`
+    )
   );
   return {
     code: 'not_queued',
-    message: `Receipt ${receipt.id} has no start left to withdraw: ${stand.join('; ') || (receipt.reason ?? 'it started nothing')}. ${readIt(receipt.id)}`,
+    message: `Receipt ${receipt.id} has no start left to withdraw: ${stand.join('; ') || (receipt.reason ?? 'it started nothing')}. ${readIt({ startId: null, receiptId: receipt.id })}`,
   };
 }
 
-function beingPrepared(
-  receiptId: string,
-  { bindingId, ownerId }: StartBindingInspection
-): NotWithdrawn {
+function beingPrepared(start: StartBindingInspection): NotWithdrawn {
+  const { ownerId } = start;
   const recover =
     ownerId === null
       ? ''
-      : ` If that process has stopped, recover the preparation (on the CLI: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}), then withdraw the start again.`;
+      : ` If that process has stopped, recover the preparation (on the CLI: ${recoverPreparationCommand(start, ownerId)}), then withdraw the start again.`;
   return {
     code: 'preparing',
-    message: `Binding ${bindingId} of receipt ${receiptId} is being prepared by owner ${ownerId ?? '(not recorded)'}, so it was not withdrawn. Wait for the preparation, then read where the start stands (on the CLI: archon trigger inspect ${receiptId}).${recover}`,
+    message: `Owner ${ownerId ?? '(not recorded)'} is preparing ${startText(start)}, so it was not withdrawn. Wait for the preparation, then read where the start stands (on the CLI: ${inspectStartCommand(start)}).${recover}`,
   };
 }
 
-/** Where a start that can no longer be withdrawn stands. */
-function pastWithdrawal(state: StartState): string {
+/** Where the start of `binding`, which can no longer be withdrawn, stands, and what retried it. */
+async function pastWithdrawal(
+  store: Pick<WithdrawStartStore, 'getStartReceipt'>,
+  receipt: StartReceiptInspection,
+  { bindingId, retriedBy }: StartBindingInspection
+): Promise<string> {
+  const stands = pastWithdrawalText(startStateOf(receipt, bindingId));
+  if (retriedBy === null) return stands;
+  const retry = recordedStart(await store.getStartReceipt(retriedBy), retriedBy, bindingId);
+  return `${stands} and retried as ${startText(retry)}`;
+}
+
+function pastWithdrawalText(state: StartState): string {
   switch (state.status) {
     case 'withdrawn':
       return 'was already withdrawn';

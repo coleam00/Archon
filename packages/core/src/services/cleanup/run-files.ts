@@ -3,7 +3,8 @@
  * retired.
  *
  * A run writes three paths under its project's storage root, all keyed by its id: its
- * artifacts directory, its JSONL log and its frozen workflow source. The store deletes
+ * artifacts directory, its JSONL log and its frozen workflow source, which for a recorded start
+ * has the capture's id after the run's (`getCaptureSourceDir`). The store deletes
  * rows and records retired files; this removes those paths for the runs it returned
  * (`removeRunFiles`), and finds the ones whose row was deleted before anything removed them
  * (`findOrphanRunFiles`).
@@ -27,6 +28,7 @@ import {
   getStoragePathsForRoot,
   getWorkflowSourceStoreDirForRoot,
   resolveRunStorageRoot,
+  runIdOfSourceDirName,
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
 import { isMissingPathError } from '@archon/paths/missing-path';
@@ -73,12 +75,19 @@ export interface RunPath {
   path: string;
 }
 
-/** The paths the engine writes for a run under its project root. */
-function runPaths(root: string, runId: string): RunPath[] {
+/**
+ * The paths the engine writes for a run under its project root: its source is every entry of the
+ * source runs directory named for it, one for each capture left there.
+ */
+async function runPaths(root: string, runId: string): Promise<RunPath[]> {
+  const named = getRunWorkflowSourceDirForRoot(root, runId);
+  const captured = (await children(dirname(named)))
+    .filter(({ name }) => name !== runId && runIdOfSourceDirName(name) === runId)
+    .map(({ name }) => join(dirname(named), name));
   return [
     { kind: 'artifacts', path: getRunArtifactsDirForRoot(root, runId) },
     { kind: 'logs', path: getRunLogPathForRoot(root, runId) },
-    { kind: 'source', path: getRunWorkflowSourceDirForRoot(root, runId) },
+    ...[named, ...captured].map(path => ({ kind: 'source' as const, path })),
   ];
 }
 
@@ -160,7 +169,7 @@ function emptyReport(): RunFilesReport {
 
 /**
  * The links that stop the run's paths from being removed (`removalCandidate`): removal
- * refuses each such path, so a caller that must remove all three or none checks first.
+ * refuses each such path, so a caller that must remove all of them or none checks first.
  */
 export async function runPathsOutsideWorkspace(
   paths: readonly string[]
@@ -209,12 +218,12 @@ async function removePath(
   }
 }
 
-/** Where a run's files are: its project root and its three paths. */
+/** Where a run's files are: its project root and its paths. */
 export type RunFilesLocation =
   | { kind: 'located'; root: string; paths: RunPath[] }
   /** No trusted root, or an id that is not a run id. */
   | { kind: 'unlocated' }
-  /** The project lookup failed, so no path can be built. */
+  /** The project lookup or the listing of its source paths failed, so not every path is known. */
   | { kind: 'failed'; error: string };
 
 export async function locateRunFiles(
@@ -225,7 +234,12 @@ export async function locateRunFiles(
   if (!RUN_ID_PATTERN.test(run.id)) return { kind: 'unlocated' };
   const root = await runStorageRoot(run, store);
   if (root !== null && typeof root === 'object') return root;
-  return root ? { kind: 'located', root, paths: runPaths(root, run.id) } : { kind: 'unlocated' };
+  if (!root) return { kind: 'unlocated' };
+  try {
+    return { kind: 'located', root, paths: await runPaths(root, run.id) };
+  } catch (error) {
+    return { kind: 'failed', error: `its source paths could not be listed: ${describe(error)}` };
+  }
 }
 
 /**
@@ -524,7 +538,7 @@ function runDirectories(project: string): RunDirectory[] {
   const log: RunIdOf = name => (name.endsWith('.jsonl') ? name.slice(0, -6) : null);
   return [
     { parent: join(storage.artifactsRoot, 'runs'), kind: 'artifacts', idOf: named },
-    { parent: sourceRunsDir(project), kind: 'source', idOf: named },
+    { parent: sourceRunsDir(project), kind: 'source', idOf: runIdOfSourceDirName },
     { parent: storage.logsDir, kind: 'logs', idOf: log },
   ];
 }

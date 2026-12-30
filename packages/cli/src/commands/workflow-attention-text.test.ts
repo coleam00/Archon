@@ -238,7 +238,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
     observedStatus: 'pending',
     start: { requestId: 'run-1', hostId: 'h1' },
   });
-  expect(unstarted).toContain('archon trigger execute run-1 --host h1');
+  expect(unstarted).toContain('archon start execute run-1 --host h1');
   expect(unstarted).toContain('archon workflow abandon --run run-1');
   expect(unstarted).not.toContain('resume');
   // A run that ended well needs nobody, so it points nowhere.
@@ -384,6 +384,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
         kind: 'refused_start',
         ref: 'refused:r-1:build',
         start: {
+          startId: null,
           ...start,
           reason,
           reasonText: reason,
@@ -397,7 +398,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('refused start');
   expect(provider).toContain('on item issue-1');
   expect(provider).toContain('archon ai default <provider>');
-  expect(provider).toContain('archon trigger inspect r-1');
+  expect(provider).toContain('archon start inspect r-1');
   // It says how it clears: a step on the item, or its binding firing again.
   expect(provider).toContain(
     'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
@@ -406,12 +407,12 @@ test('a refused start names its item, its reason and what moves it on', () => {
   // A start refused after it was recorded, whose start is not kept, has none to start again,
   // and the text says so without claiming it was refused while its inputs were mapped.
   expect(provider).toContain(
-    'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept'
+    'archon start retry does not apply: it was refused after its start was recorded, but that start is not kept'
   );
-  expect(provider).not.toContain('archon trigger retry --receipt r-1');
+  expect(provider).not.toContain('archon start retry --start r-1');
   // A start that recorded one is offered the retry, whatever its source.
   expect(lines('no_default_provider', undefined, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+    'start it again from its recorded start: archon start retry --start r-1 --binding build'
   );
   const rounds = {
     name: 'rounds',
@@ -424,10 +425,10 @@ test('a refused start names its item, its reason and what moves it on', () => {
   const limited = lines('start_limit', rounds);
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // Retry is named exactly when it accepts the receipt, at a limit too.
-  expect(limited).not.toContain('archon trigger retry --receipt r-1');
+  expect(limited).not.toContain('archon start retry --start r-1');
   // Past a used limit the retry is an admin's grant: a plain one is refused there again.
   expect(lines('start_limit', rounds, true)).toContain(
-    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding build --grant"
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon start retry --start r-1 --binding build --grant"
   );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
@@ -438,6 +439,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
       kind: 'refused_start',
       ref: 'refused:r-1:build',
       start: {
+        startId: null,
         ...start,
         reason: 'no_default_provider',
         reasonText: 'no default AI provider is set',
@@ -456,7 +458,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(linked).toContain("closing run run-7's stop does not clear this");
   // A start a run caused is retried from its receipt once its cause is fixed.
   expect(linked).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+    'start it again from its recorded start: archon start retry --start r-1 --binding build'
   );
 });
 
@@ -467,6 +469,7 @@ test('a lost preparation names its start and the recovery that returns it to pen
       kind: 'preparation_lost',
       ref: 'preparing:r-1:build',
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'build',
         hostId: 'h1',
@@ -480,7 +483,7 @@ test('a lost preparation names its start and the recovery that returns it to pen
   expect(block).toContain('preparer gone');
   expect(block).toContain('on item issue-1');
   expect(block).toContain(
-    'archon trigger recover-preparation --receipt r-1 --binding build --owner o-1 --yes'
+    'archon start recover-preparation --start r-1 --binding build --owner o-1 --yes'
   );
   expect(block).toContain('archon trigger drain --host h1');
 });
@@ -492,6 +495,7 @@ test('a lost preparation whose binding does not read says so before its recovery
       kind: 'preparation_lost',
       ref: 'preparing:r-1:build',
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'build',
         hostId: 'h1',
@@ -520,7 +524,7 @@ test('an unreadable queued start names what it holds and the withdrawal that fre
   ).join('\n');
   expect(block).toContain('unreadable start');
   expect(block).toContain('the 2 starts queued behind it wait');
-  expect(block).toContain('archon trigger withdraw --request q-1');
+  expect(block).toContain('archon start withdraw --start q-1');
 });
 
 test('a failed observing run names its reason and each way to clear it', () => {
@@ -684,7 +688,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   ).join('\n');
   expect(limited).toContain("'build-rounds'");
   // A start refused onto a stop was caused by its run, so retry accepts it.
-  expect(limited).toContain('archon trigger retry --receipt r-limit');
+  expect(limited).toContain('archon start retry --start r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain(
     `archon workflow run --workflow build --project <project> --item ${release}`
@@ -702,7 +706,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(one).toContain("deliver ended as 'replan'; a start it caused was refused");
   expect(one).not.toContain('nothing started');
   // Each refused start names the command that starts it again from its receipt.
-  expect(one).toContain('archon trigger retry --receipt r-a');
+  expect(one).toContain('archon start retry --start r-a');
   const two = attentionItemLines(
     { ...stopped, refused: [refusal('a'), refusal('b')] },
     'brief'

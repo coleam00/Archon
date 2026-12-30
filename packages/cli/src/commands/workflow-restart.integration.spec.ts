@@ -5,7 +5,7 @@
  * A run that failed before its checkout was prepared, and a run that was abandoned, are
  * refused by `workflow resume` with a line that starts it again; abandon prints it too.
  * Starting and ending runs routes in this process against real git and real SQLite in a
- * scratch home, and a start's `trigger execute` runs here too (`in-process-executor`). Every
+ * scratch home, and a start's `start execute` runs here too (`in-process-executor`). Every
  * restart runs `archon workflow restart` through `sh -c`, with an `archon` on PATH that is
  * this checkout's CLI, since a restart detaches its run's process: the line an operator
  * pastes is what these cases prove.
@@ -107,7 +107,7 @@ async function archon(archonHome: string, cwd: string, subcommand: string, runId
 }
 
 /**
- * `archon workflow <run|try> <flags> --no-follow` in `cwd`, then the `trigger execute` of the
+ * `archon workflow <run|try> <flags> --no-follow` in `cwd`, then the `start execute` of the
  * start it handed off: the run executes here until it pauses or ends.
  */
 async function start(archonHome: string, cwd: string, subcommand: 'run' | 'try', flags: string[]) {

@@ -599,24 +599,31 @@ test('a paused run no process executes is ended from the same bar, by the abando
 });
 
 const receiptId = 'receipt-1';
-const withdraw = 'archon trigger withdraw --request';
+const withdraw = 'archon start withdraw --start';
 const pendingRestart = {
+  startId: 'run-2',
   receiptId,
   status: 'pending',
   runId: null,
-  withdrawCommand: `${withdraw} receipt-1`,
+  withdrawCommand: `${withdraw} run-2`,
 } as const;
 const queuedRestart = {
+  startId: 'run-2',
   receiptId,
   status: 'queued',
   runId: 'run-2',
   withdrawCommand: `${withdraw} run-2`,
 } as const;
-const admittedRestart = { receiptId, status: 'admitted', runId: 'run-2' } as const;
+const admittedRestart = {
+  startId: 'run-2',
+  receiptId,
+  status: 'admitted',
+  runId: 'run-2',
+} as const;
 
 test.each([
   ['no open restart', undefined, true, null, null],
-  ['a pending restart', pendingRestart, false, 'receipt receipt-1', null],
+  ['a pending restart', pendingRestart, false, 'run-2', null],
   ['a queued restart', queuedRestart, false, 'run-2', null],
   ['an admitted restart', admittedRestart, false, 'run-2', '/console/r/run-2'],
 ] as const)(

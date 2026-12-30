@@ -41,6 +41,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
       drainedHosts: [],
       refusedStarts: [
         {
+          startId: 'start-1',
           receiptId: 'r-1',
           bindingId: 'timer',
           hostId: 'host-a',

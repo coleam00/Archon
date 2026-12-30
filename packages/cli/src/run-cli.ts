@@ -420,7 +420,7 @@ async function reportCommandError(err: Error, json: boolean | undefined): Promis
   return exitCode;
 }
 
-/** A file-store install must be configured validly before any workflow or trigger command runs. */
+/** A file-store install must be configured validly before any workflow, trigger or start command runs. */
 async function assertFileStoreIfNeeded({
   command,
   subcommand,
@@ -430,7 +430,7 @@ async function assertFileStoreIfNeeded({
   const wakeSchedule =
     command === 'workflow' && subcommand === 'wake' && positionals[2] === 'schedule';
   if (
-    (command === 'workflow' || command === 'trigger') &&
+    (command === 'workflow' || command === 'trigger' || command === 'start') &&
     !wakeSchedule &&
     !(await usesDatabaseStore())
   ) {
@@ -510,6 +510,7 @@ const NO_GIT_COMMANDS = [
   'home',
   'tracker',
   'trigger',
+  'start',
   // The event files are the install's.
   'event',
   'hold',
@@ -667,6 +668,8 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
+    case 'start':
+      return await routes.runStart(ctx);
     case 'event':
       return await routes.runEvent(ctx);
     case 'update':

@@ -114,15 +114,33 @@ it('plugin install is refused as unknown, offering add', async () => {
   }
 });
 
-it('trigger retry is the operation on the table, ahead of the trigger subcommands', async () => {
+it('start alone names its commands, and the trigger commands it replaced are unknown', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-start-group-'));
+  const cli = (...args: string[]) => captureCli([...args, '--cwd', root], { ARCHON_HOME: root });
+  try {
+    const alone = await cli('start');
+    expect(alone.status).toBe(1);
+    for (const command of ['inspect', 'retry', 'withdraw', 'execute', 'recover-preparation'])
+      expect(alone.stderr).toContain(command);
+    expect(alone.stderr).toContain('archon start --help');
+    for (const command of ['inspect', 'retry', 'withdraw', 'execute', 'recover-preparation'])
+      expect((await cli('trigger', command, 'some-id')).stderr).toStartWith(
+        `Unknown trigger subcommand: ${command}\n`
+      );
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+it('start retry is the operation on the table, ahead of the start subcommands', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-trigger-retry-'));
   try {
-    // The trigger subcommands no longer read `retry`: a positional is the operation's refusal.
-    const positional = await captureCli(['trigger', 'retry', 'some-receipt', '--cwd', repoRoot], {
+    // The start subcommands do not read `retry`: a positional is the operation's refusal.
+    const positional = await captureCli(['start', 'retry', 'some-receipt', '--cwd', repoRoot], {
       ARCHON_HOME: root,
     });
     expect(positional.status).toBe(1);
-    expect(positional.stderr).toContain('archon trigger retry [--receipt <receipt-id>]');
+    expect(positional.stderr).toContain('archon start retry --start <start-id>');
   } finally {
     await removeTempTree(root);
   }
@@ -2389,7 +2407,7 @@ describe('--json on a command that prints only text', () => {
     [['chat', 'hi'], 'chat', NO_OUTPUT],
     [['ai', 'tier', 'set', 'small', 'claude', 'haiku'], 'ai tier set', NO_OUTPUT],
     [['plugin', 'add', 'x/y'], 'plugin add', NO_OUTPUT],
-    [['trigger', 'execute', 'x', '--host', 'h'], 'trigger execute', NO_OUTPUT],
+    [['start', 'execute', 'x', '--host', 'h'], 'start execute', NO_OUTPUT],
     [['state', 'get', 'x', '--raw'], 'state get --raw', NO_OUTPUT],
     [
       ['workflow', 'logs', 'x'],

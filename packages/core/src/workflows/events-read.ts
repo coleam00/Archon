@@ -13,6 +13,8 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
+import { recordedStart } from '@archon/workflows/recorded-starts';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { shellWord } from '@archon/paths/shell-word';
 import {
@@ -113,8 +115,9 @@ const listedClockRuleSchema = z.object({
      * changed after it, so it starts nothing. `owed`: it has no start yet; a watcher records it.
      */
     standing: z.enum(['recorded', 'before_rule', 'owed'] satisfies ClockStanding[]),
-    /** When its start was recorded, and the receipt; null when no pass recorded it. */
+    /** When its start was recorded, its id and its receipt; null when no pass recorded it. */
     recordedAt: z.string().nullable(),
+    startId: startIdSchema,
     receiptId: z.string().nullable(),
   }),
 });
@@ -377,6 +380,7 @@ async function listedClockRule(
       scheduledFor: last.scheduledFor,
       standing,
       recordedAt: receipt?.receivedAt ?? null,
+      startId: recordedStart(receipt, receiptId, bindingId).startId,
       receiptId: receipt === null ? null : receiptId,
     },
   };

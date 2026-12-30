@@ -355,11 +355,11 @@ describe('whose flag a description is', () => {
     }
   });
 
-  it('trigger --help gives --binding and --receipt the meaning of each command that takes them', () => {
-    const labels = (spec: string) => row(['trigger'], spec).map(line => line.split(':')[0]);
-    expect(labels('--binding <binding-id>')).toEqual(['retry', 'withdraw', 'recover-preparation']);
-    expect(labels('--receipt <receipt-id>')).toEqual(['retry', 'recover-preparation']);
-    expect(labels('--binding <file>')).toEqual(['fire', 'schedule']);
+  it('start --help gives --binding and --start the meaning of each command that takes them', () => {
+    const labels = (spec: string) => row(['start'], spec).map(line => line.split(':')[0]);
+    const commands = ['retry', 'withdraw', 'recover-preparation'];
+    expect(labels('--binding <binding-id>')).toEqual(commands);
+    expect(labels('--start <start-id>')).toEqual(commands);
   });
 
   it("one command's help does not describe another command's flag", () => {
@@ -432,8 +432,8 @@ describe('the refusal of an order for an item in work', () => {
   const cases: [string, OpenItem, string[], boolean][] = [
     [
       'an unprepared start',
-      { read: null, waiting: 'receipt-1' },
-      ['archon trigger inspect receipt-1', 'archon trigger withdraw --request receipt-1', end],
+      { read: null, waiting: { startId: 's-1', receiptId: 'r-1', bindingId: 'build' } },
+      ['archon start inspect s-1', 'archon start withdraw --start s-1', end],
       false,
     ],
     [
@@ -451,7 +451,7 @@ describe('the refusal of an order for an item in work', () => {
     [
       'a queued start',
       read('queued', { queued: [{ requestId: 'q1', movesItem: true }] as Read['queued'] }),
-      ['archon trigger inspect q1', 'archon trigger withdraw --request q1', end],
+      ['archon start inspect q1', 'archon start withdraw --start q1', end],
       false,
     ],
     [
@@ -1284,8 +1284,10 @@ Commands:
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]
                              Remove a project and its worktrees; refused while work holds its checkouts
-  trigger <list|fire|drain|add|remove|check|inspect|retry|execute|withdraw|recover-preparation|schedule|whoami>
+  trigger <list|fire|drain|add|remove|check|retry-hand-off|schedule|whoami>
                              Start configured workflows and inspect durable resource admission
+  start <inspect|retry|withdraw|execute|recover-preparation>
+                             Inspect, retry, withdraw or run one start by its id
   event <list|add|set|remove|source|move>
                              List and change the event sources and bindings that start work;
                              a running watcher takes a change on its next pass

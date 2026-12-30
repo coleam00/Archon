@@ -6,6 +6,7 @@ import { unmetHoldSchema } from './schemas/hold';
 import { runTimerSchema } from './schemas/item-role';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
+import { startIdSchema } from './schemas/start-id';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
 import {
@@ -244,8 +245,8 @@ const ownerLostItemSchema = z
     /** The run's stored status, unchanged: the engine never ends it by itself. */
     observedStatus: workflowRunStatusSchema,
     /**
-     * Set when the run is a pending admitted start that no process runs: the request and
-     * host `archon trigger execute <requestId> --host <hostId>` runs it once with.
+     * Set when the run is a pending admitted start that no process runs: the start's id and
+     * host `archon start execute <startId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
     /**
@@ -257,7 +258,7 @@ const ownerLostItemSchema = z
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
-      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
+      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
   });
 
 const ownerElsewhereItemSchema = z
@@ -316,6 +317,7 @@ const overdueWaitItemSchema = z
  */
 export const refusedStartSchema = z
   .object({
+    startId: startIdSchema,
     receiptId: z.string(),
     bindingId: z.string(),
     hostId: z.string().nullable(),
@@ -335,7 +337,7 @@ export const refusedStartSchema = z
      */
     restartOf: z.string().optional(),
     /**
-     * `archon trigger retry` can start it again: from the start it recorded, or from the kept
+     * `archon start retry` can start it again: from the start it recorded, or from the kept
      * message its source refused (`refusalRetryable`). False for a start refused while its
      * inputs were mapped, and for a message Archon did not keep, whose `route` starts it.
      */
@@ -364,7 +366,7 @@ const stoppedItemSchema = z
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
-     * Every such stop is retryable by its `ref` (`archon trigger retry --ref`), which hands the
+     * Every such stop is retryable by its `ref` (`archon trigger retry-hand-off --ref`), which hands the
      * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
@@ -444,7 +446,7 @@ const refusedStartItemSchema = z
      * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
      * start, shown once per binding; any later start of that binding, a retry included, closes it.
      * An operator's start on no item is shown by itself, until it is retried. Either closes too
-     * when an operator withdraws it (`triggerWithdraw`), which no start on an item does.
+     * when an operator withdraws it (`startWithdraw`), which no start on an item does.
      */
     start: refusedStartSchema,
     /**
@@ -458,7 +460,7 @@ const refusedStartItemSchema = z
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `triggerRetry` with `sameFault` starts the `kept` ones, each once, and `triggerWithdraw` with `sameFault` closes it.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z
@@ -467,10 +469,11 @@ const preparationLostItemSchema = z
     ...itemBase,
     /**
      * The binding start whose preparer is provably gone: it stays `preparing`, owned by
-     * `ownerId`, and nothing prepares it again until `archon trigger recover-preparation`
+     * `ownerId`, and nothing prepares it again until `archon start recover-preparation`
      * returns it to pending. `pausedAt` is when the preparation was claimed.
      */
     start: z.object({
+      startId: startIdSchema,
       receiptId: z.string(),
       bindingId: z.string(),
       hostId: z.string().nullable(),
@@ -485,7 +488,7 @@ const preparationLostItemSchema = z
   .meta({
     id: 'AttentionQueuePreparationLostItem',
     description:
-      'A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending.',
+      'A binding start whose preparer is provably gone, so nothing prepares it again. `startRecoverPreparation` returns it to pending.',
   });
 
 const unreadableStartItemSchema = z
@@ -495,7 +498,7 @@ const unreadableStartItemSchema = z
     /**
      * A queued request whose stored launch does not read. Admission keeps queue order, so
      * the `behind` requests queued after it on its resource and host wait until it is
-     * withdrawn (`archon trigger withdraw --request <requestId>`). `pausedAt` is when it was queued.
+     * withdrawn (`archon start withdraw --start <requestId>`). `pausedAt` is when it was queued.
      */
     start: z.object({
       requestId: z.string(),
@@ -513,7 +516,7 @@ const unreadableStartItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadableStartItem',
     description:
-      "A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`).",
+      "A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`startWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`).",
   });
 
 const undrainedStartItemSchema = z
@@ -565,6 +568,7 @@ const unmetHoldItemSchema = z
 const waitingStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
+    startId: startIdSchema,
     receiptId: z.string(),
     bindingId: z.string(),
     workflow: z.string().nullable(),

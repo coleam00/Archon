@@ -37,6 +37,7 @@ import { describeSqlItemStopPreservationConformance } from './item-stop-preserva
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
+import { describeSqlStartProjectConformance } from './start-project.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
@@ -116,6 +117,7 @@ describeSqlItemStopPreservationConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);
 describeSqlRefusedRestartStopConformance(makeHarness);
 describeSqlFoldedRefusedStartConformance(makeHarness);
+describeSqlStartProjectConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);

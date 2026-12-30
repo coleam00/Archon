@@ -125,6 +125,7 @@ test('the API serves the operations over the deps the server gives it', async ()
 
 test('a run starts through runStart at /api/run/start; the old run route is gone', async () => {
   const started: RunStarted = {
+    startId: null,
     receiptId: 'r1',
     workflowName: 'build',
     status: 'admitted',

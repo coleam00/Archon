@@ -203,21 +203,21 @@ To start the messages:
 2. Run the command the entry prints:
 
 ```bash
-archon trigger retry --receipt <receipt-id> --binding <binding-id> --same-fault
+archon start retry --start <start-id> --same-fault
 ```
 
 It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, and works however long ago the messages came. Without `--same-fault`, it starts only the message it names.
 
 It prints how many started, how many did not, and why, and exits with 1 when any did not. What to do depends on the reason:
 
-- **The message still does not fit.** It stays in attention with its current reason, under a new receipt id, so take the next command from attention.
+- **The message still does not fit.** It stays in attention with its current reason, under a new start id, so take the next command from attention.
 - **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows only the binding's newest refused start. What to do depends on where the cause is:
-  - **Outside the rule**: fix it, for example by adding the workflow under that name or restoring the remote. Then run the command that the output names for each start: `archon trigger retry --receipt <its-new-receipt> --binding <binding-id>`.
-  - **In the rule**: that command does not help, because it [repeats the start as it was recorded](/guides/starts/#retry-a-refused-start), without your later edits to the rule. Start the right workflow by hand with the inputs that `archon trigger inspect <its-new-receipt>` shows, or have the sender send it as a new message with a new `webhook-id`.
+  - **Outside the rule**: fix it, for example by adding the workflow under that name or restoring the remote. Then run the command that the output names for each start: `archon start retry --start <its-new-start>`.
+  - **In the rule**: that command does not help, because it [repeats the start as it was recorded](/guides/starts/#retry-a-refused-start), without your later edits to the rule. Start the right workflow by hand with the inputs that `archon start inspect <its-new-start>` shows, or have the sender send it as a new message with a new `webhook-id`.
 
   If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
 - **The start did not begin**, because a fault stopped its preparation. Do not start it again. Run the `archon trigger drain` command that the output names.
-- **The start was skipped**, because the binding says `overlap: skip` and its resource was full. Neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs that `archon trigger inspect <its-new-receipt>` shows, or have the sender send it as a new message with a new `webhook-id`.
+- **The start was skipped**, because the binding says `overlap: skip` and its resource was full. Neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs that `archon start inspect <its-new-start>` shows, or have the sender send it as a new message with a new `webhook-id`.
 
 A message that its sender sends again after the fix, with the same `webhook-id` and body, starts too. The command and a resend together start a message once.
 
@@ -227,7 +227,7 @@ Archon keeps the body and the headers that its source needs to map it again. For
 
 - The content stays in Archon's database until, for every binding that refused the message, the message fits and Archon has recorded its start, or you have withdrawn it. Then it is deleted, also when that start is then refused or skipped: the start keeps the inputs that the binding mapped. There is no time limit, and a body can be 32 MiB.
 - A database backup made in the meantime contains it.
-- Attention, logs and `archon trigger inspect` do not show it. As with any start, an input that a binding maps is recorded with the start.
+- Attention, logs and `archon start inspect` do not show it. As with any start, an input that a binding maps is recorded with the start.
 - The record of the delivery stays, so the same message is still recognised when it is sent again.
 
 Archon keeps nothing of these, and their entry says so:
@@ -243,7 +243,7 @@ For the ids to send again, run `archon trigger list --limit 1000` and read `refu
 If nobody wants the messages, close the entry with the command it prints:
 
 ```bash
-archon trigger withdraw --request <receipt-id> --binding <binding-id> --same-fault
+archon start withdraw --start <start-id> --same-fault
 ```
 
 This withdraws every message in the entry up to the one it names. They start nothing, also when they are sent again, and what was kept of them is deleted. A later message with the same fault opens the entry again.

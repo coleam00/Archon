@@ -110,6 +110,7 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.readCheckoutRefusal = async () => undefined;
   // No start is queued, so an id with no run names nothing (`queueStart` queues one).
   host.deps.store.getResourceStartRequest = async () => null;
+  host.deps.store.findStart = async () => null;
   // No database to watch: waits fall back to their own poll over the faked rows.
   host.deps.store.subscribeAttention = undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;

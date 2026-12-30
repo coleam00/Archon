@@ -36,7 +36,8 @@ import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
 import { retentionWarningText, sendRetentionWarning, wouldBeLost } from './worktree-retention';
-import { retryLine } from '../trigger-commands';
+import { readRecordedStarts } from '../recorded-starts';
+import { inspectStartCommand, retryLine, startSubject } from '../start-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logNotice, logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
@@ -241,17 +242,24 @@ async function reportUnstartedStages(
 ): Promise<void> {
   for (const accepted of receipts) {
     if (accepted.outcome === 'matched') continue;
-    // The retry is offered only on a refused binding that recorded its start.
-    const retries = (accepted.evaluatedBindings ?? [])
-      .filter(
-        binding =>
-          binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
-      )
-      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId, binding.refused)}`);
+    const receiptId = accepted.receipt.id;
+    const evaluated = accepted.evaluatedBindings ?? [];
+    const recorded = (await readRecordedStarts(ctx.deps.store, accepted)).map(start => {
+      const binding = evaluated.find(({ bindingId }) => bindingId === start.bindingId);
+      // The retry is offered only on a refused binding that recorded its start.
+      const retry = refusedStartRetryable(binding?.intent, binding?.refused)
+        ? `; ${retryLine(start, binding?.refused)}`
+        : '';
+      return ` ${startSubject(start)} records it (${inspectStartCommand(start)})${retry}.`;
+    });
+    // A binding that matched nothing made no start.
+    const records =
+      recorded.join('') ||
+      ` Receipt ${receiptId} records it (${inspectStartCommand({ startId: null, receiptId })}).`;
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id})${retries.join('')}. To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}.${records} To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }

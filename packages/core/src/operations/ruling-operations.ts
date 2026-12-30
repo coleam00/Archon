@@ -19,6 +19,7 @@ import {
   type ItemRulingWritten,
 } from '@archon/workflows/schemas/item-ruling';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -87,13 +88,13 @@ export const rulingWithdrawRefusals = refusalSet({
  * binding input (`{item: answers}`) runs on them, unless its trigger file changes first,
  * which rebuilds it from the item as it then stands. A stage that reads the item live
  * (`item()` in `archon:script`) sees the change. A queued start is stopped with
- * `archon trigger withdraw --request <requestId>`, an unprepared one with its `receiptId` and
- * `--binding <bindingId>`; a hold on the item (`archon hold set --project --item`) only keeps it
+ * `archon start withdraw --start <startId>`, and so is an unprepared one; a hold on the item (`archon hold set --project --item`) only keeps it
  * from starting meanwhile.
  */
 export const unreachedStartSchema = z.discriminatedUnion('phase', [
   z.object({
     phase: z.literal('queued'),
+    startId: z.string(),
     requestId: z.string(),
     /** Null when its stored launch does not read. */
     workflow: z.string().nullable(),
@@ -101,6 +102,7 @@ export const unreachedStartSchema = z.discriminatedUnion('phase', [
   }),
   z.object({
     phase: z.literal('unprepared'),
+    startId: startIdSchema,
     receiptId: z.string(),
     bindingId: z.string(),
     /** Null when its stored intent does not read. */
@@ -137,9 +139,16 @@ function unreachedBy(starts: readonly ItemStart[], ruling: ItemRuling): Unreache
     const { workflow, receivedAt } = start;
     unreached.push(
       start.phase === 'queued'
-        ? { phase: 'queued', requestId: start.requestId, workflow, receivedAt }
+        ? {
+            phase: 'queued',
+            startId: start.requestId,
+            requestId: start.requestId,
+            workflow,
+            receivedAt,
+          }
         : {
             phase: 'unprepared',
+            startId: start.startId,
             receiptId: start.receiptId,
             bindingId: start.bindingId,
             workflow,

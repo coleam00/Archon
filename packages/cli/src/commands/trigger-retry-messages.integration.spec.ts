@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry --same-fault`, through the CLI's operation dispatch: the messages an event
+ * `archon start retry --same-fault`, through the CLI's operation dispatch: the messages an event
  * binding refused, started by the command attention prints once the rule is corrected, and what the
  * command says of each one whose start does not run. Real git and SQLite, signed messages, the
  * bundled Standard Webhooks source; every start runs in this process.
@@ -10,7 +10,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { TriggerRetryResult } from '@archon/core/operations/trigger-operations';
+import type { StartRetryResult } from '@archon/core/operations/start-operations';
 import { makeFixture, settledRuns, type Fixture } from '../test-support/checkout-handoff-fixture';
 import { route } from '../test-support/cli-route';
 
@@ -132,18 +132,16 @@ async function refusedMessages(
     await rule('/name', fixed);
   });
   const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
-  const command = /archon (trigger retry --receipt \S+ --binding greet --same-fault)/.exec(
-    attention.stdout
-  )?.[1];
+  const command = /archon (start retry --start \S+ --same-fault)/.exec(attention.stdout)?.[1];
   if (command === undefined) throw new Error(attention.stdout);
   return { fixture, command: command.split(' ') };
 }
 
-type NotStarted = Extract<TriggerRetryResult, { notStarted: unknown }>['notStarted'];
+type NotStarted = Extract<StartRetryResult, { notStarted: unknown }>['notStarted'];
 
 /** The commands the text output names for the starts that do not run, as arguments. */
 const named = (stdout: string): string[][] =>
-  [...stdout.matchAll(/^ {2}message \S+, its start now receipt \S+: archon (.*)$/gm)].map(match =>
+  [...stdout.matchAll(/^ {2}message \S+, now start \S+: archon (.*)$/gm)].map(match =>
     (match[1] ?? '').split(' ')
   );
 
@@ -206,7 +204,7 @@ describe('the messages an event binding refused for one fault', () => {
     for (const { receiptId, start } of notStarted) {
       expect(start?.receiptId).not.toBe(receiptId);
       const again = (start?.command ?? '').split(' ').slice(1);
-      expect(again).toContain(start?.receiptId ?? '');
+      expect(again).toContain(start?.startId ?? '');
       const fixed = await fixture.cli(route.retry, again);
       expect(fixed.exitCode, fixed.stderr).toBe(0);
     }
@@ -226,7 +224,7 @@ describe('the messages an event binding refused for one fault', () => {
     expect(retried.stdout).not.toContain('archon workflow attention');
     const shown = [];
     for (const inspect of named(retried.stdout))
-      shown.push((await fixture.cli(route.trigger, inspect)).stdout);
+      shown.push((await fixture.cli(route.start, inspect)).stdout);
     expect(shown).toEqual([expect.stringContaining('bo')]);
   });
 });

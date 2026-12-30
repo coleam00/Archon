@@ -243,8 +243,8 @@ export const itemOpenWaitSchema = z.object({
  * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
- * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * `queued` are the item's starts still waiting, which have no run yet; `archon start withdraw
+ * --start <startId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
  * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
@@ -274,7 +274,7 @@ export const itemOpenWaitSchema = z.object({
  * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
  * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
  * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`trigger inspect`).
+ * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({

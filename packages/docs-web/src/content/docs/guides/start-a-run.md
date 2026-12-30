@@ -16,10 +16,10 @@ archon workflow run --workflow review --project my-app \
   --message "Review the change on branch fix-login" --no-follow --json
 ```
 
-This prints `runId` and `receiptId`. Under a [hold](/guides/starts/#hold-new-work) `runId` is null: the start waits, and you withdraw it by its `receiptId`. Otherwise wait for the run:
+Keep the `startId` it prints: the run has the same id. Under a [hold](/guides/starts/#hold-new-work) the start waits and `runId` is null, but `startId` is already there. `archon workflow get <start-id>` says what it waits for, and `archon start withdraw --start <start-id>` drops it. Otherwise wait for the run:
 
 ```bash
-archon workflow wait <run-id>
+archon workflow wait <start-id>
 ```
 
 Without `--no-follow`, the command prints the run's progress until it ends or asks something. Ctrl-C stops only the printing. Do not put a shell `timeout` around a run: it also stops only the follower.
@@ -102,7 +102,7 @@ archon workflow try --workflow my-draft --project my-app --source ../my-app-draf
 
 ## When the start waits or is refused
 
-A start waits when its slot is full, or when another run has the item or the checkout. It already has an id: `archon workflow get <run-id>` says what it waits for, and `archon trigger withdraw --request <run-id>` drops it. Pass `--no-queue` to refuse instead of waiting.
+A start waits when its slot is full, or when another run has the item or the checkout. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting.
 
 A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. [Starts](/guides/starts/) covers holds, capacity and refused starts.
 

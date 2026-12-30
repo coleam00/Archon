@@ -17,7 +17,7 @@ const indexUrl = pathToFileURL(join(import.meta.dir, 'index.ts')).href;
 /**
  * - `inherit`: the child gets the parent's env unchanged (detached control commands,
  *   CLI calls from workflow scripts).
- * - `trigger`: `trigger execute` sets ARCHON_HOME to the parent's resolved home.
+ * - `trigger`: `start execute` sets ARCHON_HOME to the parent's resolved home.
  */
 type SpawnShape = 'inherit' | 'trigger';
 

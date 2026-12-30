@@ -2,7 +2,7 @@
 /**
  * A run's end starts the stage a run-ended binding names, with no other command: real
  * SQLite, every command and every start it hands off run in this process. One case spawns
- * the CLI, where a run's end hands its start to a real detached `trigger execute`.
+ * the CLI, where a run's end hands its start to a real detached `start execute`.
  */
 import { describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';

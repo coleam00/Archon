@@ -1,9 +1,9 @@
 /**
- * The trigger operations' conformance fixtures: every surface (core called directly, the CLI,
+ * The start operations' conformance (and the hand-off retry's refusals) fixtures: every surface (core called directly, the CLI,
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
  * the same result, or the same refusal, for the same input. The surfaces under test start
  * nothing they write, so a retried start stays `pending` for its host's drain. The repairs of
- * a stuck start (`triggerWithdraw`, `triggerRecoverPreparation`) are checked against what the
+ * a stuck start (`startWithdraw`, `startRecoverPreparation`) are checked against what the
  * store then holds.
  */
 import { describe, expect, test } from 'bun:test';
@@ -17,12 +17,16 @@ import {
   type PreparedWorkflowLaunch,
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
-import type { TriggerRetryRefusal } from './trigger-operations';
+import type { RefusalOf } from './operation';
+import type { OperatorOperations } from './operator-operations';
+import type { StartRetryRefusal } from './start-operations';
+
+type HandOffRefusal = RefusalOf<OperatorOperations['triggerRetryHandOff']>;
 import { getDatabase } from '../db/connection';
 
-/** The trigger operations' fixtures, over the install `host` opens. */
-export function triggerConformance(host: ConformanceHost): void {
-  describe('trigger operations', () => {
+/** The start operations' fixtures, over the install `host` opens. */
+export function startConformance(host: ConformanceHost): void {
+  describe('start operations', () => {
     const { call } = host;
 
     const receipt = (): SourceReceiptAcceptance['receipt'] => {
@@ -120,19 +124,25 @@ export function triggerConformance(host: ConformanceHost): void {
     }
 
     // The message is prose for whoever reads it, so only its presence is compared.
-    const refused = (code: TriggerRetryRefusal['code'], fields: object = {}): SurfaceOutcome => ({
+    const refused = (
+      code: StartRetryRefusal['code'] | HandOffRefusal['code'],
+      fields: object = {}
+    ): SurfaceOutcome => ({
       ok: false,
-      refusal: { code, message: expect.any(String), ...fields } as TriggerRetryRefusal,
+      refusal: { code, message: expect.any(String), ...fields } as
+        | StartRetryRefusal
+        | HandOffRefusal,
     });
 
     test('a refused webhook start starts again as recorded, once; a second retry replays it', async () => {
       const refusedId = await refusedDelivery();
-      const first = await call('triggerRetry', { receipt: refusedId });
+      const first = await call('startRetry', { start: refusedId });
       const start = {
         receiptId: expect.any(String),
         outcome: 'matched',
         bindings: [
           {
+            startId: expect.any(String),
             bindingId: 'build',
             hostId: 'host',
             workflow: 'build',
@@ -149,8 +159,10 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(first).toEqual({
         ok: true,
         result: {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           retries: refusedId,
+          retriesStartId: expect.any(String),
           bindingId: 'build',
           replay: false,
           granted: false,
@@ -177,7 +189,7 @@ export function triggerConformance(host: ConformanceHost): void {
       // The refused receipt keeps its refusal.
       expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');
 
-      expect(await call('triggerRetry', { receipt: refusedId, binding: 'build' })).toEqual({
+      expect(await call('startRetry', { start: refusedId, binding: 'build' })).toEqual({
         ok: true,
         result: expect.objectContaining({ receiptId, replay: true, retries: refusedId }),
       });
@@ -186,8 +198,8 @@ export function triggerConformance(host: ConformanceHost): void {
     test('two retries of one start at once write one receipt, and the other is its replay', async () => {
       const refusedId = await refusedDelivery();
       const both = await Promise.all([
-        host.deps.triggerRetry.retry(refusedId, undefined),
-        host.deps.triggerRetry.retry(refusedId, undefined),
+        host.deps.startRetry.retry(refusedId, undefined),
+        host.deps.startRetry.retry(refusedId, undefined),
       ]);
       const written = both.map(result => (result.kind === 'retried' ? result : undefined));
       expect(new Set(written.map(result => result?.receiptId)).size).toBe(1);
@@ -195,60 +207,60 @@ export function triggerConformance(host: ConformanceHost): void {
     });
 
     test('names what it cannot retry', async () => {
-      expect(await call('triggerRetry', { receipt: crypto.randomUUID() })).toEqual(
-        refused('unknown_receipt')
+      expect(await call('startRetry', { start: crypto.randomUUID() })).toEqual(
+        refused('unknown_start')
       );
       const refusedId = await refusedDelivery();
-      const retried = await call('triggerRetry', { receipt: refusedId });
+      const retried = await call('startRetry', { start: refusedId });
       if (!retried.ok) throw new Error('the retry was refused');
       // The retry's own start is pending, not refused.
       const { receiptId } = retried.result as { receiptId: string };
-      expect(await call('triggerRetry', { receipt: receiptId })).toEqual(refused('not_refused'));
-      expect(await call('triggerRetry', { receipt: refusedId, binding: 'other' })).toEqual(
+      expect(await call('startRetry', { start: receiptId })).toEqual(refused('not_refused'));
+      expect(await call('startRetry', { start: refusedId, binding: 'other' })).toEqual(
         refused('not_refused')
       );
       // Refused while mapping: no start was recorded to start again.
       const unmapped = await refusedWhileMapping(['label']);
-      expect(await call('triggerRetry', { receipt: unmapped })).toEqual(refused('not_retryable'));
+      expect(await call('startRetry', { start: unmapped })).toEqual(refused('not_retryable'));
       const several = await refusedWhileMapping(['a', 'b']);
-      expect(await call('triggerRetry', { receipt: several })).toEqual(
+      expect(await call('startRetry', { start: several })).toEqual(
         refused('binding_required', { refused: ['a', 'b'] })
       );
-      expect(await call('triggerRetry', { receipt: refusedId, extra: true })).toEqual(
+      expect(await call('startRetry', { start: refusedId, extra: true })).toEqual(
         refused('input_invalid')
       );
       // `sameFault` takes the messages of one entry, so a start that is none has no others, and
       // it is no grant.
-      expect(await call('triggerRetry', { receipt: refusedId, sameFault: true })).toEqual(
+      expect(await call('startRetry', { start: refusedId, sameFault: true })).toEqual(
         refused('no_message_fault')
       );
-      expect(await call('triggerRetry', { receipt: crypto.randomUUID(), sameFault: true })).toEqual(
-        refused('unknown_receipt')
+      expect(await call('startRetry', { start: crypto.randomUUID(), sameFault: true })).toEqual(
+        refused('unknown_start')
       );
-      expect(
-        await call('triggerRetry', { receipt: refusedId, sameFault: true, grant: true })
-      ).toEqual(refused('input_invalid'));
+      expect(await call('startRetry', { start: refusedId, sameFault: true, grant: true })).toEqual(
+        refused('input_invalid')
+      );
       // A message Archon did not keep is reported with why, not dropped.
       const unkept = await refusedWhileMapping(['alerts'], {
         source: 'unkept-mail',
         receivedAt: new Date().toISOString(),
       });
-      expect(await call('triggerRetry', { receipt: unkept, sameFault: true })).toEqual({
+      expect(await call('startRetry', { start: unkept, sameFault: true })).toEqual({
         ok: true,
         result: {
           bindingId: 'alerts',
           started: [],
-          notStarted: [{ receiptId: unkept, reason: expect.any(String) }],
+          notStarted: [
+            { startId: expect.any(String), receiptId: unkept, reason: expect.any(String) },
+          ],
         },
       });
       // By a stopped item's ref: a ref of another kind, or a run that does not exist, names none.
-      expect(await call('triggerRetry', { ref: `stopped:${crypto.randomUUID()}` })).toEqual(
+      expect(await call('triggerRetryHandOff', { ref: `stopped:${crypto.randomUUID()}` })).toEqual(
         refused('unknown_ref')
       );
-      expect(await call('triggerRetry', { ref: 'not-a-stop' })).toEqual(refused('unknown_ref'));
-      // One target at a time.
-      expect(await call('triggerRetry', { receipt: refusedId, ref: 'stopped:x' })).toEqual(
-        refused('input_invalid')
+      expect(await call('triggerRetryHandOff', { ref: 'not-a-stop' })).toEqual(
+        refused('unknown_ref')
       );
     });
 
@@ -336,9 +348,9 @@ export function triggerConformance(host: ConformanceHost): void {
 
       // Only a refusal at a start limit is granted past one, even one that stops the same item.
       expect(
-        await call('triggerRetry', { receipt: await refusedDelivery(itemKey), grant: true })
+        await call('startRetry', { start: await refusedDelivery(itemKey), grant: true })
       ).toEqual(refused('not_grantable'));
-      const granted = await call('triggerRetry', { receipt: atLimit.receiptId, grant: true });
+      const granted = await call('startRetry', { start: atLimit.receiptId, grant: true });
       expect(granted).toMatchObject({
         ok: true,
         result: { retries: atLimit.receiptId, granted: true, replay: false },
@@ -346,7 +358,7 @@ export function triggerConformance(host: ConformanceHost): void {
       if (!granted.ok) throw new Error('the grant was refused');
       const { receiptId } = granted.result as { receiptId: string };
       // A second grant of the same refusal writes nothing.
-      expect(await call('triggerRetry', { receipt: atLimit.receiptId, grant: true })).toEqual(
+      expect(await call('startRetry', { start: atLimit.receiptId, grant: true })).toEqual(
         refused('not_grantable')
       );
 
@@ -368,7 +380,7 @@ export function triggerConformance(host: ConformanceHost): void {
       // The grant is used: a plain retry of the next refusal is refused at the limit again.
       const again = await limitedStart(itemKey);
       expect(again.status).toBe('refused');
-      const plain = await call('triggerRetry', { receipt: again.receiptId });
+      const plain = await call('startRetry', { start: again.receiptId });
       expect(plain).toMatchObject({ ok: true, result: { granted: false } });
       if (!plain.ok) throw new Error('the retry was refused');
       expect(await prepare((plain.result as { receiptId: string }).receiptId)).toMatchObject({
@@ -395,7 +407,7 @@ export function triggerConformance(host: ConformanceHost): void {
         codebase_id: host.codebaseId,
         item_key: itemKey,
       });
-      expect(await call('triggerRetry', { receipt: atLimit.receiptId, grant: true })).toEqual(
+      expect(await call('startRetry', { start: atLimit.receiptId, grant: true })).toEqual(
         refused('not_grantable')
       );
       expect(await grantsOf(atLimit.receiptId)).toBe(0);
@@ -409,8 +421,8 @@ export function triggerConformance(host: ConformanceHost): void {
         expect((await limitedStart(itemKey)).status).toBe('admitted');
         const atLimit = await limitedStart(itemKey);
         expect(
-          await host.callAs(await signedIn(host, 'member'), 'triggerRetry', {
-            receipt: atLimit.receiptId,
+          await host.callAs(await signedIn(host, 'member'), 'startRetry', {
+            start: atLimit.receiptId,
             grant: true,
           })
         ).toEqual(refused('not_permitted'));
@@ -430,19 +442,19 @@ export function triggerConformance(host: ConformanceHost): void {
         });
       const admitted = first.launch.run.id;
       const queued = second.launch.run.id;
-      expect(await call('triggerWithdraw', { request: admitted })).toEqual({
+      expect(await call('startWithdraw', { start: admitted })).toEqual({
         ok: false,
         refusal: { code: 'not_queued', message: expect.any(String) },
       });
       expect(existsSync(first.root)).toBe(true);
-      expect(await call('triggerWithdraw', { request: queued })).toEqual({
+      expect(await call('startWithdraw', { start: queued })).toEqual({
         ok: true,
-        result: { requestId: queued, source: 'released' },
+        result: { startId: queued, requestId: queued, source: 'released' },
       });
       expect((await host.store.getResourceStartRequest(queued))?.status).toBe('withdrawn');
       expect(existsSync(second.root)).toBe(false);
       // Withdrawn, it is no longer queued.
-      expect(await call('triggerWithdraw', { request: queued })).toMatchObject({
+      expect(await call('startWithdraw', { start: queued })).toMatchObject({
         ok: false,
         refusal: { code: 'not_queued' },
       });
@@ -450,15 +462,15 @@ export function triggerConformance(host: ConformanceHost): void {
 
     /** Refused as `code`, its message holding each of `says`. */
     async function withdrawRefused(
-      input: { request: string; binding?: string; sameFault?: true },
+      input: { start: string; binding?: string; sameFault?: true },
       code: string,
       fields: object = {},
       ...says: string[]
     ): Promise<void> {
-      const outcome = await call('triggerWithdraw', input);
+      const outcome = await call('startWithdraw', input);
       expect(outcome).toEqual({
         ok: false,
-        refusal: { code, message: expect.any(String), ...fields } as TriggerRetryRefusal,
+        refusal: { code, message: expect.any(String), ...fields } as StartRetryRefusal,
       });
       if (!outcome.ok) for (const said of says) expect(outcome.refusal.message).toContain(said);
     }
@@ -491,12 +503,12 @@ export function triggerConformance(host: ConformanceHost): void {
 
     test('withdraw says an id names nothing, and nothing more', async () => {
       const id = crypto.randomUUID();
-      for (const request of [id, 'nonsense'])
+      for (const start of [id, 'nonsense'])
         await withdrawRefused(
-          { request },
+          { start },
           'unknown_start',
           {},
-          `No start receipt and no start request has id ${request}.`
+          `No start and no start receipt has id ${start}.`
         );
     });
 
@@ -506,34 +518,107 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
       const claimed = await host.store.getStartReceipt(receiptId);
       await withdrawRefused(
-        { request: receiptId },
+        { start: receiptId },
         'preparing',
         {},
         'preparing-owner',
-        'archon trigger recover-preparation'
+        'archon start recover-preparation'
       );
       expect(await host.store.getStartReceipt(receiptId)).toEqual(claimed);
     });
 
     test('withdraw of a receipt with several waiting starts takes only the binding named', async () => {
       const receiptId = await waitingStarts('build', 'review');
-      await withdrawRefused({ request: receiptId }, 'binding_required', {
+      await withdrawRefused({ start: receiptId }, 'binding_required', {
         bindings: ['build', 'review'],
       });
       await withdrawRefused(
-        { request: receiptId, binding: 'other' },
+        { start: receiptId, binding: 'other' },
         'unknown_start',
         {},
         'build, review'
       );
-      expect(await call('triggerWithdraw', { request: receiptId, binding: 'review' })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId, binding: 'review' })).toEqual({
         ok: true,
-        result: { receiptId, bindingId: 'review', source: 'not_captured', from: 'unprepared' },
+        result: {
+          startId: expect.any(String),
+          receiptId,
+          bindingId: 'review',
+          source: 'not_captured',
+          from: 'unprepared',
+        },
       });
       expect((await host.store.getStartReceipt(receiptId))?.bindings).toMatchObject([
         { bindingId: 'build', status: 'pending', withdrawn: false },
         { bindingId: 'review', status: 'complete', withdrawn: true },
       ]);
+    });
+
+    test('each start of a receipt is withdrawn by its own id, with no binding named', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      const [build, review] = (await host.store.getStartReceipt(receiptId))?.bindings ?? [];
+      const reviewId = review?.startId ?? '';
+      expect(reviewId).not.toBe(build?.startId ?? '');
+      expect(await call('startWithdraw', { start: reviewId })).toEqual({
+        ok: true,
+        result: {
+          startId: reviewId,
+          receiptId,
+          bindingId: 'review',
+          source: 'not_captured',
+          from: 'unprepared',
+        },
+      });
+      const left = (await host.store.getStartReceipt(receiptId))?.bindings;
+      expect(left?.map(binding => [binding.bindingId, binding.withdrawn])).toEqual([
+        ['build', false],
+        ['review', true],
+      ]);
+      expect(await call('startWithdraw', { start: build?.startId ?? '' })).toMatchObject({
+        ok: true,
+        result: { bindingId: 'build' },
+      });
+    });
+
+    test('what is said of a start named by its id names it so, and sends no one on with its receipt', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      const start = (await host.store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? '';
+      const says = async (name: 'startRetry' | 'startWithdraw', ...said: string[]) => {
+        const outcome = await call(name, { start });
+        const code = name === 'startRetry' ? 'not_refused' : 'not_queued';
+        expect(outcome).toMatchObject({ ok: false, refusal: { code } });
+        if (outcome.ok) return;
+        for (const text of said) expect(outcome.refusal.message).toContain(text);
+        expect(outcome.refusal.message).not.toContain(receiptId);
+      };
+      await says('startRetry', `Start ${start} was not refused: it is pending`);
+      await call('startWithdraw', { start });
+      await says(
+        'startWithdraw',
+        `Start ${start} cannot be withdrawn: it was already withdrawn`,
+        `archon start inspect ${start}`
+      );
+    });
+
+    test('a start named with a binding that did not make it is refused as found, and left alone', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      const before = await host.store.getStartReceipt(receiptId);
+      const start = before?.bindings[0]?.startId ?? '';
+      const input = { start, binding: 'review' };
+      for (const outcome of [
+        await call('startWithdraw', input),
+        await call('startWithdraw', { ...input, sameFault: true }),
+        await call('startRetry', input),
+        await call('startRetry', { ...input, sameFault: true }),
+        await call('startRecoverPreparation', { ...input, owner: 'owner', yes: true }),
+      ]) {
+        expect(outcome).toEqual(refused('input_invalid'));
+        if (!outcome.ok)
+          expect(outcome.refusal.message).toContain(
+            `Start ${start} was made by binding build, not review`
+          );
+      }
+      expect(await host.store.getStartReceipt(receiptId)).toEqual(before);
     });
 
     /** A start of binding `build` that queued behind a run holding its slot. */
@@ -553,9 +638,15 @@ export function triggerConformance(host: ConformanceHost): void {
 
     test('withdraw drops a refused start on no item, keeps its reason and records who did it, and no retry starts it', async () => {
       const receiptId = await refusedDelivery(null);
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId })).toEqual({
         ok: true,
-        result: { receiptId, bindingId: 'build', source: 'not_captured', from: 'refused' },
+        result: {
+          startId: expect.any(String),
+          receiptId,
+          bindingId: 'build',
+          source: 'not_captured',
+          from: 'refused',
+        },
       });
       const receipts = (await host.store.listStartReceipts()).length;
       const withdrawn = await host.store.getStartReceipt(receiptId);
@@ -568,12 +659,13 @@ export function triggerConformance(host: ConformanceHost): void {
           withdrawal: { via: expect.any(String), at: expect.any(String), fromRun: null },
         },
       ]);
-      for (const input of [{ receipt: receiptId }, { receipt: receiptId, binding: 'build' }]) {
-        const retried = await call('triggerRetry', input);
+      for (const input of [{ start: receiptId }, { start: receiptId, binding: 'build' }]) {
+        const retried = await call('startRetry', input);
         expect(retried).toEqual(refused('not_refused'));
-        if (!retried.ok) expect(retried.refusal.message).toContain('was withdrawn');
+        if (!retried.ok)
+          expect(retried.refusal.message).toContain('was refused and then withdrawn');
       }
-      await withdrawRefused({ request: receiptId }, 'not_queued', {}, 'was already withdrawn');
+      await withdrawRefused({ start: receiptId }, 'not_queued', {}, 'was already withdrawn');
       expect(await host.store.listStartReceipts()).toHaveLength(receipts);
     });
 
@@ -583,10 +675,11 @@ export function triggerConformance(host: ConformanceHost): void {
       await refusedWhileMapping(['alerts'], at(1));
       const newest = await refusedWhileMapping(['alerts'], at(2));
       const later = await refusedWhileMapping(['alerts', 'other'], at(3));
-      const input = { request: newest, sameFault: true } as const;
-      expect(await call('triggerWithdraw', input)).toEqual({
+      const input = { start: newest, sameFault: true } as const;
+      expect(await call('startWithdraw', input)).toEqual({
         ok: true,
         result: {
+          startId: expect.any(String),
           receiptId: newest,
           bindingId: 'alerts',
           source: 'not_captured',
@@ -602,13 +695,13 @@ export function triggerConformance(host: ConformanceHost): void {
         [later, 'other', 1],
       ]);
       await withdrawRefused(input, 'not_queued');
-      await withdrawRefused({ request: later, sameFault: true }, 'binding_required', {
+      await withdrawRefused({ start: later, sameFault: true }, 'binding_required', {
         bindings: ['alerts', 'other'],
       });
       // A start refused for another reason is left as it was.
-      await withdrawRefused({ request: crypto.randomUUID(), sameFault: true }, 'unknown_start');
+      await withdrawRefused({ start: crypto.randomUUID(), sameFault: true }, 'unknown_start');
       const other = await refusedDelivery(null);
-      await withdrawRefused({ request: other, sameFault: true }, 'no_message_fault');
+      await withdrawRefused({ start: other, sameFault: true }, 'no_message_fault');
       expect((await host.store.getStartReceipt(other))?.bindings).toMatchObject([
         { status: 'rejected', withdrawn: false },
       ]);
@@ -616,14 +709,9 @@ export function triggerConformance(host: ConformanceHost): void {
 
     test('withdraw of a refused start another retried names the retry', async () => {
       const receiptId = await refusedDelivery();
-      const retried = await call('triggerRetry', { receipt: receiptId });
-      const retry = retried.ok ? (retried.result as { receiptId: string }).receiptId : '';
-      await withdrawRefused(
-        { request: receiptId },
-        'not_queued',
-        {},
-        `retried as receipt ${retry}`
-      );
+      const retried = await call('startRetry', { start: receiptId });
+      const retry = retried.ok ? (retried.result as { startId: string }).startId : '';
+      await withdrawRefused({ start: receiptId }, 'not_queued', {}, `retried as start ${retry}`);
     });
 
     test('withdraw leaves a refused start that stops its item, naming the retry and the item end', async () => {
@@ -631,10 +719,10 @@ export function triggerConformance(host: ConformanceHost): void {
       const receiptId = await refusedDelivery(itemKey);
       const before = await host.store.getStartReceipt(receiptId);
       await withdrawRefused(
-        { request: receiptId },
+        { start: receiptId },
         'stops_item',
         {},
-        `archon trigger retry --receipt ${receiptId} --binding build`,
+        `archon start retry --start ${before?.bindings[0]?.startId}`,
         'archon item end',
         `--item ${itemKey}`
       );
@@ -646,9 +734,9 @@ export function triggerConformance(host: ConformanceHost): void {
 
     test('withdraw by its receipt takes a start that has queued off its queue', async () => {
       const { start, requestId, root } = await queuedStart();
-      expect(await call('triggerWithdraw', { request: start.receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: start.receiptId })).toEqual({
         ok: true,
-        result: { requestId, source: 'released' },
+        result: { startId: requestId, requestId, source: 'released' },
       });
       expect(existsSync(root)).toBe(false);
       expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
@@ -661,14 +749,19 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(
         await host.store.returnQueuedStartToPreparation({ ...start, requestId })
       ).not.toBeNull();
-      expect(await call('triggerWithdraw', { request: requestId })).toEqual({
+      expect(await call('startWithdraw', { start: requestId })).toEqual({
         ok: true,
-        result: { ...start, source: 'not_captured', from: 'unprepared' },
+        result: {
+          startId: expect.any(String),
+          ...start,
+          source: 'not_captured',
+          from: 'unprepared',
+        },
       });
       expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
         { status: 'complete', withdrawn: true },
       ]);
-      await withdrawRefused({ request: requestId }, 'not_queued', {}, 'was already withdrawn');
+      await withdrawRefused({ start: requestId }, 'not_queued', {}, 'was already withdrawn');
     });
 
     test('recover-preparation resets only with yes and the recorded owner', async () => {
@@ -697,18 +790,18 @@ export function triggerConformance(host: ConformanceHost): void {
       const identity = { receiptId: fired.id, bindingId: 'build', ownerId: 'stopped-owner' };
       expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
       const claimed = await host.store.getStartReceipt(fired.id);
-      const input = { receipt: fired.id, binding: 'build', owner: 'stopped-owner' };
-      expect(await call('triggerRecoverPreparation', input)).toMatchObject({
+      const input = { start: fired.id, owner: 'stopped-owner' };
+      expect(await call('startRecoverPreparation', input)).toMatchObject({
         ok: false,
         refusal: { code: 'input_invalid' },
       });
       expect(
-        await call('triggerRecoverPreparation', { ...input, owner: 'other', yes: true })
+        await call('startRecoverPreparation', { ...input, owner: 'other', yes: true })
       ).toEqual({ ok: false, refusal: { code: 'owner_changed', message: expect.any(String) } });
       expect(await host.store.getStartReceipt(fired.id)).toEqual(claimed);
-      expect(await call('triggerRecoverPreparation', { ...input, yes: true })).toEqual({
+      expect(await call('startRecoverPreparation', { ...input, yes: true })).toEqual({
         ok: true,
-        result: { receiptId: fired.id, bindingId: 'build' },
+        result: { startId: claimed?.bindings[0]?.startId, receiptId: fired.id, bindingId: 'build' },
       });
       // Pending again, so the next preparer claims it.
       expect(

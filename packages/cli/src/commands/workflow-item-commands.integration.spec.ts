@@ -190,7 +190,7 @@ function linkItems(link: { item: string; kind: string; to: string }): Promise<Co
 
 /**
  * `workflow run --workflow <workflow> --project <the project> --no-worktree --no-follow
- * <flags>`, then its admitted start run here as its `trigger execute` owner would, to exit 0.
+ * <flags>`, then its admitted start run here as its `start execute` owner would, to exit 0.
  */
 async function start(workflow: string, ...flags: string[]): Promise<void> {
   const env = { ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome };
@@ -310,7 +310,8 @@ test.serial(
       workflowRunsCommand(host, projectRoot, { item: 'item-8' })
     );
     expect(heldText.exitCode).toBe(0);
-    expect(heldText.stdout).toContain(receiptId);
+    const [held] = (await readItemJson('item-8')).held as { startId: string }[];
+    expect(heldText.stdout).toContain(`start ${held?.startId ?? ''}`);
     succeeded(await hold('holdWithdraw'));
 
     // Refused in preparation, it stops the item and is its question.
@@ -745,9 +746,13 @@ test.serial(
     expect(await stoppedRefs()).toContain(`stopped:${stopped}`);
     const endedBy = { source: RUN_ENDED_SOURCE_ACTOR, id: stopped };
 
-    // The same key launched from a checkout outside the item's project is another item.
+    // The same key launched from another project's checkout is another item.
     const elsewhere = join(root, 'elsewhere');
     mkdirSync(elsewhere, { recursive: true });
+    const other = await captureWorkflowCommand(archonHome, async host => {
+      await registerLocalProject(host.records.codebases, { path: elsewhere, folder: true });
+    });
+    expect(other.status, other.stderr).toBe(0);
     await unpreparedStart('item-next', { cwd: elsewhere, workflowName: 'build' }, endedBy);
     expect(await stoppedRefs()).toContain(`stopped:${stopped}`);
 

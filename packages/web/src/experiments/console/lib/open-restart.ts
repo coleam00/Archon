@@ -13,7 +13,7 @@ export function restartReplacing(
   return run.status === 'failed' ? run.openRestart : undefined;
 }
 
-/** What the console calls a restart: its run's id, or its receipt while it has none. */
+/** What the console calls a restart: its id, or its receipt when an older version recorded none. */
 export function restartName(open: OpenRestart): string {
-  return open.runId ?? `receipt ${open.receiptId}`;
+  return open.runId ?? open.startId ?? `receipt ${open.receiptId}`;
 }

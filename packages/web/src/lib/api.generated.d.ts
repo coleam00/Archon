@@ -3313,7 +3313,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/trigger/retry': {
+  '/api/start/retry': {
     parameters: {
       query?: never;
       header?: never;
@@ -3322,7 +3322,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Start a refused binding start again from the start it recorded, or start the kept messages an event binding refused for one fault, each once, or hand a stopped run's end on to the trigger files that did not read when it completed */
+    /** Start a refused binding start again from the start it recorded, or start the kept messages an event binding refused for one fault, each once */
     post: {
       parameters: {
         query?: never;
@@ -3332,7 +3332,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['TriggerRetryInput'];
+          'application/json': components['schemas']['StartRetryInput'];
         };
       };
       responses: {
@@ -3342,12 +3342,12 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryResult'];
+            'application/json': components['schemas']['StartRetryResult'];
           };
         };
         /**
          * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
-         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.
+         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the start alone.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -3355,7 +3355,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryRefusalError'];
+            'application/json': components['schemas']['StartRetryRefusalError'];
           };
         };
         /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
@@ -3364,38 +3364,32 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryRefusalError'];
+            'application/json': components['schemas']['StartRetryRefusalError'];
           };
         };
-        /**
-         * @description - `unknown_receipt`: No receipt has this id.
-         *     - `unknown_ref`: The ref is not the ref of a stopped item, or no run has the id in it.
-         */
+        /** @description - `unknown_start`: No start and no receipt has this id. */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryRefusalError'];
+            'application/json': components['schemas']['StartRetryRefusalError'];
           };
         };
         /**
          * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
          *     - `not_retryable`: The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.
-         *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
-         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the start startId names.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
-         *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
-         *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
-         *     - `end_unreadable`: The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.
          */
         409: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryRefusalError'];
+            'application/json': components['schemas']['StartRetryRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -3433,7 +3427,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/trigger/withdraw': {
+  '/api/start/withdraw': {
     parameters: {
       query?: never;
       header?: never;
@@ -3452,7 +3446,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['TriggerWithdrawInput'];
+          'application/json': components['schemas']['StartWithdrawInput'];
         };
       };
       responses: {
@@ -3462,12 +3456,12 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerWithdrawResult'];
+            'application/json': components['schemas']['StartWithdrawResult'];
           };
         };
         /**
          * @description - `binding_required`: The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.
-         *     - `no_message_fault`: sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.
+         *     - `no_message_fault`: sameFault was given, but the start is no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw it without sameFault.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -3475,7 +3469,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+            'application/json': components['schemas']['StartWithdrawRefusalError'];
           };
         };
         /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
@@ -3484,30 +3478,30 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+            'application/json': components['schemas']['StartWithdrawRefusalError'];
           };
         };
-        /** @description - `unknown_start`: No start receipt and no start request has this id, or the receipt has no such binding. */
+        /** @description - `unknown_start`: No start and no start receipt has this id, or the receipt has no such binding. */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+            'application/json': components['schemas']['StartWithdrawRefusalError'];
           };
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
          *     - `stops_item`: The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
-         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          */
         409: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+            'application/json': components['schemas']['StartWithdrawRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -3545,7 +3539,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/trigger/recover-preparation': {
+  '/api/start/recover-preparation': {
     parameters: {
       query?: never;
       header?: never;
@@ -3554,7 +3548,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Put a binding whose preparation owner has stopped back to pending, so its host's next drain prepares it, while that owner is still the one recorded */
+    /** Put a start whose preparation owner has stopped back to pending, so its host's next drain prepares it, while that owner is still the one recorded */
     post: {
       parameters: {
         query?: never;
@@ -3564,7 +3558,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['TriggerRecoverPreparationInput'];
+          'application/json': components['schemas']['StartRecoverPreparationInput'];
         };
       };
       responses: {
@@ -3574,16 +3568,19 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRecoverPreparationResult'];
+            'application/json': components['schemas']['StartRecoverPreparationResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        /**
+         * @description - `binding_required`: The receipt made several starts. bindings lists them; name the one stuck in preparation as binding.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+            'application/json': components['schemas']['StartRecoverPreparationRefusalError'];
           };
         };
         /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
@@ -3592,16 +3589,132 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+            'application/json': components['schemas']['StartRecoverPreparationRefusalError'];
           };
         };
-        /** @description - `owner_changed`: The binding is not being prepared under the owner named, so nothing was reset. Read the receipt again for who prepares it now. */
+        /** @description - `unknown_start`: No start and no start receipt has this id. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['StartRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description - `owner_changed`: The start is not being prepared under the owner named, so nothing was reset. Read the start again for who prepares it now. */
         409: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+            'application/json': components['schemas']['StartRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/retry-hand-off': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Hand a stopped run's end on to the trigger files that did not read when it completed */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerRetryHandOffInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryHandOffResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryHandOffRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryHandOffRefusalError'];
+          };
+        };
+        /** @description - `unknown_ref`: The ref is not the ref of a stopped item, or no run has the id in it. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryHandOffRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
+         *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
+         *     - `end_unreadable`: The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryHandOffRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -4270,7 +4383,7 @@ export interface paths {
          *     - `project_missing`: The run's project no longer exists.
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
-         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
@@ -4386,7 +4499,7 @@ export interface paths {
         /**
          * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
-         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
@@ -5290,10 +5403,10 @@ export interface paths {
         /**
          * @description - `no_order_binding`: No registered binding takes orders for the repository. The message says how to register one.
          *     - `several_order_bindings`: Several registered bindings take orders for the repository, so which one is meant is not known. Keep only one.
-         *     - `item_open`: The item is already in work. standing says where it stands, and receiptId names a start on it that still waits to be prepared. The message says what frees the item.
+         *     - `item_open`: The item is already in work. standing says where it stands, and startId and receiptId name a start on it that still waits to be prepared. The message says what frees the item.
          *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
-         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
@@ -12976,7 +13089,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13212,8 +13325,10 @@ export interface components {
         bindingId: string;
         workflow: string;
         receiptId?: string;
+        startId?: string;
       };
       refused?: {
+        startId?: string;
         receiptId: string;
         bindingId: string;
         workflow: string;
@@ -13295,6 +13410,8 @@ export interface components {
       restartable?: true;
     };
     AttentionQueueRefusedStart: {
+      /** @description The start's id, which its run has too; null for one an older version recorded */
+      startId: string | null;
       receiptId: string;
       bindingId: string;
       hostId: string | null;
@@ -13309,6 +13426,7 @@ export interface components {
         bindingId: string;
         workflow: string;
         receiptId?: string;
+        startId?: string;
       };
       fileSetting?: {
         setting: string;
@@ -13451,7 +13569,7 @@ export interface components {
       /** @enum {string} */
       restart: 'record' | 'binding';
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `triggerRetry` with `sameFault` starts the `kept` ones, each once, and `triggerWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13488,7 +13606,7 @@ export interface components {
         lastReceivedAt: string;
       };
     };
-    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
+    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `startRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13515,6 +13633,8 @@ export interface components {
       /** Format: date-time */
       pausedAt: string | null;
       start: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -13524,7 +13644,7 @@ export interface components {
         unread?: string;
       };
     };
-    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
+    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`startWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
     AttentionQueueUnreadableStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13745,6 +13865,8 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'trigger';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             workflow: string | null;
@@ -13862,6 +13984,8 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'trigger';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             workflow: string | null;
@@ -14174,6 +14298,8 @@ export interface components {
             outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
             reason?: string;
             bindings: {
+              /** @description The start's id, which its run has too; null for one an older version recorded */
+              startId: string | null;
               bindingId: string;
               hostId: string | null;
               workflow: string | null;
@@ -14191,6 +14317,7 @@ export interface components {
                   bindingId: string;
                   workflow: string;
                   receiptId?: string;
+                  startId?: string;
                 };
                 fileSetting?: {
                   setting: string;
@@ -14408,6 +14535,8 @@ export interface components {
         outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
         reason?: string;
         bindings: {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           bindingId: string;
           hostId: string | null;
           workflow: string | null;
@@ -14425,6 +14554,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -15021,10 +15151,14 @@ export interface components {
       /** @enum {boolean} */
       force?: true;
     };
-    TriggerRetryResult:
+    StartRetryResult:
       | {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           retries: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          retriesStartId: string | null;
           bindingId: string;
           replay: boolean;
           granted: boolean;
@@ -15036,6 +15170,8 @@ export interface components {
             outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
             reason?: string;
             bindings: {
+              /** @description The start's id, which its run has too; null for one an older version recorded */
+              startId: string | null;
               bindingId: string;
               hostId: string | null;
               workflow: string | null;
@@ -15053,6 +15189,7 @@ export interface components {
                   bindingId: string;
                   workflow: string;
                   receiptId?: string;
+                  startId?: string;
                 };
                 fileSetting?: {
                   setting: string;
@@ -15183,6 +15320,8 @@ export interface components {
       | {
           bindingId: string;
           started: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             retries: string;
             replay: boolean;
@@ -15192,6 +15331,8 @@ export interface components {
               outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
               reason?: string;
               bindings: {
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
                 bindingId: string;
                 hostId: string | null;
                 workflow: string | null;
@@ -15209,6 +15350,7 @@ export interface components {
                     bindingId: string;
                     workflow: string;
                     receiptId?: string;
+                    startId?: string;
                   };
                   fileSetting?: {
                     setting: string;
@@ -15337,205 +15479,26 @@ export interface components {
             };
           }[];
           notStarted: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             reason: string;
             start?: {
+              /** @description The start's id, which its run has too; null for one an older version recorded */
+              startId: string | null;
               receiptId: string;
               command: string;
             };
           }[];
-        }
-      | {
-          ref: string;
-          runId: string;
-          files: (
-            | {
-                file: string;
-                /** @enum {string} */
-                status: 'handed_on';
-                starts: {
-                  receiptId: string;
-                  /** @enum {string} */
-                  outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
-                  reason?: string;
-                  bindings: {
-                    bindingId: string;
-                    hostId: string | null;
-                    workflow: string | null;
-                    /** @enum {string} */
-                    status:
-                      | 'pending'
-                      | 'preparing'
-                      | 'failed'
-                      | 'rejected'
-                      | 'unmatched'
-                      | 'complete';
-                    error: string | null;
-                    retryable: boolean;
-                    refusal: {
-                      reason: string;
-                      limit?: {
-                        name: string;
-                        starts: number;
-                        granted: number;
-                        used: number;
-                        bindingId: string;
-                        workflow: string;
-                        receiptId?: string;
-                      };
-                      fileSetting?: {
-                        setting: string;
-                        path: string;
-                        /** @enum {string} */
-                        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-                        settingsFile?: string;
-                      };
-                      checkoutHeld?: {
-                        runId: string;
-                        /** @enum {string} */
-                        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-                        itemKey?: string;
-                        requestId?: string;
-                      };
-                      binding?: {
-                        file: string;
-                        reason: string;
-                        fix: string;
-                      };
-                      route?:
-                        | {
-                            /** @enum {string} */
-                            kind: 'redeliver';
-                            deliveryId: string;
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'resend';
-                            messageId: string;
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'readd_label';
-                            label: string;
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'wake';
-                          };
-                      fault?:
-                        | {
-                            /** @enum {string} */
-                            kind: 'input';
-                            input: string;
-                            field: string;
-                            /** @enum {string} */
-                            problem: 'missing' | 'unusable';
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'item';
-                            field: string;
-                            /** @enum {string} */
-                            problem: 'missing' | 'unusable';
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'wake';
-                            field: string;
-                            /** @enum {string} */
-                            problem: 'missing' | 'unusable';
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'checkout';
-                          }
-                        | {
-                            /** @enum {string} */
-                            kind: 'unnamed';
-                          };
-                      problem?: string;
-                      inputs?: string[];
-                    } | null;
-                    disposition:
-                      | {
-                          /** @enum {string} */
-                          status: 'admitted';
-                          /** Format: uuid */
-                          requestId: string;
-                          /** Format: uuid */
-                          runId: string;
-                        }
-                      | {
-                          /** @enum {string} */
-                          status: 'queued';
-                          /** Format: uuid */
-                          requestId: string;
-                          blocker:
-                            | {
-                                /** @enum {string} */
-                                kind: 'run';
-                                /** Format: uuid */
-                                id: string;
-                              }
-                            | {
-                                /** @enum {string} */
-                                kind: 'request';
-                                /** Format: uuid */
-                                id: string;
-                              };
-                        }
-                      | {
-                          /** @enum {string} */
-                          status: 'skipped';
-                          /** Format: uuid */
-                          requestId: string;
-                          blocker:
-                            | {
-                                /** @enum {string} */
-                                kind: 'run';
-                                /** Format: uuid */
-                                id: string;
-                              }
-                            | {
-                                /** @enum {string} */
-                                kind: 'request';
-                                /** Format: uuid */
-                                id: string;
-                              };
-                        }
-                      | unknown;
-                    withdrawn: boolean;
-                  }[];
-                  unread?: string;
-                }[];
-              }
-            | {
-                file: string;
-                /** @enum {string} */
-                status: 'replay';
-              }
-            | {
-                file: string;
-                /** @enum {string} */
-                status: 'still_unread';
-                reason: string;
-                fix: string;
-              }
-            | {
-                file: string;
-                /** @enum {string} */
-                status: 'waits_for_asks';
-              }
-          )[];
         };
-    TriggerRetryRefusalError: {
+    StartRetryRefusalError: {
       error: string;
-      refusal: components['schemas']['TriggerRetryRefusal'];
+      refusal: components['schemas']['StartRetryRefusal'];
     };
-    TriggerRetryRefusal:
+    StartRetryRefusal:
       | {
           /** @enum {string} */
-          code: 'unknown_receipt';
+          code: 'unknown_start';
           message: string;
         }
       | {
@@ -15563,6 +15526,8 @@ export interface components {
           /** @enum {string} */
           code: 'refused_again';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           replay: boolean;
           reason: string;
@@ -15576,6 +15541,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -15657,12 +15623,16 @@ export interface components {
           /** @enum {string} */
           code: 'start_unreadable';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
         }
       | {
           /** @enum {string} */
           code: 'start_not_prepared';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           retry: {
@@ -15677,6 +15647,367 @@ export interface components {
           code: 'not_grantable';
           message: string;
         }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    StartRetryInput:
+      | {
+          /** @description The refused start, by the id attention or the trigger list gives, or its receipt */
+          start: string;
+          /** @description The refused binding; needed only when start is a receipt that refused several */
+          binding?: string;
+          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
+          grant?: boolean;
+        }
+      | {
+          /** @description The refused start, by the id attention or the trigger list gives, or its receipt */
+          start: string;
+          /** @description The refused binding; needed only when start is a receipt that refused several */
+          binding?: string;
+          /**
+           * @description Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now
+           * @enum {boolean}
+           */
+          sameFault: true;
+        };
+    StartWithdrawResult:
+      | {
+          startId: string;
+          requestId: string;
+          /** @enum {string} */
+          source: 'released';
+        }
+      | {
+          startId: string;
+          requestId: string;
+          /** @enum {string} */
+          source: 'unreadable_launch';
+        }
+      | {
+          startId: string;
+          requestId: string;
+          /** @enum {string} */
+          source: 'left';
+          problem: string;
+        }
+      | {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
+          receiptId: string;
+          bindingId: string;
+          /** @enum {string} */
+          source: 'not_captured';
+          /** @enum {string} */
+          from: 'unprepared' | 'refused';
+          messages?: number;
+        };
+    StartWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['StartWithdrawRefusal'];
+    };
+    StartWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_start';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_queued';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stops_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'preparing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_message_fault';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          bindings: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    StartWithdrawInput: {
+      /** @description The start to withdraw, by its id, or its receipt */
+      start: string;
+      /** @description The binding whose start to withdraw; needed only when start is a receipt that has several that can be */
+      binding?: string;
+      /**
+       * @description Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry
+       * @enum {boolean}
+       */
+      sameFault?: true;
+    };
+    StartRecoverPreparationResult: {
+      /** @description The start's id, which its run has too; null for one an older version recorded */
+      startId: string | null;
+      receiptId: string;
+      bindingId: string;
+    };
+    StartRecoverPreparationRefusalError: {
+      error: string;
+      refusal: components['schemas']['StartRecoverPreparationRefusal'];
+    };
+    StartRecoverPreparationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_start';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          bindings: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    StartRecoverPreparationInput: {
+      /** @description The start stuck in preparation, by its id, or its receipt */
+      start: string;
+      /** @description The binding stuck in preparation; needed only when start is a receipt of several */
+      binding?: string;
+      /** @description The preparation owner the start records */
+      owner: string;
+      /**
+       * @description Confirm the recorded owner process has stopped
+       * @enum {boolean}
+       */
+      yes: true;
+    };
+    TriggerRetryHandOffResult: {
+      ref: string;
+      runId: string;
+      files: (
+        | {
+            file: string;
+            /** @enum {string} */
+            status: 'handed_on';
+            starts: {
+              receiptId: string;
+              /** @enum {string} */
+              outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+              reason?: string;
+              bindings: {
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                /** @enum {string} */
+                status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+                error: string | null;
+                retryable: boolean;
+                refusal: {
+                  reason: string;
+                  limit?: {
+                    name: string;
+                    starts: number;
+                    granted: number;
+                    used: number;
+                    bindingId: string;
+                    workflow: string;
+                    receiptId?: string;
+                    startId?: string;
+                  };
+                  fileSetting?: {
+                    setting: string;
+                    path: string;
+                    /** @enum {string} */
+                    origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                    settingsFile?: string;
+                  };
+                  checkoutHeld?: {
+                    runId: string;
+                    /** @enum {string} */
+                    waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                    itemKey?: string;
+                    requestId?: string;
+                  };
+                  binding?: {
+                    file: string;
+                    reason: string;
+                    fix: string;
+                  };
+                  route?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'redeliver';
+                        deliveryId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'resend';
+                        messageId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'readd_label';
+                        label: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                      };
+                  fault?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'input';
+                        input: string;
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'item';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'checkout';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unnamed';
+                      };
+                  problem?: string;
+                  inputs?: string[];
+                } | null;
+                disposition:
+                  | {
+                      /** @enum {string} */
+                      status: 'admitted';
+                      /** Format: uuid */
+                      requestId: string;
+                      /** Format: uuid */
+                      runId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'queued';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'skipped';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | unknown;
+                withdrawn: boolean;
+              }[];
+              unread?: string;
+            }[];
+          }
+        | {
+            file: string;
+            /** @enum {string} */
+            status: 'replay';
+          }
+        | {
+            file: string;
+            /** @enum {string} */
+            status: 'still_unread';
+            reason: string;
+            fix: string;
+          }
+        | {
+            file: string;
+            /** @enum {string} */
+            status: 'waits_for_asks';
+          }
+      )[];
+    };
+    TriggerRetryHandOffRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerRetryHandOffRefusal'];
+    };
+    TriggerRetryHandOffRefusal:
       | {
           /** @enum {string} */
           code: 'unknown_ref';
@@ -15721,153 +16052,9 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    TriggerRetryInput:
-      | {
-          /** @description The refused receipt, as the attention queue or the trigger list names it */
-          receipt: string;
-          binding?: string;
-          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
-          grant?: boolean;
-        }
-      | {
-          /** @description The refused receipt, as the attention queue or the trigger list names it */
-          receipt: string;
-          binding?: string;
-          /**
-           * @description Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now
-           * @enum {boolean}
-           */
-          sameFault: true;
-        }
-      | {
-          /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
-          ref: string;
-        };
-    TriggerWithdrawResult:
-      | {
-          requestId: string;
-          /** @enum {string} */
-          source: 'released';
-        }
-      | {
-          requestId: string;
-          /** @enum {string} */
-          source: 'unreadable_launch';
-        }
-      | {
-          requestId: string;
-          /** @enum {string} */
-          source: 'left';
-          problem: string;
-        }
-      | {
-          receiptId: string;
-          bindingId: string;
-          /** @enum {string} */
-          source: 'not_captured';
-          /** @enum {string} */
-          from: 'unprepared' | 'refused';
-          messages?: number;
-        };
-    TriggerWithdrawRefusalError: {
-      error: string;
-      refusal: components['schemas']['TriggerWithdrawRefusal'];
-    };
-    TriggerWithdrawRefusal:
-      | {
-          /** @enum {string} */
-          code: 'unknown_start';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'not_queued';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'stops_item';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'preparing';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'no_message_fault';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'binding_required';
-          message: string;
-          bindings: string[];
-        }
-      | {
-          /** @enum {string} */
-          code: 'start_unreadable';
-          message: string;
-          receiptId: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'not_permitted';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'input_invalid';
-          message: string;
-        };
-    TriggerWithdrawInput: {
-      /** @description The start to withdraw: the receipt a start returns, or the queued request `trigger inspect` names */
-      request: string;
-      /** @description The binding whose start to withdraw; needed only when a receipt has several that can be */
-      binding?: string;
-      /**
-       * @description Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry
-       * @enum {boolean}
-       */
-      sameFault?: true;
-    };
-    TriggerRecoverPreparationResult: {
-      receiptId: string;
-      bindingId: string;
-    };
-    TriggerRecoverPreparationRefusalError: {
-      error: string;
-      refusal: components['schemas']['TriggerRecoverPreparationRefusal'];
-    };
-    TriggerRecoverPreparationRefusal:
-      | {
-          /** @enum {string} */
-          code: 'owner_changed';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'not_permitted';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'input_invalid';
-          message: string;
-        };
-    TriggerRecoverPreparationInput: {
-      /** @description The receipt whose binding is stuck in preparation */
-      receipt: string;
-      /** @description The binding stuck in preparation */
-      binding: string;
-      /** @description The preparation owner the receipt records */
-      owner: string;
-      /**
-       * @description Confirm the recorded owner process has stopped
-       * @enum {boolean}
-       */
-      yes: true;
+    TriggerRetryHandOffInput: {
+      /** @description The stopped item whose hand-off is incomplete, by the ref the attention queue lists */
+      ref: string;
     };
     EventListResult: {
       directory: string;
@@ -15949,6 +16136,8 @@ export interface components {
             /** @enum {string} */
             standing: 'recorded' | 'before_rule' | 'owed';
             recordedAt: string | null;
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string | null;
           };
         }[];
@@ -16258,6 +16447,8 @@ export interface components {
         cascadeFailures?: number;
         blockedParentRunId?: string;
         openRestart?: {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           /** @enum {string} */
           status: 'admitted' | 'queued' | 'pending';
           runId: string | null;
@@ -16375,6 +16566,8 @@ export interface components {
             cascadeFailures?: number;
             blockedParentRunId?: string;
             openRestart?: {
+              /** @description The start's id, which its run has too; null for one an older version recorded */
+              startId: string | null;
               /** @enum {string} */
               status: 'admitted' | 'queued' | 'pending';
               runId: string | null;
@@ -17171,6 +17364,8 @@ export interface components {
       runs: {
         runId: string;
         workflowName: string;
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         /** @enum {string} */
         status: 'admitted' | 'queued' | 'pending';
@@ -17181,6 +17376,8 @@ export interface components {
           outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
           reason?: string;
           bindings: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             bindingId: string;
             hostId: string | null;
             workflow: string | null;
@@ -17198,6 +17395,7 @@ export interface components {
                 bindingId: string;
                 workflow: string;
                 receiptId?: string;
+                startId?: string;
               };
               fileSetting?: {
                 setting: string;
@@ -17428,6 +17626,8 @@ export interface components {
           /** @enum {string} */
           code: 'refused';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           refusal?: {
@@ -17440,6 +17640,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -17519,12 +17720,16 @@ export interface components {
           /** @enum {string} */
           code: 'start_unreadable';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
         }
       | {
           /** @enum {string} */
           code: 'start_not_prepared';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           retry: {
@@ -17552,6 +17757,8 @@ export interface components {
     RunStartResult: {
       receiptId: string;
       workflowName: string;
+      /** @description The start's id, which its run has too; null for one an older version recorded */
+      startId: string | null;
       /** @enum {string} */
       status: 'admitted' | 'queued' | 'pending';
       runId: string | null;
@@ -17561,6 +17768,8 @@ export interface components {
         outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
         reason?: string;
         bindings: {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           bindingId: string;
           hostId: string | null;
           workflow: string | null;
@@ -17578,6 +17787,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -17733,12 +17943,16 @@ export interface components {
           /** @enum {string} */
           code: 'unknown_workflow';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
         }
       | {
           /** @enum {string} */
           code: 'missing_inputs';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           inputs: string[];
         }
@@ -17756,6 +17970,8 @@ export interface components {
           /** @enum {string} */
           code: 'refused';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           refusal?: {
@@ -17768,6 +17984,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -17847,12 +18064,16 @@ export interface components {
           /** @enum {string} */
           code: 'start_unreadable';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
         }
       | {
           /** @enum {string} */
           code: 'start_not_prepared';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           retry: {
@@ -18624,6 +18845,8 @@ export interface components {
             workflow: string | null;
           }[];
           preparing: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             workflow: string | null;
@@ -18690,6 +18913,8 @@ export interface components {
       };
       bindingId: string;
       workflowName: string;
+      /** @description The start's id, which its run has too; null for one an older version recorded */
+      startId: string | null;
       /** @enum {string} */
       status: 'admitted' | 'queued' | 'pending';
       runId: string | null;
@@ -18699,6 +18924,8 @@ export interface components {
         outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
         reason?: string;
         bindings: {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           bindingId: string;
           hostId: string | null;
           workflow: string | null;
@@ -18716,6 +18943,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -18898,6 +19126,8 @@ export interface components {
             state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
             pack: string | null;
           } | null;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId?: string | null;
           receiptId?: string;
         }
       | {
@@ -18909,6 +19139,8 @@ export interface components {
           /** @enum {string} */
           code: 'refused';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           refusal?: {
@@ -18921,6 +19153,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -19000,12 +19233,16 @@ export interface components {
           /** @enum {string} */
           code: 'start_unreadable';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
         }
       | {
           /** @enum {string} */
           code: 'start_not_prepared';
           message: string;
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           receiptId: string;
           reason: string;
           retry: {
@@ -19284,6 +19521,8 @@ export interface components {
       };
       refusedStarts: {
         ref: string;
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         workflow: string | null;
@@ -19683,6 +19922,7 @@ export interface components {
         | {
             /** @enum {string} */
             phase: 'queued';
+            startId: string;
             requestId: string;
             workflow: string | null;
             receivedAt: string;
@@ -19690,6 +19930,8 @@ export interface components {
         | {
             /** @enum {string} */
             phase: 'unprepared';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             workflow: string | null;
@@ -19792,6 +20034,7 @@ export interface components {
         | {
             /** @enum {string} */
             phase: 'queued';
+            startId: string;
             requestId: string;
             workflow: string | null;
             receivedAt: string;
@@ -19799,6 +20042,8 @@ export interface components {
         | {
             /** @enum {string} */
             phase: 'unprepared';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             workflow: string | null;
@@ -20176,6 +20421,8 @@ export interface components {
       previous: number | null;
       drainedHosts: string[];
       refusedStarts: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -20190,6 +20437,7 @@ export interface components {
           bindingId: string;
           workflow: string;
           receiptId?: string;
+          startId?: string;
         };
         fileSetting?: {
           setting: string;
@@ -21308,8 +21556,11 @@ export interface components {
                   }
                 | unknown;
             }[];
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
+            codebaseId: string | null;
             hostId: string | null;
             workflow: string | null;
             cwd: string | null;
@@ -21402,6 +21653,7 @@ export interface components {
                   }
                 | unknown;
             }[];
+            startId: string;
             requestId: string;
             hostId: string;
             resource: string;
@@ -21412,6 +21664,8 @@ export interface components {
       waitingHosts: string[];
       drainedHosts: string[];
       refusedStarts: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -21426,6 +21680,7 @@ export interface components {
           bindingId: string;
           workflow: string;
           receiptId?: string;
+          startId?: string;
         };
         fileSetting?: {
           setting: string;
@@ -21806,8 +22061,11 @@ export interface components {
                       }
                     | unknown;
                 }[];
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
                 receiptId: string;
                 bindingId: string;
+                codebaseId: string | null;
                 hostId: string | null;
                 workflow: string | null;
                 cwd: string | null;
@@ -21900,6 +22158,7 @@ export interface components {
                       }
                     | unknown;
                 }[];
+                startId: string;
                 requestId: string;
                 hostId: string;
                 resource: string;
@@ -21910,6 +22169,8 @@ export interface components {
           waitingHosts: string[];
           drainedHosts: string[];
           refusedStarts: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             hostId: string | null;
@@ -21924,6 +22185,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -22213,8 +22475,11 @@ export interface components {
                       }
                     | unknown;
                 }[];
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
                 receiptId: string;
                 bindingId: string;
+                codebaseId: string | null;
                 hostId: string | null;
                 workflow: string | null;
                 cwd: string | null;
@@ -22307,6 +22572,7 @@ export interface components {
                       }
                     | unknown;
                 }[];
+                startId: string;
                 requestId: string;
                 hostId: string;
                 resource: string;
@@ -22317,6 +22583,8 @@ export interface components {
           waitingHosts: string[];
           drainedHosts: string[];
           refusedStarts: {
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             bindingId: string;
             hostId: string | null;
@@ -22331,6 +22599,7 @@ export interface components {
               bindingId: string;
               workflow: string;
               receiptId?: string;
+              startId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -23226,8 +23495,10 @@ export interface components {
             bindingId: string;
             workflow: string;
             receiptId?: string;
+            startId?: string;
           };
           refused?: {
+            startId?: string;
             receiptId: string;
             bindingId: string;
             workflow: string;
@@ -23313,6 +23584,8 @@ export interface components {
         } | null;
       }[];
       withdrawn: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         workflow: string | null;
@@ -23402,6 +23675,8 @@ export interface components {
           | unknown;
       }[];
       held: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -23409,6 +23684,8 @@ export interface components {
         receivedAt: string;
       }[];
       preparing: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -23903,6 +24180,8 @@ export interface components {
             type: 'degraded';
             /** @enum {string} */
             reason: 'held_start_unplaced';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             workflow: string | null;
             message: string;
@@ -24319,8 +24598,10 @@ export interface components {
             bindingId: string;
             workflow: string;
             receiptId?: string;
+            startId?: string;
           };
           refused?: {
+            startId?: string;
             receiptId: string;
             bindingId: string;
             workflow: string;
@@ -24406,6 +24687,8 @@ export interface components {
         } | null;
       }[];
       withdrawn: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         workflow: string | null;
@@ -24495,6 +24778,8 @@ export interface components {
           | unknown;
       }[];
       held: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -24502,6 +24787,8 @@ export interface components {
         receivedAt: string;
       }[];
       preparing: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
         receiptId: string;
         bindingId: string;
         hostId: string | null;
@@ -24996,6 +25283,8 @@ export interface components {
             type: 'degraded';
             /** @enum {string} */
             reason: 'held_start_unplaced';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string;
             workflow: string | null;
             message: string;
@@ -26016,6 +26305,8 @@ export interface components {
         current_item: components['schemas']['RunCurrentItem'];
         /** @description The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open. */
         open_restart?: {
+          /** @description The start's id, which its run has too; null for one an older version recorded */
+          startId: string | null;
           /** @enum {string} */
           status: 'admitted' | 'queued' | 'pending';
           runId: string | null;

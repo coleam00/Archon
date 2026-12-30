@@ -26,10 +26,10 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { readStartById } from '../workflows/start-state';
+import { startNamed } from '../workflows/start-state';
 import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
 import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
 import type { DeclaredRefusal } from './operation';
@@ -190,7 +190,7 @@ export interface RunTargetDeps {
   runTargets: {
     store: Pick<
       IWorkflowStore,
-      'getWorkflowRun' | 'getItemRuns' | 'getResourceStartRequest' | 'getStartReceipt'
+      'getWorkflowRun' | 'getItemRuns' | 'findStart' | 'getResourceStartRequest' | 'getStartReceipt'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
@@ -334,8 +334,7 @@ async function selectTargetRuns(
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what
  * withdraws it. That refusal comes before any permission check, so it says only where the start
- * of the caller's own id stands: no workflow, project, item or resource, and no newer request id
- * (`triggerWithdraw` finds a start sent back to preparation from its old one).
+ * of the caller's own id stands: no workflow, project, item or resource.
  */
 async function resolveRunById(
   store: RunTargetDeps['runTargets']['store'],
@@ -347,15 +346,15 @@ async function resolveRunById(
   });
   const run = await store.getWorkflowRun(id);
   if (run) return { ok: true, runs: [run] };
-  const start = (await readStartById(store, id))?.start;
+  const start = (await startNamed(store, id))?.start;
   if (start?.status === 'queued' || start?.status === 'pending')
     return unknown(
-      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared again'} ` +
+      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
         'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
-        `with ${operatorDeclarations.triggerWithdraw.name} (on the CLI: \`${withdrawCommand(id)}\`).`
+        `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
     );
   if (start?.status === 'admitted') {
-    // Admitted since the first read, or under another id after it was sent back.
+    // Admitted since the first read, or by an older binary, which ran it under an id of its own.
     const admitted = await store.getWorkflowRun(start.runId);
     if (admitted) return { ok: true, runs: [admitted] };
   }

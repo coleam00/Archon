@@ -87,8 +87,7 @@ describe('an unreadable queued start', () => {
       getItemPriority: async () => null,
       getProjectByKey: async () => null,
     };
-    const cause =
-      "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";
+    const cause = "Queued request 'q-1' is invalid; withdraw it: archon start withdraw --start q-1";
     const failedAt = '2026-12-01T11:00:00.000Z';
     const [carrying, plain] = await unreadableStartItems(store, [
       { hostId: 'h1', cause, failedAt },
@@ -101,11 +100,11 @@ describe('an unreadable queued start', () => {
     expect(attentionItemWithoutRunLines(carrying)).toEqual([
       'a start queued on pool (host h1) cannot be read; nothing is queued behind it yet',
       `the drain of host h1 has failed since ${failedAt}: ${cause}`,
-      'withdraw it: archon trigger withdraw --request q-1, then drain it again: archon trigger drain --host h1',
+      'withdraw it: archon start withdraw --start q-1, then drain it again: archon trigger drain --host h1',
     ]);
     expect(attentionItemWithoutRunLines(plain)).toEqual([
       'a start queued on pool (host h2) cannot be read; nothing is queued behind it yet',
-      'withdraw it: archon trigger withdraw --request q-2',
+      'withdraw it: archon start withdraw --start q-2',
     ]);
   });
 });
@@ -260,6 +259,7 @@ describe('a refused restart', () => {
     const [item] = await refusedStartItems({
       listRefusedStarts: async () => [
         {
+          startId: 'start-1',
           receiptId: 'receipt-1',
           bindingId: 'restart',
           hostId: 'host',
@@ -286,7 +286,7 @@ describe('a refused restart', () => {
     expect(lines).toContain(
       'restart it again, which runs every step again, the completed ones too: archon workflow restart --run run-1'
     );
-    for (const trigger of ['trigger retry', '(binding restart)', 'trigger file', 'fires again'])
+    for (const trigger of ['start retry', '(binding restart)', 'trigger file', 'fires again'])
       expect(lines).not.toContain(trigger);
   });
 });
@@ -352,13 +352,14 @@ describe("a refused restart on its run's stop", () => {
       if (status === 'cancelled')
         expect(lines).toContain('flaky was cancelled; its restart was refused');
       expect(count(lines, restartCommand)).toBe(1);
-      expect(lines).not.toContain('trigger retry');
+      expect(lines).not.toContain('start retry');
     }
   );
 });
 
 describe('a refused start on an item that may end', () => {
   const refused = (receiptId: string, item: RefusedStart['item']): RefusedStart => ({
+    startId: `start-of-${receiptId}`,
     receiptId,
     bindingId: 'build',
     hostId: 'host',

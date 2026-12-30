@@ -21,6 +21,7 @@ import {
   STAGE_A,
   STAGE_B,
 } from '../test-support/run-ended-fixture';
+import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
 
@@ -91,6 +92,7 @@ describe('a start refused before launch', () => {
         stoppedIn: { runId: planned?.id, workflow: 'stage-a', outcome: 'planned' },
         refused: [
           {
+            startId: expect.any(String),
             receiptId: expect.any(String),
             bindingId: 'judge-after-plan',
             workflow: 'stage-ai',
@@ -105,9 +107,7 @@ describe('a start refused before launch', () => {
     expect(before.onItem[0]?.pausedAt).toBe(refusal?.refusedAt);
     // The view of the stage that caused it offers the command that starts it again.
     const view = await cli(route.get, ['workflow', 'get', planned?.id ?? '']);
-    expect(view).toContain(
-      `archon trigger retry --receipt ${refusal?.receiptId ?? ''} --binding judge-after-plan`
-    );
+    expect(view).toContain(`archon start retry --start ${startIdOf(fixture, refusal?.receiptId)}`);
     expect(before.inAttention.map(item => item.ref)).toEqual(before.onItem.map(item => item.ref));
     // Every text view names the refused start and the remedy: the view of the stage that
     // caused it, the item read and attention.
@@ -120,7 +120,7 @@ describe('a start refused before launch', () => {
       for (const fact of [
         'judge-after-plan',
         'stage-ai',
-        refusal?.receiptId,
+        startIdOf(fixture, refusal?.receiptId),
         refusal?.refusedAt,
         'archon ai default',
       ])
@@ -224,12 +224,12 @@ describe('a start refused before launch', () => {
     await cli(route.run, runOn('plan-asks', 'issue-1'));
     await settle();
     const [planned] = fixture.rows<RunRow>(RUNS_SQL);
-    const [receipt] = fixture.rows<{ receipt_id: string }>(
-      "SELECT receipt_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
+    const [receipt] = fixture.rows<{ start_id: string }>(
+      "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
     );
     // The stage's view says what it did not start; the item waits on its ask first.
     expect(await cli(route.get, ['workflow', 'get', planned?.id ?? ''])).toContain(
-      receipt?.receipt_id ?? 'a receipt'
+      receipt?.start_id ?? 'a start'
     );
     const asked = await attention();
     expect(asked.map(item => item.kind)).toEqual(['ask']);
@@ -359,7 +359,7 @@ describe('a start refused before launch', () => {
     });
     const [, receiptId] = String(onOrder?.ref).split(':');
     for (const text of [ended, await cli(route.attention, ['workflow', 'attention', '--all'])])
-      expect(text).not.toContain(`archon trigger retry --receipt ${receiptId ?? ''}`);
+      expect(text).not.toContain('archon start retry --start');
     // Its binding keeps the template intent to place it, so `trigger list` must not read that
     // intent as a recorded start and offer the retry.
     const receipts = JSON.parse(await cli(route.trigger, ['trigger', 'list'])) as {
@@ -375,7 +375,7 @@ describe('a start refused before launch', () => {
     ]);
     // The retry agrees with the offer: mapping the same frozen result again refuses again.
     const retried = await attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', receiptId ?? '', '--json'],
+      ...['start', 'retry', '--start', receiptId ?? '', '--json'],
     ]);
     expect(retried.exitCode, retried.stderr).toBe(2);
     expect(JSON.parse(retried.stdout)).toMatchObject({

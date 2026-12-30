@@ -118,6 +118,7 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
       kind: 'preparation_lost',
       ref: `preparing:${identity.receiptId}:build`,
       start: {
+        startId: (await store.getStartReceipt(identity.receiptId))?.bindings[0]?.startId,
         receiptId: identity.receiptId,
         bindingId: 'build',
         hostId: 'host',

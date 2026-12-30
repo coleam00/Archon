@@ -146,8 +146,9 @@ test("withdrawing the update's hold drains what it kept, and startHeld reports w
   expect(await writes.withdrawIfSet(mine.setId)).toBe(true);
   // The withdrawal drained the host: the start is no longer waiting.
   expect(await store.listHeldStarts()).toEqual([]);
+  const startId = (await store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? '';
   expect(await writes.startHeld()).toEqual([
-    expect.stringContaining(`archon trigger retry --receipt ${receiptId} --binding `),
+    expect.stringContaining(`archon start retry --start ${startId}`),
   ]);
 });
 

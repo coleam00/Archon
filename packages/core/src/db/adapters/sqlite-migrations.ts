@@ -649,6 +649,8 @@ function addReceiptBindingColumns(db: Database): void {
     'withdrawn_by_proof',
     'withdrawn_from_run_id',
     'withdrawn_from_node_path',
+    'start_id',
+    'codebase_id',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
@@ -659,6 +661,10 @@ function addReceiptBindingColumns(db: Database): void {
   // The starts withdrawn unprepared or refused; see migrations/000_combined.sql.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL'
+  );
+  // The start an id names; see migrations/000_combined.sql.
+  db.run(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_start_binding_start_id ON remote_agent_start_receipt_bindings(start_id) WHERE start_id IS NOT NULL'
   );
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation

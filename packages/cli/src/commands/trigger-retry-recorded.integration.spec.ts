@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry` on starts a fire or a run's failure made, refused before launch:
+ * `archon start retry` on starts a fire or a run's failure made, refused before launch:
  * refused again with the current reason while it holds, started from the recorded start once
  * it is fixed, and never past the binding's limit. Real SQLite; every command and every start
  * it hands off run in this process.
@@ -22,6 +22,7 @@ import {
   STAGE_A,
   STAGE_B,
 } from '../test-support/run-ended-fixture';
+import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
 
@@ -56,18 +57,16 @@ describe('a fire refused before launch, retried', () => {
     expect(fired).toMatchObject({ retries: null, status: 'rejected' });
     expect(fired?.refusal).toContain('no_default_provider');
     // The fire's own output offers the retry, as attention does.
-    expect(firing.stderr).toContain(
-      `archon trigger retry --receipt ${fired?.id ?? ''} --binding judge-by-hand`
-    );
+    expect(firing.stderr).toContain(`archon start retry --start ${startIdOf(fixture, fired?.id)}`);
     // Attention offers the retry: the fire recorded the start it would have made.
     const listed = (await attention()).find(item => item.kind === 'refused_start');
     expect(listed).toMatchObject({ start: { retryable: true } });
     expect(await cli(route.attention, ['workflow', 'attention'])).toContain(
-      `archon trigger retry --receipt ${fired?.id ?? ''}`
+      `archon start retry --start ${startIdOf(fixture, fired?.id)}`
     );
 
     // Still no provider: refused again with the current reason, on a receipt of its own.
-    const again = await attempt(route.retry, ['trigger', 'retry', '--receipt', fired?.id ?? '']);
+    const again = await attempt(route.retry, ['start', 'retry', '--start', fired?.id ?? '']);
     expect(again.exitCode, again.stderr).toBe(2);
     expect(again.stderr).toContain('The retry was refused again');
     // The recorded refusal and its fix, not only the stage that failed.
@@ -81,7 +80,7 @@ describe('a fire refused before launch, retried', () => {
     // Fixed: the retry starts the stage with the inputs the fire recorded.
     await cli(route.ai, ['ai', 'default', 'claude']);
     const fixed = await attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', second?.id ?? '', '--json'],
+      ...['start', 'retry', '--start', second?.id ?? '', '--json'],
     ]);
     expect(fixed.exitCode, fixed.stderr).toBe(0);
     expect(JSON.parse(fixed.stdout)).toMatchObject({
@@ -99,8 +98,8 @@ describe('a fire refused before launch, retried', () => {
       requestId: queued?.requestId,
       runId: queued?.requestId,
     });
-    const executed = await attempt(route.trigger, [
-      ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
+    const executed = await attempt(route.start, [
+      ...['start', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
     ]);
     expect(executed.exitCode, executed.stderr).toBe(0);
     const [run] = fixture.rows<RunRow>(RUNS_SQL);
@@ -116,12 +115,7 @@ describe('a fire refused before launch, retried', () => {
     await fire();
     const atLimit = receipts()[3];
     expect(atLimit?.refusal).toContain('start_limit');
-    const limited = await attempt(route.retry, [
-      'trigger',
-      'retry',
-      '--receipt',
-      atLimit?.id ?? '',
-    ]);
+    const limited = await attempt(route.retry, ['start', 'retry', '--start', atLimit?.id ?? '']);
     expect(limited.exitCode, limited.stderr).toBe(2);
     expect(limited.stderr).toContain('it reached its start limit');
     expect(receipts()[4]).toMatchObject({ retries: atLimit?.id, status: 'rejected' });
@@ -161,7 +155,7 @@ describe('a fire refused before launch, retried', () => {
     expect(fired?.refusal).toContain('file_setting_missing');
 
     const again = await fixture.attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', fired?.id ?? ''],
+      ...['start', 'retry', '--start', fired?.id ?? ''],
     ]);
     expect(again.exitCode, again.stderr).toBe(2);
     expect(again.stderr).toContain("'policy'");
@@ -172,7 +166,7 @@ describe('a fire refused before launch, retried', () => {
     mkdirSync(join(fixture.projectRoot, 'docs'));
     writeFileSync(join(fixture.projectRoot, 'docs', 'policy.md'), 'ask before every merge\n');
     const fixed = await fixture.attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', second?.id ?? ''],
+      ...['start', 'retry', '--start', second?.id ?? ''],
     ]);
     expect(fixed.exitCode, fixed.stderr).toBe(0);
     await fixture.settle();
@@ -208,7 +202,7 @@ describe('a fire refused before launch, retried', () => {
     expect(JSON.parse(fired?.refusal ?? '{}').binding).toMatchObject(report);
 
     const again = await fixture.attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', fired?.id ?? ''],
+      ...['start', 'retry', '--start', fired?.id ?? ''],
     ]);
     expect(again.exitCode, again.stderr).toBe(2);
     const second = receipts()[1];
@@ -266,12 +260,12 @@ describe('a fire that names no item, refused before launch', () => {
     ]);
     expect(listed[0]).not.toHaveProperty('item');
     expect(await fixture.cli(route.attention, ['workflow', 'attention'])).toContain(
-      `archon trigger inspect ${second?.id ?? ''}`
+      `archon start inspect ${startIdOf(fixture, second?.id)}`
     );
 
     // Nothing changed, so the retry is refused again, and is the one entry now.
     const again = await fixture.attempt(route.retry, [
-      ...['trigger', 'retry', '--receipt', second?.id ?? '', '--binding', 'plan-tick'],
+      ...['start', 'retry', '--start', second?.id ?? '', '--binding', 'plan-tick'],
     ]);
     expect(again.exitCode, again.stderr).toBe(2);
     const retry = receipts()[2];
@@ -295,7 +289,7 @@ describe('a trigger whose workflow is gone, removed as its refusal says', () => 
     expect(await attention()).toContain('fix: archon trigger remove nightly');
 
     await fixture.cli(route.trigger, ['trigger', 'remove', 'nightly']);
-    const printed = `archon trigger withdraw --request ${refused?.id ?? ''} --binding nightly`;
+    const printed = `archon start withdraw --start ${startIdOf(fixture, refused?.id)}`;
     expect(await attention()).toContain(printed);
     await fixture.cli(route.withdraw, printed.split(' ').slice(1));
     expect(await attention()).not.toContain(refused?.id ?? '');
@@ -340,11 +334,11 @@ describe("a start a run's failure caused, refused before launch, retried", () =>
     expect(refused?.refusal).toContain('no_default_provider');
 
     await cli(route.ai, ['ai', 'default', 'claude']);
-    const fixed = await attempt(route.retry, ['trigger', 'retry', '--receipt', refused?.id ?? '']);
+    const fixed = await attempt(route.retry, ['start', 'retry', '--start', refused?.id ?? '']);
     expect(fixed.exitCode, fixed.stderr).toBe(0);
     const [queued] = queuedStarts();
-    const executed = await attempt(route.trigger, [
-      ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
+    const executed = await attempt(route.start, [
+      ...['start', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
     ]);
     expect(executed.exitCode, executed.stderr).toBe(0);
     const judged = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-ai');

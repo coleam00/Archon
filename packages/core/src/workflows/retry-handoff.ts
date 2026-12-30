@@ -1,5 +1,5 @@
 /**
- * `archon trigger retry --ref stopped:<run-id>`: finish the hand-off a completed run's end
+ * `archon trigger retry-hand-off --ref stopped:<run-id>`: finish the hand-off a completed run's end
  * owes the trigger files that did not read when it completed, or when its asks settled
  * (`handOffIncomplete` on its stop). The hand-off never happened for those files, so the
  * retry does it now, with each file as it reads now: the run's end, or the asks it left once

@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `trigger retry` refused again: what it names as the cause. The test writes to the SQL store
+ * `start retry` refused again: what it names as the cause. The test writes to the SQL store
  * of a scratch `ARCHON_HOME`, set before anything opens the database, so it runs in its own
  * process.
  */
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { TriggerRetryDeps } from './trigger-retry';
+import type { StartRetryDeps } from './start-retry';
 
 const SECRET = 'ghp_retrysecret0123456789abcdefABCDEF';
 // An untyped error, as a failed fetch throws it, whose text holds a credential.
@@ -21,7 +21,7 @@ const failure = new Error(
 
 let home: string;
 let store: IWorkflowStore;
-let deps: TriggerRetryDeps;
+let deps: StartRetryDeps;
 
 beforeAll(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), 'archon-trigger-retry-')));
@@ -30,7 +30,7 @@ beforeAll(async () => {
   // Loaded only now, so the database they open is the scratch home's.
   const { createWorkflowDeps, createWorkflowStore } = await import('../workflows/store-adapter');
   const { createWorkflowHostStore } = await import('../workflows/sql-host');
-  const { triggerRetryDeps } = await import('./trigger-retry');
+  const { startRetryDeps } = await import('./start-retry');
   store = createWorkflowStore();
   // Stands in for a surface whose preparation of the retried start failed, as the CLI's
   // `startWrittenStarts` records it: the binding is refused at the launch stage.
@@ -38,7 +38,7 @@ beforeAll(async () => {
     for (const { receipt } of written) await failLaunchPreparation(receipt.id);
   };
   deps = {
-    ...triggerRetryDeps(
+    ...startRetryDeps(
       { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
       {},
       started
@@ -108,14 +108,14 @@ async function refusedFire(): Promise<string> {
 
 test('a retry its preparation refuses again names what failed, masked as trigger fire names it', async () => {
   const { invokeOperation } = await import('./operation');
-  const { triggerOperationEntries } = await import('./trigger-operations');
+  const { startOperationEntries } = await import('./start-operations');
   const { drainFailureReasons } = await import('./queued-start-drain');
   const refusedId = await refusedFire();
 
   const outcome = await invokeOperation(
-    triggerOperationEntries.triggerRetry,
+    startOperationEntries.startRetry,
     { ...deps, userOf: async () => null },
-    { receipt: refusedId },
+    { start: refusedId },
     { kind: 'operator' },
     'test'
   );

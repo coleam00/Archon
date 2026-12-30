@@ -616,7 +616,7 @@ describe('durable resource starts', () => {
         },
       ],
     });
-    const ambiguous = async (cwd: string): Promise<string> => {
+    const ambiguous = async (cwd: string): Promise<never> => {
       throw new CheckoutCodebaseAmbiguousError(cwd, join(cwd, '.git'), 'a, b');
     };
     const ordinary = crypto.randomUUID();
