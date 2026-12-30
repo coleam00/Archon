@@ -1,7 +1,8 @@
 /**
  * Conformance for failed runs that stopped no item, on the SQL stores: a run that observes its
- * item, or a top-level run on no item. Attention lists each as `run_failed` until something
- * closes it, and an item stands where its steps put it throughout. Runs follow each other at
+ * item, one that failed at launch, or a top-level run on no item. Attention lists each as
+ * `run_failed`, and an item stands where its steps put it throughout. When one on an item closes
+ * is `item-failures.conformance.ts`; when one on no item does is here. Runs follow each other at
  * once, so on SQLite they share one second.
  */
 import { expect, test } from 'bun:test';
@@ -123,50 +124,6 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     expect((await listed(harness)).map(item => item.ref)).toContain(`stopped:${stopped}`);
   });
 
-  withHarness('only a later run of its own workflow on its item closes it', async harness => {
-    const failed = await observe(harness);
-    await observe(harness, 'inspect', 'pr-8');
-    await createOnItem(harness, 'audit', 'pr-7', true);
-    await createOnItem(harness, 'deliver');
-    expect(await failures(harness)).toContain(failed);
-
-    // The next run closes it from its creation on, and by completing lists nothing itself.
-    const next = await createOnItem(harness, 'inspect', 'pr-7', true);
-    expect(await failures(harness)).not.toContain(failed);
-    await harness.store.claimPendingWorkflowRun(next);
-    await harness.store.completeWorkflowRun(next, { duration_ms: 1 });
-    expect(await failures(harness)).toHaveLength(1);
-
-    // Deleting the run that closed it does not open it again, also beside a failed run whose
-    // stored metadata does not parse (text on SQLite; PostgreSQL stores no such value).
-    const { getDatabaseType } = await import('./connection');
-    const broken = await failOnItem(harness, 'build', 'pr-9');
-    const setMetadata = (metadata: string) =>
-      harness.db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
-        metadata,
-        broken,
-      ]);
-    if (getDatabaseType() === 'sqlite') await setMetadata('{');
-    await deleteByAge(harness, next);
-    await setMetadata('{}');
-    expect(await failures(harness)).not.toContain(failed);
-    expect(await failures(harness)).toHaveLength(1);
-  });
-
-  withHarness(
-    'a resume or an abandon closes it, and failing again lists it again',
-    async harness => {
-      const { store } = harness;
-      const failed = await observe(harness);
-      await store.resumeWorkflowRun(failed);
-      expect(await failures(harness)).toEqual([]);
-      await store.failWorkflowRun(failed, 'again');
-      expect(await failures(harness)).toEqual([failed]);
-      await store.cancelWorkflowRun(failed);
-      expect(await failures(harness)).toEqual([]);
-    }
-  );
-
   withHarness('an item that is done lists none', async harness => {
     const failed = await observe(harness);
     const itemId = (await harness.store.getWorkflowRun(failed))?.item_id ?? '';
@@ -184,7 +141,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   });
 
   withHarness(
-    'a launch failure is listed once whatever its item, until its own restart or abandon',
+    'a launch failure is listed once, by its fixed reason, also on an item that merged or ended',
     async harness => {
       const { store } = harness;
       // As a bound start's launch fails: the pending run, with its error and stop reason.
@@ -270,20 +227,9 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       expect(lines).toContain(`restart --run ${step}`);
       expect(lines).toContain(`abandon --run ${step}`);
       expect(lines).not.toContain(`resume ${step}`);
-      // A step of another workflow on the item closes neither.
-      await createOnItem(harness, 'audit', 'pr-7');
-      await createOnItem(harness, 'audit', 'pr-9');
-      expect(Object.keys(await failedByRef()).sort()).toEqual(
-        [observer, step, onEnded, onOpen].map(id => `run-failed:${id}`).sort()
-      );
-      // `workflow restart` starts a later run of the same workflow on the item; abandon cancels.
-      await createOnItem(harness, 'landed', 'pr-7', true);
-      const restart = await createOnItem(harness, 'discoveries', 'pr-7');
+      // A later step closes the ones on its item once it completes, and an abandon its own run's.
+      await completeOnItem(harness, 'audit', 'done', undefined, 'pr-7');
       await store.cancelWorkflowRun(onOpen);
-      expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
-      // Deleting the restart that closed it does not open it again.
-      await store.cancelWorkflowRun(restart);
-      await deleteByAge(harness, restart);
       expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
     }
   );
@@ -549,29 +495,6 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(refusal);
   });
 
-  withHarness('an abandoned launch failure on an item is its cancelled stop', async harness => {
-    const { store } = harness;
-    const id = await createOnItem(harness, 'discoveries', 'pr-9');
-    await store.failWorkflowRun(id, 'remote could not be read', {
-      pendingOnly: true,
-      exitReason: 'launch_failed',
-    });
-    // While failed it is listed once, as a run failure and not also as a stop.
-    expect((await listed(harness)).map(item => item.ref)).toEqual([`run-failed:${id}`]);
-    await store.cancelWorkflowRun(id);
-    expect(
-      (await listed(harness)).map(item =>
-        item.kind === 'stopped'
-          ? { kind: item.kind, ref: item.ref, cancelled: item.cancelled }
-          : item
-      )
-    ).toEqual([{ kind: 'stopped', ref: `stopped:${id}`, cancelled: true }]);
-    expect((await readItemOfRun(itemDeps(harness).queue, id))?.standing).toMatchObject({
-      state: 'stopped',
-      runId: id,
-    });
-  });
-
   withHarness(
     'a run with no recorded fact, a scheduled resume or an unknown outcome is not listed',
     async harness => {
@@ -649,7 +572,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         await until(() => reads.length >= seen + 1);
         expect(reads.at(-1)).toEqual({ shown: [failed], changed: [] });
         expect(about(ref)).toEqual(['attention']);
-        await createOnItem(harness, 'inspect', 'pr-7', true);
+        await completeOnItem(harness, 'deliver', 'landed');
         await until(() => about(ref).length > 1);
         expect(about(ref)).toEqual(['attention', 'resolved']);
       } finally {
@@ -689,9 +612,19 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
 
       const next = await createOffItem(harness, 'nightly');
       expect(await failures(harness)).not.toContain(failed);
-      // Deleting the run that closed it does not open it again.
+      // Deleting the run that closed it does not open it again, also beside a failed run whose
+      // stored metadata does not parse (text on SQLite; PostgreSQL stores no such value).
+      const { getDatabaseType } = await import('./connection');
+      const broken = await failOnItem(harness, 'build', 'pr-9');
+      const setMetadata = (metadata: string) =>
+        harness.db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+          metadata,
+          broken,
+        ]);
+      if (getDatabaseType() === 'sqlite') await setMetadata('{');
       await harness.store.cancelWorkflowRun(next);
       await deleteByAge(harness, next);
+      await setMetadata('{}');
       expect(await failures(harness)).not.toContain(failed);
     }
   );

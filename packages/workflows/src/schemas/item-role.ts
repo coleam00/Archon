@@ -46,14 +46,32 @@ export function observesItemRecorded(metadata: unknown): boolean {
 }
 
 /**
- * Set in the write that marks a top-level run failed when its failure stops no item: a run
- * that observes its item, or one on no item. Attention lists the run by it (`runFailedItems`),
- * since no stop shows it. A step's failure stops its item and is listed as that stop; a child
- * run's failure is its parent's. A resume removes the key, and the deletion of a later run that
- * closed the failure sets it to `false`, so the failure stays closed. A run that failed before
- * this key existed has none and is not listed, unless it failed at launch (`runFailureListed`).
+ * What a failed top-level run records about its failure.
+ *
+ * `true`: no stop shows it. Set in the write that marks the run failed when it observes its item
+ * or is on none, and attention lists the run by it (`runFailedItems`). A step's failure stops its
+ * item and is listed as that stop, and a child run's failure is its parent's, so neither sets it.
+ *
+ * `false`: the failure has ended, and nothing lists it again. It is stored in the write that ends
+ * it: a later step on the item completed, another run of the same failure (a restart of the run, a
+ * run that supersedes it, or one of theirs) completed or failed (a failed one carries the failure
+ * on), or a person abandoned the run or ended its item. On no
+ * item, the deletion of the later run that closed it stores it.
+ *
+ * Absent: a step's failure that has not ended, or a run that is not failed: a resume removes the
+ * key. A run that observes its item or is on none and failed before this key existed has none
+ * either and is not listed, unless it failed at launch (`runFailureListed`).
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
+
+/**
+ * On a step of an item, the id of the last earlier step that outlasted it: one that completed, or
+ * was cancelled while live, after this one started. Written on the item's newest step in the write
+ * that ends the earlier one, and read only once this run's failure has ended: the item then stands
+ * at the run named here instead of at this one. Absent: no earlier step outlasted it, or an older
+ * binary ended that step. The item then stands at its newest step, as it did before this key.
+ */
+export const OUTLASTED_BY_METADATA_KEY = 'outlasted_by';
 
 /** What a failing run's write adds to its metadata: the fact above, or nothing. */
 export function runFailedMetadata(run: {
@@ -67,14 +85,13 @@ export function runFailedMetadata(run: {
 
 /**
  * Whether a top-level run is listed as a run failure (`listRunFailures`) rather than as its
- * item's stop: it is failed, and the key above is `true` or it failed at launch
- * (`launch_failed`) and no deleted later run closed it. A launch failure ran no node, so whatever
- * its role on the item no stop shows it while it is failed, and only its own restart, resume or
- * abandon closes it, not another stage on the item — except a `checkout_handoff` launch failure
- * whose hand-off source run ended before the item's recorded merge, which attention hides once
- * that merge is recorded (`isRunFailureHidden`). Once abandoned it is cancelled, no longer a
- * run failure, and a step's abandoned launch failure is its item's cancelled stop like any other
- * abandoned step. It is read from its stop reason, so one written before this rule is listed too.
+ * item's stop: it is failed, and the key above is `true`, or absent on a run that failed at launch
+ * (`launch_failed`). A launch failure ran no node, so whatever its role on the item no stop shows
+ * it. It says only which of the two entries a failure is: when a failure on an item ends is the
+ * store's rule, the same for both. A launch failure also stays listed on an item that ended or
+ * merged, except a `checkout_handoff` one whose hand-off source run ended before the item's
+ * recorded merge (`isRunFailureHidden`). It is read from its stop reason, so one written before
+ * this rule is listed too.
  */
 export function runFailureListed(run: {
   status: WorkflowRunStatus;
@@ -96,7 +113,7 @@ export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;
  * Whether a start with no run yet moves its item on: a step, or an unprepared start, whose
  * role is not recorded yet. An observer does not, as a run that observes the item does not.
  * The one reader of that for where an item stands (`itemStanding`), for whether a start
- * holds back its item's stop (`listStoppedItemRuns` in the store adapter), and for the item
+ * holds back its item's stop (`listStoppedItemRuns` in `listed-stops.ts`), and for the item
  * read's `movesItem` on each queued start, which clients that cannot import the engine read.
  */
 export function startMovesItem(start: { readonly role: QueuedItemRole | 'unprepared' }): boolean {

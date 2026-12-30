@@ -90,10 +90,10 @@ import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
-  openRestarts,
   listPendingStartBindings,
   listStartReceipts,
 } from './start-receipt-reads';
+export { openRestarts } from './run-repairs';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 export { listQueuedStartsOffHosts } from './undrained-queue';
 export { recordHostDrain, listFailedHostDrains } from './host-drains';
