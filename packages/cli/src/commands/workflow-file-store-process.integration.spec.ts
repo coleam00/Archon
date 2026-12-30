@@ -294,12 +294,14 @@ test('wake schedule skips provider and file-store startup checks, as it does on 
   const f = fixture('store: files\nconcurrency:\n  providers:\n    claude: 1\n');
   const result = await cli(f, ['workflow', 'wake', 'schedule', 'bogus']);
   expect(result.code).toBe(1);
-  expect(result.output + result.error).toContain('Usage: archon workflow wake schedule');
+  expect(result.output + result.error).toContain(
+    'Unknown workflow wake schedule subcommand: bogus'
+  );
   expect(result.output + result.error).not.toContain('concurrency.providers');
 }, 30000);
 test('SQL-only AI settings fail explicitly under files', async () => {
   const f = fixture();
-  const result = await cli(f, ['ai', 'show']);
+  const result = await cli(f, ['ai', 'tier', 'list']);
   expect(result.code).toBe(1);
   expect(result.output + result.error).toContain('store: database');
   expect(existsSync(f.trap)).toBe(false);
