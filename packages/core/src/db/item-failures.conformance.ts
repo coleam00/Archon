@@ -93,7 +93,7 @@ async function entriesOn(
 }
 
 /** The refs of the failures, stops and refused starts listed on item `key`. */
-async function listed(harness: Harness, key: string, scope?: Scope): Promise<string[]> {
+export async function listed(harness: Harness, key: string, scope?: Scope): Promise<string[]> {
   return (await entriesOn(harness, key, scope)).flatMap(entry =>
     ['stopped', 'run_failed', 'refused_start'].includes(entry.kind) ? [entry.ref] : []
   );

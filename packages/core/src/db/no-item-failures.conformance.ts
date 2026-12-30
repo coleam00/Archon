@@ -16,14 +16,15 @@ import {
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
+  readItemStopped,
   type ContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
 import { runFailedItems } from '@archon/workflows/queue-items-without-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { watchSource } from '../operations/attention-queue';
 import { deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
-import { prepareRestart } from './item-failures.conformance';
-import { acceptRestart } from './refused-restart-stops.conformance';
+import { listed as listedOnItem, prepareRestart } from './item-failures.conformance';
+import { acceptRestart, refuseRestart } from './refused-restart-stops.conformance';
 
 type AttentionScope = Parameters<typeof runFailedItems>[1];
 
@@ -96,10 +97,10 @@ async function continueRun(
   return run.id;
 }
 
-/** Start `runId` again by a restart, as a pending run. */
-async function restart(harness: Harness, runId: string): Promise<string> {
-  const receiptId = await acceptRestart(harness, runId);
-  return (await prepareRestart(harness, receiptId, undefined, { of: runId })).runId;
+/** Start `runId` again by a restart, as a pending run on its item `item`, or on none. */
+async function restart(harness: Harness, runId: string, item?: string): Promise<string> {
+  const receiptId = await acceptRestart(harness, runId, item);
+  return (await prepareRestart(harness, receiptId, item, { of: runId })).runId;
 }
 
 async function entries({ store }: Harness, scope?: AttentionScope) {
@@ -286,6 +287,49 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
       }
     }
   );
+
+  withHarness('runs on two items that supersede one failed run are two failures', async harness => {
+    const { store } = harness;
+    /** A failed run on no item, and a pending run on each of two items that supersedes it. */
+    const superseded = async (name: string) => {
+      const failed = await fail(harness, await start(harness));
+      const on = async (item: string) => ({
+        item,
+        id: await continueRun(harness, failed, CONTINUATION_MODES.supersede, item),
+      });
+      return { failed, a: await on(`${name}-1`), b: await on(`${name}-2`) };
+    };
+    const expectListed = async ({ item, id }: { item: string; id: string }): Promise<void> => {
+      expect(await listedOnItem(harness, item), item).toEqual([`stopped:${id}`]);
+    };
+
+    // One that completes ends the run both supersede, and not the failure on the other item.
+    const completes = await superseded('completes');
+    await fail(harness, completes.b.id);
+    await complete(harness, completes.a.id);
+    expect(await ended(harness, completes.failed)).toBe(true);
+    expect(await ended(harness, completes.b.id)).toBe(false);
+    await expectListed(completes.b);
+    await complete(harness, await restart(harness, completes.b.id, completes.b.item));
+    expect(await ended(harness, completes.b.id)).toBe(true);
+    expect(await listedOnItem(harness, completes.b.item)).toEqual([]);
+
+    // Nor does one that fails, or a restart of it that waits, or a person who abandons it.
+    const fails = await superseded('fails');
+    await fail(harness, fails.a.id);
+    await fail(harness, fails.b.id);
+    await expectListed(fails.a);
+    await expectListed(fails.b);
+    const waiting = await restart(harness, fails.a.id, fails.a.item);
+    expect(await listedOnItem(harness, fails.a.item)).toEqual([]);
+    await expectListed(fails.b);
+    await store.cancelWorkflowRun(waiting);
+    const refused = await refuseRestart(harness, fails.b.id, fails.b.item);
+    await store.cancelWorkflowRun(fails.a.id);
+    const stop = readItemStopped((await store.getWorkflowRun(fails.b.id))?.metadata ?? {});
+    expect(stop?.refused).toEqual([expect.objectContaining({ receiptId: refused })]);
+    await expectListed(fails.b);
+  });
 
   withHarness(
     'a restart holds its failure back while it waits or runs, and ends it when it ends',
