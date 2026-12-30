@@ -687,7 +687,12 @@ export function notice(text: string, labels: Readonly<Record<string, string>> = 
 }
 
 export interface TriggerFireOptions {
-  /** One delivery id starts at most one run; build it from values a retry repeats. */
+  /**
+   * One delivery id starts at most one run; build it from values a retry repeats. A repeat with
+   * the same inputs answers for the start the first fire made: it returns while that start waits
+   * or runs and once it completed, and throws, starting nothing, while it stands refused or its
+   * run failed or was cancelled.
+   */
   readonly deliveryId?: string;
   /**
    * The item the started run is on (`--item`), or `null` for no item (`--no-item`).
@@ -709,12 +714,16 @@ export interface TriggerFireOptions {
 }
 
 /**
- * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
- * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+ * Where a fire's start stands now. In a dry run nothing starts: `receiptId` names no receipt, and
+ * `disposition` and `run` are null.
  */
 export interface TriggerFired {
+  /** Its newest receipt: a retry's or a restart's, once one took the first start on. */
   readonly receiptId: string;
+  /** The admission its request got; null before it is prepared, as while a hold keeps it. */
   readonly disposition: StartDisposition | null;
+  /** Its run as it stands now; null when it has none, or the run was deleted. */
+  readonly run: { readonly id: string; readonly status: RunResult['status'] } | null;
 }
 
 export const trigger = {
@@ -723,7 +732,8 @@ export const trigger = {
    * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
    * project; a string is the path of a binding file no pack registered. `inputs` are its event
    * inputs. The run starts under the binding's resource, capacity and overlap policy, and
-   * records this run and node as its source.
+   * records this run and node as its source. Throws `HostCommandError`, with what happened and
+   * what starts the work again, when the start was refused or its run failed or was cancelled.
    */
   fire(
     binding: string | { readonly rule: string },
@@ -760,6 +770,11 @@ export const trigger = {
       throw failed('trigger fire', answer);
     const fired: unknown = Array.isArray(receipt.bindings) ? receipt.bindings[0] : undefined;
     const disposition = isRecord(fired) && isRecord(fired.disposition) ? fired.disposition : null;
-    return { receiptId: receipt.id, disposition: disposition as StartDisposition | null };
+    const run = isRecord(fired) && isRecord(fired.run) ? (fired.run as RunResult) : null;
+    return {
+      receiptId: receipt.id,
+      disposition: disposition as StartDisposition | null,
+      run: run && { id: run.id, status: run.status },
+    };
   },
 };

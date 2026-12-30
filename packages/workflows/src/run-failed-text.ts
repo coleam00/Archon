@@ -1,6 +1,7 @@
 /**
  * What a `run_failed` attention entry says (`attentionItemWithoutRunLines` prints it): the
- * failure, and the ways to clear it that the engine accepts now.
+ * failure, and the ways to clear it that the engine accepts now. A fire that answers for a dead
+ * run says the same ways (`failedRunAdvice`).
  */
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -124,6 +125,14 @@ export function failedRunAdvice(
       : []),
   ];
 }
+
+/** The way on for a run whose outcome is unknown: a restart would run its work a second time. */
+export const checkThenResumeText = (runId: string): string =>
+  `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+
+/** What starts a cancelled run again: no resume takes one. */
+export const restartCancelledText = (runId: string): string =>
+  `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at

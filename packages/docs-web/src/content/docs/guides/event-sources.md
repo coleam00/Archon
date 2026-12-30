@@ -299,13 +299,17 @@ poll_dir=$(mktemp -d)
 trap 'rm -rf "$poll_dir"' EXIT HUP INT TERM
 curl --fail --silent --show-error "$ORDERS_URL" > "$poll_dir/response.json"
 jq -c '.[]' "$poll_dir/response.json" > "$poll_dir/items.jsonl"
+failed=0
 while IFS= read -r item; do
   delivery_id=$(printf '%s' "$item" | jq -er '[.id, .version] | @base64')
   printf '%s' "$item" | jq -cS '{order_id: .id}' > "$poll_dir/inputs.json"
   /opt/archon/bin/archon trigger fire --binding /srv/archon/polled-orders.json \
-    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json"
+    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json" || failed=1
 done < "$poll_dir/items.jsonl"
+exit "$failed"
 ```
+
+One order that fails does not stop the orders after it; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
 
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
 

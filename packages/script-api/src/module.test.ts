@@ -137,7 +137,13 @@ if (command === 'forge') {
 } else if (command === 'trigger') {
   const inputs = readFileSync(args[args.indexOf('--inputs') + 1]!, 'utf8');
   writeFileSync(${JSON.stringify(join(root, 'trigger.json'))}, JSON.stringify(args.slice(2, -2)));
-  answer({ id: 'receipt-1', bindings: [{ disposition: { status: 'admitted', requestId: 'q', runId: inputs } }] });
+  if (inputs.includes('refused')) {
+    console.error('its start was refused');
+    process.exitCode = 1;
+  } else {
+    const run = { id: inputs, status: 'running', error: null, inspectCommand: 'archon workflow get' };
+    answer({ id: 'receipt-1', bindings: [{ disposition: { status: 'admitted', requestId: 'q', runId: inputs }, run }] });
+  }
 }
 `
   );
@@ -378,10 +384,15 @@ test("state.update reads and writes the install's document with install", () => 
   ]);
 });
 
-test('trigger.fire hands the binding its inputs in a stable order and returns the admission', () => {
+test('trigger.fire hands the binding its inputs in a stable order and returns the admission and the run', () => {
   expect(trigger.fire('/bindings/next.json', { b: 2, a: 1 }, { deliveryId: 'pr-7' })).toEqual({
     receiptId: 'receipt-1',
     disposition: { status: 'admitted', requestId: 'q', runId: '{"a":1,"b":2}' },
+    run: { id: '{"a":1,"b":2}', status: 'running' },
+  });
+  expect(thrownBy(() => trigger.fire('/bindings/next.json', { order: 'refused' }))).toMatchObject({
+    command: 'trigger fire',
+    message: expect.stringContaining('its start was refused'),
   });
 });
 
