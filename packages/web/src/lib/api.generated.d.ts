@@ -3347,6 +3347,7 @@ export interface paths {
         };
         /**
          * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
+         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -3381,7 +3382,6 @@ export interface paths {
         /**
          * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
          *     - `not_retryable`: The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.
-         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
@@ -15602,7 +15602,7 @@ export interface components {
           grant?: boolean;
         }
       | {
-          /** @description The newest refused message to start, as the attention entry names it */
+          /** @description The refused receipt, as the attention queue or the trigger list names it */
           receipt: string;
           binding?: string;
           /**

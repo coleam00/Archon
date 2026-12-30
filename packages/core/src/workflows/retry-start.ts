@@ -115,20 +115,28 @@ export async function retryRefusedStart(
   bindingId?: string,
   grant?: ItemAct
 ): Promise<RetryRefusedStartResult> {
-  const { store } = host.deps;
-  const receipt = await store.getStartReceipt(receiptId);
+  const receipt = await host.deps.store.getStartReceipt(receiptId);
   if (!receipt)
     return { kind: 'unknown_receipt', message: `Receipt ${receiptId} is not recorded.` };
   const binding = refusedBinding(receipt, bindingId);
   if ('kind' in binding) return binding;
-  if (refusalRedelivers(binding.refusal)) {
-    const granted = await grantable(host, receipt.id, binding, grant);
-    if ('kind' in granted) return granted;
-    const retried = await retryKept(receipt, binding.bindingId);
-    if (retried.kind !== 'not_kept') return retried;
-  }
+  if (!refusalRedelivers(binding.refusal)) return retryRecordedStart(host, receipt, binding, grant);
+  const granting = await grantable(host, receipt.id, binding, grant);
+  if ('kind' in granting) return granting;
+  const retried = await retryKept(receipt, binding.bindingId);
+  return retried.kind === 'not_kept' ? noStartRecorded(receipt.id, binding) : retried;
+}
+
+/** The retry of `binding`'s refused start from the one it recorded, for `retryRefusedStart`. */
+async function retryRecordedStart(
+  host: Pick<WorkflowHost, 'deps' | 'records'>,
+  receipt: StartReceiptInspection,
+  binding: StartBindingInspection,
+  grant: ItemAct | undefined
+): Promise<RetryRefusedStartResult> {
+  const { store } = host.deps;
   if (!refusedStartRetryable(binding.intent, binding.refusal))
-    return { kind: 'not_retryable', message: noStartRecorded(receipt.id, binding) };
+    return noStartRecorded(receipt.id, binding);
   const granting = await grantable(host, receipt.id, binding, grant);
   if ('kind' in granting) return granting;
   // A linked start refused on the ended run's item records the item it was for here.
@@ -254,9 +262,12 @@ async function writeRetry(
 function noStartRecorded(
   receiptId: string,
   { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
-): string {
+): NotRetried {
   const said = error === null ? '' : ` (${error})`;
-  return `Binding ${bindingId} of receipt ${receiptId} keeps no start to retry${said}: ${refusalRouteLine(refusal)}.`;
+  return {
+    kind: 'not_retryable',
+    message: `Binding ${bindingId} of receipt ${receiptId} keeps no start to retry${said}: ${refusalRouteLine(refusal)}.`,
+  };
 }
 
 /**
@@ -370,28 +381,46 @@ async function retryRefusal(
 ): Promise<MappingRetry> {
   for (let next = head; ; ) {
     const refused = await getReceipt(next);
-    const damaged = refused?.damagedBindings.find(entry => entry.bindingId === bindingId);
-    if (damaged) return { bindingId, kind: 'unread', error: damaged.error };
-    const row = refused?.bindings.find(entry => entry.bindingId === bindingId);
-    if (!refused || row?.status !== 'rejected' || !refusalRedelivers(row.refusal))
-      return refused && next !== head
-        ? { bindingId, kind: 'retried', receipt: refused }
-        : { bindingId, kind: 'not_refused' };
+    if (refused === null) return { bindingId, kind: 'not_refused' };
+    const state = mappingRefusal(refused, bindingId);
+    if (state === 'none')
+      return next === head
+        ? { bindingId, kind: 'not_refused' }
+        : { bindingId, kind: 'retried', receipt: refused };
+    if (state !== 'refused') return { bindingId, kind: 'unread', error: state.unread };
     const acceptance = retry(refused);
-    let retried: SourceAdmission;
-    try {
-      retried = await admit(acceptance);
-    } catch (error) {
-      // Withdrawn since it was read: as when read so, nothing of it is retried.
-      if (error instanceof RefusedStartWithdrawnError) return { bindingId, kind: 'not_refused' };
-      throw error;
-    }
+    const retried = await admitUnlessWithdrawn(admit, acceptance);
+    if (retried === undefined) return { bindingId, kind: 'not_refused' };
     // The once-key's digest is the same for every retry of one refusal.
     if (retried.outcome === 'conflict')
       throw new Error(`Retry ${refused.id}:${bindingId} conflicts with a recorded retry`);
     if (!retried.replay)
       return { bindingId, kind: 'written', receiptId: retried.receiptId, acceptance };
     next = retried.receiptId;
+  }
+}
+
+/** Whether binding `bindingId` of `receipt` is refused so that its event starts it, or does not read. */
+export function mappingRefusal(
+  receipt: StartReceiptInspection,
+  bindingId: string
+): 'refused' | 'none' | { unread: string } {
+  const damaged = receipt.damagedBindings.find(entry => entry.bindingId === bindingId);
+  if (damaged) return { unread: damaged.error };
+  const row = receipt.bindings.find(entry => entry.bindingId === bindingId);
+  return row?.status === 'rejected' && refusalRedelivers(row.refusal) ? 'refused' : 'none';
+}
+
+/** `admit`, or undefined when the refusal was withdrawn since it was read: nothing is retried. */
+async function admitUnlessWithdrawn(
+  admit: Admit,
+  acceptance: SourceReceiptAcceptance
+): Promise<SourceAdmission | undefined> {
+  try {
+    return await admit(acceptance);
+  } catch (error) {
+    if (error instanceof RefusedStartWithdrawnError) return undefined;
+    throw error;
   }
 }
 

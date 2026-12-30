@@ -234,6 +234,16 @@ async function receiptRow(id: string): Promise<ReceiptRow | undefined> {
   }
 }
 
+/** Mark the refusals among `bindings` of receipt `id` that its message starts, while it is kept. */
+async function markMessageKept(id: string, bindings: StartBindingInspection[]): Promise<void> {
+  const fromMessage = bindings.filter(
+    entry => entry.status === 'rejected' && refusalRedelivers(entry.refusal)
+  );
+  if (fromMessage.length === 0) return;
+  if (await isMessageKept((sql, params) => getDatabase().query(sql, params), id))
+    for (const entry of fromMessage) entry.messageKept = true;
+}
+
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
   const row = await receiptRow(id);
   if (!row) return null;
@@ -245,13 +255,7 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
       damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
     else readable.push(entry);
   }
-  const startsFromMessage = readable.filter(
-    entry => entry.status === 'rejected' && refusalRedelivers(entry.refusal)
-  );
-  if (startsFromMessage.length > 0) {
-    const messageKept = await isMessageKept((sql, params) => getDatabase().query(sql, params), id);
-    if (messageKept) for (const entry of startsFromMessage) entry.messageKept = true;
-  }
+  await markMessageKept(id, readable);
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),

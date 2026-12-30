@@ -9,7 +9,6 @@
  */
 import { createLogger } from '@archon/paths';
 import type { KeptMessage, StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { refusalRedelivers } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -22,6 +21,7 @@ import {
   type KeptMessageRetry,
   type RetriedStart,
   type RetryRefusedStartResult,
+  mappingRefusal,
   redeliverMappingRefusals,
 } from './retry-start';
 import { admitSourceAcceptance, SourceAcceptanceRefusedError } from './source-admission';
@@ -161,17 +161,15 @@ async function withoutMessage(
   refused: StartReceiptInspection,
   bindingId: string
 ): Promise<RetryRefusedStartResult | { kind: 'not_kept' }> {
-  let last = (await store.getStartReceipt(refused.id)) ?? refused;
-  for (;;) {
-    const row = last.bindings.find(entry => entry.bindingId === bindingId);
-    const next = row?.retriedBy == null ? null : await store.getStartReceipt(row.retriedBy);
-    if (next !== null) {
-      last = next;
-      continue;
-    }
-    if (row?.status === 'rejected' && refusalRedelivers(row.refusal)) return { kind: 'not_kept' };
-    return last.id === refused.id ? withdrawn(refused.id, bindingId) : replayOf(last, bindingId);
+  let last = refused;
+  for (let next: string | null = refused.id; next !== null; ) {
+    const receipt = await store.getStartReceipt(next);
+    if (receipt === null) break;
+    last = receipt;
+    next = receipt.bindings.find(entry => entry.bindingId === bindingId)?.retriedBy ?? null;
   }
+  if (mappingRefusal(last, bindingId) === 'refused') return { kind: 'not_kept' };
+  return last.id === refused.id ? withdrawn(refused.id, bindingId) : replayOf(last, bindingId);
 }
 
 /** What a retry did with one message of an entry. */
