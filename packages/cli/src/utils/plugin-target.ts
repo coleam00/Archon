@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
-import { isPathDirectory } from '../routes/context';
+import { isPathDirectory } from './path-directory';
 
 /**
  * The folder a plugin target names, resolved against `projectDir`, or undefined for a plugin on

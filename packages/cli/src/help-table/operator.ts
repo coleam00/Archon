@@ -156,11 +156,24 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'fire',
-    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
+    spec: 'trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
     description: 'Record a configured start and drain its execution host',
     prints: `${ONE_DOCUMENT} the receipt with each binding and what became of its start${ON_FAILURE}`,
     scopedFlags: [
-      { spec: '--binding <file>', description: 'The binding file to fire (required)' },
+      {
+        spec: '--rule [<pack>/]<rule>',
+        description:
+          "Fire this rule of a pack: one registered in ARCHON_HOME/triggers or by an installed\ntimer. In a run, the pack may be left out: it is the calling node's",
+      },
+      {
+        spec: '--project <project>',
+        description:
+          "With --rule: the project it is registered for, by id, name or key (default in a run: the\nrun's; required outside one)",
+      },
+      {
+        spec: '--binding <file>',
+        description: 'Fire this binding file, for one no pack registered',
+      },
       {
         spec: '--delivery-id <key>',
         description: 'Deduplicate this delivery within the configured source',

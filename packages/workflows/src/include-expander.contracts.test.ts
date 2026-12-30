@@ -230,7 +230,7 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
     expect(errors).toHaveLength(0);
     const asksOf = (w: string, id: string) =>
       nodeById(workflows.get(w)!, id)?.output_format?.properties as Record<string, unknown>;
-    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema(options));
+    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema({ options }));
     expect(asksOf('check', 'verdict').asks).toEqual(itemAsksJsonSchema());
   });
 });

@@ -9,7 +9,7 @@ sidebar:
   order: 24
 ---
 
-A pack is published from your own public GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
+A pack is published from your own GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
 
 ## Publish a first pack
 
@@ -122,6 +122,8 @@ Without a tag, an install takes the newest commit of the default branch, so what
 git tag v1.0.0 && git push origin v1.0.0
 archon plugin add <you>/hello-pack@v1.0.0
 ```
+
+A team can keep its pack in a private repository. It installs for everyone whose git can read that repository. For anyone else, `archon plugin add` says how to sign in.
 
 Nobody is updated by you. Each user runs `archon plugin update <id>`, and a run in progress keeps the version it started with. If you added or changed rules, tell users to run `archon pack bindings <you>.hello-pack --repo <host>/<owner>/<repo> --apply` again. The pack's name has a dot there, not a slash.
 

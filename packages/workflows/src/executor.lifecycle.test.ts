@@ -129,7 +129,6 @@ describe('resume', () => {
       completedNodeOutputs,
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set<string>(),
       budget: { workUnits: 0, spendUsd: 0 },
       tokens: { input: 40, output: 4 },
       costUsd: 0.25,

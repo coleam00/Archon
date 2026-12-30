@@ -66,7 +66,7 @@ export const attachmentCommands = {
     add: {
       args: '<folder|owner/repo[/path][@tag]>',
       description:
-        'Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),\nor a workflow pack from a folder on this machine, as the folder is now',
+        'Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),\nor a workflow pack from a folder on this machine, as the folder is now. A folder that exists\nis taken before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest',
       prints: 'the version and the files or workflows it installed',
     },
     update: {
@@ -93,7 +93,7 @@ export const attachmentCommands = {
       args: '[--json]',
       description: 'Show installed plugins with tag and commit, or the folder a pack came from',
       prints:
-        'one line per plugin, installed or set in the config; with --json, { plugins, broken, configured }',
+        'one line per plugin, installed or set in the config; with --json, { plugins, broken, configured }.\nA pack from a folder has commit null and folder { path, digest }',
       scopedFlags: [
         {
           spec: '--updates',

@@ -7,8 +7,8 @@ import { z } from 'zod';
  * `version` is the installed pack's commit, absent for a pack read or installed from
  * a folder.
  * `repository` also finds the binding an operator orders an item of that repository through
- * (`readOrderBindings` in core), so a file without `pack` takes no orders. Nothing else starts
- * by it. Unknown keys inside it are dropped: provenance can gain a field without any binary
+ * (`readOrderBindings` in core), so a file without `pack` takes no orders. `key` and `binding`
+ * are the name a rule is fired by (`readRuleFiles` in core). Nothing else starts by it. Unknown keys inside it are dropped: provenance can gain a field without any binary
  * refusing the file.
  *
  * `digest` is of the generated part of the file as the pack wrote it (`generatedDigest` in the

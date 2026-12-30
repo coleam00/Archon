@@ -157,8 +157,8 @@ export async function runExecutor(
  * run a resume or abandon moves. A running run does, and so does a pending one, and a paused
  * run asked to stop, which its executor has to record cancelled. A paused
  * parent does only once its children released it and one of their processes has to continue
- * it. While a child is unfinished the child is the one reported: resuming the parent would
- * only pause it on that child again.
+ * it. While a child is unfinished the child is the one reported: it is what has to move, and
+ * its process continues the parent when it ends.
  */
 export async function needsOwnProcess(
   store: RunAttentionReadStore,

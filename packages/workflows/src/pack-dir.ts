@@ -6,14 +6,16 @@ import { packDirectory, type WorkflowSourceRoots } from './workflow-source';
 import { INSTALLED_SCOPE_DIR } from './workflow-source/roots';
 
 /**
- * What `$PACK_DIR` is for one node. `none` is a node whose workflow is not in a pack;
+ * The pack of one node, and what `$PACK_DIR` is for it. `none` is a node whose workflow is not in a pack;
  * `unlocated` is a pack the run's source roots do not hold, which is a broken source
  * rather than a workflow outside a pack, so it gets its own error.
  */
 export type PackDirScope =
   | { readonly kind: 'none' }
-  | { readonly kind: 'dir'; readonly dir: string }
-  | { readonly kind: 'unlocated'; readonly pack: Pick<WorkflowPack, 'source' | 'key'> };
+  | { readonly kind: 'dir'; readonly dir: string; readonly pack: NodePack }
+  | { readonly kind: 'unlocated'; readonly pack: NodePack };
+
+type NodePack = Pick<WorkflowPack, 'source' | 'key'>;
 
 /**
  * The `$PACK_DIR` scope for `node`: the pack of the workflow file that authored it, under
@@ -28,7 +30,7 @@ export type PackDirScope =
  */
 export async function nodePackDir(
   roots: WorkflowSourceRoots,
-  workflowPack: Pick<WorkflowPack, 'source' | 'key'> | undefined,
+  workflowPack: NodePack | undefined,
   node: DagNode
 ): Promise<PackDirScope> {
   const composed = readComposedMeta(node);
@@ -38,7 +40,7 @@ export async function nodePackDir(
     pack.source === 'installed' && roots.installed.kind === 'captured'
       ? join(roots.installed.captureRoot, INSTALLED_SCOPE_DIR, pack.key)
       : await packDirectory(roots, pack);
-  return dir === null ? { kind: 'unlocated', pack } : { kind: 'dir', dir };
+  return dir === null ? { kind: 'unlocated', pack } : { kind: 'dir', dir, pack };
 }
 
 /** The scope's directory, or the error that explains why a node cannot have one. */

@@ -154,6 +154,36 @@ describe('executeDagWorkflow -- durable wait node', () => {
     );
   });
 
+  it("fills the run's variables in a question and its labels, and leaves an event name as written", async () => {
+    const pausedOn = async (wait: Record<string, unknown>) => {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          conversationId: 'conv-wait-variables',
+          cwd: testDir,
+          workflow: { name: 'wait-variables', nodes: [{ id: 'ask', kind: 'wait', wait } as never] },
+          workflowRun: makeWorkflowRun('run-7'),
+        })
+      );
+      return (store.pauseWorkflowRunForWait as ReturnType<typeof mock>).mock.calls[0]?.[1];
+    };
+
+    expect(
+      await pausedOn({
+        attention: 'Read it with: archon workflow get $WORKFLOW_ID (onto $BASE_BRANCH)',
+        labels: { run: '$WORKFLOW_ID' },
+      })
+    ).toMatchObject({
+      message: 'Read it with: archon workflow get run-7 (onto $BASE_BRANCH)',
+      labels: { run: 'run-7' },
+    });
+    expect(await pausedOn({ event: 'done:$WORKFLOW_ID', deadline_ms: 60_000 })).toMatchObject({
+      event: 'done:$WORKFLOW_ID',
+    });
+  });
+
   it('pauses an attention wait with a rendered message, a pause id and its form', async () => {
     const store = createMockStore();
     const platform = createMockPlatform();

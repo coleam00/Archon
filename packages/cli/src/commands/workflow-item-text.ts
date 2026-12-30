@@ -35,6 +35,7 @@ import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
+import { capacityWaitLines } from './capacity-wait-text';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
 /** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
@@ -361,8 +362,9 @@ export function openConditionText(
 
 /**
  * What the item waits for: the events its runs wait for, each with when it falls due, then the
- * conditions that hold it, its own and those of the items it is part of. A hold only a person
- * ends waits for nothing; the item's facts name it.
+ * conditions that hold it, its own and those of the items it is part of, then each run that is
+ * ready to continue but kept out of its resource. A hold only a person ends waits for nothing; the
+ * item's facts name it.
  */
 function waitLines(read: WindowItem): string[] {
   const events = read.waits.map(
@@ -372,7 +374,15 @@ function waitLines(read: WindowItem): string[] {
   const conditions = read.holds.flatMap(hold =>
     hold.until === null ? [] : [`  ${openConditionText(hold, hold.until)}`]
   );
-  const lines = [...events, ...conditions];
+  const runs = read.runs.flatMap(({ id, workflow, capacityWait }) =>
+    capacityWait
+      ? [
+          `  run ${id.slice(0, 8)} (${workflow})`,
+          ...capacityWaitLines(capacityWait).map(line => `    ${line}`),
+        ]
+      : []
+  );
+  const lines = [...events, ...conditions, ...runs];
   return lines.length === 0 ? ['  none'] : lines;
 }
 

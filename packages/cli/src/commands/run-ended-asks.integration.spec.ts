@@ -4,7 +4,7 @@
  * SQLite, every command and every start it hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { answerAttentionItemResultSchema } from '@archon/core/operations/attention-operations';
@@ -103,6 +103,91 @@ describe('an asks-settled binding', () => {
       .split('\n')
       .find(line => line.includes(runs[1]?.id.slice(0, 8) ?? '-'));
     expect(startedLine).toContain(runs[0]?.id.slice(0, 8));
+  });
+
+  test('the started stage finds each answer by its name, also after the questions were reworded', async () => {
+    const fixture = await makeFixture(track, 'asks-named');
+    const { inputs, ...settled } = ASKS_SETTLED.asksSettled;
+    fixture.bind(
+      'build-after-answers',
+      { asksSettled: { ...settled, workflowName: 'ask-named', inputs } },
+      { workflowName: 'build-answers' }
+    );
+    /** Leave the two named asks with these questions, answer both, and read the started stage's input. */
+    const answersFor = async (questions: { route: string; scope: string }, runCount: number) => {
+      const asks = Object.entries(questions).map(([name, question]) => ({
+        name,
+        question,
+        context: 'The issue reads two ways.',
+        recommendation: null,
+        artifacts: [],
+      }));
+      writeFileSync(
+        join(fixture.projectRoot, '.archon', 'workflows', 'ask-named.yaml'),
+        `name: ask-named
+description: Plan an item, asking what it cannot decide.
+mutates_checkout: false
+inputs:
+  issue: { required: true }
+returns:
+  node: decide
+  asks: asks
+  names: [route, scope]
+  options:
+    - { id: keep, does: Keep it., cost: More to maintain. }
+    - { id: drop, does: Drop it., cost: Configs break. }
+  other: false
+nodes:
+  - id: decide
+    bash: |
+      echo '${JSON.stringify({ summary: 'half planned', asks })}'
+    output_format:
+      type: object
+      properties:
+        summary: { type: string }
+      required: [summary]
+`
+      );
+      await fixture.cli(route.run, [
+        ...runOf('ask-named'),
+        ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
+      ]);
+      await fixture.settle();
+      const items = await openAsks(fixture);
+      for (const [question, choice] of [
+        [questions.scope, 'drop'],
+        [questions.route, 'keep'],
+      ]) {
+        const ref = items.find(item => item.message === question)?.ref ?? '';
+        await fixture.cli(route.answer, [
+          ...['workflow', 'answer', '--ref', ref, '--choose', choice ?? ''],
+        ]);
+      }
+      await fixture.settle();
+      const started = completedRuns(fixture, runCount).at(-1);
+      expect(started?.workflow_name).toBe('build-answers');
+      const { inputs_values } = JSON.parse(started?.metadata ?? '{}') as {
+        inputs_values: {
+          decisions: { name?: string; question: string; option: { id: string } | null }[];
+        };
+      };
+      return (name: string) => inputs_values.decisions.find(entry => entry.name === name);
+    };
+
+    for (const [questions, runCount] of [
+      [{ route: 'Keep the flag?', scope: 'Rename it?' }, 2],
+      [{ route: 'Does the flag stay?', scope: 'Is a new name in scope?' }, 4],
+    ] as const) {
+      const answerTo = await answersFor(questions, runCount);
+      expect(answerTo('route')).toMatchObject({
+        question: questions.route,
+        option: { id: 'keep' },
+      });
+      expect(answerTo('scope')).toMatchObject({
+        question: questions.scope,
+        option: { id: 'drop' },
+      });
+    }
   });
 
   test('a settlement recorded by a process that does not prepare it is shown waiting, and the next wake pass starts it once', async () => {

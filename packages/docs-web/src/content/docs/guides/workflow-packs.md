@@ -59,7 +59,7 @@ archon workflow run --workflow acme/review-kit:review --project my-app --input c
 ```
 
 - Only the entrypoints of a pack can be run. Its other workflows are internal.
-- A pack in a folder on this machine installs too: `archon plugin add ../review-kit`. Its manifest must name its [`owner`](/guides/publishing-plugins/#the-manifest). `archon plugin update <id>` then installs the folder as it is now.
+- A pack in a folder on this machine installs too: `archon plugin add ../review-kit`. Its manifest must name its [`owner`](/guides/publishing-plugins/#the-manifest). `archon plugin update <id>` then installs the folder as it is now. If an older Archon uses the same home, it still runs your other packs, but it cannot read this one and adds no new plugin until you remove it. Do not update the pack with that Archon: it would look for it on GitHub.
 - An installed pack is read-only. `archon plugin update <id>` takes a newer version; a run in progress keeps the one it started with.
 - To change it, `archon plugin copy <id>` makes a copy in this project's `.archon/workflows/`. The copy runs under plain names, and updates no longer reach it.
 - If the pack ships a skill for your agent, `archon skill add --pack <id>` adds it to a project.
@@ -185,7 +185,7 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers and rules after a run, [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
+[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
 
 ### Register them
 

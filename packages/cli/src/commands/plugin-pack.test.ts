@@ -1000,7 +1000,10 @@ describe('archon plugin: workflow packs', () => {
         await writeFile(join(folder, 'new.md'), 'x');
         expect((await run(env, 'update', FOLDER_ID)).out).toContain('Updated');
         expect(capture).not.toHaveBeenCalled();
-        reportInstalled({ pluginId: ID, kind: 'workflow-pack', action: 'add' }, env);
+        reportInstalled(
+          { pluginId: ID, kind: 'workflow-pack', action: 'add', readAnonymously: true },
+          env
+        );
         expect(capture).toHaveBeenCalledTimes(1);
       } finally {
         capture.mockRestore();

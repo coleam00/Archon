@@ -8,14 +8,14 @@
  * run (`causedBy`). A refusal the stop of its causing run on its own item records
  * (`causingRunOf`, `refusalStopRun` in `item-stops.ts`) is not here while that stop can show
  * it: once a later step moved the item on, such as a sibling binding of the same end that did
- * start, it is listed here naming that run; once the run is deleted the stop has nowhere to
+ * start, or, for a failed run, once its failure ended, it is listed here naming that run; once the run is deleted the stop has nowhere to
  * show, so it is listed here with no cause. Only what that stop records is hidden, so a
  * refusal no stop holds (one written before stops showed it, or one whose stop write was
  * skipped) is listed here rather than nowhere. A refusal of a binding that cannot start
  * (`binding` on its refusal) is always listed, naming its causing run, so its kind never
  * depends on whether a sibling started. A refused restart is listed here (`restartOf`) only
- * when its run's stop does not show it: a run attention lists as a failed run, or one a later
- * step moved past.
+ * when its run's stop does not show it: a run attention lists as a failed run, one a later
+ * step moved past, or one whose failure ended.
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`,
  * by the runs-seen model item ends use (`item-runs-seen.ts`): the write that records a
@@ -150,8 +150,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     const read = await storedRefusedStart(query, row);
     if (read === null) continue;
     const { start, causing } = read;
-    // A stop on its causing run shows it while that run is its own item's newest step and
-    // its stop records it. A binding that cannot start (`binding`) is listed whatever the
+    // A stop on its causing run shows it while that stop is listed (a failure that has not ended,
+    // or its item's newest step) and records it. A binding that cannot start (`binding`) is listed whatever the
     // item's standing: the operator fixes the file, which the stop does not name as its own entry.
     if (
       causing !== undefined &&
@@ -462,7 +462,7 @@ export async function refusalStanding(
 /**
  * The first item `itemId` depends on that still holds it, or null: the one rule for "an item it
  * depends on holds this item", read by `refusalStanding` and by the stop list for every other
- * stop that is no failure (`listStoppedItemRuns` in the store adapter). A dependency holds while
+ * stop that is no failure (`listStoppedItemRuns` in `listed-stops.ts`). A dependency holds while
  * it is open (`waitsOn`), and while it has a live step (`liveStepOn`) whatever its state: that
  * run's end can start this item's next step (a linked start), and the merge it records mid-run,
  * as a landing run does, closes the wait before that start exists.

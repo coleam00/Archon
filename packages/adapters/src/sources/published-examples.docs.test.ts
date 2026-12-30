@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eventBindingFileSchema, eventSourceFileSchema } from '@archon/core/workflows/event-files';
 import { parsePackBindings } from '@archon/workflows/pack-bindings';
-import { itemAsksSchema } from '@archon/workflows/schemas/item-ask';
+import { parseItemAsks } from '@archon/workflows/schemas/item-ask';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
   githubSourceBinding,
@@ -82,5 +82,5 @@ test('every pack binding on the items and stages page is valid', () => {
 test('the asks a shell stage prints on the items and stages page are valid', () => {
   const printed = files('guides/items-and-stages.md').filter(output => 'asks' in output);
   expect(printed).toHaveLength(1);
-  for (const { asks } of printed) itemAsksSchema.parse(asks);
+  for (const { asks } of printed) expect(parseItemAsks(asks)).toHaveProperty('asks');
 });

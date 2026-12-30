@@ -215,7 +215,7 @@ describe('a binding start fired from a scrubbed node', () => {
     ]) {
       expect(message).toContain('`archon auth github`');
       expect(message).toContain('Web UI Settings page');
-      // The advice survives where only the first line of a failure is shown.
+      // The advice survives where a refusal is cut from its end.
       expect(message.split('\n')[0]).toContain('`archon auth github`');
     }
   }, 30_000);

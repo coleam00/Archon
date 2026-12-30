@@ -1,9 +1,9 @@
 /**
  * The asks and waits a workflow declares with `returns: { node, asks: <property>, options?,
- * waits: <property> }` and node `asks: true`: the engine's schemas added to the nodes that
- * write them, and the asks and waits a completed run leaves, read from its returns node when
- * it is about to complete. The schemas and their checks
- * live in `schemas/item-ask.ts` and `schemas/item-wait.ts`.
+ * names?, other?, waits: <property> }` and node `asks: true`: the engine's schemas added to
+ * the nodes that write them, and the asks and waits a completed run leaves, read from its
+ * returns node when it is about to complete. The schemas and their checks live in
+ * `schemas/item-ask.ts` and `schemas/item-wait.ts`.
  */
 import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,7 +11,7 @@ import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
 import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
-import type { DeclaredAskOption } from './schemas/ask-option';
+import type { AskDeclaration } from './schemas/ask-option';
 import { itemWaitsJsonSchema, parseItemWaits, type ItemWait } from './schemas/item-wait';
 import { outputRefText, resolveNodeOutputField } from './output-ref';
 
@@ -27,14 +27,12 @@ export function withEngineResultSchemas<
     readonly nodes: readonly AuthoredNode[];
   },
 >(workflow: W): W {
-  const options = workflow.result?.options;
-  const withNodeAsks = withAsksNodeSchemas(workflow.nodes, options);
+  const { result } = workflow;
+  const withNodeAsks = withAsksNodeSchemas(workflow.nodes, result);
   const returns = workflow.returns;
   const added: [string, (node: AuthoredDagNode) => Record<string, unknown>][] = [];
-  if (workflow.result?.asks !== undefined)
-    added.push([workflow.result.asks, () => itemAsksJsonSchema(options)]);
-  if (workflow.result?.waits !== undefined)
-    added.push([workflow.result.waits, itemWaitsJsonSchema]);
+  if (result?.asks !== undefined) added.push([result.asks, () => itemAsksJsonSchema(result)]);
+  if (result?.waits !== undefined) added.push([result.waits, itemWaitsJsonSchema]);
   let changed = withNodeAsks !== workflow.nodes;
   const nodes =
     added.length === 0 || returns === undefined
@@ -75,28 +73,28 @@ function objectOutput(schema: Record<string, unknown>): {
 }
 
 /**
- * `nodes` with the ask schema of `options` as the required `asks` property of each node that
+ * `nodes` with the ask schema of `declaration` as the required `asks` property of each node that
  * declares `asks: true`, recursing into loop bodies; the same array when nothing changes.
  * Unlike the returns-node path this replaces a property already there: include expansion
- * inlines a child's resolved nodes, which carry the schema of the child's options, and the
- * workflow that runs them owns the options the agent may recommend.
+ * inlines a child's resolved nodes, which carry the schema of the child's declaration, and
+ * the workflow that runs them owns the options and names the agent may use.
  */
 function withAsksNodeSchemas<N extends AuthoredNode>(
   nodes: readonly N[],
-  options: readonly DeclaredAskOption[] | undefined
+  declaration: AskDeclaration | undefined
 ): readonly N[] {
   let changed = false;
   const next = nodes.map(node => {
     if (isIncludeDirective(node)) return node;
     let result: AuthoredDagNode = node;
     if (isLoopGroupNode(node)) {
-      const body = withAsksNodeSchemas(node.loop_group.nodes, options);
+      const body = withAsksNodeSchemas(node.loop_group.nodes, declaration);
       if (body !== node.loop_group.nodes)
         result = { ...node, loop_group: { ...node.loop_group, nodes: body } };
     }
     if (result.asks === true && result.output_format !== undefined) {
       const { properties, required } = objectOutput(result.output_format);
-      const schema = itemAsksJsonSchema(options);
+      const schema = itemAsksJsonSchema(declaration);
       if (!isDeepStrictEqual(properties[NODE_ASKS_PROPERTY], schema))
         result = {
           ...result,
@@ -157,7 +155,7 @@ export function readCompletedAsks(
     return { kind: 'invalid', error: `${subject} could not be read: ${(error as Error).message}` };
   }
   if (value === undefined || value === null) return { kind: 'asks', asks: [] };
-  const parsed = parseItemAsks(value, workflow.result?.options);
+  const parsed = parseItemAsks(value, workflow.result);
   return 'problem' in parsed
     ? { kind: 'invalid', error: `${subject}: ${parsed.problem}` }
     : { kind: 'asks', asks: parsed.asks };

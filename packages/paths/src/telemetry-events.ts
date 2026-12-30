@@ -383,9 +383,8 @@ function workflowShapeWireProps(shape: WorkflowShapeProperties): Record<string, 
 export interface PluginInstalledProperties {
   /**
    * `owner/repo[/path]` on GitHub. The one identifier telemetry sends, and only because it
-   * is already public: `archon plugin add` reads the manifest without credentials, so a
-   * private repository cannot be installed (see `packages/cli/src/commands/plugin.ts`). A
-   * pack installed from a folder has no public id, and sends no event.
+   * is already public: the caller reports only a plugin whose manifest was read without
+   * credentials (see `packages/cli/src/commands/plugin-telemetry.ts`).
    */
   pluginId: string;
   /** The manifest's `kind`. */

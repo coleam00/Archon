@@ -23,6 +23,7 @@ import {
   bindingShellContext,
   firstOperationalFailure,
   resolveText,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
 import { writeDryRunInvocationListings } from './invocation-listings';
@@ -168,7 +169,7 @@ function probeExecution(
   return executionMetadata(
     startNodeExecution({
       runId: 'dry-run',
-      path: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(
         ctx.loopGroupPath.map(frame => ({

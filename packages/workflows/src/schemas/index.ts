@@ -302,6 +302,7 @@ export type {
   GraphPlan,
   ResolvedWorkflow,
   WorkflowSource,
+  IncludeDroppedFields,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
 } from './workflow';

@@ -1,14 +1,13 @@
 /**
  * Where a workflow pack's files come from: one commit fetched from GitHub, or a folder on this
- * machine as it is now. Both become a tree in a private Git repository, so one set of checks
+ * machine as it is now. Both become a tree in a temporary Git repository, so one set of checks
  * decides what a pack may hold. `archon plugin check`, `add` and `update`, and the update answer
  * of `list` and the console, all read a pack through here.
  */
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
-import { execFileAsync, GitFailure } from '@archon/git';
-import { withoutRepositorySelectors } from '@archon/git/archon-commit';
+import { GitFailure } from '@archon/git';
 import {
   describeIssues,
   type FolderPackReceipt,
@@ -21,28 +20,10 @@ import {
 import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
 import { liveFiles } from '@archon/workflows/workflow-files';
 import { assertCompatible, type PluginEnvironment } from './common';
-import type { PluginRef } from './source';
+import { pluginGit } from './git';
+import { repositoryUrl, type PluginRef } from './source';
 
-/**
- * Git with no prompts: a missing or private repository fails instead of waiting for input.
- * It never follows an inherited `GIT_DIR` or `GIT_INDEX_FILE`, which a git hook exports, so
- * run from one it cannot write to the repository being committed.
- */
-async function git(
-  args: string[],
-  { env, cwd, input }: { env?: NodeJS.ProcessEnv; cwd?: string; input?: string } = {}
-): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
-    timeout: 300_000,
-    maxBuffer: 256 * 1024 * 1024,
-    env: { ...withoutRepositorySelectors(process.env), GIT_TERMINAL_PROMPT: '0', ...env },
-    ...(cwd === undefined ? {} : { cwd }),
-    ...(input === undefined ? {} : { input }),
-  });
-  return stdout;
-}
-
-/** A workflow pack's files in a private repository, listed but not yet checked or written out. */
+/** A workflow pack's files in a temporary repository, listed but not yet checked or written out. */
 interface PackSnapshot {
   gitDir: string;
   /** What Git reads the files from: the fetched commit, or the tree written from a folder. */
@@ -57,7 +38,7 @@ interface PackSnapshot {
 
 /** A new bare repository that stores and writes file contents exactly as they are. */
 async function initGitDir(gitDir: string): Promise<void> {
-  await git(['init', '--bare', '-q', gitDir]);
+  await pluginGit(['init', '--bare', '-q', gitDir]);
   // `info/attributes` outranks every other attributes source, including a
   // `.gitattributes` inside the pack: no end-of-line conversion, `$Id$` expansion,
   // filter driver or re-encoding touches the checkout, so the installed bytes are the
@@ -77,7 +58,7 @@ async function fetchCommit(
 ): Promise<string> {
   await initGitDir(gitDir);
   try {
-    await git([
+    await pluginGit([
       '--git-dir',
       gitDir,
       'fetch',
@@ -90,7 +71,9 @@ async function fetchCommit(
   } catch (error) {
     throw new Error(`Could not fetch ${tag ?? 'HEAD'} of ${remote}: ${(error as Error).message}`);
   }
-  return (await git(['--git-dir', gitDir, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'])).trim();
+  return (
+    await pluginGit(['--git-dir', gitDir, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'])
+  ).trim();
 }
 
 /** One `ls-tree -z` record as a path relative to the plugin directory, refused unless a pack can hold it. */
@@ -123,7 +106,7 @@ async function listPackFiles(
   treeish: string,
   prefix: string
 ): Promise<Set<string>> {
-  const listing = await git([
+  const listing = await pluginGit([
     '--git-dir',
     gitDir,
     'ls-tree',
@@ -142,7 +125,7 @@ async function listPackFiles(
 }
 
 /**
- * The raw manifest read that chose this path was at the resolved commit; the fetched
+ * The manifest read that chose this path was at the resolved commit; the fetched
  * commit's own manifest is the one installed, and it must still describe a pack.
  */
 async function readPackManifest(
@@ -154,7 +137,7 @@ async function readPackManifest(
   const manifestPath = `${treeish}:${prefix}${PLUGIN_MANIFEST_FILE}`;
   let raw: unknown;
   try {
-    raw = JSON.parse(await git(['--git-dir', gitDir, 'cat-file', 'blob', manifestPath]));
+    raw = JSON.parse(await pluginGit(['--git-dir', gitDir, 'cat-file', 'blob', manifestPath]));
   } catch (error) {
     throw new Error(`Refusing ${id}: cannot read ${manifestPath}: ${(error as Error).message}`);
   }
@@ -168,7 +151,7 @@ async function readPackManifest(
 }
 
 /**
- * Fetch the tag, or the default branch head, at depth 1 into a private repository and
+ * Fetch the tag, or the default branch head, at depth 1 into a temporary repository and
  * read the plugin directory out of that one commit. Fetching by ref name needs no
  * server support for fetching an arbitrary commit; the commit it returns is the one
  * installed, so nothing afterwards can mix revisions.
@@ -184,7 +167,7 @@ export async function fetchPack(
   staging: string,
   env: PluginEnvironment
 ): Promise<PackSnapshot & { commit: string }> {
-  const remote = `${env.githubUrl ?? 'https://github.com'}/${ref.owner}/${ref.repo}.git`;
+  const remote = repositoryUrl(ref, env);
   const gitDir = join(staging, 'repo.git');
   const commit = await fetchCommit(gitDir, remote, tag);
   const prefix = ref.path.length > 0 ? `${ref.path.join('/')}/` : '';
@@ -258,9 +241,9 @@ export async function stagePackTree(
   // Git writes the plugin directory, with its executable bits, from the one revision.
   const stagedTree = join(staging, 'tree');
   const index = { env: { GIT_INDEX_FILE: join(staging, 'index') } };
-  await git(['--git-dir', gitDir, 'read-tree', `${treeish}:${prefix}`], index);
+  await pluginGit(['--git-dir', gitDir, 'read-tree', `${treeish}:${prefix}`], index);
   await mkdir(stagedTree);
-  await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], index);
+  await pluginGit(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], index);
   await assertEntrypointFolders(id, manifest, stagedTree);
   return stagedTree;
 }
@@ -366,7 +349,9 @@ export async function stagePackFolder(folder: string, staging: string): Promise<
   if ('refusal' in identity) throw new Error(`Refusing ${folder}: ${identity.refusal}`);
   const tree = await stagePackTree(folder, { gitDir, treeish, prefix, manifest, files }, staging);
   const digest = prefix
-    ? (await git(['--git-dir', gitDir, 'rev-parse', `${treeish}:${prefix.slice(0, -1)}`])).trim()
+    ? (
+        await pluginGit(['--git-dir', gitDir, 'rev-parse', `${treeish}:${prefix.slice(0, -1)}`])
+      ).trim()
     : treeish;
   return { ...identity, manifest, digest, tree };
 }
@@ -380,14 +365,14 @@ async function snapshotFolder(
   const root = repository?.root ?? folder;
   const work = ['--git-dir', gitDir, '--work-tree', root];
   if (repository === undefined) {
-    await git([...work, 'add', '.'], { cwd: root });
+    await pluginGit([...work, 'add', '.'], { cwd: root });
   } else {
     // The folder's own index first: it holds what the disk may not show, such as a
     // submodule that is not checked out. Then the working files over it.
-    await git([...work, 'update-index', '-z', '--index-info'], { input: repository.index });
+    await pluginGit([...work, 'update-index', '-z', '--index-info'], { input: repository.index });
     // With no names, `add --all` would take in everything, also what is ignored.
     if (repository.paths.length > 0) {
-      await git(
+      await pluginGit(
         [...work, 'add', '--all', '--force', '--pathspec-from-file=-', '--pathspec-file-nul'],
         {
           cwd: root,
@@ -398,7 +383,7 @@ async function snapshotFolder(
     }
   }
   return {
-    treeish: (await git([...work, 'write-tree'])).trim(),
+    treeish: (await pluginGit([...work, 'write-tree'])).trim(),
     prefix: repository?.prefix ?? '',
   };
 }
@@ -438,7 +423,7 @@ async function readRepository(folder: string): Promise<
     }
   | undefined
 > {
-  const inside = (...args: string[]): Promise<string> => git(args, { cwd: folder });
+  const inside = (...args: string[]): Promise<string> => pluginGit(args, { cwd: folder });
   let root: string;
   try {
     root = (await inside('rev-parse', '--show-toplevel')).trim();

@@ -67,8 +67,11 @@ interface InstallResult {
   kind: PluginReceipt['manifest']['kind'];
   /** False when it replaced a copy already installed, also one whose receipt is broken. */
   added: boolean;
-  /** A folder's pack may exist nowhere else, so only an install from GitHub is reported. */
-  source: 'github' | 'folder';
+  /**
+   * Whether the plugin was read from GitHub without the operator's sign-in, so its id is
+   * public. Never for a pack from a folder, which may exist nowhere else.
+   */
+  readAnonymously: boolean;
 }
 
 /** Install the workflow pack in `folder`, an absolute path. */
@@ -129,7 +132,7 @@ export async function installPlugin(
         `${ref.id} was installed from the folder ${previous.folder.path}, which has no tags. Use: archon plugin update ${ref.id}`
       );
     await updateFolderPack(previous, receipts, env);
-    return { kind: previous.manifest.kind, added: false, source: 'folder' };
+    return { kind: previous.manifest.kind, added: false, readAnonymously: false };
   }
 
   const source = await resolveSource(ref, previous?.manifest.kind, env, expectedCommit);
@@ -145,7 +148,11 @@ export async function installPlugin(
     await installPack(ref, source, receipts, packReceipt, env);
   }
   if (brokenSelf) reportReplacedReceipt(ref.id, source, brokenSelf, broken, env);
-  return { kind: source.kind, added: !previous && !brokenSelf, source: 'github' };
+  return {
+    kind: source.kind,
+    added: !previous && !brokenSelf,
+    readAnonymously: source.readAnonymously,
+  };
 }
 
 export async function installPinnedPlugin(

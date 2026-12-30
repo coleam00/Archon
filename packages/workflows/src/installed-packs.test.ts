@@ -581,6 +581,7 @@ describe('installed pack boundaries', () => {
       "include target 'missing' not found"
     );
     expect(findWorkflowLoadError(errors, HELPER)?.error).toContain('nowhere');
+    expect(findWorkflowLoadError(errors, HELPER)?.source).toBe('installed');
     expect(findWorkflowLoadError(errors, REVIEW)?.error).toContain(
       "include target 'helper' failed to load from acme/review-kit/helper/helper.yaml"
     );
@@ -682,6 +683,7 @@ describe('installed pack boundaries', () => {
         error:
           "Packaged workflow 'acme/review-kit/crowded' must contain exactly one .yaml or .yml file (found 2).",
         errorType: 'validation_error',
+        source: 'installed',
       },
     ]);
   });

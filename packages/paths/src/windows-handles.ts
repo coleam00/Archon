@@ -15,6 +15,11 @@ const log = createLogger('windows-handles');
 
 const handleCodes = ['EPERM', 'EBUSY', 'EACCES'];
 const defaultDeadlineMs = 2000;
+/**
+ * The deadline for an executable that was just written or run: an antivirus scan can hold
+ * it for longer than the default allows.
+ */
+export const executableDeadlineMs = 10_000;
 const sleepMs = 10;
 
 export interface HandleRetryClock {
