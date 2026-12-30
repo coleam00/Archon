@@ -184,7 +184,7 @@ archon trigger remove report-failed-build       # by binding id
 
 ## What a timer needs
 
-- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. A fire by hand with `--binding` or `--rule`, or from inside a run, does not count as the timer's: each of its failures is an entry that you close yourself.
+- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. A fire by hand with `--binding` or `--rule`, or from inside a run, does not count as the timer's: on no item, each of its failures is an entry that you close yourself.
 - To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
 - Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.
