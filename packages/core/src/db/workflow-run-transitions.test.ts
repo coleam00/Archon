@@ -90,6 +90,7 @@ describe('workflow run transitions', () => {
 
   test('a conversation reset rolls back instead of reporting a stale snapshot count', async () => {
     mockQuery
+      .mockResolvedValueOnce(createQueryResult([])) // the items whose turns it takes
       .mockResolvedValueOnce(createQueryResult([{ ...mockWorkflowRun, status: 'paused' as const }]))
       .mockResolvedValueOnce(createQueryResult([], 0));
 

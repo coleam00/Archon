@@ -112,7 +112,8 @@ function readWait(row: WaitRow): StoredItemWait {
 /**
  * Open the waits a completed run left, inside the transaction that completes it, after
  * closing as `replaced` the waits still open from the same workflow on the same item. Called
- * only when that transaction won the run's change to `completed`, as asks are opened.
+ * only when that transaction won the run's change to `completed` and holds the item's turn, which
+ * keeps one open set per workflow on an item, as for asks (`openItemAsksForCompletedRun`).
  */
 export async function openItemWaitsForCompletedRun(
   query: TransactionQuery,
@@ -130,12 +131,6 @@ export async function openItemWaitsForCompletedRun(
       throw new Error(`Run '${runId}' left waits but has no item; a wait belongs to an item`);
     return;
   }
-  // Completions of one workflow on one item serialize here, as asks' do, so an item has at
-  // most one open set per workflow.
-  if (getDatabaseType() === 'postgresql')
-    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      JSON.stringify(['item-waits', run.item_id, run.workflow_name]),
-    ]);
   const opened = new Date();
   const now = opened.toISOString();
   await query(
