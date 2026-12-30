@@ -1,5 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
+import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
 import { claimUnheld, passHolds, type PassHolds, type PendingStart } from './resource-start-holds';
 import type {
   HeldPreparation,
@@ -339,9 +340,8 @@ async function prepareClaimedBinding(
   let stage: PreparationStage = 'run_as_user';
   let codebase: Codebase | undefined;
   try {
-    if (!(await host.records.users.getUserById(intent.runAsUserId))) {
-      throw new Error('The configured run-as user no longer exists.');
-    }
+    const refusal = await bindingRefusal(intent, knownUserIn(host.records.users));
+    if (refusal !== null) throw new Error(refusalText(refusal));
     stage = 'run_configuration';
     const itemKey = await bindingItemKey(host, intent, identity.receiptId);
     const project = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);

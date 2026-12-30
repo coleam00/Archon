@@ -6,6 +6,8 @@
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
@@ -103,6 +105,7 @@ export async function assertRunChecks(
     projectKeyOf: async () => null,
     // The base is the one a start reads: the binding's, else the registered default.
     projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
+    isKnownUser: knownUserIn({ getUserById }),
     githubDeps: createCliGithubDeps,
   });
   await assertRunEndedChecks(

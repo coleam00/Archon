@@ -2,15 +2,11 @@
  * The checks of run-ended bindings against the workflows they name: one binding, for
  * `archon pack graph`, and every trigger file, for `archon trigger check`.
  */
-import { existsSync } from 'node:fs';
 import { observesItem } from '@archon/workflows/schemas/item-role';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
-import {
-  discoverBindingWorkflows,
-  type BindingCheck,
-  type BindingDefinitionsDeps,
-} from './definition-source';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
 import {
@@ -31,10 +27,11 @@ import type { RunEndedBinding } from './trigger-files';
  * not resolve is a problem and counted as a step.
  */
 export async function runEndedBindingCheck(
-  { binding, runEnded }: RunEndedBinding,
+  file: RunEndedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck & { startsStep: boolean }> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, runEnded } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return { ...read.refused, startsStep: true };
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
@@ -89,12 +86,9 @@ export async function runEndedTriggerCheck(
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runEnded } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      checks.push({
-        problems: [
-          `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-        ],
-      });
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       continue;
     }
     // Starts match an item by project, so two checkouts of one project start the stage

@@ -10,10 +10,8 @@ import {
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
-import {
-  type BindingCheck,
-  withOneDefinitionsRead,
-} from '@archon/core/workflows/definition-source';
+import { type BindingCheck, knownUserIn } from '@archon/core/workflows/binding-acceptance';
+import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -34,11 +32,12 @@ import type { PlainExit } from '../utils/exit-codes';
  * asks-settled, the asking workflow declares `returns.asks` and every input the
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
  * A binding with a problem refuses only its own starts, and is listed with its `fix`: what
- * removes or reconciles it, or, when its base's remote could not be read, what restores
- * the read. It also reports a missing `launch.cwd`, a run-ended binding that starts the
- * workflow that ended, and two files that
- * start the same stage. Each file with `on` or `clock` that does not read (or that shares its
- * source with another of its form) is listed under `unread`, with why and the command that fixes it, and fails
+ * removes or reconciles it, or, when a problem has a remedy of its own (its base's remote could
+ * not be read, or this install does not know its run-as user, `bindingRefusal`), that remedy.
+ * It also reports a missing `launch.cwd`, a run-ended binding that starts the workflow that
+ * ended, and two files that start the same stage. Each file with `on` or `clock` that does not
+ * read (or that shares its source with another of its form) is listed under `unread`, with why
+ * and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
  * wherever they live, is listed under `bindings` (`checkFireBindings`). `events` is what
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
@@ -80,6 +79,7 @@ export async function checkTriggers(
     ...host.deps,
     projectKeyOf: (cwd: string) => registeredProjectKeyForPath(cwd, host.records.codebases),
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
+    isKnownUser: knownUserIn(host.records.users),
     githubDeps: () => host.deps,
   });
   const runEnded = bindings.filter(entry => 'runEnded' in entry);
@@ -105,10 +105,7 @@ export async function checkTriggers(
     // unless the check says the binding is not what is broken.
     ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
   });
-  const fire = await checkFireBindings(deps, schedules, {
-    unread: new Set(unread.map(({ file }) => file)),
-    users: host.records.users,
-  });
+  const fire = await checkFireBindings(deps, schedules, new Set(unread.map(({ file }) => file)));
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
   const events = await settledEvents(
@@ -140,6 +137,9 @@ export async function checkTriggers(
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
       "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
+    // So a clean check is not read as a promise that a start is accepted.
+    notChecked:
+      'The check does not look at what needs a live credential or a forge: the forge access a pack requires, and the pull request that a start with checkout: pr-head reads. Nor does it look up the run-as user of a rule under events. A start can still be refused for each.',
     // Each starts nothing, and fails nothing else.
     unread,
     ...checked,

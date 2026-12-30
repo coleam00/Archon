@@ -38,11 +38,8 @@ import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/ru
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartsOnSettle } from '../db/item-asks';
-import {
-  discoverBindingWorkflows,
-  type BindingCheck,
-  type BindingDefinitionsDeps,
-} from './definition-source';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
   bindingReceipt,
@@ -401,10 +398,11 @@ async function withWorktree(
  * `checkout: "asking-run"`, neither workflow may be pinned in place.
  */
 export async function asksSettledBindingCheck(
-  { binding, asksSettled }: AsksSettledBinding,
+  file: AsksSettledBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, asksSettled } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
@@ -497,12 +495,9 @@ export async function asksSettledTriggerCheck(
   const projects: (string | null)[] = [];
   for (const candidate of bindings) {
     const { binding } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      checks.push({
-        problems: [
-          `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-        ],
-      });
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       stages.push([]);
       projects.push(null);
       continue;

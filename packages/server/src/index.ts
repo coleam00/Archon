@@ -53,6 +53,7 @@ import {
   type ItemWaitObserver,
   type WebhookSourcePluginHost,
 } from '@archon/core/workflows/source-plugins';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import { createEventSet } from '@archon/core/workflows/event-set';
 import {
   eventWatcherRecorder,
@@ -596,7 +597,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
     createEventSet({ host: 'server', bundled: bundledSourcePlugins }),
     {
       acceptReceipt: (input, keep) => workflowHost.deps.store.acceptStartReceipt(input, keep),
-      isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
+      isKnownUser: knownUserIn(workflowHost.records.users),
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
       getReceipt: id => workflowHost.deps.store.getStartReceipt(id),

@@ -1,0 +1,32 @@
+# Runs, on a branch, the jobs of test.yml that a pull request skips, before it merges:
+#
+#   gh workflow run before-merge.yml --ref <branch>
+#
+# test.yml decides which jobs those are and judges them; its header says where each job is
+# covered. This is a workflow of its own, not an input of test.yml, because a reader of a commit's
+# checks takes the newest check of a name within one workflow (`latestCheckRuns` in
+# packages/adapters): inside test.yml, the Linux jobs this run skips would hide the results the
+# pull request's own run gave them.
+#
+# There is no `concurrency` here. test.yml's own block applies to the call, and its group is made
+# of this workflow's name and the branch, so a newer start replaces the older one on that branch.
+# The same group here would make GitHub cancel the call as a deadlock.
+name: Before merge
+
+on:
+  workflow_dispatch:
+
+jobs:
+  # The checks appear as `Only what pull requests skip / <job>`, so the result, `... / Test Suite`,
+  # does not read as the whole suite.
+  skipped-by-pull-requests:
+    name: Only what pull requests skip
+    # GitHub refuses the call unless it grants every permission a job of test.yml asks for, the
+    # jobs this run skips included.
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    uses: ./.github/workflows/test.yml
+    with:
+      only-what-pull-requests-skip: true

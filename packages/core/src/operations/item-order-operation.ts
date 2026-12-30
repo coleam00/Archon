@@ -269,7 +269,7 @@ async function recordOrder(
     } catch (error) {
       if (error instanceof ItemStartsMovedError && attempt < ORDER_ATTEMPTS) continue;
       if (!(error instanceof FireRefusedError)) throw error;
-      const message = `${binding.file} cannot be fired: ${error.message} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`;
+      const message = `${binding.file} cannot be fired: ${error.problem} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`;
       return { ok: false, refusal: { code: 'binding_unusable', message } };
     }
   }

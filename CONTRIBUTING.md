@@ -166,19 +166,20 @@ it failed, so `static` failing means no test ran. Jobs inside a stage all finish
 schedule and a dispatch run every stage whatever failed.
 
 To run what a pull request skips before it merges, for example when a change touches path
-handling, process spawning or anything else that differs on Windows or macOS, dispatch the
-workflow on the branch:
+handling, process spawning or anything else that differs on Windows or macOS, start
+`before-merge.yml` on the branch:
 
 ```bash
-gh workflow run test.yml --ref <branch> -f only-what-pull-requests-skip=true
+gh workflow run before-merge.yml --ref <branch>
 ```
 
 That run starts the whole suite on Windows, the macOS job, `docker-build`, `serve-binary` and the
 scheduled-only checks at once. It leaves out `static` and the Linux test jobs, which the pull request
-runs itself, and `windows-set`, which the whole suite on Windows contains. Its result appears in the
-pull request's checks as `Only what pull requests skip`, not as `Test Suite`: the change is
-verified when both are green. Without the input a dispatch runs every job, as a push to `main`
-does. The branch must contain the workflow version that has the input. Dispatching needs write access, and the branch must be in this
+runs itself, and `windows-set`, which the whole suite on Windows contains. Its checks appear on the
+pull request as `Only what pull requests skip / <job>`: the change is verified when that run and the
+pull request's own `Test Suite` are both green. A newer start on the branch replaces the older one.
+The branch must contain `before-merge.yml`. To run every job instead, as a push to `main` does,
+dispatch `test.yml` on the branch. Dispatching needs write access, and the branch must be in this
 repository, so on a pull request from a fork a maintainer decides whether to push the branch
 here and dispatch it. A break that only another platform shows otherwise appears in the push
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,

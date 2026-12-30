@@ -2,6 +2,7 @@
  * What `workflow wake` observes, and what `trigger check` says of the wake watcher that would.
  * Kept apart from the route so the route stays a thin mapping onto commands.
  */
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { EventWatcherKind } from '@archon/core/workflows/event-watchers';
 import {
@@ -157,7 +158,7 @@ export async function wakeObservation(
     createEventSet({ host: 'wake', bundled: bundledSourcePlugins }),
     {
       acceptReceipt: input => store.acceptStartReceipt(input),
-      isKnownUser: async id => (await host.records.users.getUserById(id)) !== null,
+      isKnownUser: knownUserIn(host.records.users),
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
       getReceipt: id => store.getStartReceipt(id),
