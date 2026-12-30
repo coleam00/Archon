@@ -648,6 +648,15 @@ describe('archon plugin: workflow packs', () => {
       }
       return { folder, inRepo };
     }
+    test('takes a folder that exists as a folder without ./ in front, also one named like a GitHub plugin', async () => {
+      const { folder } = await packFolder({}, { path: 'packs/kit' });
+      const env = { ...(await environment()), projectDir: join(folder, '..', '..') };
+      const plain = await run(env, 'check', 'packs/kit');
+      expect(plain.err).toBe('');
+      expect(plain).toEqual(await run(env, 'check', './packs/kit'));
+      expect(plain.out).toContain(folder);
+    });
+
     const checkFolder = async (folder: string) => run(await environment(), 'check', folder);
 
     test.skipIf(process.platform === 'win32').each([

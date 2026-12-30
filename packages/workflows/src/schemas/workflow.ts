@@ -20,7 +20,7 @@ import { workflowResourceSchema } from './resource-name';
 import { rejectRetiredThinking, type EffortLevel } from './effort';
 import { modelRefSchema, type WorkflowModelRef } from './model-binding';
 import type { WorkflowPackMember } from './pack-settings';
-import { declaredAskOptionsSchema } from './ask-option';
+import { askDeclarationFields } from './ask-option';
 import { workflowDisplaySchema } from './display';
 
 // ---------------------------------------------------------------------------
@@ -265,8 +265,8 @@ export const workflowBaseSchema = z.object({
    * sub-run child. Selecting by id (not text) works for every node type,
    * including a non-sink node.
    *
-   * Authored as `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, waits?: <field>, ends?: [<outcome>], summary?: <field> }`. The
-   * loader keeps the node id here and the rest of the declaration in `result`.
+   * Authored as `returns: <id>` or `returns: { node: <id>, ... }`, whose other keys are
+   * `workflowResultContractSchema`'s. The loader keeps the node id here and those in `result`.
    */
   returns: z.string().min(1).optional(),
   /**
@@ -308,28 +308,23 @@ export const workflowResultContractSchema = z.strictObject({
    * with an `enum`. Its value is the outcome the run completed with, written once, in
    * the write that completes the run.
    */
-  outcome: z.string().min(1).optional(),
+  outcome: z.string().trim().min(1).optional(),
   /**
    * A property of the returns node's output that holds the decisions the run leaves for
    * an operator. The engine defines its schema (`schemas/item-ask.ts`) and adds it to the
    * node's `output_format`; the asks a completed top-level run leaves open on its item in
    * the write that completes it. A workflow that declares it runs on an item.
    */
-  asks: z.string().min(1).optional(),
-  /**
-   * The one set of options every ask of the workflow offers, with `asks`. An answer's option
-   * id routes what starts next, so the workflow owns the ids, what each does and what it
-   * costs; the model writes no options and recommends a declared id or none
-   * (`schemas/item-ask.ts`). Without it, each ask carries the options the model wrote.
-   */
-  options: declaredAskOptionsSchema.optional(),
+  asks: z.string().trim().min(1).optional(),
+  /** What every ask of the workflow is, with `asks`: `options`, `names` and `other`. */
+  ...askDeclarationFields,
   /**
    * A property of the returns node's output that holds what the run's item now waits for
    * outside Archon. The engine defines its schema (`schemas/item-wait.ts`) and adds it to
    * the node's `output_format`; the waits a completed top-level run leaves open on its item
    * in the write that completes it. A workflow that declares it runs on an item.
    */
-  waits: z.string().min(1).optional(),
+  waits: z.string().trim().min(1).optional(),
   /**
    * The outcomes that finish the run's item: each one of the values `outcome` can take (the
    * enum's values, or `succeeded`/`failed` for a boolean). A top-level run on an item that
@@ -337,14 +332,20 @@ export const workflowResultContractSchema = z.strictObject({
    * end `archon item end` records, whatever it starts and even when it leaves an ask or a
    * wait (`itemFate`).
    */
-  ends: z.array(z.string().min(1)).min(1).optional(),
+  ends: z.array(z.string().trim().min(1)).min(1).optional(),
+  /**
+   * The outcomes the author means to stop the run's item. It only keeps `archon validate
+   * workflows` from warning about them (`declaredStops`): the run still records the stop and
+   * the attention queue still lists it (`itemFate` does not read this).
+   */
+  stops: z.array(z.string().trim().min(1)).min(1).optional(),
   /**
    * A string property of the returns node's output, as one line: the attention queue shows
    * it when the run's item stops (its ending started no step, left no ask or wait and ended
    * nothing), and an end the run records gives it as its reason. Declared, never read from
    * a property by its name.
    */
-  summary: z.string().min(1).optional(),
+  summary: z.string().trim().min(1).optional(),
 });
 
 export type WorkflowResultContract = z.infer<typeof workflowResultContractSchema>;
@@ -554,6 +555,13 @@ export interface DeclaredWorkflowConfig {
   readonly effort?: EffortLevel;
 }
 
+/** The run-owned fields of one included workflow that its including workflow drops. */
+export interface IncludeDroppedFields {
+  readonly block: string;
+  /** `unset`: what applies instead, in words that follow the field's name. */
+  readonly fields: readonly { readonly field: string; readonly unset: string }[];
+}
+
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {
   readonly workflow: ResolvedWorkflow;
@@ -564,6 +572,11 @@ export interface WorkflowWithSource {
    * expanded graph (#2756). Never hard-fails.
    */
   readonly parseWarnings?: readonly string[];
+  /**
+   * What this workflow's includes drop and it does not set itself. Only `archon validate
+   * workflows` reports it, so it is no parse warning, which every other surface prints.
+   */
+  readonly droppedByIncludes?: readonly IncludeDroppedFields[];
   /** What the author declared at workflow level, for display. @see DeclaredWorkflowConfig */
   readonly declared?: DeclaredWorkflowConfig;
 }
@@ -590,6 +603,8 @@ export interface NodeLoadProblem {
 
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /** The scope the error came from, which discovery sets. In-process only: the API omits it. */
+  readonly source?: WorkflowSource;
   /**
    * The per-node problems `error` reports, when the failing check knows its node: node
    * schema validation and an empty command file. Other load errors name no node.

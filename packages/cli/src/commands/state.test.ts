@@ -231,6 +231,37 @@ test('get on a deleted document returns the revision a recreating put must name'
   expect(await invoke('put', '{"a":2}', { ifRevision: String(revision) })).toBe(0);
   expect(output.at(-1)).toMatchObject({ revision: 3, value: { a: 2 } });
 });
+test('get reports one moment when another run creates the document while it reads', async () => {
+  const { invoke, output, store } = await fixture();
+  // Whichever read comes first, the document is created right after it.
+  const create = async (): Promise<void> => {
+    if ((await original.listStateRevisions(project, 'review/123')).length > 0) return;
+    await original.putStateDocument({
+      scope: project,
+      name: 'review/123',
+      value: ['theirs'],
+      ifRevision: 0,
+      writer: { kind: 'surface', via: 'cli' },
+    });
+  };
+  const original = { ...store };
+  store.getStateDocument = async (scope, name) => {
+    const row = await original.getStateDocument(scope, name);
+    await create();
+    return row;
+  };
+  store.listStateRevisions = async (scope, name, options) => {
+    const rows = await original.listStateRevisions(scope, name, options);
+    await create();
+    return rows;
+  };
+  expect(await invoke('get')).toBe(0);
+  const read = output.at(-1) as { revision: number };
+  expect(read).toMatchObject({ revision: 0, value: null });
+  expect(read).not.toHaveProperty('deleted');
+  // So a creating write from what was read is refused instead of replacing theirs.
+  expect(await invoke('put', '["mine"]', { ifRevision: String(read.revision) })).toBe(3);
+});
 test('mismatched store, absent project and invalid identity refuse without writes', async () => {
   const { invoke, output, store, env } = await fixture();
   expect(await invoke('put', '{}', { ifRevision: '0' }, { ...env, WORKFLOW_ID: 'missing' })).toBe(

@@ -1,5 +1,9 @@
 // @archon-test-isolated
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NO_PROVIDER_INSTALLED_MESSAGE,
+  NoDefaultProviderError,
+  type ProviderRegistry,
+} from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
@@ -27,7 +31,7 @@ import {
   validateCommand,
   discoverAvailableCommands,
   scriptRuntimesOf,
-  validateChildStarts,
+  workflowTargetIssues,
 } from './validator';
 import type { WorkflowDefinition, AgentNode, DagNode, ResolvedWorkflow } from './schemas';
 import { resolveWorkflow } from './graph-plan';
@@ -242,6 +246,70 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
       workflowSource: 'project',
     });
     expect(issues.some(i => i.field === 'workflow')).toBe(false);
+  });
+});
+
+describe('workflowTargetIssues', () => {
+  const starting = (name: string, ...targets: string[]): ResolvedWorkflow =>
+    makeTestResolvedWorkflow({
+      name,
+      nodes: targets.map(target => ({ id: `run-${target}`, workflow: target })),
+    });
+  const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
+    Object.fromEntries(
+      [...workflowTargetIssues(workflows)].map(([name, issues]) => [
+        name,
+        issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
+      ])
+    );
+
+  test('names the path by which a workflow starts itself', () => {
+    expect(messages(starting('self', 'self'))).toEqual({
+      self: ["error run-self: starts itself through workflow: 'self' -> 'self'"],
+    });
+    expect(messages(starting('a', 'b'), starting('b', 'a'))).toEqual({
+      a: ["error run-b: starts itself through workflow: 'a' -> 'b' -> 'a'"],
+      b: ["error run-a: starts itself through workflow: 'b' -> 'a' -> 'b'"],
+    });
+  });
+
+  test('does not report a workflow that only leads into a cycle, or a target that does not exist', () => {
+    expect(Object.keys(messages(starting('entry', 'a', 'unwritten'), starting('a', 'a')))).toEqual([
+      'a',
+    ]);
+  });
+});
+
+describe('validateWorkflowResources — variables in a wait question', () => {
+  test('warns about each variable a question or a label keeps literal, and no other text', async () => {
+    const workflow = makeTestResolvedWorkflow({
+      name: 'asks',
+      nodes: [
+        { id: 'BASE_BRANCH', bash: 'echo main' },
+        {
+          id: 'ask',
+          depends_on: ['BASE_BRANCH'],
+          wait: {
+            attention:
+              'Run $WORKFLOW_ID, files $ARTIFACTS_DIR and $STATE_DIR, onto $BASE_BRANCH.output for $ARGUMENTS? $DOCS_DIRECTORY',
+            labels: { branch: '$BASE_BRANCH' },
+          },
+        },
+        { id: 'signal', wait: { event: 'done:$BASE_BRANCH', deadline_ms: 1000 } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.map(({ level, nodeId, field, message }) => [
+        level,
+        nodeId,
+        field,
+        message.split(' ')[0],
+      ])
+    ).toEqual([
+      ['warning', 'ask', 'wait.attention', '$ARGUMENTS'],
+      ['warning', 'ask', 'wait.labels', '$BASE_BRANCH'],
+    ]);
   });
 });
 
@@ -903,7 +971,7 @@ describe('validateWorkflowResources — script nodes', () => {
   });
 });
 
-describe('validateChildStarts', () => {
+describe('workflowTargetIssues: a child start that would be refused', () => {
   const child = makeTestResolvedWorkflow({
     name: 'fix',
     inputs: { task: { required: true, from: 'message' } },
@@ -919,7 +987,8 @@ describe('validateChildStarts', () => {
     [{ workflow: 'not-found' }, false],
   ])('a child that needs a message, started with %p, is a warning: %p', (fields, warned) => {
     const node = dagNodeSchema.parse({ id: 'sub', workflow: 'fix', ...fields });
-    const issues = validateChildStarts(makeWorkflow('parent', [node]), [child]);
+    const issues =
+      workflowTargetIssues([makeWorkflow('parent', [node]), child]).get('parent') ?? [];
     expect(issues).toEqual(
       warned
         ? [
@@ -2073,7 +2142,7 @@ describe('validateWorkflowResources — provider resolution', () => {
     const [withoutProviders] = providerIssues(
       await validateWorkflowResources(workflow, tmpDir, none)
     );
-    expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
+    expect(withoutProviders?.message).toBe(NO_PROVIDER_INSTALLED_MESSAGE);
   });
 
   test('an install model that does not resolve is refused with the message chat gives', async () => {

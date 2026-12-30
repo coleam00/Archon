@@ -7,6 +7,7 @@ import { resolveWorkflowName } from '../router';
 import type { JsonValue } from '../output-ref';
 import { resolveCallerInputs, WorkflowInputContractError } from '../workflow-inputs';
 import type { ResourceValidation } from './context';
+import { allNodes, composedBodyNodes } from './nodes';
 import type { ValidationIssue } from './types';
 
 /**
@@ -62,12 +63,61 @@ export function validateBundledWorkflowTarget(validation: ResourceValidation, no
 }
 
 /**
+ * What is wrong with the `workflow:` nodes of each of `workflows`, by the workflow's name: a
+ * node that leads back to its own workflow (`cycleIssue`), and one whose child would refuse
+ * the start it is written with (`childStartIssue`). `workflows` is the whole discovered
+ * catalog, because a target or a way back can be in any scope. A target that is not in it is
+ * not reported: a run may write its child first.
+ */
+export function workflowTargetIssues(
+  workflows: readonly ResolvedWorkflow[]
+): Map<string, ValidationIssue[]> {
+  const targetsOf = new Map(workflows.map(workflow => [workflow.name, workflowNodes(workflow)]));
+  const issues = new Map<string, ValidationIssue[]>();
+  for (const [name, targets] of targetsOf) {
+    const found = targets.flatMap(node => [
+      ...cycleIssue(targetsOf, name, node),
+      ...childStartIssue(node, workflows),
+    ]);
+    if (found.length > 0) issues.set(name, found);
+  }
+  return issues;
+}
+
+/** The `workflow:` nodes a run of the workflow can reach. */
+function workflowNodes({ nodes }: ResolvedWorkflow): WorkflowNode[] {
+  return [...allNodes(nodes), ...composedBodyNodes(nodes)].filter(isWorkflowNode);
+}
+
+/**
+ * An error when `node` of workflow `name` leads back to it: starting it would make the run its
+ * own ancestor, which `guardChildAncestry` refuses at run time.
+ */
+function cycleIssue(
+  targetsOf: ReadonlyMap<string, readonly WorkflowNode[]>,
+  name: string,
+  node: WorkflowNode
+): ValidationIssue[] {
+  const path = shortestPath(targetsOf, node.workflow, name);
+  if (path === undefined) return [];
+  return [
+    {
+      level: 'error',
+      nodeId: node.id,
+      field: 'workflow',
+      message: `starts itself through workflow: ${[name, ...path].map(step => `'${step}'`).join(' -> ')}`,
+      hint: 'A run refuses this start whenever the node is reached, also behind a when:. Remove a workflow: step on this path, or repeat the work with a loop.',
+    },
+  ];
+}
+
+/**
  * Why the child `node` starts would refuse the inputs and message the node authors, by the
  * contract the start itself runs. A warning, because the target is resolved when the node
- * runs, and the run may have rewritten it by then; a target not among `workflows` is not
- * judged. A reference is a value here: only text that is blank as written counts as missing.
+ * runs, and the run may have rewritten it by then. A reference is a value here: only text that
+ * is blank as written counts as missing.
  */
-export function childStartIssues(
+function childStartIssue(
   node: WorkflowNode,
   workflows: readonly ResolvedWorkflow[]
 ): ValidationIssue[] {
@@ -91,4 +141,25 @@ export function childStartIssues(
     if (!(error instanceof WorkflowInputContractError)) throw error;
     return [{ level: 'warning', nodeId: node.id, field: 'workflow', message: error.message }];
   }
+}
+
+/** The names from `from` to `to`, both included, over `workflow:` targets. */
+function shortestPath(
+  targetsOf: ReadonlyMap<string, readonly WorkflowNode[]>,
+  from: string,
+  to: string
+): string[] | undefined {
+  const visited = new Set([from]);
+  // Grows while it is read: a breadth-first queue of paths.
+  const paths = [[from]];
+  for (const path of paths) {
+    const last = path[path.length - 1];
+    if (last === to) return path;
+    for (const { workflow: target } of targetsOf.get(last) ?? []) {
+      if (visited.has(target)) continue;
+      visited.add(target);
+      paths.push([...path, target]);
+    }
+  }
+  return undefined;
 }

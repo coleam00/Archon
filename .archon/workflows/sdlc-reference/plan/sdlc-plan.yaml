@@ -37,7 +37,7 @@ inputs:
     result_of: sdlc-review
     description: What the last review ended with, when the change was reviewed before.
 
-returns: { node: plan, outcome: outcome, asks: asks, summary: summary }
+returns: { node: plan, outcome: outcome, asks: asks, stops: [ask], summary: summary }
 
 nodes:
   - id: plan

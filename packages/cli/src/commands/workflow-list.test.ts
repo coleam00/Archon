@@ -7,6 +7,7 @@ import {
 } from '../test-support/workflow-command-harness';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { RunFixturesOptions } from '@archon/workflows/fixture-runner';
+import * as stdout from '../utils/stdout';
 import { workflowListCommand, workflowTestCommand } from './workflow-list';
 
 describe('workflowListCommand', () => {
@@ -485,6 +486,7 @@ describe('workflowTestCommand', () => {
       ],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined, { json: true });
@@ -500,6 +502,31 @@ describe('workflowTestCommand', () => {
     expect(payload.results[0]).toMatchObject({ fixture: 'sdlc/plan/fixtures/ready.stubs.yaml' });
   });
 
+  it('names ignored fixture files on stderr under --json, leaving the document and exit code alone', async () => {
+    const fixtureRunner = await import('@archon/workflows/fixture-runner');
+    (fixtureRunner.runFixtures as ReturnType<typeof mock>).mockResolvedValue({
+      results: [],
+      passed: 0,
+      failed: 0,
+      ignored: ['plan/fixtures/draft.yaml'],
+    });
+    const stderr = spyOn(stdout, 'writeStderr').mockResolvedValue(undefined);
+    try {
+      expect(await workflowTestCommand('/test/path', undefined, { json: true })).toBe(0);
+      expect(stderr.mock.calls.map(([text]) => String(text)).join('')).toContain(
+        '  plan/fixtures/draft.yaml\n'
+      );
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        results: [],
+        passed: 0,
+        failed: 0,
+        errors: [],
+      });
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
   it('discovers workflows at the repository root while resolving targets from the invoking directory', async () => {
     const gitModule = await import('@archon/git');
     (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/repository');
@@ -508,6 +535,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     await workflowTestCommand('/test/repository/tools', '../.archon/workflows/local-pack');
@@ -540,6 +568,7 @@ describe('workflowTestCommand', () => {
       ],
       passed: 0,
       failed: 1,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', 'plan');
@@ -552,6 +581,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', 'no-fixtures');
@@ -564,6 +594,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined);
@@ -588,6 +619,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined);
@@ -620,6 +652,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined, { json: true });
@@ -713,6 +746,7 @@ describe('workflowTestCommand', () => {
         results: [],
         passed: 0,
         failed: 0,
+        ignored: [],
       });
       expect(await workflowTestCommand('/test/path', undefined, { json: true })).toBe(0);
       expect(env).not.toHaveBeenCalled();
@@ -798,6 +832,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     await workflowTestCommand('/test/path', undefined);
