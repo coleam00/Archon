@@ -1,7 +1,7 @@
 /** What the attention entry of the messages a rule refused for one fault says. */
 import type { RefusedStartQueueItem } from './attention-queue';
 import { refusedMessagesFixLines } from './schemas/binding-refusal';
-import { withdrawCommand } from './trigger-commands';
+import { inspectStartCommand, withdrawCommand } from './start-commands';
 
 /**
  * The messages one rule refused for the same fault: how many, which rule and why, when they
@@ -13,7 +13,7 @@ export function refusedMessagesLines(
   messages: NonNullable<RefusedStartQueueItem['messages']>
 ): string[] {
   const { source, count, firstReceivedAt, lastReceivedAt } = messages;
-  const { receiptId, bindingId, workflow, reasonText } = start;
+  const { bindingId, workflow, reasonText } = start;
   const [what, them, all] =
     count === 1
       ? ['1 message', 'it', 'it']
@@ -25,7 +25,7 @@ export function refusedMessagesLines(
       : `the first came ${firstReceivedAt}, the last ${lastReceivedAt}`,
     ...refusedMessagesFixLines(start, messages),
     'a later message that fits starts its own run and does not clear this',
-    `or, when nobody wants ${them} any more, withdraw ${all}, which starts nothing, also when sent again, and closes this entry until a new message has the fault: ${withdrawCommand(receiptId, bindingId, { sameFault: true })}`,
-    `see the newest refusal: archon trigger inspect ${receiptId}`,
+    `or, when nobody wants ${them} any more, withdraw ${all}, which starts nothing, also when sent again, and closes this entry until a new message has the fault: ${withdrawCommand(start, { sameFault: true })}`,
+    `see the newest refusal: ${inspectStartCommand(start)}`,
   ];
 }

@@ -72,7 +72,7 @@ test('a run that never began offers no resume, and an admitted one reads Not sta
   expect(subRun?.buttons).toEqual(['Abandon']);
   expect(subRun?.text).not.toContain('archon trigger');
   expect(admitted?.buttons).toEqual(['Abandon']);
-  expect(admitted?.text).toContain('archon trigger execute start-1 --host h1');
+  expect(admitted?.text).toContain('archon start execute start-1 --host h1');
   // It never began, so it has no owner to lose; a sub-run that was handed out did.
   expect(admitted?.text).toContain('Not started');
   expect(admitted?.text).not.toContain('Owner gone');

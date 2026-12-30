@@ -85,10 +85,12 @@ import { launchRunsStep } from './item-step';
 import { recordRefusalRunsSeen } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
+import { heldIntent } from './install-hold';
 import { storableIntent } from './start-receipt-writes';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
+  findStart,
   getStartReceipt,
   listPendingStartBindings,
   listStartReceipts,
@@ -613,6 +615,11 @@ export async function completeStartBindingPreparation(
     );
     const row = binding.rows[0];
     if (!row?.intent) return null;
+    // The project preparation resolved, whatever becomes of the start below.
+    await query(
+      'UPDATE remote_agent_start_receipt_bindings SET codebase_id = $3 WHERE receipt_id = $1 AND binding_id = $2',
+      [input.receiptId, input.bindingId, input.launch.run.codebase_id]
+    );
     await lockAdmission(query);
     // Read by key: the item may have no row yet (`namedItem`).
     const holds = await (await readHoldCover(query)).keeping({
@@ -649,6 +656,13 @@ export async function completeStartBindingPreparation(
       await recordRefusalRunsSeen(query, input);
       return { status: 'refused', reason: counted.refused };
     }
+    // Prepared again after a drain sent it back: its earlier request, withdrawn and detached, has
+    // the start's id too and gives it up here. This process owns the preparation, so no other
+    // request of the start is live.
+    await query(
+      "DELETE FROM remote_agent_resource_start_requests WHERE id = $1 AND status = 'withdrawn'",
+      [input.launch.run.id]
+    );
     const disposition = await admitResourceStartWithQuery(
       query,
       config,
@@ -696,14 +710,26 @@ async function namedItemKey(
 
 export { failStartBindingPreparation } from './refused-preparation';
 
-/** See `IResourceStartStore.replaceStartBindingIntent`. */
-export async function replaceStartBindingIntent(input: {
-  receiptId: string;
-  bindingId: string;
-  ownerId: string;
-  intent: ResourceStartBindingIntent;
-}): Promise<boolean> {
+/**
+ * See `IResourceStartStore.replaceStartBindingIntent`. `projectIdOf` reads the project of the new
+ * intent's folder, null when it gives none: the recorded one then stands while the folder is the same.
+ */
+export async function replaceStartBindingIntent(
+  input: {
+    receiptId: string;
+    bindingId: string;
+    ownerId: string;
+    intent: ResourceStartBindingIntent;
+  },
+  projectIdOf: (cwd: string) => Promise<string | null>
+): Promise<boolean> {
   const { intent } = input;
+  const projectId = await projectIdOf(intent.launch.cwd);
+  const replaced = await getDatabase().query<{ intent: unknown }>(
+    'SELECT intent FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+    [input.receiptId, input.bindingId]
+  );
+  const sameFolder = heldIntent(replaced.rows[0]?.intent)?.cwd === intent.launch.cwd;
   // The hand-off and pull-request columns are kept: a rebuilt intent carries what it was
   // recorded with. `updated_at` is kept too: while the binding prepares it is the claim's
   // time, which `listPreparingStarts` reports as `claimedAt`, and a rewrite is not a claim.
@@ -711,7 +737,7 @@ export async function replaceStartBindingIntent(input: {
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings
         SET intent = $4, event_input_names = $5, item_key = $6, start_limit = $7, grants_limit = $8,
-            binding_revision = $9, host_id = $10
+            binding_revision = $9, host_id = $10${projectId === null && sameFolder ? '' : ', codebase_id = $11'}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
     [
       input.receiptId,
@@ -724,6 +750,7 @@ export async function replaceStartBindingIntent(input: {
       intent.grants ?? null,
       intent.bindingRevision,
       intent.hostId,
+      ...(projectId === null && sameFolder ? [] : [projectId]),
     ]
   );
   return result.rowCount === 1;
@@ -753,10 +780,9 @@ async function returnToPreparation(
   );
   const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
   if (!launch) return null;
-  // Withdrawn, so its id still finds it, and its launch still names the receipt that says where
-  // the start went (`startOfRequest`). Detached from its binding: a binding's requests are
-  // joined on its receipt and binding, and the request its next preparation writes is its one
-  // disposition.
+  // Withdrawn, so an older binary still reads it, and its launch still names the start its id
+  // finds (`findStart`). Detached from its binding: a binding's requests are joined on its receipt
+  // and binding, and the request its next preparation writes is its one disposition.
   await query(
     `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
       WHERE id = $1 AND status = 'queued'`,
@@ -766,10 +792,11 @@ async function returnToPreparation(
   await query('UPDATE remote_agent_start_grants SET request_id = NULL WHERE request_id = $1', [
     input.requestId,
   ]);
+  // A start an older binary recorded has no id: it keeps the one it was queued under.
   const reset = await query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, start_id = COALESCE(start_id, $3), updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
-    [input.receiptId, input.bindingId]
+    [input.receiptId, input.bindingId, input.requestId]
   );
   // Thrown, so the request stays queued rather than vanish beside a binding that cannot
   // be prepared again.

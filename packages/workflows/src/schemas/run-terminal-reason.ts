@@ -36,7 +36,7 @@ export type RunExitReason = z.infer<typeof runExitReasonSchema>;
 /**
  * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
  * can carry setup output and local paths; the full error stays in `workflow get` and
- * `trigger inspect`. A preflight refusal is written for the operator, so it is shown instead
+ * `start inspect`. A preflight refusal is written for the operator, so it is shown instead
  * (`launchFailureReason`).
  */
 export const LAUNCH_FAILED_REASON = 'launch failed before the first node';

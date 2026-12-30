@@ -1044,7 +1044,7 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_o
 -- same reason.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
 -- When an operator withdrew a start that nobody had prepared, or that was refused and stopped no
--- item (`trigger withdraw`). Its preparation_status is 'complete' then, the one status no binary
+-- item (`start withdraw`). Its preparation_status is 'complete' then, the one status no binary
 -- claims, refuses or retries; a refused one keeps its refusal and preparation_error.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMP WITH TIME ZONE;
 -- Who withdrew it, as an ask's closed_* columns say who closed it. withdrawn_via is NULL on a
@@ -1055,6 +1055,13 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdra
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_proof TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_run_id TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_node_path TEXT;
+-- The start's id, given when it is recorded and kept as its request's and its run's, also when it
+-- is prepared again. NULL on a binding that matched nothing, and on a start an older binary
+-- recorded until a drain sends its queued request back to preparation, which stores that id.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_id UUID;
+-- The project the start is in, so placing it needs no folder. No foreign key: a start outlives
+-- its project's registration. NULL when its folder gave none, and on an older binary's start.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS codebase_id UUID;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1075,7 +1082,7 @@ ALTER TABLE remote_agent_items ADD COLUMN IF NOT EXISTS title TEXT;
 -- the project, writes the item and points the start request at it; the run takes the
 -- request's item at admission.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS item_key TEXT;
--- The refused receipt this one retries (`archon trigger retry`): its refusal is replaced on
+-- The refused receipt this one retries (`archon start retry`): its refusal is replaced on
 -- the causing run's stop and leaves the refused-start listing. NULL for every other receipt.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt_id UUID;
 -- The file `archon trigger fire --binding` fired and its fix, as JSON {file, fix}, so a
@@ -1192,7 +1199,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
 );
 
 -- Start grants: an operator's grant of one more start past the start limit that refused a
--- start (`archon trigger retry --grant`), written in the transaction that records the retry.
+-- start (`archon start retry --grant`), written in the transaction that records the retry.
 -- The primary key makes one grant per refusal: refusal_receipt_id is the first receipt of
 -- the retry chain (retries_receipt_id), so a refusal retried and refused again is the same
 -- refusal. retry_receipt_id is the one start that may use it, under limit_name; admission
@@ -1221,7 +1228,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
 );
 
--- The content of a message a binding refused, so `archon trigger retry` can start it once the
+-- The content of a message a binding refused, so `archon start retry` can start it once the
 -- binding is right. receipt_id is the message's first receipt. headers is a JSON object of the
 -- request headers its source plugin named, never a signature. The row is removed when every
 -- binding that refused the message recorded its start or had it withdrawn; the receipt stays, so a
@@ -1965,6 +1972,9 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
 -- rows are the index.
 CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn
   ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL;
+-- The start an id names.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_start_binding_start_id
+  ON remote_agent_start_receipt_bindings(start_id) WHERE start_id IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

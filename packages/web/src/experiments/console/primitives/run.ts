@@ -455,7 +455,7 @@ function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'comma
     return {
       label,
       reason: 'Admitted but not started, and no process runs it.',
-      command: `archon trigger execute ${item.start.requestId} --host ${item.start.hostId}`,
+      command: `archon start execute ${item.start.requestId} --host ${item.start.hostId}`,
       resumable: false,
     };
   // The process that would have recorded the cancel is gone; only abandon ends the run.

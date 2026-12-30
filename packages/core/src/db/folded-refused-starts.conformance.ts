@@ -29,8 +29,8 @@ export function describeSqlFoldedRefusedStartConformance(
 
   /**
    * A fire's start limit of one on item `key`, its first round admitted and running. Its
-   * binding's checkout is the conformance project's: a start no run caused is placed on its
-   * item by its checkout alone, which must exist. A second round in one harness takes the
+   * binding's checkout is the conformance project's: a start no run caused records the project
+   * of its checkout, which must exist then. A second round in one harness takes the
    * first's `checkout`, so the first item stays in the project.
    */
   const fireRound = async (
@@ -94,13 +94,14 @@ export function describeSqlFoldedRefusedStartConformance(
         }),
       ]);
       const [entry] = entries;
+      const read = await harness.store.getStartReceipt(refused.receiptId);
       if (entry === undefined || !('kind' in entry) || entry.kind !== 'stopped')
         throw new Error('Expected the stop');
       expect(entry.cause).toContain("was refused at start limit 'check'");
       expect(entry.cause).not.toContain('its start of');
       expect(attentionItemWithoutRunLines(entry)).toContainEqual(
         expect.stringContaining(
-          `archon trigger retry --receipt ${refused.receiptId} --binding binding --grant`
+          `archon start retry --start ${read?.bindings[0]?.startId ?? ''} --grant`
         )
       );
     } finally {

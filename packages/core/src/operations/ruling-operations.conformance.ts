@@ -133,12 +133,14 @@ export function rulingConformance(host: ConformanceHost): void {
         );
         const queued = (requestId: string, receivedAt: string) => ({
           phase: 'queued',
+          startId: requestId,
           requestId,
           workflow: 'build',
           receivedAt,
         });
         const held = {
           phase: 'unprepared',
+          startId: null,
           receiptId: heldWhile,
           bindingId: 'ruling-binding',
           workflow: 'build',

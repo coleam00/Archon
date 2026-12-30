@@ -256,8 +256,10 @@ export const stoppedLimitSchema = z.object({
   used: z.number().int().nonnegative(),
   bindingId: z.string(),
   workflow: z.string(),
-  /** The receipt of the refused start, which `archon trigger retry` takes; absent on older stops. */
+  /** The receipt of the refused start; absent on older stops. */
   receiptId: z.string().optional(),
+  /** The refused start's id; absent when an older binary recorded the stop or the start. */
+  startId: z.string().optional(),
 });
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
 
@@ -326,13 +328,15 @@ export const handoffRefusalSchema = z.object({
 });
 
 /**
- * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
+ * A start refused before launch: its receipt and binding (`archon start inspect`), the
  * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
  * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
  * `binding` when the binding itself cannot start, `route` as its binding row records it, and
  * `retryable`: `refusedStartRetryable` on what that row stores (none from older binaries).
  */
 export const storedStoppedRefusalSchema = z.object({
+  /** As on `stoppedLimitSchema`. */
+  startId: z.string().optional(),
   receiptId: z.string(),
   bindingId: z.string(),
   workflow: z.string(),
@@ -507,7 +511,7 @@ function readOwnerRecord(raw: unknown): ExecutionOwnerRecord | undefined {
 /**
  * How the hand-off of an admitted start ended, written by the process that handed it over
  * while the run is still `pending`. `handed_off` names the process the start was handed
- * to: a detached `trigger execute`, or a server running it in-process. `hand_off_failed`
+ * to: a detached `start execute`, or a server running it in-process. `hand_off_failed`
  * records that the hand-off started nothing. It is evidence for a reader while the run
  * waits for its executor's claim, never a liveness signal: a live pid is not proof that
  * the process is still this executor, and only the live-owner endpoint proves that. What

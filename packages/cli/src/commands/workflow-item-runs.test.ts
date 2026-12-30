@@ -60,6 +60,7 @@ const UNPREPARED: ItemStart = {
   ...LISTED,
   ...RETURNED_START,
   phase: 'unprepared',
+  startId: null,
   receivedAt: '2026-11-16T10:00:00.000Z',
   role: 'unprepared',
 };
@@ -197,7 +198,7 @@ describe('wait --item', () => {
       });
     });
 
-    it('names a start that was never queued by its receipt', async () => {
+    it('names a start an older binary recorded by its receipt', async () => {
       const { host } = itemHost([], [UNPREPARED]);
       returnStart(host);
       const wait = (json: boolean) =>
@@ -222,13 +223,13 @@ describe('wait --item', () => {
 
       expect(await wait(false)).toBe(3);
       expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
-        `Timed out waiting on the start of plan (receipt ${RETURNED_START.receiptId}) — still pending.`
+        `Timed out waiting on the start of receipt ${RETURNED_START.receiptId} (plan) — still pending.`
       );
 
       returnStart(host, { status: 'complete', withdrawn: true });
       expect(await wait(false)).toBe(1);
       expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
-        `No run came of the start of plan (receipt ${RETURNED_START.receiptId}).\nThe start was withdrawn before it ran.`
+        `No run came of the start of receipt ${RETURNED_START.receiptId} (plan).\nThe start was withdrawn before it ran.`
       );
     });
   });

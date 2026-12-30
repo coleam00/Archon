@@ -171,7 +171,7 @@ Review can return a change to build, and build starts review again. A limit ends
       returned: { result: "" }
 ```
 
-The fourth return on one item starts nothing, and the item stops with the reason. A completed run of `sdlc-plan` starts the count again. To allow one more round, an admin runs the `archon trigger retry` command with `--grant` that attention prints. A pack can also let an answer allow it: an `asks_settled` binding with `grants: build-after-review`.
+The fourth return on one item starts nothing, and the item stops with the reason. A completed run of `sdlc-plan` starts the count again. To allow one more round, an admin runs the `archon start retry` command with `--grant` that attention prints. A pack can also let an answer allow it: an `asks_settled` binding with `grants: build-after-review`.
 
 ## Ask without waiting
 

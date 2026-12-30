@@ -41,6 +41,8 @@ export interface WorkflowStoreHarness {
   seedPersistedWait(runId: string, wait: Record<string, unknown>): Promise<void>;
   /** Make the stored binding's intent unreadable to this binary; its receipt and sibling bindings still read. */
   damageStartBinding(receiptId: string, bindingId: string): Promise<void>;
+  /** Drop the id the start was recorded with, as an older binary's record has none. */
+  forgetStartId(receiptId: string, bindingId: string): Promise<void>;
   backdate(
     runId: string,
     dates: {

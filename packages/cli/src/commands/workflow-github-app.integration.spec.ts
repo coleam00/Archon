@@ -7,9 +7,9 @@
  * `git http-backend`, so a run's push goes through Archon's helper and the CLI process's
  * credential source as it does against GitHub. Its tokens expire inside the refresh margin,
  * so every resolution mints again and a refreshed token is visible as a new one. Commands run
- * in this process, and so does the `trigger execute` of every start they hand off
+ * in this process, and so does the `start execute` of every start they hand off
  * (`in-process-executor`). Two cases keep a child process because the child's own App
- * bootstrap is what they prove: a cold `trigger execute` child, and the wake watcher.
+ * bootstrap is what they prove: a cold `start execute` child, and the wake watcher.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
@@ -894,11 +894,11 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
       [],
       { config },
       {
-        // The cold `trigger execute` child is the subject, so it is spawned as a process of
+        // The cold `start execute` child is the subject, so it is spawned as a process of
         // its own: nothing of this process's App bootstrap reaches it.
         dispatch: async (requestId, hostId) => {
           const child = Bun.spawn(
-            [process.execPath, CLI_ENTRY, 'trigger', 'execute', requestId, '--host', hostId],
+            [process.execPath, CLI_ENTRY, 'start', 'execute', requestId, '--host', hostId],
             {
               cwd: f.project,
               env: { ...process.env, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },

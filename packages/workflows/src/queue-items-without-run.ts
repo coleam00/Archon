@@ -508,7 +508,7 @@ export async function preparationLostItems(
   const items: PreparationLostQueueItem[] = [];
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
-    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
+    const { startId, receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
     const receipt = await store.getStartReceipt(receiptId);
     const unread = receipt?.damagedBindings.find(found => found.bindingId === bindingId)?.error;
     const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
@@ -523,7 +523,7 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
+      start: { startId, receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
     });
   }
   return items;

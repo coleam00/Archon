@@ -7,6 +7,7 @@ import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
+import { inspectStartCommand, startText } from './start-commands';
 import type { OpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
@@ -180,14 +181,15 @@ function whereListed({ item, timer }: RunFailedQueueItem): string {
 }
 
 /** Where an open restart stands, to follow "is", and the command that inspects it there. */
-export function describeOpenRestart({ status, runId, receiptId }: OpenRestart): {
+export function describeOpenRestart(restart: OpenRestart): {
   standing: string;
   inspect: string;
 } {
+  const { status, runId, startId, receiptId } = restart;
   if (runId === null)
     return {
-      standing: `recorded as receipt ${receiptId} and waits for its host to prepare it`,
-      inspect: `archon trigger inspect ${receiptId}`,
+      standing: `recorded as ${startText({ startId, receiptId })} and waits for its host to prepare it`,
+      inspect: inspectStartCommand(restart),
     };
   return {
     standing: `${status === 'admitted' ? 'running' : 'queued'} as ${runId}`,

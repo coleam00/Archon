@@ -6,7 +6,7 @@
  * The count is derived from the item's start requests, never kept as a counter. A request
  * a limited binding made records the limit it counted under; a request a granting binding
  * made records the name of the limit it raised, and so does a start an operator's grant let
- * past its limit (`archon trigger retry --grant`). The count runs from the limit's last reset
+ * past its limit (`archon start retry --grant`). The count runs from the limit's last reset
  * (`StartLimitReset`), the latest completion of its `resetOn` workflow on the item, which
  * the store records in event order: a request is after the reset when its queue position
  * is above the reset's, or when it was still waiting in the queue at the reset, and so runs
@@ -38,7 +38,7 @@ export interface StartLimitRow {
   counted: StartLimit | null;
   /**
    * The names of the limits this start raised: the one its binding grants (`grants`), and the
-   * one an operator's grant let it past (`archon trigger retry --grant`).
+   * one an operator's grant let it past (`archon start retry --grant`).
    */
   grants: readonly string[];
 }
@@ -146,7 +146,7 @@ export async function withLimitBindings(
   }));
 }
 
-/** Why admission refused a start at its limit, written where `trigger inspect` shows it. */
+/** Why admission refused a start at its limit, written where `start inspect` shows it. */
 export function startLimitRefusal(standing: StartLimitStanding, itemKey: string): string {
   const allowed = standing.starts + standing.granted;
   const since =

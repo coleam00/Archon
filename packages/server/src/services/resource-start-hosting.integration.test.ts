@@ -1696,7 +1696,7 @@ if (sub === 'resolve') {
       const runId = (await bindingOf('first')).disposition?.requestId;
       expect(line).toMatchObject({
         runId,
-        recoveryCommand: `archon trigger inspect ${runId ?? ''}`,
+        recoveryCommand: `archon start inspect ${runId ?? ''}`,
       });
     } finally {
       logged.restore();

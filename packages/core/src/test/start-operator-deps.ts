@@ -55,6 +55,8 @@ function inspectionOf(
     outcome: written.outcome,
     reason: null,
     bindings: (answer.status === 'damaged' ? [] : written.bindings).map(intent => ({
+      startId: ids.requestId,
+      codebaseId: null,
       receiptId: receipt.id,
       bindingId: intent.bindingId,
       bindingRevision: intent.bindingRevision,
@@ -73,20 +75,25 @@ function inspectionOf(
     })),
     damagedBindings:
       answer.status === 'damaged'
-        ? written.bindings.map(({ bindingId }) => ({ bindingId, error: answer.error }))
+        ? written.bindings.map(({ bindingId }) => ({
+            bindingId,
+            startId: ids.requestId,
+            error: answer.error,
+          }))
         : [],
   };
 }
 
 /**
  * Deps that start a run in `codebase` for `conversation` through `runStart`, as the operator
- * the host names, and answer as `answer` says. `written` holds each start the operation wrote.
+ * the host names, and answer as `answer` says. `written` holds each start the operation wrote, all
+ * read back under `startId`.
  */
 export function startOperatorDeps(
   codebase: Codebase,
   conversation: Pick<Conversation, 'id' | 'platform_type' | 'user_id'>,
   answer: StartAnswer = { status: 'admitted' }
-): { deps: OperatorDeps; written: SourceReceiptAcceptance[]; runId: string } {
+): { deps: OperatorDeps; written: SourceReceiptAcceptance[]; startId: string; runId: string } {
   const written: SourceReceiptAcceptance[] = [];
   const ids = { requestId: randomUUID(), runId: randomUUID() };
   const codebases = {
@@ -125,7 +132,7 @@ export function startOperatorDeps(
       'run start dep'
     ),
   });
-  return { deps, written, runId: ids.runId };
+  return { deps, written, startId: ids.requestId, runId: ids.runId };
 }
 
 /**

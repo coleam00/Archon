@@ -25,6 +25,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
       drainedHosts: ['ran'],
       refusedStarts: [
         {
+          startId: 'start-1',
           receiptId: 'r-1',
           bindingId: 'timer',
           hostId: 'failed',

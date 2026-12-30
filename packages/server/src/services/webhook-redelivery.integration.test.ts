@@ -4,7 +4,7 @@
  * while mapping the event, or while its wake was resolved) starts again when the delivery is
  * redelivered after the cause is fixed: through the real GitHub and Standard
  * Webhooks plugins, the real receive path and a real SQLite store. The message of a source that
- * can map it again, as Standard Webhooks can, is kept too, and `archon trigger retry` starts it
+ * can map it again, as Standard Webhooks can, is kept too, and `archon start retry` starts it
  * without its sender; a GitHub delivery only its redelivery brings back.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -18,8 +18,8 @@ import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/conne
 import { sourceBells } from '@archon/core/db/source-bells';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { invokeOperation } from '@archon/core/operations/operation';
-import { triggerOperationEntries } from '@archon/core/operations/trigger-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
+import { startOperationEntries } from '@archon/core/operations/start-operations';
+import { startRetryDeps } from '@archon/core/operations/start-retry';
 import { sweepKeptMessages } from '@archon/core/db/kept-messages';
 import { keptMessageRetry } from '@archon/core/workflows/kept-message-retry';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
@@ -78,7 +78,7 @@ afterEach(async () => {
 
 const store = () => createWorkflowStore();
 
-/** `trigger retry` of one receipt, as the operation asks for it. */
+/** `start retry` of one receipt, as the operation asks for it. */
 const retryAlone = (receiptId: string) => {
   const host = createSqlWorkflowHost();
   return retryRefusedStart(host, keptMessageRetry(host, bundledSourcePlugins), receiptId);
@@ -311,7 +311,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     expect(retries).toMatchObject([{ delivery_id: `${refusedId}:other` }]);
   });
 
-  test('attention and trigger retry name the redelivery, not a retry or a fire', async () => {
+  test('attention and start retry name the redelivery, not a retry or a fire', async () => {
     const refusing = await github([
       checkBinding({ inputMapping: { result: { source: 'field', field: 'check.result' } } }),
     ]);
@@ -331,7 +331,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     const [item] = items;
     const text = (item === undefined ? [] : attentionItemWithoutRunLines(item)).join('\n');
     expect(text).toContain(route);
-    expect(text).not.toContain('archon trigger retry --receipt');
+    expect(text).not.toContain('archon start retry --start');
     expect(text).not.toContain('fire the binding');
 
     const retried = await retryAlone(refused?.id ?? '');
@@ -651,18 +651,22 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
 
   const retrySameFault = async (receipt: string, bindingId?: string) =>
     invokeOperation(
-      triggerOperationEntries.triggerRetry,
+      startOperationEntries.startRetry,
       {
-        ...triggerRetryDeps(createSqlWorkflowHost(), bundledSourcePlugins),
+        ...startRetryDeps(createSqlWorkflowHost(), bundledSourcePlugins),
         hostWaking: 'wakes_none',
         drainsHost: () => false,
         userOf: async () => null,
       },
-      { receipt, ...(bindingId === undefined ? {} : { binding: bindingId }), sameFault: true },
+      {
+        start: receipt,
+        ...(bindingId === undefined ? {} : { binding: bindingId }),
+        sameFault: true,
+      },
       { kind: 'operator' },
       'test'
     );
-  /** What `trigger inspect` prints of a receipt whose refusal its source worded without the event. */
+  /** What `start inspect` prints of a receipt whose refusal its source worded without the event. */
   const inspect = async (id: string) => {
     const receipt = await store().getStartReceipt(id);
     return receipt?.sourceInstanceId === 'quoting' ? null : receipt;
@@ -698,7 +702,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     const named = entry?.start.receiptId ?? '';
     const shown = entry === undefined ? [] : attentionItemWithoutRunLines(entry);
     expect(shown.join('\n')).toContain(
-      `archon trigger retry --receipt ${named} --binding react --same-fault`
+      `archon start retry --start ${entry?.start.startId ?? ''} --same-fault`
     );
     expect((await kept()).map(({ headers }) => Object.keys(JSON.parse(headers)))).toEqual([
       ['webhook-id'],
@@ -861,7 +865,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     expect(entry).toMatchObject({ messages: { count: 1, kept: 0 }, start: { retryable: false } });
     const shown = entry === undefined ? '' : attentionItemWithoutRunLines(entry).join('\n');
     expect(shown).toContain('when its sender sends it again with the same id and body');
-    expect(shown).not.toContain('archon trigger retry --receipt');
+    expect(shown).not.toContain('archon start retry --start');
     expect(await retrySameFault(entry?.start.receiptId ?? '')).toMatchObject({
       result: { started: [], notStarted: [{}] },
     });

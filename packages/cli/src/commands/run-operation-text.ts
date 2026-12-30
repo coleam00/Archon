@@ -32,7 +32,7 @@ import { resumedOverElsewhereLines } from '@archon/workflows/owner-elsewhere-tex
 import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
 import { describeOpenRestart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
 import { queuedStartLines, readQueuedStart } from './queued-start-text';
 
@@ -208,11 +208,11 @@ async function restartedLines(run: RunRestarted, store: OperationTextStore): Pro
   if (run.newRunId === null)
     return [
       alreadyRequested
-        ? `${already}, as receipt ${run.receiptId}, which waits for its host to prepare it.`
+        ? `${already}, as ${startText(run)}, which waits for its host to prepare it.`
         : `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
       `Workflow: ${run.workflowName}`,
-      `Inspect it: archon trigger inspect ${run.receiptId}`,
-      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run.receiptId)}`] : []),
+      `Inspect it: ${inspectStartCommand(run)}`,
+      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run)}`] : []),
     ];
   if (run.status === 'queued')
     return [
@@ -238,7 +238,7 @@ async function startedLines(start: RunStarted, store: OperationTextStore): Promi
     return [
       'Start recorded; it waits for its host to prepare it.',
       head,
-      `Inspect it: archon trigger inspect ${start.receiptId}`,
+      `Inspect it: ${inspectStartCommand(start)}`,
     ];
   if (start.status === 'queued')
     return [`Start recorded as ${start.runId}`, ...(await queuedLines(start.runId, store))];

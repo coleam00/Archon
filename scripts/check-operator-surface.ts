@@ -107,6 +107,7 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
       'packages/cli/src/commands/workflow-continuations.ts',
       'packages/cli/src/commands/workflow-wait-continuation.ts',
       'packages/cli/src/commands/workflow-isolation.ts',
+      'packages/cli/src/commands/start.ts',
       'packages/cli/src/commands/trigger.ts',
       'packages/cli/src/commands/trigger-receipt.ts',
       // `trigger check` loads the wake's source plugins, which take the engine's receipt writes.

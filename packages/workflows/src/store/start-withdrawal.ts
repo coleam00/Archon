@@ -67,7 +67,7 @@ export interface KeptMessage {
   request: WebhookSourceRequest;
 }
 
-/** Withdrawing a start that has not run (`archon trigger withdraw`), and reading those withdrawn. */
+/** Withdrawing a start that has not run (`archon start withdraw`), and reading those withdrawn. */
 export interface IStartWithdrawalStore {
   /**
    * Withdraw a queued request (`QueuedWithdrawal`). One whose stored launch does not read is

@@ -399,7 +399,11 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         before?.bindings.filter(entry => entry.bindingId !== 'sibling')
       );
       expect(read?.damagedBindings).toEqual([
-        { bindingId: 'sibling', error: expect.stringContaining(`'sibling' of receipt '${id}'`) },
+        {
+          bindingId: 'sibling',
+          startId: expect.any(String),
+          error: expect.stringContaining(`'sibling' of receipt '${id}'`),
+        },
       ]);
       expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
         { receiptId: id, bindingId: 'binding', status: 'pending' },
@@ -540,6 +544,93 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         { status: 'complete', disposition: { status: 'queued', requestId: prepared.run.id } },
       ]);
       expect(await requestIdNow()).toEqual([prepared.run.id]);
+    });
+    /**
+     * A start queued behind a run that fills its slot, what `prepare` and `sendBack` do to it, and
+     * `named`: the start each id finds.
+     */
+    const behindHolder = async () => {
+      const holder = { ...start(), capacity: 1 };
+      await store.admitResourceStart(holder);
+      const input = acceptance();
+      input.bindings[0] = { ...binding, resource: holder.resource, capacity: 1 };
+      await store.acceptStartReceipt(input);
+      const origin = { receiptId: input.receipt.id, bindingId: binding.bindingId };
+      const read = async () => (await store.getStartReceipt(origin.receiptId))?.bindings[0];
+      return {
+        origin,
+        read,
+        named: (ids: string[]) => Promise.all(ids.map(id => store.findStart(id))),
+        prepare: async (id: string) => {
+          const identity = { ...origin, ownerId: crypto.randomUUID() };
+          expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+          const prepared = launch();
+          prepared.run.id = id;
+          prepared.run.metadata = { resource_start: origin };
+          expect(
+            await store.completeStartBindingPreparation({ ...identity, launch: prepared })
+          ).toMatchObject({ status: 'queued', requestId: id });
+          expect(await read()).toMatchObject({ startId: id, requestId: id });
+        },
+        sendBack: async (requestId: string) =>
+          expect(
+            await store.returnQueuedStartToPreparation({ ...origin, requestId })
+          ).not.toBeNull(),
+      };
+    };
+    test('a start keeps its id each time it is sent back and prepared again, and the id always finds it', async () => {
+      const { origin, read, named, prepare, sendBack } = await behindHolder();
+      const id = (await read())?.startId ?? '';
+      expect(await named([id])).toEqual([origin]);
+      for (let time = 0; time < 2; time++) {
+        await prepare(id);
+        expect((await store.getResourceStartRequest(id))?.status).toBe('queued');
+        await sendBack(id);
+        expect(await read()).toMatchObject({ startId: id, status: 'pending', withdrawn: false });
+        expect(await named([id])).toEqual([origin]);
+      }
+    });
+    test('a start an older binary recorded without an id keeps the id it was first prepared under', async () => {
+      const { origin, read, named, prepare, sendBack } = await behindHolder();
+      await harness.forgetStartId(origin.receiptId, origin.bindingId);
+      expect((await read())?.startId).toBeNull();
+      const first = crypto.randomUUID();
+      await prepare(first);
+      expect(await named([first])).toEqual([origin]);
+      await sendBack(first);
+      expect((await read())?.startId).toBe(first);
+      await prepare(first);
+    });
+    test('a start an older binary prepared under an id of its own is found by both ids', async () => {
+      const { origin, read, named, prepare, sendBack } = await behindHolder();
+      const recorded = (await read())?.startId ?? '';
+      const own = crypto.randomUUID();
+      await prepare(own);
+      expect(await named([recorded, own])).toEqual([origin, origin]);
+      await sendBack(own);
+      expect((await read())?.startId).toBe(recorded);
+      await prepare(recorded);
+      expect(await named([recorded, own, crypto.randomUUID()])).toEqual([origin, origin, null]);
+    });
+    test('each start of a receipt has an id of its own, and withdrawing one leaves the other', async () => {
+      const input: SourceReceiptAcceptance = {
+        receipt: acceptance().receipt,
+        outcome: 'matched',
+        bindings: [binding, { ...binding, bindingId: 'second' }],
+      };
+      await store.acceptStartReceipt(input);
+      const read = async () => (await store.getStartReceipt(input.receipt.id))?.bindings ?? [];
+      const ids = (await read()).map(({ startId }) => startId ?? '');
+      expect(new Set(ids).size).toBe(2);
+      const second = await store.findStart(ids[1] ?? '');
+      expect(second).toEqual({ receiptId: input.receipt.id, bindingId: 'second' });
+      if (second === null) return;
+      const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
+      expect(await store.withdrawStartBinding({ ...second, from: 'unprepared', act })).toBe(true);
+      expect((await read()).map(({ status, withdrawn }) => [status, withdrawn])).toEqual([
+        ['pending', false],
+        ['complete', true],
+      ]);
     });
     test('a queued start whose binding does not read leaves the queue for preparation, which reports it', async () => {
       const queue = async (deliveryId: string) => {
@@ -723,8 +814,9 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       const fired = acceptance();
       fired.receipt.sourceInstanceId = 'cron-nightly';
       const ended = acceptance();
+      const before = crypto.randomUUID();
       ended.receipt.deliveryId = 'ended';
-      ended.receipt.sourceActor = { source: RUN_ENDED_SOURCE_ACTOR, id: 'run-before' };
+      ended.receipt.sourceActor = { source: RUN_ENDED_SOURCE_ACTOR, id: before };
       await store.acceptStartReceipt(fired);
       await store.acceptStartReceipt(ended);
       const started = async (receiptId: string): Promise<string> =>
@@ -751,7 +843,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       });
       expect(originOf(byEnd)).toEqual({
         bindingId: binding.bindingId,
-        cause: { kind: 'run_ended', runId: 'run-before', sourceInstanceId: 'source' },
+        cause: { kind: 'run_ended', runId: before, sourceInstanceId: 'source' },
       });
       expect(originOf(lost)).toEqual({ bindingId: binding.bindingId, cause: null });
       expect(originOf(byHand)).toBeNull();

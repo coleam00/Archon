@@ -42,6 +42,7 @@ const host = {
 // Any existing folder outside a checkout.
 const cwd = tmpdir();
 const started: RunStarted = {
+  startId: 'run-1',
   receiptId: 'receipt-1',
   workflowName: 'build',
   status: 'admitted',

@@ -56,14 +56,9 @@ import {
   type MissingTarget,
   missingRunLines,
   missingStartFields,
-  type ReturnedStart,
-  type WaitingTarget,
+  type WaitingStart,
 } from './run-target';
-import {
-  describeUnqueuedStart,
-  describeWaitingStart,
-  unqueuedStartName,
-} from './queued-start-text';
+import { describeWaitingStart, startLabel } from './queued-start-text';
 import type { CapacityWait } from '@archon/workflows/capacity-wait';
 import { capacityWaitLines } from './capacity-wait-text';
 import { printDefinitions } from './workflow-definitions-text';
@@ -168,11 +163,12 @@ async function stallMessageStatusLines(
 
 /**
  * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
- * run, with how its start ended when it had one. `runId` is null for a start that was never queued.
+ * run, with how its start ended when it had one. `runId` is null for a start an
+ * older binary recorded without an id.
  */
 export type WaitOutcome =
   | Exclude<RunWaitResult, { kind: 'not_found' }>
-  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingTarget['kind'] }
+  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingStart['kind'] }
   | { kind: 'not_found'; runId: string | null; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
@@ -187,7 +183,7 @@ export async function writeWaitOutcome(
 
 /**
  * The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it,
- * null for a start on an item that was never queued.
+ * null for a start on an item that an older binary recorded without an id.
  */
 export function waitOutcomePayload(
   runId: string | null,
@@ -215,7 +211,7 @@ export function waitOutcomePayload(
 
 /**
  * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
- * was waited on when it has no run id (`unqueuedStartName`).
+ * was waited on when it has no run id (`startLabel`).
  */
 export function formatWaitOutcome(
   watchedRunId: string | null,
@@ -309,32 +305,27 @@ export function announceWaitAttached(
   });
 }
 
-/** Say on stderr that the wait is waiting for a start that was never queued, so it has no run id. */
-export function announceWaitUnqueued(
-  workflow: string | null,
-  start: ReturnedStart['start'],
-  json?: boolean
-): Promise<void> {
-  const { lines, json: fields } = describeUnqueuedStart(workflow, start);
-  const text = `\n${lines.join('\n')}`;
-  const name = unqueuedStartName(workflow, start.receiptId);
-  return announceWaiting({ runId: null, name }, 'pending', json, text, { start: fields });
-}
-
 /** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
 export async function announceWaitStart(
   store: Parameters<typeof describeWaitingStart>[0],
-  target: WaitingTarget,
+  waiting: WaitingStart,
   json?: boolean
 ): Promise<void> {
-  const start = await describeWaitingStart(store, target);
+  const start = await describeWaitingStart(store, waiting);
   const text = `\n${start.lines.join('\n')}`;
-  return announceWaiting(target.request.id, target.kind, json, text, { start: start.json });
+  const waited =
+    waiting.kind === 'queued'
+      ? waiting.request.id
+      : (waiting.startId ?? {
+          runId: null,
+          name: startLabel(waiting.workflow, { ...waiting.start, startId: null }),
+        });
+  return announceWaiting(waited, waiting.kind, json, text, { start: start.json });
 }
 
 function announceWaiting(
   waited: string | { runId: null; name: string },
-  observedStatus: WorkflowRunStatus | WaitingTarget['kind'],
+  observedStatus: WorkflowRunStatus | WaitingStart['kind'],
   json: boolean | undefined,
   text: string,
   fields: Record<string, unknown>

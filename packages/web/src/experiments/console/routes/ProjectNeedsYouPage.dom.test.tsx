@@ -338,8 +338,8 @@ const refused = stopped('run-2', 'issue-300', 'link', [
   "link ended as 'waiting'; a start it caused was refused",
   'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: no default AI provider is set',
   'set one: archon ai default <provider>',
-  'once that is fixed, start it again from its recorded start: archon trigger retry --receipt receipt-1 (a start a run caused starts again only while its trigger file is unchanged since the refusal)',
-  'see the refusal: archon trigger inspect receipt-1',
+  'once that is fixed, start it again from its recorded start: archon start retry --start receipt-1 (a start a run caused starts again only while its trigger file is unchanged since the refusal)',
+  'see the refusal: archon start inspect receipt-1',
 ]);
 const unfollowed = stopped('run-3', 'issue-301', 'split', [
   "split ended as 'waiting'; no step followed it",
@@ -468,7 +468,7 @@ test('the tab and its badge show what the server lists for the project, a key-on
     pausedAt: null,
     start: { requestId: 'request-1', resource: 'build', hostId: 'host-1', behind: 1 },
   };
-  const withdraw = 'withdraw it: archon trigger withdraw --request request-1';
+  const withdraw = 'withdraw it: archon start withdraw --start request-1';
   const originalFetch = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = Object.assign(

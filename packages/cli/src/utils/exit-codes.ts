@@ -59,13 +59,13 @@ export const OPERATION_EXITS = {
     },
     interrupted: { code: 130, means: 'Ctrl-C stopped following; the start or its run goes on' },
   },
-  triggerWithdraw: {
+  startWithdraw: {
     sourceLeft: {
       code: 1,
       means: 'Failed or used wrongly, or withdrawn with its captured source left on disk',
     },
   },
-  triggerRetry: {
+  startRetry: {
     messagesLeft: {
       code: 1,
       means: 'Failed or used wrongly, or with --same-fault: a message did not start',

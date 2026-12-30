@@ -2568,6 +2568,7 @@ describe('live runs', () => {
   };
   const queued: HeldStart = {
     kind: 'queued',
+    startId: 'queued-run',
     requestId: 'queued-run',
     hostId: 'host',
     resource: 'pool',

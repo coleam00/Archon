@@ -20,6 +20,7 @@ import { queuedItemStartSchema } from '@archon/workflows/schemas/resource-start'
 import { isLiveRunStatus, type WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readItemState, type WorkOrderStore } from '@archon/workflows/work-order';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { z } from 'zod';
 import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-config';
 import { itemAct } from './item-act';
@@ -93,13 +94,18 @@ const keepsSchema = z.object({
   /** Pending, running or paused: each resumes on the config it started with. */
   runs: z.array(targetRunSchema),
   /**
-   * Queued with a sealed launch; `archon trigger withdraw --request <requestId>` and a new start
+   * Queued with a sealed launch; `archon start withdraw --start <requestId>` and a new start
    * replace it.
    */
   queued: z.array(queuedItemStartSchema.pick({ requestId: true, workflow: true })),
   /** Being prepared now, so it may have read the config before the set. */
   preparing: z.array(
-    z.object({ receiptId: z.string(), bindingId: z.string(), workflow: z.string().nullable() })
+    z.object({
+      startId: startIdSchema,
+      receiptId: z.string(),
+      bindingId: z.string(),
+      workflow: z.string().nullable(),
+    })
   ),
 });
 
@@ -154,7 +160,12 @@ async function keepsOf(
     })),
     preparing: preparing
       .filter(start => start.item?.id === item.id)
-      .map(({ receiptId, bindingId, workflow }) => ({ receiptId, bindingId, workflow })),
+      .map(({ startId, receiptId, bindingId, workflow }) => ({
+        startId,
+        receiptId,
+        bindingId,
+        workflow,
+      })),
   };
 }
 

@@ -8,8 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { clockPass, startOwedClockTimes } from './clock-pass';
+import { clockRules } from './clock-rules';
 import { clockFileText, minutesPastEight, placeClockFile } from './clock-rules.test-fixture';
+import { readEvents } from './events-read';
 import { createFileWorkflowHost } from './file-host';
+import { fireBinding } from './fire-binding';
 import type { WorkflowHost } from './host-store';
 import { readClockBindings, readFireOnlyBindings, readOnBindings } from './trigger-files';
 
@@ -100,6 +103,34 @@ test('a rule on a host the caller does not drain stays owed, and one that cannot
   expect(second.failures).toEqual(first.failures);
   expect(second.news).toEqual([]);
   expect((await passAt(now)).started.map(({ bindingId }) => bindingId)).toEqual(['elsewhere']);
+});
+
+test('the event list names the start of the last time by its id', async () => {
+  const file = await placeClockFile(home, { runAsUserId });
+  const [rule] = await clockRules(
+    host.deps.store,
+    (await readClockBindings(triggers)).bindings,
+    new Date()
+  );
+  if (rule === undefined) throw new Error('Expected a rule');
+  const { receiptId } = await fireBinding(host, {
+    file,
+    config: rule.file.config,
+    eventInputs: undefined,
+    clockTime: rule.last,
+    caller: { kind: 'timer' },
+  });
+  const receipt = await host.deps.store.getStartReceipt(receiptId);
+  const { projects } = await readEvents({
+    bundled: {},
+    codebases: host.records.codebases,
+    store: host.deps.store,
+  });
+  const startId = receipt?.bindings[0]?.startId;
+  expect(startId).toBeString();
+  expect(projects.flatMap(({ clocks }) => clocks)).toMatchObject([
+    { last: { standing: 'recorded', startId, receiptId } },
+  ]);
 });
 
 test('a file with clock that does not read is reported by itself, and by no other reader', async () => {

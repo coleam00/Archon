@@ -249,8 +249,8 @@ describe('a stopped refusal with a reason a newer binary wrote', () => {
     expect(lines[0]).toBe(
       "the start of review (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: a reason this version of Archon does not know ('reason_from_a_newer_archon')"
     );
-    expect(lines.some(line => line.includes('archon trigger retry'))).toBe(true);
-    expect(lines.at(-1)).toBe('see the refusal: archon trigger inspect r-1');
+    expect(lines.some(line => line.includes('archon start retry'))).toBe(true);
+    expect(lines.at(-1)).toBe('see the refusal: archon start inspect r-1');
   });
 
   test('reads as a stopped attention item, as the attention feed parses it', () => {
@@ -291,8 +291,8 @@ describe('a stopped refusal whose inputs were refused while mapped', () => {
     expect(lines.slice(1)).toEqual([
       'its binding is .archon/triggers/review.yaml',
       'fix: archon trigger remove b-1',
-      'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
-      'see the refusal: archon trigger inspect r-1',
+      'archon start retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
+      'see the refusal: archon start inspect r-1',
     ]);
   });
 });
@@ -310,7 +310,7 @@ describe('a stopped refusal made after its start was recorded, with no start kep
       },
     ]);
     expect(lines).toContain(
-      'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+      'archon start retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
     );
   });
 });
@@ -329,7 +329,7 @@ describe('a stopped wake refused while it mapped', () => {
       },
     ]);
     expect(lines.slice(1, -1)).toEqual([
-      "archon trigger retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
+      "archon start retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
     ]);
   });
 });
@@ -594,9 +594,9 @@ describe('a start refused at its used limit', () => {
     workflow: 'build',
   };
   const granted =
-    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding b-1 --grant";
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon start retry --start r-1 --binding b-1 --grant";
   const plainRetry = (lines: string[]) =>
-    lines.filter(line => line.includes('archon trigger retry') && !line.includes('--grant'));
+    lines.filter(line => line.includes('archon start retry') && !line.includes('--grant'));
 
   test('on its causing run, offers an answer or a granted retry, and no plain retry', () => {
     const lines = attentionItemWithoutRunLines({
@@ -619,6 +619,7 @@ describe('a start refused at its used limit', () => {
       ref: 'refused:r-1:b-1',
       item,
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'b-1',
         hostId: null,
@@ -654,8 +655,8 @@ test("a run's stop record shows the way past its limit, as attention does", () =
     workflow: 'review',
   };
   const recorded = runStopRecordLines(ID, { limit: { ...limit, receiptId: 'r-1' } }).join('\n');
-  expect(recorded).toContain('archon trigger inspect r-1');
-  expect(recorded).toContain('archon trigger retry --receipt r-1 --binding b-1 --grant');
+  expect(recorded).toContain('archon start inspect r-1');
+  expect(recorded).toContain('archon start retry --start r-1 --binding b-1 --grant');
   // An older stop names no receipt to retry: the by-hand route instead.
   const older = runStopRecordLines(ID, { limit }).join('\n');
   expect(older).toContain('or a start of review by hand');
@@ -680,6 +681,7 @@ describe('messages a rule refused for the same fault', () => {
       kind: 'refused_start',
       ref: 'refused-messages:k',
       start: {
+        startId: null,
         receiptId: 'r-9',
         bindingId: 'alerts',
         hostId: null,
@@ -710,7 +712,7 @@ describe('messages a rule refused for the same fault', () => {
     );
     expect(lines.join('\n')).toContain('when its sender sends it again with the same id and body');
     expect(lines.join('\n')).toContain(
-      'archon trigger withdraw --request r-9 --binding alerts --same-fault'
+      'archon start withdraw --start r-9 --binding alerts --same-fault'
     );
     // The entry is no binding's newest start: another start of the binding clears nothing.
     expect(lines.join('\n')).not.toContain('it clears when the binding next starts');
@@ -744,6 +746,7 @@ describe('a start its source rejected, listed on its item', () => {
       ref: 'refused:r-1:b-1',
       item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'b-1',
         hostId: null,

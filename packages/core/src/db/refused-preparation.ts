@@ -70,7 +70,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
 
 async function markRejected(query: Query, input: FailedPreparation): Promise<boolean> {
   const result = await query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = $4, preparation_error = $5, forge_refusal = $6, refusal = $7, updated_at = ${getDialect().now()}
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = $4, preparation_error = $5, forge_refusal = $6, refusal = $7, codebase_id = COALESCE($8, codebase_id), updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
     [
       input.receiptId,
@@ -80,6 +80,7 @@ async function markRejected(query: Query, input: FailedPreparation): Promise<boo
       input.error,
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
       storedRefusal(rejectedPreparationRefusal(input)),
+      input.codebaseId ?? null,
     ]
   );
   return result.rowCount === 1;

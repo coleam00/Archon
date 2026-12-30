@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A start whose preparation a fault stops, through the CLI as it ships: the command that made it,
- * `trigger inspect` and `workflow attention` each say why, and a later drain starts it.
+ * `start inspect` and `workflow attention` each say why, and a later drain starts it.
  */
 import { queuedStarts } from '../test-support/in-process-executor';
 import { expect, test } from 'bun:test';
@@ -68,16 +68,16 @@ test('a start that could not be prepared is refused with its reason, listed, and
   );
   expect(asText.stderr).toContain('ENOTDIR');
 
-  const inspected = await cli('trigger', 'inspect', receiptId);
+  const inspected = await cli('start', 'inspect', receiptId);
   expect(inspected.stdout).toContain('ENOTDIR');
 
   const attention = await cli('workflow', 'attention', '--all');
-  expect(attention.stdout).toContain(`the start of hello (receipt ${receiptId}) did not begin`);
+  expect(attention.stdout).toContain(`start ${String(refusal.startId)} (hello) did not begin`);
   expect(attention.stdout).toContain(drain);
 
   expect((await cli('trigger', 'drain', '--host', 'host')).status).toBe(0);
   // Both starts use the checkout in place, so the second waits its turn behind the first.
   expect(queuedStarts()).toHaveLength(1);
-  expect((await cli('trigger', 'inspect', receiptId)).stdout).not.toContain('ENOTDIR');
+  expect((await cli('start', 'inspect', receiptId)).stdout).not.toContain('ENOTDIR');
   expect((await cli('workflow', 'attention', '--all')).stdout).not.toContain('did not begin');
 }, 60_000);

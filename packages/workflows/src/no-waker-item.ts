@@ -5,6 +5,7 @@
 import { NO_WAKER_REF } from './attention-item-refs';
 import { runProject, type AttentionQueueItem, type CodebaseCache } from './attention-queue';
 import { damagedReceiptText } from './drain-failed-items';
+import { startText } from './start-commands';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
 import { WAKE_SCHEDULE_INSTALL_COMMAND, WAKE_WATCH_COMMAND } from './wake-schedule-commands';
@@ -147,9 +148,9 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       item.starts.map(start => {
         switch (start.kind) {
           case 'trigger':
-            return `${start.workflow ?? '(workflow does not read)'}  binding ${start.bindingId}  receipt ${start.receiptId}`;
+            return `${start.workflow ?? '(workflow does not read)'}  ${startText(start)}`;
           case 'queued':
-            return `request ${start.requestId}  on ${start.resource}`;
+            return `${startText({ startId: start.requestId })}  on ${start.resource}`;
           case 'damaged_receipt':
             return damagedReceiptText(start.document);
         }

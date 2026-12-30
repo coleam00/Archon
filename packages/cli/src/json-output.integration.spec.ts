@@ -158,7 +158,7 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
   'trigger schedule': () => [{ argv: ['trigger', 'schedule', 'status', '--binding', TRIGGER] }],
   'trigger fire': () => [{ argv: ['trigger', 'fire', '--binding', TRIGGER] }],
   'trigger list': () => [{ argv: ['trigger', 'list'] }],
-  'trigger inspect': () => [{ argv: ['trigger', 'inspect', receiptId] }],
+  'start inspect': () => [{ argv: ['start', 'inspect', receiptId] }],
   'trigger drain': () => [{ argv: ['trigger', 'drain', '--host', 'host'] }],
   'trigger remove': () => [{ argv: ['trigger', 'remove', 'nightly'] }],
   'trigger whoami': () => [{ argv: ['trigger', 'whoami'] }],

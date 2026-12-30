@@ -143,7 +143,8 @@ export function getRunLogPathForRoot(root: string, workflowRunId: string): strin
 /**
  * Get a run's frozen workflow source directory from an already-resolved project root:
  * `<workflowSourceRoot>/runs/<id>`. The same `runs/<id>` shape as artifacts, keyed by
- * the same run id, so one run's source and output are siblings under one project.
+ * the same run id, so one run's source and output are siblings under one project. A run a
+ * recorded start made has its source at {@link getCaptureSourceDir} instead.
  *
  * A run captured by a current build holds a directory link here into the project's shared
  * store ({@link getWorkflowSourceStoreDirForRoot}); a run captured before the store existed
@@ -152,6 +153,21 @@ export function getRunLogPathForRoot(root: string, workflowRunId: string): strin
  */
 export function getRunWorkflowSourceDirForRoot(root: string, workflowRunId: string): string {
   return join(getStoragePathsForRoot(root).workflowSourceRoot, 'runs', workflowRunId);
+}
+
+/**
+ * Where one capture of a start's source lies: `runs/<run id>.<capture id>`, beside `runSourceDir`
+ * ({@link getRunWorkflowSourceDirForRoot}). A start keeps its id when it is prepared again, so two
+ * captures can have one run id: each has a path of its own, and removing one leaves the other. The
+ * launch records the exact path.
+ */
+export function getCaptureSourceDir(runSourceDir: string, captureId: string): string {
+  return `${runSourceDir}.${captureId}`;
+}
+
+/** The run id an entry of `workflow-source/runs/` is named for, with or without a capture's. */
+export function runIdOfSourceDirName(name: string): string {
+  return name.split('.', 1)[0] ?? name;
 }
 
 /**

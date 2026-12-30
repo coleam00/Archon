@@ -204,6 +204,9 @@ export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdra
   });
 }
 
+/** The id of the start each binding of a receipt makes, the same at every call. */
+export type StartIds = (bindingId: string) => string;
+
 type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
 
 /**
@@ -365,6 +368,7 @@ async function carriedFromWaitingRun(
 async function resolveWake(
   query: TransactionQuery,
   receiptId: string,
+  startId: string,
   binding: ResourceStartBindingIntent & { wake: NonNullable<ResourceStartBindingIntent['wake']> },
   { projectKey, foreignRepo, inputProblems }: PreparedWake,
   wakeStart: WakeStart | undefined
@@ -436,6 +440,7 @@ async function resolveWake(
     // the set closes. Whether a retry applies is read from the binding as it is written.
     await recordRunRefusedStart(query, row.run_id, {
       refused: {
+        startId,
         receiptId,
         bindingId: binding.bindingId,
         ...refused,
@@ -480,12 +485,14 @@ async function resolveWake(
  * `acceptance` with every binding that wakes resolved against the open waits, inside the
  * transaction that writes the receipt: a met wait's binding starts on its item, and any other
  * is recorded as not started. `prepared` holds, per binding id, what was read before the
- * transaction. The caller resolves only a first delivery.
+ * transaction, and `startIds` the ids its starts are written with. The caller resolves only a first
+ * delivery.
  */
 export async function resolveWakes(
   query: TransactionQuery,
   acceptance: SourceReceiptAcceptance,
   prepared: ReadonlyMap<string, PreparedWake>,
+  startIds: StartIds,
   wakeStart?: WakeStart
 ): Promise<SourceReceiptAcceptance> {
   if (!acceptance.bindings.some(binding => binding.wake !== undefined)) return acceptance;
@@ -501,6 +508,7 @@ export async function resolveWakes(
     const resolved = await resolveWake(
       query,
       acceptance.receipt.id,
+      startIds(binding.bindingId),
       { ...binding, wake },
       prepared.get(binding.bindingId) ?? { projectKey: null, inputProblems: new Map() },
       wakeStart

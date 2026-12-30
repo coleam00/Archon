@@ -14,7 +14,7 @@ A start is one piece of work that is owed. Archon records it before anything run
 ## The words
 
 - A **rule** says "when X happens, start Y on Z". [Rules](/guides/triggers/) hold no state.
-- A **start** is one record of owed work. It waits, is prepared, may queue, and is handed to a process. From then on it is a run with its own status.
+- A **start** is one record of owed work. It waits, is prepared, may queue, and is handed to a process. From then on it is a run with its own status. It has one id, printed when it is recorded, and its run has the same id.
 - A **hold** keeps starts back until someone withdraws it, or until the item it waits for has landed.
 - A **resource** is a named slot. Runs that must not overlap share one.
 - A **blocker** is another run that a start waits behind. It is never the start's own run.
@@ -25,12 +25,14 @@ A start ends without a run when it is skipped or withdrawn. A refused start did 
 
 ```bash
 archon workflow attention --all      # refused starts, lost owners, hosts nobody drains
-archon trigger list                  # the latest starts, with refusals and holds
-archon trigger inspect <id>          # one start: its state, its blocker, what to do
+archon trigger list                  # the latest starts and their ids, with refusals and holds
+archon start inspect <start-id>      # one start: its state, its blocker, what to do
 archon workflow runs --item <key>    # everything started or waiting on one item
 ```
 
-`trigger inspect` takes the receipt id that `workflow run` and `trigger list` print, or the request id of a queued start. For a queued start, the request id is also the id its run will have, so `archon workflow get <id>` says what it waits for.
+The start id is `startId` in what `workflow run --json`, `trigger list` and attention print. It stays the same when the start waits under a hold, queues or is prepared again, so `archon workflow get <start-id>` says what it waits for, and later shows the run.
+
+One event can make several starts, one for each rule it matched. They share a receipt, and each has its own id. Every `archon start` command except `execute` also takes a receipt id; if the receipt made several starts, `retry`, `withdraw` and `recover-preparation` ask which with `--binding <binding-id>`. With a start id you need no binding, and one that did not make that start is refused. A start that Archon recorded before 0.22 may have no id of its own: name it by its receipt.
 
 | What you see | Why | What to do |
 |---|---|---|
@@ -39,7 +41,7 @@ archon workflow runs --item <key>    # everything started or waiting on one item
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
-| Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon trigger execute <request-id> --host <host-id>` |
+| Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon start execute <start-id> --host <host-id>` |
 | Nothing recorded | No watcher runs, the label was there before the first read, someone not in `labellers` added it, or no rule matched | `archon event list`, then [event sources](/guides/event-sources/) or [triggers](/guides/triggers/) |
 
 Archon never decides that a run or a start is dead because time passed. When it cannot prove that an owner is gone, you decide.
@@ -47,13 +49,13 @@ Archon never decides that a run or a start is dead because time passed. When it 
 ### Retry a refused start
 
 ```bash
-archon trigger retry --receipt <receipt-id>
+archon start retry --start <start-id>
 ```
 
 A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it.
 
 - To use the edits when a timer or a fire made the start, fire the rule again, with a new delivery id if the first fire had one.
-- When an event made it, neither a fire nor the same event sent again starts it. Start the right workflow by hand with the inputs that `archon trigger inspect <receipt-id>` shows, in `launch.inputs` and `eventInputs`, or have the sender send the event as a new one, with a new id.
+- When an event made it, neither a fire nor the same event sent again starts it. Start the right workflow by hand with the inputs that `archon start inspect <start-id>` shows, in `binding.intent.launch.inputs` and `binding.intent.eventInputs`, or have the sender send the event as a new one, with a new id.
 
 When the end of a run or an answer made the start, a retry works only while its trigger file is unchanged. If you fixed the file, start the stage by hand with the inputs the rule would have passed:
 
@@ -70,12 +72,12 @@ A [message that did not fit its event binding](/guides/event-sources/#when-a-mes
 ### Withdraw a start
 
 ```bash
-archon trigger withdraw --request <id>
+archon start withdraw --start <start-id>
 ```
 
-This drops a start that has no run yet, by its receipt id or its request id. `workflow cancel` refuses such a start, because there is no run to cancel. If one receipt has several starts, name one with `--binding <binding-id>`.
+This drops a start that has no run yet. `workflow cancel` refuses such a start, because there is no run to cancel.
 
-It also takes a refused start off attention, by its receipt id, when that start stops no item. One that stops its item is refused with `stops_item`: retry it, or end the item with `archon item end`.
+It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`.
 
 With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 

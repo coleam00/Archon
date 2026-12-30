@@ -95,15 +95,30 @@ describe('work that waits for a waker while none passes', () => {
       '  ready  (source forge)',
       'start a waker: start a waker',
     ]);
+    // One an older binary recorded has no id, and is named by its receipt.
+    const unprepared = ['s1', null].map(startId => ({
+      kind: 'trigger' as const,
+      startId,
+      receiptId: 'rc1',
+      bindingId: 'b1',
+      workflow: 'build',
+      reason: null,
+    }));
     const [undrained] = await noWakerItems(
       store,
-      sourceOf([], null, ['start a waker'], { starts: [start] }),
+      sourceOf([], null, ['start a waker'], { starts: [start, ...unprepared] }),
       now
     );
-    expect(undrained).toMatchObject({ continuations: [], rules: [], starts: [start] });
+    expect(undrained).toMatchObject({
+      continuations: [],
+      rules: [],
+      starts: [start, ...unprepared],
+    });
     expect(undrained && attentionItemWithoutRunLines(undrained)).toEqual([
-      '1 start waits for a drain, and nothing running drains it:',
-      '  request r1  on pool',
+      '3 starts wait for a drain, and nothing running drains them:',
+      '  start r1  on pool',
+      '  build  start s1',
+      '  build  the start of receipt rc1 (binding b1)',
       'start a waker: start a waker',
     ]);
   });

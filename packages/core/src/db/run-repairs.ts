@@ -22,6 +22,7 @@ import {
   initialRunMetadata,
   readContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
+import { startIdOf } from '@archon/workflows/resource-start-store';
 import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { getDatabase } from './connection';
 import { recordedText, storedStartCause } from './item-step';
@@ -59,8 +60,9 @@ async function readOpenRestarts(
     source_actor: unknown;
     status: OpenRestart['status'];
     request_id: string | null;
+    start_id: string | null;
   }>(
-    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS request_id,
+    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS request_id, b.start_id,
             CASE WHEN ${owed} THEN 'pending' ELSE q.status END AS status
        FROM remote_agent_start_receipts r
        JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
@@ -81,6 +83,7 @@ async function readOpenRestarts(
     });
     if (cause?.kind !== 'restart' || open.has(cause.runId)) continue;
     open.set(cause.runId, {
+      startId: startIdOf({ requestId: row.request_id, recordedId: row.start_id }),
       receiptId: row.id,
       status: row.status,
       runId: row.status === 'pending' ? null : row.request_id,

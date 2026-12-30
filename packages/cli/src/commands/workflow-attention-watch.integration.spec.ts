@@ -8,7 +8,7 @@
  * through the CLI command in this process); it exits 0 when its reader closes stdout; and a cursor it did
  * not issue exits 4. The rest watch through the engine in this process, where the runs
  * also execute: `workflow run` records the start, and its admitted start runs here as its
- * `trigger execute` owner would (`in-process-executor` keeps it from spawning one).
+ * `start execute` owner would (`in-process-executor` keeps it from spawning one).
  */
 import { multiAttentionWorkflows } from '../test-support/multi-attention-fixture';
 import {

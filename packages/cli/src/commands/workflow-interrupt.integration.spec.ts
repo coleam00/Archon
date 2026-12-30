@@ -2,7 +2,7 @@
 /**
  * A signal to the process that executes a run records why the run stopped, and the run
  * still resumes (#3479). `archon workflow run` records the start and the CLI drains it into
- * a detached `trigger execute` owner, so that owner is the process signalled here; the CLI
+ * a detached `start execute` owner, so that owner is the process signalled here; the CLI
  * that follows it never touches the run.
  *
  * Every part of this has to be real to mean anything: the signal must reach a genuine owner
@@ -116,17 +116,17 @@ function processInfo(pid: number): { ppid: number; command: string } | undefined
 }
 
 /**
- * The detached `trigger execute` owner above `pid`: the process that executes the run whose
+ * The detached `start execute` owner above `pid`: the process that executes the run whose
  * node or setup step `pid` is.
  */
 function executorAbove(pid: number): number {
   for (let current = pid; current > 1; ) {
     const info = processInfo(current);
     if (info === undefined) break;
-    if (info.command.includes('trigger execute')) return current;
+    if (info.command.includes('start execute')) return current;
     current = info.ppid;
   }
-  throw new Error(`no trigger execute owner above pid ${String(pid)}`);
+  throw new Error(`no start execute owner above pid ${String(pid)}`);
 }
 
 /** Wait until `pid` has exited. */

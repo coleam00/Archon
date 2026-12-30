@@ -9,6 +9,7 @@ import type { RefusedStart } from './resource-start-store';
 export type RefusedStartFields = RefusedStartQueueItem['start'];
 
 export function refusedStartFields({
+  startId,
   receiptId,
   bindingId,
   hostId,
@@ -20,6 +21,7 @@ export function refusedStartFields({
   retryable,
 }: Omit<RefusedStart, 'refusedAt' | 'messages' | 'codebase' | 'item'>): RefusedStartFields {
   return {
+    startId,
     receiptId,
     bindingId,
     hostId,

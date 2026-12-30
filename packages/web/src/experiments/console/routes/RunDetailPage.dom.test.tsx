@@ -112,7 +112,7 @@ test('a run whose owner is gone offers on its page what its Needs you card offer
 });
 
 test('an admitted start no process runs is not shown as running, and cannot be resumed', async () => {
-  const command = 'archon trigger execute run-1 --host h1';
+  const command = 'archon start execute run-1 --host h1';
   const root = await page({ status: 'pending' }, [stuck({ resumable: false, command })]);
   expect(root.querySelector('header')?.textContent).not.toContain('Running');
   expect(root.querySelector('header')?.textContent).toContain(command);
@@ -466,7 +466,7 @@ const detailWith = (open_restart: RawRun['open_restart']): Response =>
 test("abandon asks with the run's restart as it stands at the click, whatever the page loaded", async () => {
   const today = 'Abandon the build run? It is cancelled and cannot be resumed.';
   const receiptId = 'receipt-1';
-  const withdraw = 'archon trigger withdraw --request';
+  const withdraw = 'archon start withdraw --start';
   // The page reads the run once, before any restart; nothing refreshes it afterwards.
   const root = await page({ status: 'failed' }, []);
   let answer = (): Response => detailWith(undefined);
@@ -476,27 +476,30 @@ test("abandon asks with the run's restart as it stands at the click, whatever th
       await click(root, 'Abandon');
       answer = () =>
         detailWith({
+          startId: 'run-2',
           receiptId,
           status: 'pending',
           runId: null,
-          withdrawCommand: `${withdraw} receipt-1`,
+          withdrawCommand: `${withdraw} run-2`,
         });
       await click(root, 'Abandon');
       answer = () =>
         detailWith({
+          startId: 'run-2',
           receiptId,
           status: 'queued',
           runId: 'run-2',
           withdrawCommand: `${withdraw} run-2`,
         });
       await click(root, 'Abandon');
-      answer = () => detailWith({ receiptId, status: 'admitted', runId: 'run-2' });
+      answer = () =>
+        detailWith({ startId: 'run-2', receiptId, status: 'admitted', runId: 'run-2' });
       await click(root, 'Abandon');
       answer = () => Response.json({ error: 'database is locked' }, { status: 500 });
       await click(root, 'Abandon');
       expect(asked.slice(0, 4)).toEqual([
         today,
-        `${today} Its restart (receipt receipt-1) still waits to start and will run. To drop it: ${withdraw} receipt-1`,
+        `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
         `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
         `${today} Its restart run-2 keeps running.`,
       ]);
@@ -515,7 +518,12 @@ test('Resume on a page read before the restart was made starts nothing, and the 
   await askedWith(
     path => {
       paths.push(path);
-      return detailWith({ receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' });
+      return detailWith({
+        startId: 'run-2',
+        receiptId: 'receipt-1',
+        status: 'admitted',
+        runId: 'run-2',
+      });
     },
     async () => {
       await click(root, 'Resume');
@@ -557,7 +565,12 @@ test("a failed run's page offers Resume again by itself once its restart is no l
     const root = await page(
       {
         status: 'failed',
-        open_restart: { receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' },
+        open_restart: {
+          startId: 'run-2',
+          receiptId: 'receipt-1',
+          status: 'admitted',
+          runId: 'run-2',
+        },
       },
       []
     );

@@ -512,7 +512,10 @@ export function createAdmissionTransaction(
   ): Promise<ResourceStartDisposition> {
     const resource = await slot(intent.resource, intent.capacity);
     const previous = await request(intent.launch.run.id);
-    if (previous) return disposition(previous);
+    // A start prepared again after a drain sent it back: its earlier request, withdrawn and no
+    // longer its binding's, has the start's id too and is replaced.
+    if (previous && !(intent.receipt && previous.status === 'withdrawn'))
+      return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
     const held = decideStart({
       resource: {

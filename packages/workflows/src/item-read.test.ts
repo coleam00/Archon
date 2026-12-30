@@ -809,6 +809,7 @@ describe('reading an item', () => {
         listAllHeldItemStarts: async () => [
           {
             ...heldFields,
+            startId: 'ambiguous-start',
             receiptId: 'ambiguous',
             itemKey: item.key,
             projectKey: null,
@@ -817,6 +818,7 @@ describe('reading an item', () => {
           // Another key's unplaced start is not this item's to report.
           {
             ...heldFields,
+            startId: 'elsewhere-start',
             receiptId: 'elsewhere',
             itemKey: 'issue-99',
             projectKey: null,
@@ -830,6 +832,7 @@ describe('reading an item', () => {
     expect(read?.degraded).toContainEqual({
       type: 'degraded',
       reason: 'held_start_unplaced',
+      startId: 'ambiguous-start',
       receiptId: 'ambiguous',
       workflow: 'deliver',
       message: 'the checkout matches two projects',

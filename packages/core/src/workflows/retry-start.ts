@@ -1,5 +1,5 @@
 /**
- * `archon trigger retry`: a refused start built again once its cause is fixed, from the start
+ * `archon start retry`: a refused start built again once its cause is fixed, from the start
  * its binding recorded (`refusedStartRetryable`). A start a run's end, failure or settled
  * asks caused is rebuilt as a waiting start is when its file changes (`rebuildStart`), aimed
  * at the refused binding: the same trigger file, unchanged since the refusal, and the same
@@ -24,9 +24,11 @@ import {
 } from '@archon/workflows/schemas/start-grant';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { recordedStart } from '@archon/workflows/recorded-starts';
+import { retryStartCommand, startSubject } from '@archon/workflows/start-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
+import { noSuchBindingText } from './refused-message-entry';
 import {
   asksCheckoutMetadata,
   formOfSource,
@@ -86,7 +88,7 @@ export type KeptMessageRetry = (
  */
 export type RetryRefusedStartResult =
   | RetriedStart
-  | { kind: 'unknown_receipt'; message: string }
+  | { kind: 'unknown_start'; message: string }
   | { kind: 'not_grantable'; message: string }
   | { kind: 'not_refused'; message: string }
   | { kind: 'binding_required'; refused: string[]; message: string }
@@ -117,14 +119,17 @@ export async function retryRefusedStart(
 ): Promise<RetryRefusedStartResult> {
   const receipt = await host.deps.store.getStartReceipt(receiptId);
   if (!receipt)
-    return { kind: 'unknown_receipt', message: `Receipt ${receiptId} is not recorded.` };
+    return {
+      kind: 'unknown_start',
+      message: `No start and no start receipt has id ${receiptId}.`,
+    };
   const binding = refusedBinding(receipt, bindingId);
   if ('kind' in binding) return binding;
   if (!refusalRedelivers(binding.refusal)) return retryRecordedStart(host, receipt, binding, grant);
-  const granting = await grantable(host, receipt.id, binding, grant);
+  const granting = await grantable(host, binding, grant);
   if ('kind' in granting) return granting;
   const retried = await retryKept(receipt, binding.bindingId);
-  return retried.kind === 'not_kept' ? noStartRecorded(receipt.id, binding) : retried;
+  return retried.kind === 'not_kept' ? noStartRecorded(binding) : retried;
 }
 
 /** The retry of `binding`'s refused start from the one it recorded, for `retryRefusedStart`. */
@@ -135,9 +140,8 @@ async function retryRecordedStart(
   grant: ItemAct | undefined
 ): Promise<RetryRefusedStartResult> {
   const { store } = host.deps;
-  if (!refusedStartRetryable(binding.intent, binding.refusal))
-    return noStartRecorded(receipt.id, binding);
-  const granting = await grantable(host, receipt.id, binding, grant);
+  if (!refusedStartRetryable(binding.intent, binding.refusal)) return noStartRecorded(binding);
+  const granting = await grantable(host, binding, grant);
   if ('kind' in granting) return granting;
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
@@ -205,19 +209,18 @@ async function retryRecordedStart(
  */
 async function grantable(
   host: Pick<WorkflowHost, 'deps'>,
-  receiptId: string,
   binding: StartBindingInspection,
   act: ItemAct | undefined
 ): Promise<{ grant?: StartGrant } | { kind: 'not_grantable'; message: string }> {
   if (act === undefined) return {};
-  const refused = `Binding ${binding.bindingId} of receipt ${receiptId}`;
+  const refused = startSubject(binding);
   const limit = binding.refusal?.reason === 'start_limit' ? binding.refusal.limit : undefined;
   if (limit === undefined)
     return {
       kind: 'not_grantable',
       message: `${refused} was not refused at a start limit, so there is no limit to grant one more start past; retry it without a grant.`,
     };
-  const found = await host.deps.store.refusedStartStanding(receiptId, binding.bindingId);
+  const found = await host.deps.store.refusedStartStanding(binding.receiptId, binding.bindingId);
   if (found === null)
     return {
       kind: 'not_grantable',
@@ -259,20 +262,18 @@ async function writeRetry(
 }
 
 /** Why a refusal that recorded no start cannot be retried: what it said, and what starts it. */
-function noStartRecorded(
-  receiptId: string,
-  { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
-): NotRetried {
+function noStartRecorded(binding: StartBindingInspection): NotRetried {
+  const { error, refusal } = binding;
   const said = error === null ? '' : ` (${error})`;
   return {
     kind: 'not_retryable',
-    message: `Binding ${bindingId} of receipt ${receiptId} keeps no start to retry${said}: ${refusalRouteLine(refusal)}.`,
+    message: `${startSubject(binding)} was refused before Archon recorded what to run, so there is nothing to retry${said}: ${refusalRouteLine(refusal)}.`,
   };
 }
 
 /**
  * The receipt that starts binding `bindingId` of the refused receipt `refused` again, linked to
- * it by `retries`: by `archon trigger retry`, or by the event a source refused while mapping it
+ * it by `retries`: by `archon start retry`, or by the event a source refused while mapping it
  * mapped again (`redeliverMappingRefusals`). It keeps the file the refused start was fired
  * from (`firedSource`), so a refusal of the retry names that file and its fix, as the first did.
  */
@@ -319,7 +320,7 @@ export type MappingRetry = { bindingId: string } & (
  * by the source while mapping the event, or while its wake was resolved. Each goes through the
  * binding's current mapping and starts as the retry of its refusal, or is refused again with
  * the current reason. Every other binding of the delivery stays a replay: one it started, or
- * one refused for any other reason, which `archon trigger retry` starts. The retry's
+ * one refused for any other reason, which `archon start retry` starts. The retry's
  * once-key makes this at most one start per refusal, however often or concurrently the event is
  * delivered again; a retry refused again is followed along its `retries` chain, so the next
  * redelivery retries that refusal. Writes nothing for a binding that is not refused so. A
@@ -475,7 +476,7 @@ function withdrawnRefusal(
   );
   if (asked === undefined || others.length > 0) return undefined;
   if (!asked.withdrawn || asked.refusal === undefined) return undefined;
-  const { message } = new RefusedStartWithdrawnError(receipt.id, asked.bindingId);
+  const { message } = new RefusedStartWithdrawnError(asked);
   return { kind: 'not_refused', message };
 }
 
@@ -497,11 +498,14 @@ function refusedBinding(
     if (damaged)
       return {
         kind: 'not_refused',
-        message: `Binding ${bindingId} of receipt ${receipt.id} does not read: ${damaged.error}`,
+        message: `${startSubject(recordedStart(receipt, receipt.id, bindingId))} does not read: ${damaged.error}`,
       };
     return {
       kind: 'not_refused',
-      message: `Binding ${bindingId} of receipt ${receipt.id} was not refused: ${named === undefined ? `the receipt has no such binding (${statuses || 'it has none'})` : `it is ${named.status}`}.`,
+      message:
+        named === undefined
+          ? noSuchBindingText(receipt, bindingId)
+          : `${startSubject(named)} was not refused: it is ${named.status}.`,
     };
   }
   const refused = receipt.bindings.filter(entry => entry.status === 'rejected');
@@ -515,7 +519,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryStartCommand({ startId: null, receiptId: receipt.id, bindingId: '<binding-id>' })}\`)`,
     };
   return only;
 }

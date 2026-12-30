@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
+  getCaptureSourceDir,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
@@ -88,6 +89,29 @@ test("removes a deleted run's artifacts, log and frozen source and counts their 
   expect(report.unlocated).toEqual([]);
   // Three files of 100 bytes, plus the directory entries the walk counts.
   expect(report.removedBytes).toBeGreaterThanOrEqual(300);
+});
+
+test('a source captured for a recorded start is found and removed with its run, and is no orphan while the run exists', async () => {
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const run = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const captures = [run.id, id(1)].map(runId =>
+    getCaptureSourceDir(getRunWorkflowSourceDirForRoot(projectRoot, runId), id(9))
+  );
+  for (const capture of captures) {
+    await mkdir(capture, { recursive: true });
+    await writeFile(join(capture, 'workflow.yaml'), 'b');
+  }
+  await age(captures, ORPHAN_MIN_AGE_MS + 60_000);
+  const [ofRun = '', ofNone = ''] = captures;
+  const { orphans } = await findOrphanRunFiles(host.deps.store);
+  expect(orphans.map(({ path }) => path)).toEqual([ofNone]);
+
+  const report = await removeRunFiles(
+    [{ id: run.id, output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(report.failed).toEqual([]);
+  expect([ofRun, ofNone].map(path => existsSync(path))).toEqual([false, true]);
 });
 
 test("locates a run without a recorded root through its project, and reports one it can't", async () => {
