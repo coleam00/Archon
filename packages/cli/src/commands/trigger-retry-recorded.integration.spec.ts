@@ -301,7 +301,7 @@ describe('a fire that names no item, refused before launch', () => {
     expect(ids.filter(id => text.includes(id))).toEqual([ids[2]]);
     expect(text).toContain("this is binding plan-tick's newest start");
     const inspected = JSON.parse(
-      await fixture.cli(route.trigger, ['start', 'inspect', ids[0] ?? ''])
+      await fixture.cli(route.start, ['start', 'inspect', ids[0] ?? ''])
     ) as { start: unknown };
     expect(inspected.start).toEqual({ status: 'replaced', by: ids[1] });
     const retried = await fixture.attempt(route.retry, ['start', 'retry', '--start', ids[0] ?? '']);
