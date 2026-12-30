@@ -2,39 +2,15 @@
  * `archon plugin search`: finds plugins in the marketplace's catalog. Only search reads the
  * catalog; add and update resolve from GitHub, so they work when archon.diy does not.
  */
-import {
-  PLUGIN_CATALOG_URL,
-  UNVETTED_PLUGIN_NOTICE,
-  pluginCatalogSchema,
-  type CatalogPlugin,
-  type PluginCatalog,
-} from '@archon/plugin-manifest/catalog';
-import { acceptsArchon } from '@archon/plugin-manifest/release';
-import type { PluginEnvironment } from './plugin-common';
-import { readSiteJson } from '../utils/site-json';
+import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
+import { marketplacePlugins, matchingPlugins } from '@archon/core/plugins/catalog';
+import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { writeJsonLine } from '../utils/stdout';
 
 export interface SearchOptions {
   json?: boolean;
   /** Only plugins of this kind, such as `provider`. */
   kind?: string;
-}
-
-async function fetchCatalog(url: string): Promise<PluginCatalog> {
-  try {
-    return await readSiteJson('the plugin catalog', url, pluginCatalogSchema);
-  } catch (error) {
-    throw new Error(
-      `${(error as Error).message}. archon plugin add <owner/repo[/path]> works without it.`,
-      { cause: error }
-    );
-  }
-}
-
-/** Every word appears somewhere in the plugin's id, name, kind or description. */
-function matches(plugin: CatalogPlugin, words: readonly string[]): boolean {
-  const text = [plugin.id, plugin.name, plugin.kind, plugin.description].join(' ').toLowerCase();
-  return words.every(word => text.includes(word));
 }
 
 /**
@@ -46,30 +22,19 @@ function oneLine(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 }
 
-/** Official plugins first, then the most recently updated. */
-function byRelevance(a: CatalogPlugin, b: CatalogPlugin): number {
-  return Number(b.official) - Number(a.official) || b.pushedAt.localeCompare(a.pushedAt);
-}
-
 export async function searchPlugins(
   query: readonly string[],
   env: PluginEnvironment,
   { json = false, kind }: SearchOptions = {}
 ): Promise<void> {
-  const catalog = await fetchCatalog(env.catalogUrl ?? PLUGIN_CATALOG_URL);
+  const catalog = await marketplacePlugins(env);
   const kinds = [...new Set(catalog.plugins.map(plugin => plugin.kind))].sort();
   if (kind !== undefined && !kinds.includes(kind)) {
     throw new Error(`No plugin of kind '${kind}' is listed. Listed kinds: ${kinds.join(', ')}`);
   }
-  const words = query.flatMap(part => part.toLowerCase().split(/\s+/)).filter(Boolean);
-  const found = catalog.plugins
-    .filter(plugin => (kind === undefined || plugin.kind === kind) && matches(plugin, words))
-    .sort(byRelevance)
-    .map(plugin => ({
-      ...plugin,
-      compatible: acceptsArchon(plugin.archon, env.archonVersion),
-      installCommand: `archon plugin add ${plugin.id}`,
-    }));
+  const found = matchingPlugins(catalog.plugins, query.join(' ')).filter(
+    plugin => kind === undefined || plugin.kind === kind
+  );
   if (json) {
     await writeJsonLine({ generatedAt: catalog.generatedAt, plugins: found });
     return;

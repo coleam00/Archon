@@ -19,6 +19,13 @@ import type { RefusedStart } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 describe('an ask as a queue item', () => {
+  const store = {
+    getItem: async () => null,
+    getItemPriority: async () => null,
+    getWorkflowRun: async () => null,
+    getProjectIdentity: async () => null,
+    getProjectByKey: async () => null,
+  };
   test("carries each declared option's label, so Needs you shows the option's words", async () => {
     const stored: StoredItemAsk = {
       id: 'a1',
@@ -39,21 +46,23 @@ describe('an ask as a queue item', () => {
       openedAt: '2026-06-03T10:00:00.000Z',
       closed: null,
     };
-    const item = await askQueueItem(
-      {
-        getItem: async () => null,
-        getItemPriority: async () => null,
-        getWorkflowRun: async () => null,
-        getProjectIdentity: async () => null,
-        getProjectByKey: async () => null,
-      },
-      stored
-    );
+    const item = await askQueueItem(store, stored);
     expect(item.options.map(option => [option.id, option.label])).toEqual([
       ['land', 'merge it'],
       ['drop', undefined],
       ['other', 'Other'],
     ]);
+    expect(item.other).toBe(true);
+    expect(item).not.toHaveProperty('name');
+
+    // An ask whose workflow closed `other` offers its own options only; a name is passed on.
+    const closed = await askQueueItem(store, {
+      ...stored,
+      ask: { ...stored.ask, name: 'route', other: false },
+    });
+    expect(closed.options.map(option => option.id)).toEqual(['land', 'drop']);
+    expect(closed).not.toHaveProperty('other');
+    expect(closed).toMatchObject({ name: 'route', message: 'Merge it?' });
   });
 });
 
@@ -393,7 +402,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   });
   const itemOf = async (run: WorkflowRun) => {
     const [item] = await runFailedItems({
-      listRunFailures: async () => [run],
+      listRunFailures: async () => [{ run }],
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
@@ -403,7 +412,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item;
@@ -416,6 +425,18 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       error: 'boom',
       resumeAfterFix: true,
     });
+  });
+
+  test('shortens a long error of a run without a terminal record, and says where the rest is', async () => {
+    const run = failedRun('unhandled_error', kept);
+    const error = `exit 3\n${'x'.repeat(5000)}\nfix it: run setup first`;
+    const text = attentionItemWithoutRunLines(
+      await itemOf({ ...run, metadata: { ...run.metadata, error } })
+    )[0];
+    expect(text).toStartWith('build failed: exit 3 xxx');
+    expect(text).toContain('characters left out; all of it: archon workflow get run-9]');
+    expect(text).toEndWith('fix it: run setup first');
+    expect(text!.length).toBeLessThan(800);
   });
 
   test('is not marked once its files are retired, nor for another stop reason', async () => {
@@ -543,7 +564,7 @@ describe('a launch failure on a merged item', () => {
     runsById: Record<string, WorkflowRun> = sourceRuns
   ) =>
     runFailedItems({
-      listRunFailures: async () => runs,
+      listRunFailures: async () => runs.map(run => ({ run })),
       listEventsForRuns: async () => new Map(),
       getItem: async () => ({ id: 'item-1', projectKey: 'acme/web', key: 'pr-7' }),
       getItemPriority: async () => null,
@@ -553,7 +574,7 @@ describe('a launch failure on a merged item', () => {
       listItemLinks: async () => [],
       getItemMerge,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
 
   test('hides a restart started after the merge when its hand-off source run ended before the merge, while keeping post-merge hand-offs and unreadable sources listed', async () => {

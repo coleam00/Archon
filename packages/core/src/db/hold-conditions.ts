@@ -11,7 +11,7 @@ import {
   type ConditionRead,
   type FailedChangeRead,
 } from '@archon/workflows/hold-condition';
-import type { Hold, HoldAllow, HoldUntil } from '@archon/workflows/schemas/hold';
+import type { Hold, HoldAllow, HoldUntil, UnmetHoldCause } from '@archon/workflows/schemas/hold';
 import { itemsOfChange } from './item-changes';
 import { partOfClosureCte } from './item-priorities';
 import { failureOf, type PullRequestReadColumns } from './pull-request-reads';
@@ -30,10 +30,10 @@ export interface StoredHolds {
 export type OwnHold = Hold & { until: null };
 export const isOwnHold = (hold: StoredHold): hold is OwnHold => hold.until === null;
 
-/** A hold, and whether its condition needs a person (`ConditionRead`). */
+/** A hold, and why its condition needs a person, if it does (`ConditionRead`). */
 interface Judged {
   hold: Hold;
-  asks: boolean;
+  cause: UnmetHoldCause | null;
 }
 
 /**
@@ -48,16 +48,16 @@ export function conditionJudge(
   const facts = conditionFacts(query, stored, chains);
   const reads = new Map<string, Promise<ConditionRead>>();
   const judge = async ({ until, ...hold }: StoredHold): Promise<Judged> => {
-    if (until === null) return { hold: { ...hold, until }, asks: false };
+    if (until === null) return { hold: { ...hold, until }, cause: null };
     if (until.kind === 'unreadable') {
       const read = { answer: 'not_yet', why: until.why, at: new Date().toISOString() } as const;
-      return { hold: { ...hold, until: { kind: until.kind, read } }, asks: false };
+      return { hold: { ...hold, until: { kind: until.kind, read } }, cause: null };
     }
     const id = until.kind === 'item_landed' ? until.item.id : until.pullRequest;
     const reading = reads.get(id) ?? readCondition(facts, until);
     reads.set(id, reading);
     const read = await reading;
-    return { hold: { ...hold, until: untilRead(until, read) }, asks: read.asks };
+    return { hold: { ...hold, until: untilRead(until, read) }, cause: read.cause };
   };
   return async holds => {
     const judged: Judged[] = [];

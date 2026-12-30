@@ -1,12 +1,16 @@
-import { createLogger } from '@archon/paths';
 import type {
   AuthoredDagNode,
   AuthoredNode,
-  IncludeDirective,
+  IncludeDroppedFields,
   ResolvedWorkflow,
   WorkflowDefinition,
 } from '../schemas';
-import { isIncludeDirective, isLoopGroupNode, isPersistableNode } from '../schemas';
+import {
+  isComposeFanOutNode,
+  isIncludeDirective,
+  isLoopGroupNode,
+  isPersistableNode,
+} from '../schemas';
 import {
   WORKFLOW_SCOPED_FIELDS,
   type WorkflowScopedField,
@@ -14,26 +18,8 @@ import {
   cloneNodeWithEngineMetadata,
 } from '../compiled-command';
 import { providerInvocation } from '../dag/capability-preflight';
+import { RUN_BUDGET_LIMITS } from '../loader/contracts';
 import { attachAuthoredWorkflowModel } from '../node-model-resolution';
-
-/**
- * Resolve the logger on every call rather than caching it at module scope.
- *
- * The deferral exists so test mocks can intercept `createLogger` — but a module-level
- * cache only delivers that for whichever mock happens to be installed at the FIRST
- * call. Bun's `mock.module` is process-wide and irreversible, so once another test
- * file in the same process warms the cache, a later `mock.module('@archon/paths')`
- * can no longer intercept these warns and log assertions silently come up empty
- * (#2458 — it cost three red tests in `loader.test.ts` whenever that file shared a
- * `bun test` process with `include-expander.test.ts`).
- *
- * Resolving per call costs one `rootLogger.child()` on a warn-only discovery path that
- * fires at most once per include node whose workflow-level fields are dropped. It is not
- * a hot loop.
- */
-function getLog(): ReturnType<typeof createLogger> {
-  return createLogger('workflow.include-expander');
-}
 
 /**
  * `model:` travels only to nodes that will run on the workflow's OWN provider.
@@ -159,8 +145,7 @@ export function collapseWorkflowScope(
   // Deleted rather than set to `undefined` so the collapsed definition has the shape a
   // workflow that never declared these would have — it is spread into the expanded result
   // and serialized by the workflows API, and a present-but-undefined key survives both.
-  // (The drop-warning is indifferent: it already filters `!== undefined`.) The key set is
-  // this module's own const tuple list, never caller input.
+  // The key set is this module's own const tuple list, never caller input.
   for (const [wfKey] of WORKFLOW_SCOPED_FIELDS) {
     delete scope[wfKey];
   }
@@ -172,98 +157,90 @@ export function collapseWorkflowScope(
   return collapsed;
 }
 
-/**
- * Workflow-level keys that are NOT dropped-config and must be excluded from the warning.
- *   - name/description: the block's identity, never inheritable config.
- *   - nodes: not dropped — they ARE what gets inlined.
- *   - plan: engine-owned metadata consumed while inlining, never authored config.
- *   - tags: cosmetic UI keyword-inference metadata with no runtime effect, so dropping it
- *     is behaviorally inert; reporting it would be noise.
- */
-const NON_DROPPED_WORKFLOW_KEYS: ReadonlySet<string> = new Set([
-  'name',
-  'description',
-  'nodes',
-  'plan',
-  'tags',
-  // #2470: both are CONSUMED by inlining, not dropped — `returns` drives the block's
-  // primarySink and `inputs` validates the caller's `with:`. Warning "dropped" would be
-  // misleading.
-  'returns',
-  // Run-owned like `returns`, which declares it: an included file's result contract is
-  // not propagated to its composer, while the top-level workflow keeps its own
-  // declaration through flattening.
-  'result',
-  'inputs',
-  // #1764: unioned into the composing workflow's own requirement set, not dropped.
-  'requires',
-  // Not node configuration: settings belong to the run, and an included block reads
-  // only what its includer passes through `with:`.
-  'pack',
-  // A notice for launching this file directly. Inlining never launches it, so there
-  // is nothing to carry; warning "dropped" would fire on every discovery of a
-  // composer that includes a deprecated block.
-  'deprecated',
-  // Words for the file as a stage of its own; its nodes carry their own `display:`
-  // through inlining, so nothing a composer runs or shows is lost.
-  'display',
-]);
+/** Workflow-level keys an include does not drop. */
+type KeptByInclude =
+  // The block's identity, and the nodes that are inlined.
+  | 'name'
+  | 'description'
+  | 'nodes'
+  // Consumed: `returns` picks the block's result, `inputs` checks the caller's `with:`, and
+  // `requires` joins the including workflow's own.
+  | 'returns'
+  | 'inputs'
+  | 'requires'
+  // Part of `returns:`. The outcome of a run is the including workflow's to declare.
+  | 'result'
+  // Set by the engine, or never set.
+  | 'plan'
+  | 'pack'
+  | 'prompt'
+  // About the file on its own: labels, a notice for starting it, words for it as a stage.
+  | 'tags'
+  | 'deprecated'
+  | 'display';
 
-/** Isolation/concurrency-safety fields — a silent drop of these is the most dangerous. */
-const SAFETY_WORKFLOW_KEYS: ReadonlySet<string> = new Set(['mutates_checkout', 'resource']);
+/** Fields that belong to the run, so an include drops them. */
+type RunOwnedField = Exclude<
+  keyof ResolvedWorkflow,
+  KeptByInclude | (typeof WORKFLOW_SCOPED_FIELDS)[number][0]
+>;
 
 /**
- * What remains of the included file's workflow-level configuration after the collapse is
- * RUN-owned: isolation, budget, concurrency safety. Those are
- * decisions belonging to whoever started the run, so a composed workflow cannot carry
- * them — emit a one-line load-time WARN so the author who wrote them gets a signal.
- *
- * The set is DERIVED from the child's own defined keys rather than hand-maintained, so a
- * future workflow-level field is covered automatically: it either travels (by joining
- * WORKFLOW_SCOPED_FIELDS, which deletes it before this runs), is consumed by
- * inlining (NON_DROPPED_WORKFLOW_KEYS), or shows up here.
- *
- * One case this does NOT report, by construction: PARTIAL travel. A travelling field is
- * deleted whether or not it reached every node: no field travels to a node that reaches
- * no provider, `workflowModelTravelsTo` skips a node that switches provider, and
- * `persist_session` skips a node that cannot resume a session or sits in a loop_group body.
- * Those skips are deliberate and behaviour-preserving (each mirrors a condition the
- * executor already applied), so there is nothing new to warn about; but do not read this
- * warning as proof that a field reached everything.
- *
- * `webSearchMode` is the one field that is neither run-owned nor able to travel — it has
- * no node-level counterpart to land on (#2556) — so it is named explicitly rather than
- * left to read as a run-level decision it is not.
+ * What applies to a run whose workflow does not set the field: `unset` completes a sentence
+ * that starts with the field's name, and `default` is the value it equals, when it has one.
+ * A new workflow-level field fails the type-check here until it is classified.
  */
-export function warnDroppedWorkflowLevelFields(
-  includeNode: IncludeDirective,
-  child: ResolvedWorkflow
-): void {
-  const droppedFields = Object.entries(child)
-    .filter(([key, value]) => !NON_DROPPED_WORKFLOW_KEYS.has(key) && value !== undefined)
-    .map(([key]) => key)
-    .sort();
-  if (droppedFields.length === 0) return;
+const RUN_OWNED_FIELDS: Record<RunOwnedField, { default?: boolean; unset: string }> = {
+  worktree: { unset: 'is left to how the run is started' },
+  container: {
+    unset:
+      "is left to the start and the project's config, and a container run asks before it writes back",
+  },
+  budget: { unset: `sets no ceiling (${RUN_BUDGET_LIMITS})` },
+  mutates_checkout: {
+    default: true,
+    unset: 'is true, so runs that share a checkout wait for each other',
+  },
+  resource: { unset: 'holds no slot, unless what starts the run names one' },
+  observes: { default: false, unset: 'is false, so a run on an item is a step of that item' },
+  // Not a run's decision, but it has no node field to travel to (#2556).
+  webSearchMode: { unset: "comes from the config, else is Codex's default" },
+};
 
-  const safetyDropped = droppedFields.filter(f => SAFETY_WORKFLOW_KEYS.has(f));
+/**
+ * What `workflow`'s includes drop, one entry per included workflow. An included workflow's
+ * own includes are reported on it, not here.
+ *
+ * A field `workflow` sets itself is left out even when the values differ: what the including
+ * workflow states is the run's own decision, as a node's own value is in the collapse above.
+ * Reporting a difference would tell a workflow that writes to its checkout and includes a
+ * read-only block that it is ignoring something, when it has decided.
+ */
+export function droppedByIncludes(
+  workflow: WorkflowDefinition,
+  workflowsByName: ReadonlyMap<string, WorkflowDefinition>
+): IncludeDroppedFields[] {
+  return [...includedNames(workflow.nodes)].flatMap(name => {
+    const block = workflowsByName.get(name);
+    if (block === undefined) return [];
+    const fields = (Object.keys(RUN_OWNED_FIELDS) as RunOwnedField[])
+      .filter(
+        field =>
+          block[field] !== undefined &&
+          block[field] !== RUN_OWNED_FIELDS[field].default &&
+          workflow[field] === undefined
+      )
+      .map(field => ({ field, unset: RUN_OWNED_FIELDS[field].unset }));
+    return fields.length === 0 ? [] : [{ block: name, fields }];
+  });
+}
 
-  getLog().warn(
-    {
-      include: includeNode.id,
-      target: child.name,
-      droppedFields,
-      ...(child.webSearchMode !== undefined
-        ? {
-            webSearchModeNote:
-              'webSearchMode: has no per-node form, so it cannot travel with a composed workflow — set it on the TOP-LEVEL workflow if the block relies on it (it then applies to every node in the run)',
-          }
-        : {}),
-      ...(safetyDropped.length > 0
-        ? {
-            safetyNote: `${safetyDropped.join(' and ')} affect isolation/concurrency safety and belong to the RUN — set them on the TOP-LEVEL workflow if the block relies on them`,
-          }
-        : {}),
-    },
-    'include.workflow_level_fields_dropped'
+/** The workflows a node list includes, `loop_group` bodies and fan-out includes too. */
+function includedNames(nodes: readonly AuthoredNode[]): Set<string> {
+  return new Set(
+    nodes.flatMap(node => {
+      if (isIncludeDirective(node) || isComposeFanOutNode(node)) return [node.include];
+      return isLoopGroupNode(node) ? [...includedNames(node.loop_group.nodes)] : [];
+    })
   );
 }

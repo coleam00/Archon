@@ -1,8 +1,7 @@
 /**
  * Skill command - Install an agent skill into a project
  *
- * Without `--pack`, writes the bundled `archon-cli` skill (core SKILL.md plus the
- * operate, setup and authoring reference folders) into
+ * Without `--pack`, writes the bundled `archon-cli` skill into
  * <targetPath>/.claude/skills/archon-cli/ (for Claude Code) and
  * <targetPath>/.agents/skills/archon-cli/ (the canonical Codex project-level skill
  * path) so both Claude Code and Codex pick them up. It removes the two retired
@@ -21,16 +20,17 @@ import { basename, dirname, join, resolve } from 'path';
 import {
   ARCHON_SKILL_NAME,
   describeIssues,
+  isPackReceipt,
+  packRevision,
   PLUGIN_MANIFEST_FILE,
   type PluginReceipt,
   RETIRED_ARCHON_SKILL_NAMES,
   type WorkflowPackManifest,
-  type WorkflowPackReceipt,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
-import { brokenReceiptNote, stagingName } from './plugin-common';
+import { brokenReceiptNote, stagingName } from '@archon/core/plugins/common';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
 
@@ -47,7 +47,7 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`: router + capability references) into
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`) into
  * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
  * wrote, in that order. A caller reports these rather than spelling the paths again.
  *
@@ -134,10 +134,6 @@ export async function attentionSkillExportCommand(outDir: string): Promise<Plain
   }
 }
 
-function isPackReceipt(receipt: PluginReceipt): receipt is WorkflowPackReceipt {
-  return receipt.manifest.kind === 'workflow-pack';
-}
-
 /**
  * The installed tree's own manifest, not the receipt's copy: a receipt written by an
  * Archon that predates the `skill` field has it stripped, while the tree keeps it.
@@ -160,7 +156,9 @@ async function packShippingSkill(
     if (other.id === packId) continue;
     // A pack whose tree manifest cannot be read is a discovery error already, and
     // ships no skill anyone could have installed.
-    const otherSkill = await readTreeManifest(packTreePath(pluginsDir, other.id, other.commit))
+    const otherSkill = await readTreeManifest(
+      packTreePath(pluginsDir, other.id, packRevision(other))
+    )
       .then(manifest => manifest.skill)
       .catch(() => undefined);
     if (otherSkill?.name === name) return other.id;
@@ -283,7 +281,7 @@ async function installPackSkill(
     );
     return 1;
   }
-  const tree = packTreePath(pluginsDir, receipt.id, receipt.commit);
+  const tree = packTreePath(pluginsDir, receipt.id, packRevision(receipt));
   const { skill } = await readTreeManifest(tree);
   if (!skill) {
     console.error(

@@ -550,6 +550,10 @@ describe('why a binding started a run, in words', () => {
         { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
         'binding b · trigger cron-nightly',
       ],
+      [
+        { kind: 'timer', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · by its timer',
+      ],
       // A trigger named like its binding (pack-generated files) is not repeated.
       [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],
     ];

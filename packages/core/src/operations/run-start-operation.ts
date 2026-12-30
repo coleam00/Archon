@@ -279,7 +279,8 @@ export const runStartRefusals = refusalSet({
     },
     missing_inputs: {
       kind: 'invalid',
-      meaning: 'The workflow requires inputs that got no value. inputs names them.',
+      meaning:
+        'The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.',
     },
     unknown_run: {
       kind: 'unknown',

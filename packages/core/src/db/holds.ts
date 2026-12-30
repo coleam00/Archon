@@ -34,8 +34,10 @@ import {
   type HoldStart,
   type HoldTarget,
   type SetTarget,
+  type UnmetHoldCause,
 } from '@archon/workflows/schemas/hold';
 import type { ConditionInput, HoldWithdrawal } from '@archon/workflows/resource-start-store';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import { getDatabase } from './connection';
@@ -53,7 +55,7 @@ import {
 import { ensureItemInProject } from './items';
 import {
   pullRequestReadOf,
-  writePullRequestRead,
+  writeSetterRead,
   type PullRequestReadColumns,
 } from './pull-request-reads';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
@@ -417,7 +419,7 @@ async function insertCondition(
   }
   // The forge's own URL when it answered, so two spellings of one pull request are one wait.
   const pullRequest = 'failure' in until.answer ? until.pullRequest : until.answer.url;
-  await writePullRequestRead(query, pullRequest, until.answer, new Date());
+  await writeSetterRead(query, pullRequest, until.answer, new Date());
   const { rowCount } = await query(
     `INSERT INTO remote_agent_until_holds (id, item_id, kind, pull_request, set_by, reason)
        VALUES ($1, $2, $3, $4, $5, $6)
@@ -456,7 +458,7 @@ export async function setCondition(input: {
     const read = await readCondition(facts, until);
     const hold = { ...condition, until: untilRead(until, read) };
     // Thrown, so nothing is written.
-    if (inserted && read.loop)
+    if (inserted && read.cause?.kind === 'waits_on_each_other')
       throw new HoldRefusedError(
         'waits_on_itself',
         `Item '${target.key}' cannot wait for ${describeAwaited(hold.until)}, because items would wait on each other: ${read.why}. Nothing was set.`
@@ -486,8 +488,8 @@ export async function setRunHold(runId: string, reason: string): Promise<Hold> {
     await lockAdmission(query);
     await query(
       `INSERT INTO remote_agent_run_holds (run_id, set_id, set_by, reason)
-         VALUES ($1, $2, 'engine', $3) ON CONFLICT (run_id) DO NOTHING`,
-      [runId, crypto.randomUUID(), reason]
+         VALUES ($1, $2, $3, $4) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, crypto.randomUUID(), ENGINE_RECORD_SURFACE, reason]
     );
     const hold = await readOwnHold(
       query,
@@ -673,11 +675,11 @@ export function listHolds(): Promise<Holds> {
 }
 
 /** See `IResourceStartStore.listUnmetHolds`. */
-export function listUnmetHolds(): Promise<Hold[]> {
+export function listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]> {
   return readHoldsNow(async query => {
     const stored = await readStoredHolds(query);
     const judged = await conditionJudge(query, stored, holdItemChains(query))(stored.holds);
-    return judged.flatMap(({ hold, asks }) => (asks ? [hold] : []));
+    return judged.flatMap(({ hold, cause }) => (cause === null ? [] : [{ hold, cause }]));
   });
 }
 

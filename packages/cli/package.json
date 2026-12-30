@@ -196,8 +196,7 @@
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
-      "src/utils/tracker-exit.test.ts",
-      "src/utils/github-release.test.ts"
+      "src/utils/tracker-exit.test.ts"
     ],
     [
       "src/utils/detached-resume-receipt.test.ts"
@@ -245,6 +244,7 @@
     [
       "src/commands/plugin.test.ts",
       "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-private.test.ts",
       "src/commands/plugin-bundled-copy.test.ts",
       "src/commands/plugin-search.test.ts"
     ],

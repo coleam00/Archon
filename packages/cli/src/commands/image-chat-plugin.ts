@@ -11,9 +11,9 @@ import {
   type PluginReceipt,
 } from '@archon/plugin-manifest';
 import { receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { installBinaryPlugin } from './plugin-binary';
-import { parsePluginRef } from './plugin-source';
+import { parsePluginRef } from '@archon/core/plugins/source';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 
 export const IMAGE_SLACK_PLUGIN = SLACK_PLUGIN.installSource;

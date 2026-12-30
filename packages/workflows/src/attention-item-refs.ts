@@ -4,6 +4,7 @@
  * UUID, so no run ref takes any of these forms.
  */
 import type { AttentionQueueItemWithoutRun } from './attention-queue';
+import type { RunTimer } from './schemas/item-role';
 
 type ItemWithoutRunKind = AttentionQueueItemWithoutRun['kind'];
 
@@ -78,11 +79,18 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
   return stripPrefix(ref, ITEM_WITHOUT_RUN_REF_FORMS.stopped.prefix);
 }
 
-/** The ref of a failed run that observes its item; nothing reads it back. */
+/** The ref of a failed run no stop shows; nothing reads it back. */
 export function runFailedRef(runId: string): string {
   return `${ITEM_WITHOUT_RUN_REF_FORMS.run_failed.prefix}${runId}`;
 }
 
+/**
+ * The ref of a timer's failures on no item, the same however many there are; nothing reads it
+ * back. Each part is encoded, so no two timers share one.
+ */
+export function timerFailedRef({ sourceInstanceId, bindingId }: RunTimer): string {
+  return `${ITEM_WITHOUT_RUN_REF_FORMS.run_failed.prefix}timer:${encodeURIComponent(sourceInstanceId)}:${encodeURIComponent(bindingId)}`;
+}
 /** The ref of a refused start no run caused; nothing reads it back. */
 export function refusedStartRef(receiptId: string, bindingId: string): string {
   return `${ITEM_WITHOUT_RUN_REF_FORMS.refused_start.prefix}${receiptId}:${bindingId}`;

@@ -1,0 +1,13 @@
+# The quote runs over a line break and is cut short. The judge still gets the whole paragraph.
+answer: { quote: "load the good rows today", answer: "Yes" }
+judge: { reason: The passage says so., proves: true }
+exec-code: true
+fixture:
+  authored: proven
+  returns: { answer: "Yes", proof: Wait for Kim. Then load the good rows today. }
+  reached: [find, judge]
+  inputs:
+    question: May we load the good rows?
+    text: "Rows were checked.\n\nWait for Kim. Then load the good\nrows today.\n\nThe rest waits."
+  resolved-text-contains:
+    judge: "Passage: Wait for Kim. Then load the good rows today."

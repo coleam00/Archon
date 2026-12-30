@@ -1,0 +1,288 @@
+---
+title: Start work from GitHub or a webhook
+description: Read this when a label, issue, pull request, check, webhook or polled system should start work.
+category: guides
+area: workflows
+audience: [user, operator]
+status: current
+sidebar:
+  order: 22
+---
+
+An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can receive webhooks, or poll GitHub, which needs no public address.
+
+If a pack declares its event rules, write no files: [register the pack](/guides/triggers/#register-a-packs-rules).
+
+## Start work when someone adds a label
+
+Two files: the source, and the binding. The source polls GitHub every 60 seconds:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "github",
+  "module": "archon:github",
+  "observe": { "everySeconds": 60 },
+  "config": { "version": 1, "host": "github.com" }
+}
+```
+
+The binding starts `take-issue` when Alice or Bob adds the label `archon` to an issue:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "github",
+  "binding": {
+    "bindingId": "widgets-intake",
+    "hostId": "alice-macbook",
+    "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
+    "resource": "github:acme/widgets:intake",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/Users/alice/Projects/widgets",
+      "workflowName": "take-issue",
+      "inputs": {},
+      "isolation": { "kind": "default" }
+    },
+    "selector": {
+      "kind": "label.changed",
+      "actions": ["added"],
+      "repository": { "host": "github.com", "path": "acme/widgets" },
+      "predicates": [
+        { "field": "label.name", "equals": "archon" },
+        { "field": "subject.kind", "equals": "issue" }
+      ]
+    },
+    "inputMapping": { "issue": { "source": "field", "field": "subject.number" } },
+    "item": { "field": "subject.number", "prefix": "issue-" }
+  },
+  "settings": { "labellers": ["alice", "bob"] }
+}
+```
+
+```bash
+archon event source add github-source.json
+archon event add widgets-intake.json
+archon event list          # what each binding starts, its last read, and which watcher runs
+archon trigger check
+```
+
+`hostId` and `runAsUserId` come from `archon trigger whoami`, and the other launch fields are as in [any rule](/guides/triggers/#write-a-rule).
+
+- `selector` picks the events. Without the `subject.kind` line, the binding also starts on pull requests with the label.
+- `inputMapping` fills inputs from the event. The workflow must declare each one.
+- `item` puts the run on the item `issue-<number>`, so all work on one issue is together.
+- `labellers` limits who can start work with a label. Without it, anyone who may label in the repository can. It does nothing for rules on other events.
+
+Polling runs inside a watcher, which is the same process as a [waker](/guides/starts/#who-starts-the-work): `archon serve`, or the job that `archon workflow wake schedule install` installs. It reads GitHub with the credential that `archon forge` uses. Polls spend that credential's rate limit, which your other GitHub calls share. If you poll many labels, use a longer interval; 15 seconds is the shortest.
+
+### What a poll starts, and what it does not
+
+- Labels and issues that were already there when a binding is first read start nothing. Add the label after the first read. This also applies again after you change a binding's id, repository or label.
+- Each time someone adds the label counts once. Remove it and add it again to start again.
+- A label that is added and removed between two reads is never seen. An issue opened and closed between two reads is not seen either.
+- Closed issues and pull requests are not read.
+
+## Receive GitHub webhooks
+
+Webhooks are faster than polling, and some events arrive no other way.
+
+1. Give the server a [public address](/deployment/public-url/).
+2. Put a secret in `~/.archon/.env`, for example as `WEBHOOK_SECRET`. Save `{ "version": 1, "host": "github.com", "webhookSecretEnv": "WEBHOOK_SECRET" }` as `github-config.json` and run `archon event source set github --config github-config.json`.
+3. Restart `archon serve`.
+4. In the repository's webhook settings on GitHub, use the URL `https://<your-host>/webhooks/sources/<sourceInstanceId>`, the content type `application/json` and the same secret.
+
+**On a public repository, a rule on opened issues, opened pull requests or comments lets anyone spend your money.** Start on a label instead. For comments, add a predicate on `comment.author.login` with the logins you trust, spelled exactly as GitHub shows them.
+
+This binding starts a review when a pull request is opened against `main`, whoever opens it:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "github",
+  "binding": {
+    "bindingId": "widgets-review",
+    "hostId": "build-host-1",
+    "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
+    "resource": "github:acme/widgets:review",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/srv/archon/widgets",
+      "workflowName": "review-pull-request",
+      "inputs": { "repository": "acme/widgets" },
+      "isolation": { "kind": "default" }
+    },
+    "selector": {
+      "kind": "pr.lifecycle",
+      "actions": ["opened"],
+      "repository": { "host": "github.com", "path": "acme/widgets" },
+      "predicates": [{ "field": "pr.base.branch", "equals": "main" }]
+    },
+    "inputMapping": { "pull_request": { "source": "field", "field": "subject.number" } },
+    "item": { "field": "subject.number", "prefix": "pr-" },
+    "checkout": "pr-head"
+  }
+}
+```
+
+`"checkout": "pr-head"` lets the run work on the contributor's commit, in a worktree that is on no branch. It is not a sandbox: the contributor's code runs with whatever the run can reach. `archon workflow restart` refuses such a run, because it cannot read the head again. A new event starts one.
+
+### Which events need a webhook
+
+| Event | A poll can start it | A webhook alone can start it |
+|---|---|---|
+| A label is added (`label.changed`, `added`) | Yes | No |
+| An issue is opened (`issue.lifecycle`, `opened`) | Yes | No |
+| An item waits for a commit's or branch's checks (`checks.settled`, `branch.checks.settled`, `check.changed` with `wake`) | Yes | No |
+| An item waits for a review (`review.changed` with `wake`) | Yes | No |
+| Everything else: comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for | No | Yes |
+
+The first four are always decided by reading GitHub. A webhook only makes that read happen at once. A source that receives webhooks and has such a binding must therefore poll too, or that binding does not load. A slow poll is enough, and it also finds what a lost delivery missed:
+
+```bash
+archon event source set github --every 180
+```
+
+GitHub does not send a failed delivery again. For the events in the last row, look at the webhook's recent deliveries on GitHub and redeliver by hand.
+
+For the bindings that wake an item, see [items and stages](/guides/items-and-stages/#wait-for-something-outside).
+
+## Receive any signed webhook
+
+A sender that follows Standard Webhooks signs each message with a shared secret. Put the secret (`whsec_` and base64) in `~/.archon/.env`, and name the variable in the source:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "orders",
+  "module": "archon:standard-webhooks",
+  "config": { "version": 1, "signingSecretEnv": "ORDER_SIGNING_SECRET" }
+}
+```
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "orders",
+  "binding": {
+    "bindingId": "process-order",
+    "hostId": "orders-host",
+    "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
+    "resource": "orders",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/srv/archon/orders",
+      "workflowName": "process-order",
+      "inputs": {},
+      "isolation": { "kind": "in-place" }
+    },
+    "inputMapping": { "order_id": "/order/id" }
+  }
+}
+```
+
+Add both with `event source add` and `event add`, restart the server, and send to `https://<your-host>/webhooks/sources/orders`. `inputMapping` holds JSON Pointers into the body. Every valid message starts every binding of the source, so have the sender send only the events you want.
+
+**A message that lacks a mapped field starts nothing, and the sender still gets 200.** Only `archon trigger list` shows it.
+
+- The three headers `webhook-id`, `webhook-timestamp` and `webhook-signature` are required, with a `v1` signature.
+- The timestamp must be within 300 seconds of now.
+- A repeat with the same `webhook-id` and the same bytes starts nothing new. The same id with other bytes gets 409.
+- A body may be 32 MiB at most.
+
+## Poll a system that cannot send webhooks
+
+Run a script from any scheduler. It lists recent items and fires a rule for each, with an id that makes repeats harmless. This is the workflow, in a registered project:
+
+```yaml
+name: process-order
+description: Record an order reported by a poll script.
+mutates_checkout: false
+inputs:
+  order_id: { required: true }
+nodes:
+  - id: record
+    bash: printf '%s\n' "$INPUTS_ORDER_ID" > "$ARTIFACTS_DIR/order.txt"
+```
+
+The rule has no `schedule`, so only a fire starts it. Save it as `/srv/archon/polled-orders.json`:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "polled-orders",
+  "binding": {
+    "bindingId": "polled-orders",
+    "bindingRevision": null,
+    "hostId": "orders-host",
+    "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
+    "resource": "orders",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/srv/archon/orders",
+      "workflowName": "process-order",
+      "inputs": {},
+      "isolation": { "kind": "in-place" }
+    }
+  }
+}
+```
+
+The script needs `curl` and `jq`. Here `$ORDERS_URL` returns a list of objects with an `id` and a `version`:
+
+```bash
+#!/bin/sh
+set -eu
+poll_dir=$(mktemp -d)
+trap 'rm -rf "$poll_dir"' EXIT HUP INT TERM
+curl --fail --silent --show-error "$ORDERS_URL" > "$poll_dir/response.json"
+jq -c '.[]' "$poll_dir/response.json" > "$poll_dir/items.jsonl"
+while IFS= read -r item; do
+  delivery_id=$(printf '%s' "$item" | jq -er '[.id, .version] | @base64')
+  printf '%s' "$item" | jq -cS '{order_id: .id}' > "$poll_dir/inputs.json"
+  /opt/archon/bin/archon trigger fire --binding /srv/archon/polled-orders.json \
+    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json"
+done < "$poll_dir/items.jsonl"
+```
+
+Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
+
+## Take in files that someone uploads
+
+A file can be there before it is complete. Two checks belong together:
+
+1. **Is the upload over?** Best, the sender writes under another name and renames the file at the end, or adds an empty `<name>.done`. If you cannot ask for that, take only files that nothing has changed for a while, as below.
+2. **Is everything in it?** An upload that broke off also stands still. Check what must be there, such as a last line, a row count or every day of the week, and refuse the file when it is not.
+
+```yaml
+name: take-uploads
+description: List the uploaded files that nothing has changed for ten minutes
+returns: files
+nodes:
+  - id: files
+    bash: |
+      cd /srv/uploads
+      echo "still arriving: $(find . -name '*.csv' -mmin -11 | wc -l)" >&2
+      find . -name '*.csv' -mmin +10 | jq -R -s -c 'split("\n") | map(select(length > 0))'
+```
+
+Run it from a [timer](/guides/triggers/#write-a-rule), so that a file that comes late is found by the next run. Move each file away when it is done, or remember it in a [state document](/reference/state/).
+
+## Change what is registered
+
+```bash
+archon event set widgets-intake --label triage --labellers alice
+archon event source set github --every 120
+archon event remove widgets-intake
+```
+
+- Use `event set` for the label and the labellers. A pack update keeps them. If you edit `binding` inside a pack's file instead, that binding no longer gets the pack's changes.
+- Running watchers pick up a change on their next pass. A changed `.env`, or new code of a source plugin, needs a [restart of the watcher](/guides/starts/#who-starts-the-work).
+- A file that does not load stops only itself. `archon event list` and attention name the file and the fix.
+
+## Event text is untrusted
+
+A signature proves who sent an event, not that its text is safe. Titles, comments and order fields reach your prompts and scripts as data that a stranger may have written. Map only the fields you need, and never a secret: inputs stay in the start's record. The sender can never choose the workflow, the folder or the user. Those come from your binding.
+
+To read events from another system, [write a source plugin](/contributing/writing-a-source-plugin/).

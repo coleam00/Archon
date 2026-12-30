@@ -4,10 +4,13 @@
  * for the same one share a read, and processes share when it may be read again. The hold
  * judgement reads the rows (`holds.ts`); a host pass fills them outside every lock
  * (`readAwaitedPullRequests`), and so does setting a condition, from a read it made before.
+ *
+ * `failures`, `asks_since` and the backoff they set are the host's reads alone. A condition is set
+ * with its caller's login, so a read that failed there does not say that the host's would.
  */
 import type { PullRequestRead } from '@archon/workflows/hold-condition';
 import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
-import type { DuePullRequest } from '@archon/workflows/resource-start-store';
+import type { DuePullRequest, PullRequestReadChange } from '@archon/workflows/resource-start-store';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { readUnmerged } from '@archon/workflows/work-order';
 import { isTemporaryForgeFailure, nextBackoff } from '../workflows/observe-read';
@@ -66,16 +69,34 @@ function failureIn(answer: PullRequestAnswer): { kind: string; message: string }
   return answer.state === 'merged' && 'failure' in answer.merge ? answer.merge.failure : null;
 }
 
+/** Nothing takes back a merge: an answer that was read before the merge can be written after it. */
+const KEEPS_A_MERGE = `(remote_agent_pull_request_reads.state IS NULL
+        OR remote_agent_pull_request_reads.state <> 'merged' OR excluded.state = 'merged')`;
+
+/** What a host's read that ended in `failure`, or in none, changed since the row `before`. */
+function changeSince(
+  before: ReadRow | undefined,
+  failure: { kind: string } | null,
+  asks: boolean
+): PullRequestReadChange | null {
+  const wasFailing = before !== undefined && before.failures > 0;
+  if (failure === null)
+    return wasFailing ? { to: 'recovered', kind: before.failure_kind ?? 'unknown' } : null;
+  const { kind } = failure;
+  if (asks && !before?.asks_since) return { to: 'needs_person', kind };
+  return wasFailing ? null : { to: 'failing', kind };
+}
+
 /**
- * Write what a read found. A failure keeps the last answer, and nothing takes back a merge: an
- * answer that was read before the merge can be written after it.
+ * Write what a host's read found, and say what that changed about how its reads go. A failure
+ * keeps the last answer.
  */
-export async function writePullRequestRead(
+async function writePullRequestRead(
   query: TransactionQuery,
   pullRequest: string,
   answer: PullRequestAnswer,
   now: Date
-): Promise<void> {
+): Promise<PullRequestReadChange | null> {
   const before = (
     await query<ReadRow>('SELECT * FROM remote_agent_pull_request_reads WHERE pull_request = $1', [
       pullRequest,
@@ -89,7 +110,7 @@ export async function writePullRequestRead(
   const asks =
     failure !== null && next.failures >= ASKING_FAILURES && !isTemporaryForgeFailure(failure);
   const known = 'failure' in answer ? { url: before?.url, state: before?.state } : answer;
-  await query(
+  const { rowCount } = await query(
     `INSERT INTO remote_agent_pull_request_reads
        (pull_request, url, state, failure_kind, failure, failures, asks_since, read_at, next_read_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -97,8 +118,7 @@ export async function writePullRequestRead(
        failure_kind = excluded.failure_kind, failure = excluded.failure,
        failures = excluded.failures, asks_since = excluded.asks_since,
        read_at = excluded.read_at, next_read_at = excluded.next_read_at
-     WHERE remote_agent_pull_request_reads.state IS NULL
-        OR remote_agent_pull_request_reads.state <> 'merged' OR excluded.state = 'merged'`,
+     WHERE ${KEEPS_A_MERGE}`,
     [
       pullRequest,
       known.url ?? null,
@@ -111,10 +131,53 @@ export async function writePullRequestRead(
       new Date(next.retryAt).toISOString(),
     ]
   );
+  return rowCount === 1 ? changeSince(before, failure, asks) : null;
 }
 
-/** What is awaited now: each pull request, the project to read it as, and whether an item needs its merge. */
-type AwaitedSet = Map<string, { projectKey: string; byItem: boolean }>;
+/**
+ * Write what the read that sets a condition found. It says nothing about the host's login, so it
+ * starts, advances and ends no streak: one that failed is shown until the host's own read, which
+ * is due at once, and on a pull request the host reads already it changes nothing. An answer is
+ * kept, and the host reads within a minute of it, however long it was backing off.
+ */
+export async function writeSetterRead(
+  query: TransactionQuery,
+  pullRequest: string,
+  answer: PullRequestAnswer,
+  now: Date
+): Promise<void> {
+  const failure = failureIn(answer);
+  const known = 'failure' in answer ? null : answer;
+  const ofSetter = (column: string): string =>
+    `${column} = CASE WHEN remote_agent_pull_request_reads.failures = 0
+         THEN excluded.${column} ELSE remote_agent_pull_request_reads.${column} END`;
+  await query(
+    `INSERT INTO remote_agent_pull_request_reads
+       (pull_request, url, state, failure_kind, failure, read_at, next_read_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (pull_request) DO UPDATE SET url = excluded.url, state = excluded.state,
+       ${ofSetter('failure_kind')}, ${ofSetter('failure')}, read_at = excluded.read_at,
+       next_read_at = CASE
+         WHEN excluded.next_read_at < remote_agent_pull_request_reads.next_read_at
+         THEN excluded.next_read_at ELSE remote_agent_pull_request_reads.next_read_at END
+     WHERE excluded.state IS NOT NULL AND ${KEEPS_A_MERGE}`,
+    [
+      pullRequest,
+      known?.url ?? null,
+      known?.state ?? null,
+      failure?.kind ?? null,
+      failure?.message ?? null,
+      now.toISOString(),
+      new Date(now.getTime() + (failure === null ? READ_SECONDS * 1000 : 0)).toISOString(),
+    ]
+  );
+}
+
+/**
+ * What is awaited now: each pull request, the project to read it as, whether an item needs its
+ * merge, and whether a condition names it itself.
+ */
+type AwaitedSet = Map<string, { projectKey: string; byItem: boolean; named: boolean }>;
 
 async function readAwaited(query: TransactionQuery): Promise<AwaitedSet> {
   const conditions = await query<{
@@ -134,20 +197,21 @@ async function readAwaited(query: TransactionQuery): Promise<AwaitedSet> {
   const awaited: AwaitedSet = new Map();
   // The oldest condition names the project, so a pull request several projects wait for is
   // read once.
-  const add = (pullRequest: string, projectKey: string, byItem: boolean): void => {
+  const add = (pullRequest: string, projectKey: string, by: 'item' | 'name'): void => {
     const known = awaited.get(pullRequest);
     awaited.set(pullRequest, {
       projectKey: known?.projectKey ?? projectKey,
-      byItem: byItem || known?.byItem === true,
+      byItem: by === 'item' || known?.byItem === true,
+      named: by === 'name' || known?.named === true,
     });
   };
   const store = workOrderStoreOnce(query);
   for (const { project_key: projectKey, pull_request, id, key, title } of conditions.rows) {
-    if (pull_request !== null) add(pull_request, projectKey, false);
+    if (pull_request !== null) add(pull_request, projectKey, 'name');
     if (id === null) continue;
     for (const item of await readUnmerged(store, { id, projectKey, key, title })) {
       const change = await readChange(query, item.id);
-      if (change !== null && !('type' in change)) add(change.change, projectKey, true);
+      if (change !== null && !('type' in change)) add(change.change, projectKey, 'item');
     }
   }
   return awaited;
@@ -168,12 +232,12 @@ export async function duePullRequests(now: Date): Promise<DuePullRequest[]> {
         row.pull_request,
       ]);
   const reads = new Map(rows.map(row => [row.pull_request, row]));
-  return [...awaited].flatMap(([pullRequest, { projectKey, byItem }]) => {
+  return [...awaited].flatMap(([pullRequest, { projectKey, byItem, named }]) => {
     const row = reads.get(pullRequest);
     // A merge is final, so it is read again only for an item it is not recorded on yet.
     const settled = row?.state === 'merged' && !byItem;
     const waits = row !== undefined && toHydratedTimestamp(row.next_read_at) > now;
-    return settled || waits ? [] : [{ pullRequest, projectKey }];
+    return settled || waits ? [] : [{ pullRequest, projectKey, named }];
   });
 }
 
@@ -193,9 +257,10 @@ export async function recordPullRequestRead(
   pullRequest: string,
   answer: PullRequestAnswer,
   now: Date
-): Promise<WorkflowItem[]> {
+): Promise<{ items: WorkflowItem[]; change: PullRequestReadChange | null }> {
   return getDatabase().withTransaction(async query => {
-    await writePullRequestRead(query, pullRequest, answer, now);
-    return 'failure' in answer ? [] : itemsOfChange(query, [pullRequest, answer.url]);
+    const change = await writePullRequestRead(query, pullRequest, answer, now);
+    const items = 'failure' in answer ? [] : await itemsOfChange(query, [pullRequest, answer.url]);
+    return { items, change };
   });
 }

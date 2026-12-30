@@ -263,6 +263,53 @@ function events(f: Fixture, type: string): number {
   });
 }
 
+/** Start `workflow wake --watch` on the fixture: its process, its stderr and its next pass report. */
+function startWatch(f: Fixture) {
+  const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
+    cwd: f.root,
+    env: {
+      ...process.env,
+      ...HOST_ENV,
+      ARCHON_HOME: f.home,
+      DATABASE_URL: '',
+      ARCHON_TELEMETRY_DISABLED: '1',
+      LOG_LEVEL: 'silent',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  children.add(child);
+  const stderr = new Response(child.stderr).text();
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const readPass = async (): Promise<{ accepted: number }> => {
+    while (!pending.includes('\n')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
+      pending += decoder.decode(chunk.value, { stream: true });
+    }
+    const end = pending.indexOf('\n');
+    const line = pending.slice(0, end);
+    pending = pending.slice(end + 1);
+    const parsed: Record<string, unknown> = JSON.parse(line);
+    // The watch writes other reports beside its passes (retention, engine unknown,
+    // observe); only a pass report carries a numeric `accepted`.
+    const { accepted } = parsed;
+    return typeof accepted === 'number' ? { accepted } : readPass();
+  };
+  return { child, stderr, readPass };
+}
+
+/** End the watch as an operator does; only POSIX can prove the handler exits cleanly. */
+async function stopWatch({ child }: ReturnType<typeof startWatch>): Promise<void> {
+  child.kill('SIGTERM');
+  const exitCode = await child.exited;
+  // Windows has no catchable SIGTERM: Bun terminates the child outright (143).
+  if (process.platform !== 'win32') expect(exitCode).toBe(0);
+  children.delete(child);
+}
+
 describe('cold CLI continuation host', () => {
   test('a pass whose drain fails prints one failed result naming the trigger file', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-wake-drain-')));
@@ -557,39 +604,8 @@ describe('cold CLI continuation host', () => {
     // only after that report. Admitting it therefore needs a later pass after the idle
     // sleep, and the SIGTERM afterwards lands while the watch idles again.
     const f = await seed('    wait:\n      duration_ms: 3600000');
-    const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
-      cwd: f.root,
-      env: {
-        ...process.env,
-        ...HOST_ENV,
-        ARCHON_HOME: f.home,
-        DATABASE_URL: '',
-        ARCHON_TELEMETRY_DISABLED: '1',
-        LOG_LEVEL: 'silent',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    children.add(child);
-    const stderr = new Response(child.stderr).text();
-    const reader = child.stdout.getReader();
-    const decoder = new TextDecoder();
-    let pending = '';
-    const readPass = async (): Promise<{ accepted: number }> => {
-      while (!pending.includes('\n')) {
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
-        pending += decoder.decode(chunk.value, { stream: true });
-      }
-      const end = pending.indexOf('\n');
-      const line = pending.slice(0, end);
-      pending = pending.slice(end + 1);
-      const parsed: Record<string, unknown> = JSON.parse(line);
-      // The watch writes other reports beside its passes (retention, engine unknown,
-      // observe); only a pass report carries a numeric `accepted`.
-      const { accepted } = parsed;
-      return typeof accepted === 'number' ? { accepted } : readPass();
-    };
+    const watch = startWatch(f);
+    const { readPass, stderr } = watch;
     expect(await readPass()).toMatchObject({ accepted: 0 });
     makeDue(f);
     // Observe the report before SIGTERM, which terminates outright on Windows.
@@ -597,13 +613,34 @@ describe('cold CLI continuation host', () => {
     while (pass.accepted === 0) pass = await readPass();
     expect(pass.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
-    child.kill('SIGTERM');
-    const exitCode = await child.exited;
-    // Windows has no catchable SIGTERM: Bun terminates the child outright (143), so only
-    // POSIX can prove the handler drains and exits cleanly.
-    if (process.platform !== 'win32') expect(exitCode).toBe(0);
-    children.delete(child);
+    await stopWatch(watch);
     expect(await stderr).not.toContain('fatal');
     expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
   }, 30_000);
+
+  test('watch expires a question nobody answered, once, and the run takes the expired route', async () => {
+    const f = await seed(
+      '    wait:\n      attention: Ship it?\n      form: approval\n      deadline_ms: 3000',
+      `  - id: second\n    depends_on: [first]\n    when: "$first.output.decision == 'expired'"\n    bash: echo reminded >> reminded\n`
+    );
+    const watch = startWatch(f);
+    let accepted = 0;
+    while (accepted === 0) accepted = (await watch.readPass()).accepted;
+    // A later pass finds nothing left to expire.
+    expect((await watch.readPass()).accepted).toBe(0);
+    await stopWatch(watch);
+    expect(row(f).status).toBe('completed');
+    expect(readFileSync(join(f.project, 'reminded'), 'utf8')).toBe('reminded\n');
+    const answers = readArchonDb(f.home, db =>
+      db
+        .query<{ data: string }, []>(
+          "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'wait_answered'"
+        )
+        .all()
+    );
+    expect(answers.map(({ data }) => JSON.parse(data) as unknown)).toEqual([
+      { via: 'engine', occurrence: expect.any(String), answer: { decision: 'expired', text: '' } },
+    ]);
+    expect(events(f, 'wait_expired')).toBe(1);
+  }, 60_000);
 });

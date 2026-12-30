@@ -77,8 +77,7 @@ export { checksStateSchema, type ChecksState } from './events';
 /**
  * How a concluded check's result gates. `action_required` waits on a maintainer's
  * approval, so it is gated rather than red; `stale` and `startup_failure` are
- * terminal and never green. Plugins and the deliver pack's gh reader both
- * classify through this table so the sources agree.
+ * terminal and never green. Plugins classify through this table so they agree.
  */
 export const concludedCheckStates = {
   success: 'green',

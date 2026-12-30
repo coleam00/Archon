@@ -32,10 +32,10 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     commands: [
       ['bun', 'run', 'check:pi-vendor-map'],
       ['bun', 'run', 'check:capability-matrix'],
+      ['bun', 'run', 'check:docs-tables'],
       ['bun', 'run', 'check:provider-contract-schema'],
       ['bun', 'run', 'check:chat-contract-schema'],
       ['bun', 'run', 'check:api-types'],
-      ['bun', 'run', 'check:workflow-output-types'],
       ['bun', 'run', 'check:script-api-types'],
     ],
   },
@@ -97,12 +97,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     commands: [['bun', 'run', 'test', '--plan', 'scripts']],
   },
   {
-    id: 'pack-tests',
-    label: 'Pack script tests under .archon/scripts/',
-    commands: [['bun', 'run', 'test', '--plan', 'pack']],
-    explicitOnly: true,
-  },
-  {
     id: 'windows-tests',
     label:
       'Test files marked // @archon-test-windows, the set CI runs on Windows for a push to dev',
@@ -120,7 +114,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
-    explicitOnly: true,
   },
 ];
 

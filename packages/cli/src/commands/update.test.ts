@@ -467,7 +467,7 @@ describe('archon update on a source install', () => {
     expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
     expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
     // The checkout is validated in itself, each pack source in its binding's project.
-    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --all --json']).toBe(CHECKOUT);
     expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
       '/projects/site'
     );
@@ -628,7 +628,7 @@ describe('archon update on a source install', () => {
       { argv: [process.execPath, 'install', '--frozen-lockfile'], cwd: CHECKOUT },
       cli('doctor'),
       cli('trigger', 'check', '--json'),
-      cli('validate', 'workflows', '--json'),
+      cli('validate', 'workflows', '--all', '--json'),
       {
         argv: [
           'bun',
@@ -1242,6 +1242,30 @@ describe('archon update on a quick-installer install', () => {
     expect(calls).not.toContain('setHold');
     untouched(dir, executable);
   });
+
+  // On Windows removing a directory is refused as a held file is, and would wait the real bound.
+  it.skipIf(process.platform === 'win32')(
+    'still reports why it stopped when the staged file cannot be removed',
+    async () => {
+      const { dir, executable, deps } = fakeRelease({ probe: 132 });
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const [program = ''] = argv;
+        if (program.startsWith(join(dir, '.archon-update-'))) {
+          rmSync(program);
+          mkdirSync(program);
+        }
+        return result;
+      };
+      const report = await update(deps, executable);
+      expect(steps(report).slice(-2)).toEqual([
+        ['download', 'failed'],
+        ['discard', 'failed'],
+      ]);
+      expect(report.message).toContain(stepOf(report, 'download')?.summary ?? 'no download step');
+    }
+  );
 
   it('says it is already at the release before asking for anything a move needs', async () => {
     const { calls, dir, executable, fetched, deps } = fakeRelease({ latest: 'v0.19.0' });

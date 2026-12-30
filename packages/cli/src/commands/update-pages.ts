@@ -7,8 +7,8 @@
 import { UPGRADING_PAGES_URL, upgradingPagesSchema } from '@archon/paths/upgrading-pages';
 import type { UpgradingPage } from '@archon/paths/upgrading-pages';
 import { FIRST_PARTY_PLUGIN_REPO } from '@archon/plugin-manifest';
-import { latestReleaseTag } from '../utils/github-release';
-import { readSiteJson } from '../utils/site-json';
+import { latestReleaseTag } from '@archon/core/plugins/github-release';
+import { readSiteJson } from '@archon/core/utils/site-json';
 import { errorText } from './update-move';
 import type { CrossedPages } from './update-report';
 

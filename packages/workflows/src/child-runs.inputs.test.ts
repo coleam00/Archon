@@ -16,6 +16,7 @@ import type { WorkflowDeps } from './deps';
 import type { IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
+import { missingInputsText } from './workflow-inputs';
 
 /** Inputs, returns and typed values cross the parent/child run boundary (#2470, #2637). */
 // ---------------------------------------------------------------------------
@@ -270,6 +271,64 @@ nodes:
       cancel_reason: 'precondition_failed',
     });
     expect(String(slots[0].error)).toStartWith(refusal);
+  });
+
+  const messageChild = { name: 'child-declares', inputs: { style: { from: 'message' as const } } };
+  const needsMessage = missingInputsText(messageChild, ['style'], () => '');
+  it.each([
+    { label: 'no input', node: '', error: `Node 'sub': ${needsMessage}` },
+    {
+      label: 'an input that resolves to spaces',
+      node: "input: '$ARGUMENTS'",
+      goal: '  ',
+      error: `Node 'sub': ${needsMessage}`,
+    },
+    { label: 'input:', node: "input: '$ARGUMENTS'", got: 'style=goal' },
+    { label: 'with:', node: 'with: { style: loud }', got: 'style=loud' },
+    { label: 'a fan-out item', node: `fan_out: { items: '["a"]' }`, got: 'style=a' },
+    {
+      label: 'the item under its own name',
+      node: `fan_out: { items: '["a"]', as: style }`,
+      got: 'style=a',
+    },
+  ])('a child that needs a message, started with $label', async ({ node, goal, error, got }) => {
+    await writeDeclaringChild(
+      '  style: { required: true, from: message }',
+      'echo "style=$INPUTS_STYLE"'
+    );
+    await writeWorkflow(
+      'parent-message',
+      `
+name: parent-message
+description: starts a child that needs a message
+nodes:
+  - id: sub
+    workflow: child-declares
+    ${node}
+`
+    );
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-message'),
+      goal ?? 'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    expect(result.success).toBe(error === undefined);
+    if (error !== undefined) {
+      const failed = store.events.find(e => e.event_type === 'node_failed');
+      expect(failed?.data?.error).toBe(error);
+      expect(childRun(store)).toBeUndefined();
+      return;
+    }
+    const emitted = store.events.find(
+      e => e.workflow_run_id === childRun(store)?.id && e.event_type === 'node_completed'
+    );
+    expect(String(emitted?.data?.node_output)).toContain(got);
   });
 
   it('fails the node on a with: key the child does not declare', async () => {

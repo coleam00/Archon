@@ -52,7 +52,6 @@ describe('historical token accounting', () => {
               : 'kept'
         );
         expect(snapshot.failedNodes.has('old')).toBe(eventType === 'node_failed');
-        expect(snapshot.unresolvedNodeStarts.size).toBe(0);
       }
     );
 
@@ -396,13 +395,13 @@ describe('a failed attempt followed by a scheduled retry', () => {
     },
   };
 
-  it('is unresolved, with the attempt charged once', async () => {
+  it('is neither finished nor failed, with the attempt charged once', async () => {
     const snapshot = await foldDagResumeSnapshot(
       [serializeNodeStateRecord(start), failed(), retry],
       'run'
     );
     expect(snapshot.failedNodes.has('agent')).toBe(false);
-    expect(snapshot.unresolvedNodeStarts).toEqual(new Set(['agent']));
+    expect(snapshot.completedNodeOutputs.has('agent')).toBe(false);
     expect(snapshot.budget.spendUsd).toBeCloseTo(0.1);
     expect([...(snapshot.unfinishedInvocations?.values() ?? [])].map(m => m.invocation.id)).toEqual(
       [start.invocation.id]
@@ -428,12 +427,10 @@ describe('a failed attempt followed by a scheduled retry', () => {
       'run'
     );
     expect(snapshot.failedNodes.get('agent')).toEqual({ error: 'reset', failureKind: 'transient' });
-    expect(snapshot.unresolvedNodeStarts.size).toBe(0);
   });
 
-  // A start that cannot be read is not a start still running: a composed fan-out refuses to
-  // replay an instance with an unresolved start, which would block the resume by hand that the
-  // unknown outcome asks for.
+  // A start that cannot be read is not a start still running: what the node did is unknown, so
+  // only a resume by hand runs it again.
   for (const [kind, data] of [
     ['not JSON', '{not json'],
     ['an invalid record', { node: { id: 'agent' }, node_output: 'ok' }],
@@ -449,7 +446,6 @@ describe('a failed attempt followed by a scheduled retry', () => {
           'run'
         );
         expect(snapshot.completedNodeOutputs.size).toBe(0);
-        expect(snapshot.unresolvedNodeStarts.size).toBe(0);
         expect(snapshot.failedNodes.get('agent')).toMatchObject({
           failureKind: 'outcome_unknown',
         });
@@ -469,7 +465,6 @@ describe('rows the resume fold does not own', () => {
         'run'
       );
       expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('built');
-      expect(snapshot.unresolvedNodeStarts.size).toBe(0);
       expect(snapshot.failedNodes.size).toBe(0);
     });
   }

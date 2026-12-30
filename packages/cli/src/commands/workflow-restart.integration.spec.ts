@@ -27,7 +27,8 @@ import { captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { type CliRoute, route, runRoute, workflowRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
-import { loadWorkflowCommands, runUnknownWorkflowSubcommand } from '../routes/workflow';
+import { unservedCommand } from '../routes/context';
+import { loadWorkflowCommands } from '../routes/workflow';
 import { runWorkflowTry } from '../routes/workflow-run';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
@@ -93,7 +94,7 @@ function operatorEnv(archonHome: string): NodeJS.ProcessEnv {
 }
 
 // `workflow resume` and `workflow abandon` are operations; dispatch selects them by their flags.
-const operation = workflowRoute(runUnknownWorkflowSubcommand);
+const operation = workflowRoute(unservedCommand);
 // `workflow try` is routed before the project gate, as the CLI's dispatch does.
 const tryRoute: CliRoute = async ctx => runWorkflowTry(await loadWorkflowCommands(ctx));
 

@@ -90,7 +90,9 @@ const {
   listAttentionNotices,
 } = await import('./workflow-events');
 const { cancelWorkflowRun, completeWorkflowRun, resumeWorkflowRun } = await import('./workflows');
-const { getWorkflowRun, getWorkflowRunsByIds } = await import('./workflow-run-reads');
+const { findChildRuns, getWorkflowRun, getWorkflowRunsByIds } = await import(
+  './workflow-run-reads'
+);
 const { insertTerminalWorkflowEvent, observeRunTerminalArtifacts } = await import(
   './workflow-terminal-event'
 );
@@ -577,7 +579,10 @@ test.each([
       runId,
     ]);
     const [run] = await getWorkflowRunsByIds([runId]);
-    const report = await readRunUsageReport({ listUsageHistories, getWorkflowRunsByIds }, run);
+    const report = await readRunUsageReport(
+      { listUsageHistories, getWorkflowRunsByIds, findChildRuns },
+      run
+    );
     expect(report.totals.usd).toBe(0.25);
     expect(report.coverage.usd.state).toBe('partial');
     expect(report.coverage.usd.gaps).toContainEqual({

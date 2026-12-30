@@ -1,0 +1,9 @@
+# The editor objects and the operator takes the text anyway. `settle` has no stub: it must not run.
+editor: { text: It opens in May., objections: [The price is missing.] }
+checker: { objections: [] }
+decide: { decision: as-it-stands, text: "" }
+exec-code: true
+fixture:
+  authored: decided
+  reached: [decide, result]
+  inputs: { request: Name the price., text: A bike shed opens in May., facts: "Opens in May. No price is known." }
