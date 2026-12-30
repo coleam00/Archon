@@ -309,6 +309,7 @@ export function createFileAdmissionStore(
     // No start names an item here (`FileStoreUnsupportedError('items')`).
     listSkippedItemStarts: async () => [],
     listWithdrawnItemStarts: async () => [],
+    refusedMessagesUpTo: async () => null,
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {

@@ -3,8 +3,9 @@
  * id is a queued start request's, or the receipt's that `archon workflow run` prints. A start is
  * withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
  * once it was refused and stops no item; each is one compare-and-set, so a start another process
- * took is left to it. Everything else is refused with what the id names and where that stands,
- * and no more.
+ * took is left to it. With `sameFault` the id names one message its rule refused, and every
+ * message attention lists with it is withdrawn, up to that one. Everything else is refused with
+ * what the id names and where that stands, and no more.
  */
 import type {
   BindingWithdrawal,
@@ -36,21 +37,26 @@ export type WithdrawStartStore = Pick<
   | 'withdrawStartBinding'
   | 'getStartReceipt'
   | 'refusedStartStanding'
+  | 'refusedMessagesUpTo'
 >;
 
 /** A start left as it was, and why. */
 type NotWithdrawn =
-  | { code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item'; message: string }
+  | {
+      code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item' | 'no_message_fault';
+      message: string;
+    }
   | { code: 'binding_required'; message: string; bindings: string[] }
   | { code: 'start_unreadable'; message: string; receiptId: string };
 
 /**
  * What was withdrawn: a queued request with its source, or a start that had captured none, either
- * unprepared or refused.
+ * unprepared or refused, with how many `messages` were withdrawn when it was to take all that
+ * share its fault.
  */
 type Withdrawn =
   | ({ requestId: string } & WithdrawnSource)
-  | ({ source: 'not_captured' } & Omit<BindingWithdrawal, 'act'>);
+  | ({ source: 'not_captured'; messages?: number } & Omit<BindingWithdrawal, 'act'>);
 
 /**
  * Withdraw the start `id` names, by `act`; `bindingId` picks one of a receipt that made several.
@@ -75,6 +81,52 @@ export async function withdrawStart(
     };
   }
   return withdrawFromReceipt(store, act, id, bindingId);
+}
+
+/**
+ * Withdraw every message attention lists in one entry with the one receipt `id` recorded, up to
+ * that one: a message that came since stays listed. Each is a withdrawal of its own, which takes
+ * turns with a message being sent again, so one that started meanwhile is left to its start; a
+ * process that stops part way leaves the rest listed.
+ */
+export async function withdrawSameFault(
+  store: WithdrawStartStore,
+  act: ItemAct,
+  id: string,
+  named?: string
+): Promise<Withdrawn | NotWithdrawn> {
+  const receipt = await store.getStartReceipt(id);
+  if (receipt === null)
+    return {
+      code: 'unknown_start',
+      message: `No start receipt has id ${id}. Name the receipt of a refused message, as attention does.`,
+    };
+  if (named !== undefined && !hasBinding(receipt, named)) return noSuchBinding(receipt, named);
+  const faulty = receipt.bindings.filter(({ refusal }) => refusal?.fault !== undefined);
+  if (named === undefined && faulty.length > 1)
+    return {
+      code: 'binding_required',
+      message: `Receipt ${id} was refused by several bindings; name one: ${listed(faulty)}.`,
+      bindings: faulty.map(binding => binding.bindingId),
+    };
+  const bindingId = named ?? faulty[0]?.bindingId;
+  const held =
+    bindingId === undefined ? null : await store.refusedMessagesUpTo({ receiptId: id, bindingId });
+  if (bindingId === undefined || held === null)
+    return {
+      code: 'no_message_fault',
+      message: `Receipt ${id} holds no message its binding refused for a fault attention lists messages by, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand(id, bindingId)}).`,
+    };
+  let messages = 0;
+  for (const receiptId of held)
+    if (await store.withdrawStartBinding({ receiptId, bindingId, from: 'refused', act }))
+      messages += 1;
+  return messages === 0
+    ? {
+        code: 'not_queued',
+        message: `No message that binding ${bindingId} refused for this fault up to receipt ${id} is left to withdraw: each was sent again or withdrawn. ${readIt(id)}`,
+      }
+    : { source: 'not_captured', receiptId: id, bindingId, from: 'refused', messages };
 }
 
 /** Withdraw the start of receipt `id`: unprepared, queued, or refused and stopping no item. */
@@ -166,6 +218,19 @@ async function startOf(
 const readIt = (id: string): string =>
   `Read where it stands (on the CLI: archon trigger inspect ${id}).`;
 
+const allBindings = (receipt: StartReceiptInspection): { bindingId: string }[] => [
+  ...receipt.bindings,
+  ...receipt.damagedBindings,
+];
+
+const hasBinding = (receipt: StartReceiptInspection, bindingId: string): boolean =>
+  allBindings(receipt).some(binding => binding.bindingId === bindingId);
+
+const noSuchBinding = (receipt: StartReceiptInspection, bindingId: string): NotWithdrawn => ({
+  code: 'unknown_start',
+  message: `Receipt ${receipt.id} has no binding ${bindingId}; it has ${listed(allBindings(receipt))}.`,
+});
+
 /** The start a withdrawal of `receipt` is for: the binding named, or the only one it can take. */
 function withdrawableStart(
   receipt: StartReceiptInspection,
@@ -177,11 +242,8 @@ function withdrawableStart(
       : bindings.filter(binding => binding.bindingId === bindingId);
   const bindings = named(receipt.bindings);
   const damaged = named(receipt.damagedBindings);
-  if (bindingId !== undefined && bindings.length === 0 && damaged.length === 0)
-    return {
-      code: 'unknown_start',
-      message: `Receipt ${receipt.id} has no binding ${bindingId}; it has ${listed([...receipt.bindings, ...receipt.damagedBindings])}.`,
-    };
+  if (bindingId !== undefined && !hasBinding(receipt, bindingId))
+    return noSuchBinding(receipt, bindingId);
   const open = bindings.filter(
     ({ status, disposition, refusal, retriedBy }) =>
       CLAIMABLE_START_BINDING_STATUSES.includes(status) ||

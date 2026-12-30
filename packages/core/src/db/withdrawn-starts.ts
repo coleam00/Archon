@@ -25,6 +25,7 @@ import { endAbandonedFailures } from './item-failures';
 import { dropAnsweredRefusal } from './item-stops';
 import { getItem } from './items';
 import { isNotAUuid } from './not-a-uuid';
+import { refusedMessagesUpTo } from './refused-starts';
 import { runsOfOneFailure } from './run-repairs';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
@@ -238,5 +239,6 @@ export const createStartWithdrawals = (
 ): IStartWithdrawalStore => ({
   withdrawQueuedResourceStart,
   withdrawStartBinding,
+  refusedMessagesUpTo,
   listWithdrawnItemStarts: itemId => listWithdrawnItemStarts(itemId, projectKeyOf),
 });
