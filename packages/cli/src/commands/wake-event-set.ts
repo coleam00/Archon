@@ -33,7 +33,7 @@ export interface WakeObservation {
  * the held start waits on whichever host its binding names. It never throws, so observation goes
  * on after it, and it needs no event source.
  */
-export async function oweMergedStarts(
+async function oweMergedStarts(
   store: Parameters<typeof installHosts>[0],
   observation: Pick<WakeObservation, 'readPullRequests'>,
   owed: Set<string>,
@@ -63,7 +63,7 @@ export async function oweMergedStarts(
  * goes into every pass's `errors` while it lasts and is printed once. It never throws, so
  * observation goes on after it, and it needs no event source.
  */
-export async function oweClockStarts(
+async function oweClockStarts(
   observation: Pick<WakeObservation, 'startClockTimes'>,
   owed: Set<string>,
   json: boolean,
@@ -91,6 +91,21 @@ export async function oweClockStarts(
     await say(reason);
     return false;
   }
+}
+
+/**
+ * Owe the starts a pass finds without an event source: the clock times that came, and what
+ * merged pull requests let go. Each runs whatever the other does; false when either failed.
+ */
+export async function oweOwnStarts(
+  store: Parameters<typeof installHosts>[0],
+  observation: Pick<WakeObservation, 'startClockTimes' | 'readPullRequests'>,
+  owed: Set<string>,
+  json: boolean,
+  errors: string[]
+): Promise<boolean> {
+  const clocks = await oweClockStarts(observation, owed, json, errors);
+  return (await oweMergedStarts(store, observation, owed, json, errors)) && clocks;
 }
 
 /** Says which sources a watch observes and how often. */
