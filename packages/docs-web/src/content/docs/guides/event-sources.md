@@ -6,7 +6,7 @@ area: workflows
 audience: [user, operator]
 status: current
 sidebar:
-  order: 22
+  order: 23
 ---
 
 An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can receive webhooks, or poll GitHub, which needs no public address.

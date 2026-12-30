@@ -1,12 +1,12 @@
 ---
 title: Start workflows by rule
-description: Read this when a workflow should start by itself, on a timer, after another run, or from the rules a pack ships.
+description: Read this when a workflow should start by itself, at a time of day, on a timer, after another run, or from the rules a pack ships.
 category: guides
 area: workflows
 audience: [user, operator]
 status: current
 sidebar:
-  order: 21
+  order: 22
 ---
 
 A rule says "when X happens, start this workflow on this item". Rules are JSON files on your install, not workflow YAML, because they name your machine, your checkout and the user whose credentials a run spends. Most of them you never write: a workflow pack declares its rules and one command registers them.
@@ -17,6 +17,7 @@ A rule says "when X happens, start this workflow on this item". Rules are JSON f
 |---|---|---|
 | A run that ended, answers to a run's questions, or a command | `~/.archon/triggers/` | `archon trigger add <file>` |
 | A GitHub event or a signed webhook | `~/.archon/events/` | `archon event add <file>`, see [event sources](/guides/event-sources/) |
+| A [time of day](#at-a-time-of-day) | `~/.archon/triggers/`, with a `clock` | `archon trigger add <file>` |
 | A timer | Any trigger file with a `schedule` | `archon trigger schedule install --config <file>` |
 
 ## Register a pack's rules
@@ -90,72 +91,39 @@ archon trigger schedule install --config refresh.json
 
 ### At a time of day
 
-A timer is an interval, not a time of day. For "weekdays at 8", let a workflow wait for that moment, start the work and start itself again. Put it in a [pack](/guides/workflow-packs/), here `mornings`, beside the `report` workflow it starts:
+A timer is an interval. For "weekdays at 8", put `clock` in place of `schedule`:
 
-```yaml
-name: weekday-8
-description: Wait for the next weekday at 8, then start the report
-worktree: { enabled: false }
-mutates_checkout: false
-nodes:
-  - id: next
-    runtime: bun
-    script: |
-      import { emit } from 'archon:script';
-      const at = new Date();
-      at.setHours(8, 0, 0, 0);
-      while (at <= new Date() || [0, 6].includes(at.getDay())) at.setDate(at.getDate() + 1);
-      emit({ until: at.toISOString() });
-    output_format:
-      type: object
-      properties: { until: { type: string } }
-      required: [until]
-  - id: sleep
-    depends_on: [next]
-    wait: { until: $next.output.until }
-  - id: start
-    depends_on: [sleep]
-    runtime: bun
-    with: { morning: $next.output.until }
-    script: |
-      import { emit, input, trigger } from 'archon:script';
-      const once = { deliveryId: input('morning') };
-      trigger.fire({ rule: 'weekday-8' }, {}, once);   // the next morning first
-      emit(trigger.fire({ rule: 'report' }, {}, once));
+```json
+"clock": {
+  "at": "08:00",
+  "days": "weekdays",
+  "timeZone": "Europe/Stockholm",
+  "input": "scheduled_for"
+}
 ```
 
-The pack declares both rules in `.pack/pack.yaml`, without a `schedule`:
-
-```yaml
-bindings:
-  weekday-8:
-    workflow: weekday-8
-    resource: clock
-    overlap: queue
-    isolation: { kind: in-place }
-  report:
-    workflow: report
-    resource: report
-    overlap: queue
-```
-
-In the checkout, register the project and [the rules](#register-a-packs-rules), then fire the clock once to begin:
+Register it like any rule. No timer is installed: a [waker](/guides/starts/#who-starts-the-work) starts the work, and so does `archon serve --no-wake`.
 
 ```bash
-archon project add --path .
-archon pack bindings mornings --repo github.com/acme/widgets --apply
-archon trigger fire --rule mornings/weekday-8 --project acme/widgets
+archon trigger add weekday-report.json    # prints the next time
+archon event list                         # the next and the last time of every rule
 ```
 
-- The clock's `overlap` must be `queue`. It fires its successor while it still runs, and `skip` would drop that start.
-- The [delivery id](#fire-a-rule-from-a-script) makes each morning start once, also when you resume a failed `start`.
-- To end the chain, abandon the waiting run. To begin again, fire the clock without a delivery id, as above: the id of an abandoned run starts nothing, although the reply says `admitted`.
-- Let the clock only start other workflows. When it fails, attention lists that run until you resume, restart or abandon it: the next morning does not close it.
-- It needs a [waker](/guides/starts/#who-starts-the-work). If none runs at 8, the work starts when one does.
+- `at` is one time or a list: `["07:00", "13:30"]`.
+- `days` is `"daily"`, `"weekdays"`, a list such as `["monday", "thursday"]`, or a day of the month: `{ "monthDay": 1 }` to `28`, or `{ "monthDay": "last" }`.
+- `timeZone` is an IANA name such as `UTC` or `Europe/Stockholm`, not an offset.
+- `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
+- **A missed time starts once, late.** If nothing ran at 8, the work starts when a waker does. Of several missed times only the last one starts, however late. A workflow for which that matters reads `input` and decides.
+- **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
+- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you run `archon trigger schedule remove --config <file>`.
+- **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
+- Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
+- `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
+- A time that has not started after five minutes is in `archon workflow attention` as `overdue_clock`. While the machine is off, nobody is told.
 
 ### Rules without a timer
 
-Leave out `schedule` and the rule starts only when something fires it. Such a rule can take its item from an input. With this beside `binding`, a fire with `--input number=42` runs on item `issue-42`:
+Leave out `schedule` and `clock`, and the rule starts only when something fires it. Such a rule can take its item from an input. With this beside `binding`, a fire with `--input number=42` runs on item `issue-42`:
 
 ```json
 "item": { "field": "number", "prefix": "issue-" }
@@ -209,14 +177,14 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` does not check what the file says. `trigger check` does: it finds a missing workflow, an input that is not declared, and a file that does not read. It also lists the outcomes that no rule follows.
-- A clean check does not prove that a start will be accepted. It does not test the run-as user, for example.
+- `trigger add` does not check what the file says, except a `clock`. `trigger check` does: it finds a missing workflow, an input that is not declared, and a file that does not read. It also lists the outcomes that no rule follows.
+- A clean check does not prove that a start will be accepted. It tests the run-as user only for a rule with `clock`, for example.
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing that it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
 
 ## What a timer needs
 
-- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. With `trigger fire --binding`, each failure is an entry that you close yourself.
+- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. A fire by hand with `--binding` or `--rule`, or from inside a run, does not count as the timer's: on no item, each of its failures is an entry that you close yourself.
 - To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
 - Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.

@@ -107,7 +107,11 @@ export type OperationFlags = Record<string, unknown>;
 /** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
+  | 'getWorkflowRun'
+  | 'findChildRuns'
+  | 'listQueuedStartsOffHosts'
+  | 'getProjectByKey'
+  | QueuedStartRead
 >;
 
 /**
@@ -576,7 +580,11 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
-    events: { bundled: bundledSourcePlugins, codebases: host.records.codebases },
+    events: {
+      bundled: bundledSourcePlugins,
+      codebases: host.records.codebases,
+      store: host.deps.store,
+    },
     endTurns: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,

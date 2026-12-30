@@ -15,6 +15,8 @@ import {
   attentionRecommendationSchema,
 } from './schemas/wait-node';
 import {
+  childLimitSchema,
+  failedResumeRefusalSchema,
   runAttentionUnreadableReasonSchema,
   toolCallAttentionSchema,
   workflowItemSchema,
@@ -32,6 +34,7 @@ import {
 } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
+import { overdueClockRuleSchema } from './schemas/clock-trigger';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
 
@@ -89,16 +92,18 @@ const itemBase = {
 
 /**
  * Why a run failed: its error or null; `outcomeUnknown` names nodes whose outcome is uncertain,
- * and `resumeAfterFix` marks a run its error says to fix and then resume.
+ * and `resumeRefusal` says whether it can be resumed.
  */
 const failedRunSchema = z.object({
   error: z.string().nullable(),
   outcomeUnknown: z.array(z.string()).optional(),
   /**
-   * Set when the run's error asks for a fix and then a resume, which its record allows
-   * (`resumesAfterFix`): attention leads with the resume, the restart second.
+   * Null when the run can be resumed (`runResume`), which is then the first advice; otherwise
+   * why it cannot (`readFailedResume`).
    */
-  resumeAfterFix: z.literal(true).optional(),
+  resumeRefusal: failedResumeRefusalSchema.nullable(),
+  /** The limits its `workflow:` children used up, to raise before a resume or a restart. */
+  childLimits: z.array(childLimitSchema).optional(),
 });
 
 const askItemSchema = z
@@ -252,7 +257,25 @@ const ownerLostItemSchema = z
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
-      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is.',
+      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
+  });
+
+const ownerElsewhereItemSchema = z
+  .object({
+    kind: z.literal('owner_elsewhere'),
+    ...itemBase,
+    /** The sub-run; `parentRunId` is the paused run that waits for it. */
+    run: z.object({ ...heldRunFields, parentRunId: z.string() }),
+    /** The process that executed the sub-run, on a host this one cannot check. */
+    owner: z.object({ host: z.string(), pid: z.number().int().positive() }),
+    /** When that process was last seen: its own record, or what stands in for it (`ownerElsewhere`). */
+    lastSeenAt: z.string().datetime(),
+    lastActivityAt: z.string().datetime().nullable(),
+  })
+  .meta({
+    id: 'AttentionQueueOwnerElsewhereItem',
+    description:
+      'A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends.',
   });
 
 const stoppingItemSchema = z
@@ -399,13 +422,6 @@ const runFailedItemSchema = z
      * `workflow restart`, or, for a run on a pull request's head, from its binding.
      */
     restart: z.enum(['record', 'binding']),
-    /**
-     * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
-     * not one whose files retention retired, one that failed because its workflow source
-     * could not be used (it offers its restart), or one that failed before its checkout was
-     * prepared, as a launch failure can.
-     */
-    resumable: z.boolean(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
@@ -624,8 +640,9 @@ const noWakerItemSchema = z
       z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
     ),
     /**
-     * Every event binding a watcher would read: one without a fault, of a source with
-     * `observe`. Empty while a process that watches events runs, such as `archon serve --no-wake`.
+     * Every event binding a watcher would read (one without a fault, of a source with
+     * `observe`) and every trigger file with `clock` that reads. Empty while a process that
+     * watches events runs, such as `archon serve --no-wake`.
      */
     rules: z.array(
       z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
@@ -646,7 +663,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z
@@ -654,7 +671,7 @@ const unreadTriggerFilesItemSchema = z
     kind: z.literal('unread_trigger_files'),
     ...itemBase,
     /**
-     * Every trigger file with `on` in `ARCHON_HOME/triggers` that does not read, or the
+     * Every trigger file with `on` or `clock` in `ARCHON_HOME/triggers` that does not read, or the
      * directory itself when it cannot be listed: the file, why, and the command that fixes
      * it. Each refuses only the starts it would make; a run whose end it may bind records it
      * on its stop (`handOffIncomplete`).
@@ -664,7 +681,23 @@ const unreadTriggerFilesItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadTriggerFilesItem',
     description:
-      'Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
+      'Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
+  });
+
+const overdueClockItemSchema = z
+  .object({
+    kind: z.literal('overdue_clock'),
+    ...itemBase,
+    rules: z.array(overdueClockRuleSchema).min(1),
+    /** Whether a process that watches events runs now, so that starting one is not the fix. */
+    watched: z.boolean(),
+    /** The commands that start a process which starts these times, on this install's store. */
+    startWith: z.array(z.string()).min(1),
+  })
+  .meta({
+    id: 'AttentionQueueOverdueClockItem',
+    description:
+      'Clock times that passed without a start. A running watcher starts the last one of each rule, late; the item closes once each has a start, or its file is changed or removed.',
   });
 
 const eventSourcesItemSchema = z
@@ -721,6 +754,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   stalledItemSchema,
   unreadableItemSchema,
   ownerLostItemSchema,
+  ownerElsewhereItemSchema,
   stoppingItemSchema,
   overdueWaitItemSchema,
   stoppedItemSchema,
@@ -734,6 +768,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
+  overdueClockItemSchema,
   eventSourcesItemSchema,
   containerLeakedItemSchema,
 ]);
@@ -752,6 +787,7 @@ export const attentionQueueItemVariants = {
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,
   owner_lost: ownerLostItemSchema,
+  owner_elsewhere: ownerElsewhereItemSchema,
   stopping: stoppingItemSchema,
   overdue_wait: overdueWaitItemSchema,
   stopped: stoppedItemSchema,
@@ -765,6 +801,7 @@ export const attentionQueueItemVariants = {
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
+  overdue_clock: overdueClockItemSchema,
   event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
 } satisfies {

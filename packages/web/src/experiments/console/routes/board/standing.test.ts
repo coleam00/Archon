@@ -52,12 +52,12 @@ test('an item with several listed failures names the one it stands at', () => {
       {
         kind: 'stopped',
         stoppedIn: { runId: 'r1', workflow: 'plan', outcome: null },
-        failed: { error: null },
+        failed: { error: null, resumeRefusal: null },
       },
       {
         kind: 'stopped',
         stoppedIn: { runId: 'r2', workflow: 'build', outcome: null },
-        failed: { error: null },
+        failed: { error: null, resumeRefusal: null },
       },
     ],
   } as unknown as ItemRead;

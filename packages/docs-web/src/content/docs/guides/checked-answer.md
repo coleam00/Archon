@@ -5,7 +5,7 @@ category: guides
 area: workflows
 audience: [user, operator]
 sidebar:
-  order: 25
+  order: 26
 ---
 
 An agent can invent an answer, and it can invent the quote that supports it. This workflow lets an answer through only when code finds the quote in the text and a second agent agrees that the passage proves it.

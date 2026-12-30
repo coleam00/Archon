@@ -3645,7 +3645,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its fire-only bindings with the command that starts each; and the watchers that run them */
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its fire-only bindings with the command that starts each; and the watchers that run them */
     get: {
       parameters: {
         query?: {
@@ -12196,6 +12196,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -12684,6 +12686,7 @@ export interface components {
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueOwnerElsewhereItem']
       | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
@@ -12697,6 +12700,7 @@ export interface components {
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+      | components['schemas']['AttentionQueueOverdueClockItem']
       | components['schemas']['AttentionQueueEventSourcesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem'];
     /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
@@ -12971,7 +12975,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13024,6 +13028,57 @@ export interface components {
         at: string;
         by: string | null;
       };
+    };
+    /** @description A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends. */
+    AttentionQueueOwnerElsewhereItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'owner_elsewhere';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      owner: {
+        host: string;
+        pid: number;
+      };
+      /** Format: date-time */
+      lastSeenAt: string;
+      /** Format: date-time */
+      lastActivityAt: string | null;
     };
     /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
@@ -13215,8 +13270,23 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -13352,8 +13422,23 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       timer?: {
         sourceInstanceId: string;
@@ -13364,7 +13449,6 @@ export interface components {
       };
       /** @enum {string} */
       restart: 'record' | 'binding';
-      resumable: boolean;
     };
     /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
@@ -13732,7 +13816,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
-    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
+    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13796,7 +13880,7 @@ export interface components {
       lastPass: string | null;
       wakeWith: string[];
     };
-    /** @description Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
+    /** @description Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
     AttentionQueueUnreadTriggerFilesItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13827,6 +13911,44 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+    };
+    /** @description Clock times that passed without a start. A running watcher starts the last one of each rule, late; the item closes once each has a start, or its file is changed or removed. */
+    AttentionQueueOverdueClockItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'overdue_clock';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      rules: {
+        bindingId: string;
+        sourceInstanceId: string;
+        file: string;
+        workflow: string;
+        hostId: string;
+        scheduledFor: string;
+        timeZone: string;
+      }[];
+      watched: boolean;
+      startWith: string[];
     };
     /** @description Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved. */
     AttentionQueueEventSourcesItem: {
@@ -13983,6 +14105,7 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueOwnerElsewhereItem']
             | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
@@ -13996,6 +14119,7 @@ export interface components {
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+            | components['schemas']['AttentionQueueOverdueClockItem']
             | components['schemas']['AttentionQueueEventSourcesItem']
             | components['schemas']['AttentionQueueContainerLeakedItem'];
         }
@@ -15621,6 +15745,30 @@ export interface components {
             reason: string;
             fix: string;
           } | null;
+        }[];
+        clocks: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+            digest?: string;
+            applied?: boolean;
+            byHand?: boolean;
+          } | null;
+          timeZone: string;
+          next: string;
+          last: {
+            scheduledFor: string;
+            /** @enum {string} */
+            standing: 'recorded' | 'before_rule' | 'owed';
+            recordedAt: string | null;
+            receiptId: string | null;
+          };
         }[];
         fires: {
           bindingId: string;
@@ -19083,6 +19231,7 @@ export interface components {
               | 'stalled'
               | 'unreadable'
               | 'owner_lost'
+              | 'owner_elsewhere'
               | 'stopping'
               | 'overdue_wait'
               | 'stopped'
@@ -19096,6 +19245,7 @@ export interface components {
               | 'usage_limited_start'
               | 'no_waker'
               | 'unread_trigger_files'
+              | 'overdue_clock'
               | 'event_sources'
               | 'container_leaked';
             ref: string;
@@ -25029,6 +25179,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -25191,6 +25343,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       attention: components['schemas']['RunAttention'] | (never | null);
       /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
@@ -26159,6 +26313,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;

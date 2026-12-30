@@ -672,6 +672,8 @@ export interface IWorkflowStore
     conversations: { conversationId: string; parentConversationId: string }
   ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
+  /** Set `owner_seen_at` to now. Only `beginRunExecution` calls it, for the run it executes. */
+  recordOwnerSeen(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;
   /**
    * Atomically complete the run and persist its matching lifecycle event.

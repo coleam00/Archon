@@ -1108,6 +1108,14 @@ ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS completed_outcom
 ALTER TABLE remote_agent_workflow_runs
   ADD COLUMN IF NOT EXISTS files_retired_at TIMESTAMP WITH TIME ZONE;
 
+-- When the process executing the run last said it was there (#8741): it writes this as it
+-- begins and once a minute until it stops, whatever step runs. It is only shown, so that
+-- another machine on this database can say how long ago it was seen. Nothing ends a run or
+-- allows a second start on it. NULL until a build that writes it executes the run. Declared
+-- as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS owner_seen_at TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.

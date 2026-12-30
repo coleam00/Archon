@@ -186,6 +186,7 @@
     ],
     [
       "src/cli.test.ts",
+      "src/dispatch-guards.test.ts",
       "src/workflow-scope-boot.test.ts",
       "src/help.test.ts",
       "src/default-cwd-canonicalization.test.ts",

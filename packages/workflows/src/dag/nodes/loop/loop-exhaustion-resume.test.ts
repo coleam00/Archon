@@ -1,11 +1,12 @@
 // @archon-test-isolated
 import { expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '../../../failed-run-resume';
 import { hydrateResumableRun } from '../../../run-resume';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
@@ -150,6 +151,40 @@ test('an answer past the limit runs one iteration, and its exhaustion completes 
     expect(
       events.find(event => event.step_name === 'grp' && event.event_type === 'node_completed')?.data
     ).toMatchObject({ node_output: 'second', maxIterations: 2 });
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('a plain loop that ran out of iterations starts over on resume, so attention offers one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'loop-exhausted-restart-'));
+  try {
+    let calls = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      calls++;
+      yield { type: 'agent_message_chunk', text: 'worked' };
+      yield { type: 'result', sessionId: `s-${String(calls)}` };
+    });
+    const { store, run, options } = await startRun(root, 'exhausted-plain', [
+      dagNodeSchema.parse({
+        id: 'work',
+        loop: { prompt: 'Work.', max_iterations: 2, until_bash: 'test "$(cat done)" = yes' },
+      }),
+    ]);
+    await executeDagWorkflow(options);
+    const failed = await store.getWorkflowRun(run.id);
+    if (!failed) throw new Error('Missing run');
+    const events =
+      (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
+    expect(events.find(event => event.event_type === 'node_failed')?.data).toMatchObject({
+      failure_kind: 'max_iterations',
+    });
+    expect(await readFailedResume(store, failed, events)).toEqual({ resumeRefusal: null });
+
+    await writeFile(join(root, 'done'), 'yes');
+    await resume(store, options);
+    expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
+    expect(calls).toBe(3);
   } finally {
     await removeTempTree(root);
   }

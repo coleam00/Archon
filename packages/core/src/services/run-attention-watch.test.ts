@@ -3,7 +3,7 @@ import { describe, test, expect, mock, afterEach, beforeEach, jest } from 'bun:t
 import { hostname } from 'node:os';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchEvent, RunLiveOwnerWatchResult } from './run-live-owner';
-import type { AttentionSignal } from '@archon/workflows/store';
+import { executionClaim, type AttentionSignal } from '@archon/workflows/store';
 import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 
 /**
@@ -727,7 +727,12 @@ describe('waitForRunAttention', () => {
           status: 'paused',
           metadata: { ...blockedOn('child'), ...parentOwner },
         });
-        putRun('child', { status: 'running', parent_run_id: 'parent', metadata: {} });
+        putRun('child', {
+          status: 'running',
+          parent_run_id: 'parent',
+          metadata: {},
+          last_activity_at: new Date(),
+        });
         reachableOwners = new Set();
 
         expect(await wait('child', { deadlineMs: 50 })).toMatchObject({ kind: expected });
@@ -1171,6 +1176,63 @@ describe('a paused parent whose sub-runs finished', () => {
 
     expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'owner_lost' });
     expect(await lossWatch('P').result).toBeNull();
+  });
+});
+
+describe('a sub-run whose process on another host went quiet', () => {
+  const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000);
+  const quietChild = (over: Partial<WorkflowRun> = {}): void => {
+    putRun('parent', { status: 'paused', metadata: children('each', 'healthy', 'far') });
+    putRun('healthy', { parent_run_id: 'parent' });
+    putRun('far', {
+      parent_run_id: 'parent',
+      metadata: foreignOwner,
+      owner_seen_at: minutesAgo(6),
+      ...over,
+    });
+    reachableOwners = new Set(['healthy']);
+  };
+  const answer = (runId: string, observedStatus: string) => ({
+    kind: 'owner_elsewhere',
+    runId,
+    observedStatus,
+    elsewhere: {
+      run: { id: 'far', parentRunId: 'parent' },
+      owner: foreignOwner.execution_owner,
+      lastSeenAt: expect.any(String),
+      lastActivityAt: null,
+    },
+  });
+
+  test('ends a wait on the parent, also behind a healthy sibling, and one on itself', async () => {
+    quietChild();
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+    expect<unknown>(await wait('far')).toEqual(answer('far', 'running'));
+  });
+
+  test('ends it in place of the stall its process left', async () => {
+    quietChild({
+      metadata: { ...foreignOwner, tool_call_attention: [stalledCall] },
+    });
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+  });
+
+  test('keeps waiting while the process is seen, and ends once only time has passed', async () => {
+    quietChild({ owner_seen_at: minutesAgo(1) });
+    expect(await wait('parent', { deadlineMs: 40 })).toMatchObject({ kind: 'deadline' });
+    // Quiet a moment from now, with no write to say so.
+    quietChild({ owner_seen_at: new Date(Date.now() - 5 * 60_000 + 60) });
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+  });
+
+  test('is no lost owner to the stream', async () => {
+    quietChild();
+    const stop = new AbortController();
+    const claim = executionClaim(rows.get('far')?.metadata ?? {});
+    const watching = runOwnerLossWatch(store)('far', stop.signal, claim);
+    expect(await Promise.race([watching, Bun.sleep(40).then(() => 'watching')])).toBe('watching');
+    stop.abort();
+    expect(await watching).toBeNull();
   });
 });
 

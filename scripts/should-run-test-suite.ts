@@ -42,6 +42,7 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/deployment/docker.md',
   'packages/docs-web/src/content/docs/getting-started/operate.md',
   'packages/docs-web/src/content/docs/guides/agree-or-ask.md',
+  'packages/docs-web/src/content/docs/guides/asks.md',
   'packages/docs-web/src/content/docs/guides/checked-answer.md',
   'packages/docs-web/src/content/docs/guides/triggers.md',
   'packages/docs-web/src/content/docs/guides/event-sources.md',

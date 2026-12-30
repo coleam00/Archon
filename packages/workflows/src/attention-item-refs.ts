@@ -32,6 +32,7 @@ const ITEM_WITHOUT_RUN_REF_FORMS = {
   container_leaked: { kind: 'prefix', prefix: 'container-leaked:' },
   no_waker: { kind: 'exact', ref: 'no-waker' },
   unread_trigger_files: { kind: 'exact', ref: 'unread-trigger-files' },
+  overdue_clock: { kind: 'exact', ref: 'overdue-clock' },
   event_sources: { kind: 'exact', ref: 'event-sources' },
 } as const satisfies Record<ItemWithoutRunKind, RefForm>;
 
@@ -152,6 +153,9 @@ export const NO_WAKER_REF = ITEM_WITHOUT_RUN_REF_FORMS.no_waker.ref;
 
 /** The ref of the install's one item of trigger files that do not read. */
 export const UNREAD_TRIGGER_FILES_REF = ITEM_WITHOUT_RUN_REF_FORMS.unread_trigger_files.ref;
+
+/** The ref of the install's one item of clock times that passed without a start. */
+export const OVERDUE_CLOCK_REF = ITEM_WITHOUT_RUN_REF_FORMS.overdue_clock.ref;
 
 /** The ref of the install's one item of event sources and bindings that do not load. */
 export const EVENT_SOURCES_REF = ITEM_WITHOUT_RUN_REF_FORMS.event_sources.ref;

@@ -224,6 +224,7 @@ export class InMemoryStore {
   };
 
   updateWorkflowActivity = (): Promise<void> => Promise.resolve();
+  recordOwnerSeen = (): Promise<void> => Promise.resolve();
 
   getWorkflowRunStatus = (id: string): Promise<WorkflowRun['status'] | null> =>
     Promise.resolve(this.runs.get(id)?.status ?? null);

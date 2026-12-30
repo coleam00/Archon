@@ -47,6 +47,8 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
+import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
@@ -206,9 +208,8 @@ export function waitOutcomePayload(
     runId: resolvedId,
     result: result.kind,
     ...(result.kind === 'attention' ? { attention: result.attention } : {}),
-    ...(result.kind === 'deadline' || result.kind === 'owner_lost'
-      ? { observedStatus: result.observedStatus }
-      : {}),
+    ...('observedStatus' in result ? { observedStatus: result.observedStatus } : {}),
+    ...(result.kind === 'owner_elsewhere' ? { elsewhere: result.elsewhere } : {}),
   } as const;
 }
 
@@ -238,6 +239,8 @@ export function formatWaitOutcome(
         'The run was not changed. After verifying its work has stopped, run: ' +
         spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
       );
+    case 'owner_elsewhere':
+      return waitedElsewhereText(watchedRunId, result.elsewhere);
     case 'attention':
       break;
   }
@@ -591,6 +594,8 @@ export function printRunDetail(
     limit?: LimitFailure;
     /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
     capacityWait?: CapacityWait;
+    /** The unfinished sub-runs of a run paused on them; none for any other run. */
+    subRuns: readonly UnfinishedSubRun[];
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -661,13 +666,16 @@ function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): vo
  */
 function printRunPauseLines(
   run: WorkflowRun,
-  { limit, capacityWait }: { limit?: LimitFailure; capacityWait?: CapacityWait }
+  { limit, capacityWait, subRuns }: Parameters<typeof printRunDetail>[1]
 ): void {
   if (capacityWait) {
     for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
     return;
   }
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
+  const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit, block =>
+    blockedParentLines(block, subRuns)
+  );
+  for (const line of lines) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);

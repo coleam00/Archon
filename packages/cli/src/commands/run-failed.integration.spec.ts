@@ -1,8 +1,9 @@
 // @archon-test-isolated
 /**
- * A run's failure starts the stage a run-failed binding names, with no other command: real
- * SQLite, every command and every start it hands off run in this process. And how the failures of
- * a timer's fires show in attention.
+ * What follows a run's failure: the stage a run-failed binding names, with no other command,
+ * the resume attention advises, and how the failures of a timer's fires show there. Real SQLite;
+ * every command and every start it hands off run in this process, but for the owner that resume
+ * starts, a process as in production.
  */
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { loadWorkflowCommands } from '../routes/workflow';
 import { type CliRoute, route } from '../test-support/cli-route';
 import { timerProgramArguments } from '../triggers/timer-job';
 import {
+  awaitCompletedRuns,
   makeFixture,
   RUNS_SQL,
   type RunRow,
@@ -95,6 +97,44 @@ test('a failed run on no item starts nothing', async () => {
   await fixture.cli(route.run, [...runOf('stage-fail'), '--input', 'plan=p', '--input', 'issue=i']);
   expect((await fixture.settleOutputs()).map(ran => ran.exitCode)).toEqual([1]);
   expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-fail']);
+});
+
+test("following attention's first command for a failed run does not repeat its completed step", async () => {
+  const fixture = await makeFixture(track, 'failed-resume');
+  // `fix` acts outside the run: each time it runs adds a line to the run's own file.
+  writeFileSync(
+    join(fixture.projectRoot, '.archon', 'workflows', 'incident.yaml'),
+    `name: incident
+description: Fix, then verify.
+mutates_checkout: false
+inputs:
+  mark: { required: true }
+nodes:
+  - id: fix
+    bash: echo fixed >> "fixed-$INPUTS_MARK"
+  - id: verify
+    depends_on: [fix]
+    bash: test -f healthy
+`
+  );
+  const run = [...runOf('incident'), '--input'];
+  await fixture.cli(route.run, [...run, 'mark=on-item', '--item', 'issue-1']);
+  await fixture.cli(route.run, [...run, 'mark=off-item']);
+  expect((await fixture.settleOutputs()).map(ran => ran.exitCode)).toEqual([1, 1]);
+
+  const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+  const runs = fixture.rows<RunRow>(RUNS_SQL);
+  const firstCommands = [`stopped:${runs[0]?.id}`, `run-failed:${runs[1]?.id}`].map(ref => {
+    expect(text).toContain(ref);
+    return /archon (workflow .*)$/m.exec(text.slice(text.indexOf(ref)))?.[1];
+  });
+  expect(firstCommands).toEqual(runs.map(({ id }) => `workflow resume --run ${id}`));
+
+  writeFileSync(join(fixture.projectRoot, 'healthy'), '');
+  for (const command of firstCommands) await fixture.cli(route.resume, command?.split(' ') ?? []);
+  await awaitCompletedRuns(fixture, 2);
+  for (const mark of ['on-item', 'off-item'])
+    expect(readFileSync(join(fixture.projectRoot, `fixed-${mark}`), 'utf8')).toBe('fixed\n');
 });
 
 test("the fires of an installed timer's job are its ticks: their failures are one entry until a tick completes", async () => {

@@ -75,7 +75,7 @@ When the node behind a value may be skipped, pass `{ from: $fix.output.summary, 
 ```
 
 - **The child pauses:** your run pauses too. Answer the child: `archon workflow attention` lists it. An answer is only recorded: `archon serve` or `archon workflow wake` then continues the child. Without one, run `archon workflow resume --run <child-run-id>`: the child, not your run. When the child ends, your run continues.
-- **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
+- **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again, from the child's workflow file as it is now, so you can fix that file first. If your run has its own worktree, fix it there: a resume does not read the project's copy. A child from an installed pack keeps the version your run started with. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
 - **You cancel or abandon your run:** its children end too.
 - Children can start children, five levels deep. A workflow cannot start itself, directly or through another one: `archon validate workflows` reports it with the path, and a run refuses that start.
 
@@ -206,4 +206,4 @@ nodes:
       form: approval
 ```
 
-Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as asks is usually better: see [items and stages](/guides/items-and-stages/).
+Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as [asks](/guides/asks/) is usually better.
