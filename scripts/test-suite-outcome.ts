@@ -29,7 +29,7 @@ const DECISION_JOB = 'changes';
 /** How every staged job's `if` in the workflow begins; the workflow says why it reads so. */
 const STAGE_RULE = "!cancelled() && (github.event_name != 'pull_request' || !failure()) && ";
 
-/** The `if` of `static`, which reads the dispatch input itself instead of waiting for `changes`. */
+/** The `if` of `static`, which reads the input of a call itself instead of waiting for `changes`. */
 const STATIC_RULE = `\${{ !github.event.pull_request.draft && !inputs.${ONLY_SKIPPED_INPUT} }}`;
 const STATIC_OUTPUT = 'run-static';
 
