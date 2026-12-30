@@ -6,16 +6,7 @@ import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-chec
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { CliReaders } from '../utils/command-host';
-import {
-  elsewhereFacts,
-  observeRunOwners,
-  unfinishedSubRuns,
-  waitedOnElsewhere,
-  type ElsewhereFacts,
-  type UnfinishedSubRun,
-} from '@archon/workflows/owner-observation';
-import { needsOwnProcess } from '@archon/workflows/run-attention-resolution';
-import { readChildBlock } from '@archon/workflows/schemas/child-block';
+import { observeRunOwners } from '@archon/workflows/owner-observation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
   DashboardWorkflowRun,
@@ -24,6 +15,7 @@ import type {
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { buildNodeSummaries, fetchVerboseEvents } from './workflow-node-summaries';
+import { readRunInspectContext } from './workflow-inspect-attention';
 import { printStatusRun } from './workflow-inspect';
 import type { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -144,40 +136,6 @@ export async function writeStatusJson(
   });
 }
 
-async function readStatusRunInspect(
-  host: CliReaders,
-  run: DashboardWorkflowRun,
-  owner: RunOwnerObservation | null | undefined,
-  now: number
-): Promise<{
-  elsewhere: ElsewhereFacts | null;
-  subRuns: readonly UnfinishedSubRun[];
-  blockedParentOwnerLost: boolean;
-}> {
-  let elsewhere: ElsewhereFacts | null = null;
-  try {
-    const found = await waitedOnElsewhere(host.deps.store, run, now);
-    if (found !== null) elsewhere = elsewhereFacts(run, found);
-  } catch (error) {
-    getLog().warn({ err: error, runId: run.id }, 'cli.workflow_status_elsewhere_unreadable');
-  }
-  if (readChildBlock(run) === undefined) {
-    return { elsewhere, subRuns: [], blockedParentOwnerLost: false };
-  }
-  let subRuns: readonly UnfinishedSubRun[] = [];
-  let blockedParentOwnerLost = false;
-  try {
-    subRuns = await unfinishedSubRuns(host.deps.store, run, now);
-    blockedParentOwnerLost =
-      subRuns.length === 0 &&
-      owner === 'unreachable' &&
-      (await needsOwnProcess(host.deps.store, run));
-  } catch (error) {
-    getLog().warn({ err: error, runId: run.id }, 'cli.workflow_status_subruns_unreadable');
-  }
-  return { elsewhere, subRuns, blockedParentOwnerLost };
-}
-
 /** The text view: each run with its notice and owner, headed by what the listing was asked for. */
 export async function printStatusText(
   host: CliReaders,
@@ -198,7 +156,7 @@ export async function printStatusText(
   const now = Date.now();
   for (const run of runs) {
     const owner = owners.get(run.id);
-    const inspect = await readStatusRunInspect(host, run, owner, now);
+    const inspect = await readRunInspectContext(host, run, now, owner);
     await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner, inspect);
   }
 }
