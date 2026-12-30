@@ -334,6 +334,7 @@ export function createTransactionView(
       output_root: null,
       checkout_baseline: null,
       files_retired_at: null,
+      owner_seen_at: null,
       parent_run_id: input.parent_run_id ?? null,
       adopted_from_run_id: input.adopted_from_run_id ?? null,
       item_id: null,
