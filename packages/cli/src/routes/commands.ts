@@ -159,11 +159,11 @@ export async function runState({
 }: CliRouteContext): Promise<CommandExit<'state'>> {
   const database = await usesDatabaseStore();
   const { stateCommand } = await loadRoute(() => import('../commands/state'), { database });
-  const { createCliCommandHost } = await import('../utils/command-host');
+  const { createNodeCommandHost } = await import('../utils/command-host');
   const { loadOpenedStoreKind } = await import('@archon/core/config/store-selection');
   const storeKind = await loadOpenedStoreKind();
   return await stateCommand(
-    await createCliCommandHost(),
+    await createNodeCommandHost(process.env),
     subcommand,
     positionals.slice(2),
     {

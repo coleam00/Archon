@@ -21,7 +21,7 @@ import {
   type AttentionOption,
   type WorkflowWaitResult,
 } from '../../schemas/wait-node';
-import { authoredStub, hasAuthoredStub, stubFor, type DryRunContext } from '../context';
+import { DRY_RUN_ID, authoredStub, hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 import { nodeTypeName } from '../../node-type-name';
 
@@ -107,7 +107,7 @@ function resolveSimulatedAttentionAsk(
       text,
       { nodeOutputs: outputs, loopBodyScopes: ctx.loopBodyScopes },
       ctx.inputs,
-      { workflowId: 'dry-run', artifactsDir: ctx.artifactsDir, stateDir: ctx.stateDir }
+      { workflowId: DRY_RUN_ID, artifactsDir: ctx.artifactsDir, stateDir: ctx.stateDir }
     );
   const ask = resolveAttentionAsk(node.id, condition, outputs, render);
   return {

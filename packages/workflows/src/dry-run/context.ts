@@ -29,6 +29,7 @@ import {
   type ResolvedWorkflow,
 } from '../schemas';
 import type { DryRunResolution, DryRunTraceEntry } from './schemas';
+import type { DryRunStore } from './store';
 import { nodeTypeName } from '../node-type-name';
 import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
@@ -38,6 +39,9 @@ import {
   type DryRunIterationStubs,
   type DryRunStubValue,
 } from './stubs';
+
+/** The simulated run's id: what its processes are told and its scratch store knows it by. */
+export const DRY_RUN_ID = 'dry-run';
 
 export interface DryRunContext
   extends Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'> {
@@ -100,8 +104,8 @@ export interface DryRunContext
   artifactsDir: string;
   stateDir: string;
   logDir: string;
-  /** Where executed code's notices go instead of the store, beside those directories. */
-  noticesFile: string;
+  /** What executed code reads and writes instead of the install's store, beside those directories. */
+  store: DryRunStore;
   execCode: boolean;
   defaultStubs: boolean;
   trace: DryRunTraceEntry[];
@@ -197,7 +201,7 @@ export function resolveText(
   const docsDir = join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
   return substituteWorkflowVariables(
     text,
-    'dry-run',
+    DRY_RUN_ID,
     ctx.userMessage,
     ctx.artifactsDir,
     'dry-run-base',
@@ -232,7 +236,7 @@ export function bindingShellContext(
   outputs: Map<string, NodeOutput>
 ): ShellInputContext {
   return {
-    workflowRun: { id: 'dry-run', user_message: ctx.userMessage, metadata: {} },
+    workflowRun: { id: DRY_RUN_ID, user_message: ctx.userMessage, metadata: {} },
     artifactsDir: ctx.artifactsDir,
     stateDir: ctx.stateDir,
     baseBranch: 'dry-run-base',

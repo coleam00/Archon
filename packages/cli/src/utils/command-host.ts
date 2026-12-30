@@ -14,6 +14,7 @@ import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import type { ReadPullRequest } from '@archon/workflows/pull-request-read';
 import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
+import { readCallingSimulation } from './calling-node';
 
 /** The deps only the engine's own run ends call: each writes. */
 type EngineCallback =
@@ -44,6 +45,17 @@ export async function createCliCommandHost(): Promise<CliCommandHost> {
   // Loaded here, as every route loads it: the CLI's startup imports no core module.
   const { createCliWorkflowHost } = await import('./workflow-host');
   return commandHostOf(await createCliWorkflowHost());
+}
+
+/**
+ * The host of a command a workflow node calls to act on its own run: the simulation's store when
+ * a dry run executes the node, else the install's. No other place decides which store that is.
+ */
+export async function createNodeCommandHost(env: NodeJS.ProcessEnv): Promise<CliCommandHost> {
+  const simulation = readCallingSimulation(env);
+  if (simulation === undefined) return await createCliCommandHost();
+  const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
+  return commandHostOf(await createFileWorkflowHost(simulation.storeRoot));
 }
 
 /**

@@ -20,21 +20,28 @@ const callingIdentitySchema = nodeProcessIdentitySchema.pick({
   simulation: true,
 });
 
-/** The node identity the engine hands a node process, checked against `WORKFLOW_ID`. */
+/** The node identity the engine hands a node process; undefined when absent or malformed. */
+function parseNodeIdentity(
+  env: NodeJS.ProcessEnv
+): z.infer<typeof callingIdentitySchema> | undefined {
+  let supplied: unknown;
+  try {
+    supplied = JSON.parse(env.ARCHON_NODE_EXECUTION || 'null');
+  } catch {
+    // Malformed reads as missing: `readNodeIdentity` reports both with one message.
+    return undefined;
+  }
+  return callingIdentitySchema.safeParse(supplied).data;
+}
+
+/** That identity, required and checked against `WORKFLOW_ID`. */
 function readNodeIdentity(
   runId: string,
   env: NodeJS.ProcessEnv
 ): z.infer<typeof callingIdentitySchema> {
-  let supplied: unknown = null;
-  try {
-    supplied = JSON.parse(env.ARCHON_NODE_EXECUTION || 'null');
-  } catch {
-    // Reported below with the same message as a missing identity.
-  }
-  const parsedIdentity = callingIdentitySchema.safeParse(supplied);
-  if (!parsedIdentity.success)
+  const identity = parseNodeIdentity(env);
+  if (identity === undefined)
     throw new Error('WORKFLOW_ID requires ARCHON_NODE_EXECUTION as JSON with runId and path');
-  const identity = parsedIdentity.data;
   if (identity.runId !== runId) throw new Error('ARCHON_NODE_EXECUTION does not match WORKFLOW_ID');
   return identity;
 }
@@ -55,12 +62,12 @@ export function readCallingPack(runId: string, env: NodeJS.ProcessEnv): string |
   return readNodeIdentity(runId, env).pack?.key;
 }
 
-/** Set when a dry run executes the calling node: no store knows its run. */
-export function readCallingSimulation(
-  runId: string,
-  env: NodeJS.ProcessEnv
-): NodeProcessIdentity['simulation'] {
-  return readNodeIdentity(runId, env).simulation;
+/**
+ * Set when a dry run executes the calling node: its run is in the simulation's own store. It
+ * only says which store the call is for; the command checks the identity (`readCallingNode`).
+ */
+export function readCallingSimulation(env: NodeJS.ProcessEnv): NodeProcessIdentity['simulation'] {
+  return parseNodeIdentity(env)?.simulation;
 }
 
 /**
