@@ -22,7 +22,6 @@ import {
   isScheduledWorkflowResume,
   isWorkflowWaitContext,
   readRunStopReason,
-  readWorkflowSourceState,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
@@ -35,7 +34,12 @@ import {
   stalledCallLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
+import {
+  firstFailedNodeState,
+  terminalReason,
+  type getTerminalRecord,
+} from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type {
   WorkflowRun,
   WorkflowRunStatus,
@@ -58,7 +62,9 @@ import {
   describeWaitingStart,
   unqueuedStartName,
 } from './queued-start-text';
-import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
+import type { CapacityWait } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
+import { printDefinitions } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -73,35 +79,6 @@ import {
   printLoopRounds,
   printVerboseNodes,
 } from './workflow-node-summaries';
-
-/**
- * Where a run's definitions came from, when it read them from the base branch: the commit,
- * the commit its code started at when that differs (a continued or reused checkout), and
- * every file taken from a checkout, so a forgotten local edit shows.
- */
-function printDefinitions(run: Pick<WorkflowRun, 'metadata' | 'checkout_baseline'>): void {
-  const state = readWorkflowSourceState(run.metadata);
-  const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
-  if (definitions?.from !== 'base') return;
-  const code = run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.commit : null;
-  const differs =
-    code && code !== definitions.commit ? `; code starts at ${code.slice(0, 12)}` : '';
-  console.log(
-    `  Definitions: ${definitions.remote === undefined ? '' : `${definitions.remote}/`}${definitions.branch} at ${definitions.commit.slice(0, 12)}${differs}`
-  );
-  printFiles(`Local files from ${definitions.checkout}`, definitions.local_files);
-  if (definitions.run_files)
-    printFiles(
-      `Files from the parent run's checkout ${definitions.run_files.checkout}`,
-      definitions.run_files.files
-    );
-}
-
-function printFiles(title: string, files: readonly { change: string; path: string }[]): void {
-  if (files.length === 0) return;
-  console.log(`  ${title}:`);
-  for (const file of files) console.log(`    ${file.change} ${file.path}`);
-}
 
 function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   for (const notice of notices) {
@@ -645,6 +622,7 @@ export function printRunDetail(
   if (runError) {
     console.log(`  Error:  ${runError}`);
   }
+  printFailedNodeError(terminalRecord, runError);
   printTerminalRecord(terminalRecord);
   if (leaveBehind) printLeaveBehind(leaveBehind);
   if (verbose) {
@@ -661,6 +639,18 @@ export function printRunDetail(
 /** Why a run that failed, or completed with a failed outcome, ended that way. */
 function printReason(terminalRecord: TerminalRecord | null): void {
   for (const reason of terminalReason(terminalRecord)) console.log(`  Reason: ${reason}`);
+}
+
+/**
+ * The whole error of the node the reason is taken from, where the reason shortened it and the
+ * run's own error does not hold it, such as on a run an older version recorded.
+ */
+function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): void {
+  if (terminalRecord?.status !== 'failed') return;
+  const failed = firstFailedNodeState(terminalRecord);
+  if (failed?.error === undefined || runError.includes(failed.error)) return;
+  if (shortError(failed.error, terminalRecord.run_id) === failed.error) return;
+  console.log(`  Error of node '${failed.node_id}': ${failed.error}`);
 }
 
 /**

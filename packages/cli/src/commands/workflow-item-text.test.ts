@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
 import type { MetricCoverage, UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
+import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
@@ -118,6 +119,18 @@ const read: ItemRead = {
       answer: { decision: 'accept', text: 'scope ok' },
       by: { declared: 'triage-agent' },
       byProof: 'declared',
+      fromRun: null,
+    },
+    {
+      kind: 'attention',
+      runId: 'run-ask-1',
+      node: 'remind',
+      occurrence: 'pause-2',
+      at: '2026-11-01T09:35:00.000Z',
+      via: 'engine',
+      answer: { decision: 'expired', text: '' },
+      by: null,
+      byProof: null,
       fromRun: null,
     },
     {
@@ -329,6 +342,8 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
   expect(text).toContain('answered accept: scope ok by operator triage-agent (declared)');
+  expect(text).toContain('expired, nobody answered in time');
+  expect(text).not.toContain('answered expired');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));
@@ -342,6 +357,26 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(lines[ruling]).toContain('by operator operator-agent (declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
+});
+
+test('a run kept out of its full resource prints it and its holder under what the item waits for', () => {
+  const [run] = read.runs;
+  if (!run) throw new Error('the fixture has a run');
+  const { slot, runHolds } = QUEUED_START;
+  const capacityWait = { since: '2026-11-01T09:31:00.000Z', slot, ahead: null, runHolds };
+  const waiting = { ...run, id: 'run-waiting-1', status: 'paused' as const, capacityWait };
+  const text = itemReadLines({ ...read, runs: [run, waiting] }, SERVED).join('\n');
+  expect(text).toContain(
+    [
+      'Waiting for:',
+      '  run run-wait (deliver)',
+      "    Waiting for resource 'plan-slot': 1 of 1 held by",
+      '      run holder (plan)',
+      '    The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
+      '',
+      'Open questions:',
+    ].join('\n')
+  );
 });
 
 test('an item and each of its runs print their spend beside its coverage', () => {
@@ -669,6 +704,49 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   expect(held).toContain('Held: new starts wait for the hold on project acme/renamed');
   expect(held).toContain('waits for the holds above');
   expect(held).not.toContain('archon trigger drain');
+});
+
+test('the waiting section lists every open condition, and a hold only a person ends is none', () => {
+  const at = '2026-11-01T09:30:00.000Z';
+  const holdOn = (key: string, until: ItemRead['holds'][number]['until']) => ({
+    id: `on-${key}`,
+    target: {
+      scope: 'item' as const,
+      item: { id: key, projectKey: 'acme/web', key },
+      project: { id: 'cb-1', name: 'acme/renamed' },
+    },
+    setBy: 'stage',
+    setAt: at,
+    reason: null,
+    setId: `on-${key}`,
+    until,
+  });
+  const waiting = (holds: ItemRead['holds']): string[] => {
+    const lines = itemReadLines({ ...read, holds }, SERVED);
+    const section = lines.slice(lines.indexOf('Waiting for:') + 1);
+    return section.slice(0, section.indexOf(''));
+  };
+  const pullRequest = 'https://forge.test/acme/app/pull/7';
+  const notYet = (why: string) => ({ answer: 'not_yet' as const, why, at });
+  const plain = holdOn('issue-7', null);
+  expect(
+    waiting([
+      plain,
+      holdOn('issue-7', { kind: 'pull_request_merged', pullRequest, read: notYet('it is open') }),
+      // One set on the order this item is part of.
+      holdOn('order', {
+        kind: 'item_landed',
+        item: { id: 'b', projectKey: 'acme/web', key: 'issue-9' },
+        read: notYet('issue-9 is open'),
+      }),
+      holdOn('issue-7', { kind: 'unreadable', read: notYet('a newer version set it') }),
+    ])
+  ).toEqual([
+    `  pull request ${pullRequest} to merge: it is open, read 2026-11-01T09:30Z (hold on-issue-7 on item issue-7 in project acme/renamed)`,
+    '  item issue-9 to land: issue-9 is open, read 2026-11-01T09:30Z (hold on-order on item order in project acme/renamed)',
+    '  something this version of Archon cannot read: a newer version set it, read 2026-11-01T09:30Z (hold on-issue-7 on item issue-7 in project acme/renamed)',
+  ]);
+  expect(waiting([plain])).toEqual(['  none']);
 });
 
 test('a start being prepared names its owner and the recovery for when that process stopped', () => {

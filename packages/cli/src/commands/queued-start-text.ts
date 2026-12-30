@@ -7,9 +7,10 @@
  * when it queued is never refreshed, so it is only what the start queued behind. The text names
  * what it finds and never concludes that nothing keeps the start: only admission decides that.
  *
- * How a full slot, its holders and their run holds are read, worded and printed as JSON is shared
+ * How a full slot, its holders and their run holds are worded and printed as JSON is shared
  * with a paused run that waits for one (`capacity-wait-text`).
  */
+import { fullSlotRuns, readSlot } from '@archon/workflows/capacity-wait';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
@@ -37,23 +38,6 @@ export interface QueuedStart {
   runHolds: readonly Hold[];
 }
 
-/**
- * A resource's slot as admission sees it now, with the run holds on the runs that fill it and on
- * `alsoRunId`.
- */
-export async function readSlot(
-  store: Pick<IWorkflowStore, 'listResourceSlots' | 'listHolds'>,
-  resource: string,
-  alsoRunId?: string
-): Promise<Pick<QueuedStart, 'slot' | 'runHolds'>> {
-  const [slot = null] = await store.listResourceSlots({ resources: [resource] });
-  const runs = [...fullSlotRuns(slot), alsoRunId];
-  const runHolds = (await store.listHolds()).holds.filter(
-    ({ target }) => target.scope === 'run' && runs.includes(target.runId)
-  );
-  return { slot, runHolds };
-}
-
 /** The queued start `request` with its resource's slot and its holds, as admission sees them now. */
 export async function readQueuedStart(
   store: Pick<IWorkflowStore, Exclude<QueuedStartRead, 'getResourceStartRequest'>>,
@@ -69,10 +53,6 @@ export async function readQueuedStart(
 /** A run or start id with its workflow, when that is known. */
 export const namedId = (id: string, workflow: string | null): string =>
   workflow === null ? id : `${id} (${workflow})`;
-
-/** The runs that fill a slot; none while the resource has room, when no holder is in the way. */
-const fullSlotRuns = (slot: ResourceSlotInspection | null): string[] =>
-  slot === null || slot.holders.length < slot.limit ? [] : slot.holders.map(({ runId }) => runId);
 
 export function fullSlotLines(slot: ResourceSlotInspection | null): string[] {
   if (slot === null || fullSlotRuns(slot).length === 0) return [];
@@ -160,8 +140,9 @@ export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart)
 
 /** What a start waiting for preparation waits for, and the commands that read and withdraw it. */
 function preparationLines(start: ReturnedStart['start'], host: string): string[] {
-  const { receiptId, bindingId, preparing } = start;
+  const { receiptId, bindingId, preparing, problem } = start;
   return [
+    ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
     preparing
       ? 'A process is preparing it now.'
       : `A drain of ${host} prepares it once no hold keeps it.`,
@@ -188,6 +169,7 @@ function pendingStartJson({ request, start }: ReturnedStart) {
     host_id: request.hostId,
     receipt_id: start.receiptId,
     binding_id: start.bindingId,
+    problem: start.problem,
   };
 }
 
@@ -216,6 +198,7 @@ export function describeUnqueuedStart(workflow: string | null, start: ReturnedSt
       workflow_name: workflow,
       receipt_id: start.receiptId,
       binding_id: start.bindingId,
+      problem: start.problem,
     },
   };
 }

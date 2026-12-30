@@ -31,8 +31,15 @@ export interface RefusedStart {
 }
 
 export type StartState =
-  /** A drain of its host still has to prepare it; `preparing` when a process does so now. */
-  | ({ status: 'pending'; preparing: boolean } & ResourceStartRunMetadata)
+  /**
+   * A drain of its host still has to prepare it; `preparing` when a process does so now.
+   * `problem` is the fault that stopped its last try, null when none did.
+   */
+  | ({
+      status: 'pending';
+      preparing: boolean;
+      problem: string | null;
+    } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
   | { status: 'withdrawn' }
@@ -80,6 +87,7 @@ export function startStateOf(
       receiptId: receipt.id,
       bindingId,
       preparing: status === 'preparing',
+      problem: binding.error,
     };
   if (binding.withdrawn) return { status: 'withdrawn' };
   if (status === 'rejected') return { status: 'refused', refused: refusedStart(receipt, binding) };

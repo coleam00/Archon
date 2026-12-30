@@ -4,8 +4,11 @@ import { unmetHoldLines } from './unmet-hold-items';
 
 const item = (key: string) => ({ id: `id-${key}`, projectKey: 'acme', key, title: null });
 
-/** `held` waits for `awaited`, and `why` says that cannot happen. */
-const unmet = (awaited: string, why: string): UnmetHoldQueueItem => ({
+/** `held` waits for `awaited`, which needs someone because of `cause`. */
+const unmet = (
+  awaited: UnmetHoldQueueItem['until'],
+  cause: UnmetHoldQueueItem['cause']
+): UnmetHoldQueueItem => ({
   kind: 'unmet_hold',
   ref: 'unmet-hold:h1',
   project: null,
@@ -22,23 +25,67 @@ const unmet = (awaited: string, why: string): UnmetHoldQueueItem => ({
     reason: null,
     setId: 'h1',
   },
-  until: { kind: 'item_landed', item: item(awaited) },
-  why,
+  until: awaited,
+  cause,
+  why: 'what is wrong',
 });
 
-// The awaited item is the one to start again only when it is itself what ended.
-test.each([
-  ['an ended item', 'b', 'b ended without a merge'],
-  ['an order with an ended part', 'ord', 'ord cannot land: its part q1 ended without a merge'],
-  ['a loop', 'd', 'd waits, as part of held, for d'],
-])('%s: each way on names its case, and no command names the awaited item', (_, awaited, why) => {
-  const [cause, , withdraw, ...rest] = unmetHoldLines(unmet(awaited, why));
-  expect(cause).toEndWith(why);
-  expect(withdraw).toContain('hold withdraw --project acme --item held --set-id h1');
-  const [ended, loop] = rest;
-  expect(ended).toStartWith('or, when the first line names an item that ended,');
-  expect(ended).toContain('--item <the item that ended>');
-  expect(loop).toStartWith('or, when it names items that wait on each other,');
-  expect(loop).toContain('archon link withdraw --link <id>');
-  expect(rest.join('\n')).not.toContain(`--item ${awaited}`);
+const PULL_REQUEST = 'https://forge.test/acme/app/pull/7';
+const forPullRequest = { kind: 'pull_request_merged', pullRequest: PULL_REQUEST } as const;
+const WITHDRAW = 'archon hold withdraw --project acme --item held --set-id h1';
+
+/** What only the remedy of each cause says. */
+const REMEDIES: Record<UnmetHoldQueueItem['cause']['kind'], string> = {
+  item_ended: 'run --workflow <workflow>',
+  pull_request_closed: 'reopen the pull request',
+  pull_request_unreadable: 'repair what the first line says',
+  waits_on_each_other: 'archon link withdraw --link <id>',
+};
+const cases: [UnmetHoldQueueItem['until'], UnmetHoldQueueItem['cause']][] = [
+  // The awaited order cannot land because its part ended.
+  [
+    { kind: 'item_landed', item: item('order') },
+    { kind: 'item_ended', item: item('part') },
+  ],
+  [forPullRequest, { kind: 'pull_request_closed' }],
+  [forPullRequest, { kind: 'pull_request_unreadable', item: null }],
+  // The recorded change of a part of the awaited order.
+  [
+    { kind: 'item_landed', item: item('order') },
+    { kind: 'pull_request_unreadable', item: item('part') },
+  ],
+  [{ kind: 'item_landed', item: item('other') }, { kind: 'waits_on_each_other' }],
+];
+test.each(cases)(
+  '%j, %j: names what is wrong, that remedy alone, and the way out',
+  (until, cause) => {
+    const [first, , ...remedy] = unmetHoldLines(unmet(until, cause));
+    expect(first).toEndWith('what is wrong');
+    const said = remedy.join('\n');
+    for (const [kind, text] of Object.entries(REMEDIES))
+      expect({ kind, said: said.includes(text) }).toEqual({ kind, said: kind === cause.kind });
+    expect(said).toContain(WITHDRAW);
+  }
+);
+
+test('the item to work on again is the one that ended, not the order it is part of', () => {
+  const lines = unmetHoldLines(
+    unmet({ kind: 'item_landed', item: item('order') }, { kind: 'item_ended', item: item('part') })
+  );
+  expect(lines[2]).toEndWith('run --workflow <workflow> --project acme --item part');
+});
+
+test('a wrong pull request is corrected where it was named: on the hold, or on the item whose change it is', () => {
+  const remedy = (until: UnmetHoldQueueItem['until'], of: ReturnType<typeof item> | null) =>
+    unmetHoldLines(unmet(until, { kind: 'pull_request_unreadable', item: of })).join('\n');
+  const set = 'archon hold set --project acme --item held --until-pull-request <url>';
+  const record = 'archon item change-record --project acme --item part --change <url>';
+  const named = remedy(forPullRequest, null);
+  // Withdrawing starts the held work, so the right wait is set before it.
+  expect(named.indexOf(set)).toBeGreaterThan(-1);
+  expect(named.indexOf(set)).toBeLessThan(named.indexOf(WITHDRAW));
+  expect(named).not.toContain('change-record');
+  const recorded = remedy({ kind: 'item_landed', item: item('order') }, item('part'));
+  expect(recorded).toContain(record);
+  expect(recorded).not.toContain(set);
 });

@@ -30,10 +30,10 @@ import {
 import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
+import { gavePlace } from './item-failures';
 import { stepRun } from './item-step';
-import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
-import { getLog, lockedRunRow } from './workflow-run-shared';
+import { getLog, lockedRunRow, runEndedAt } from './workflow-run-shared';
 import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
@@ -361,9 +361,10 @@ const NO_LIVE_ADOPTERS = `NOT EXISTS (
     AND adopter.status NOT IN (${terminalList}))`;
 
 /**
- * Before deleting top-level steps on items, record on each item when the newest of them
- * started (`moved_on_at`); a run that observes its item moved nothing on: the deletion removes the run that moved the item on, and a stop
- * from before it must stay closed (`listStoppedItemRuns`). Nothing about the stop is erased.
+ * Before deleting top-level steps on items, record on each item when the newest of them started
+ * (`moved_on_at`): the deletion removes the run that moved the item on, and a stop from before it
+ * must stay closed (`standingStep`). Nothing about the stop is erased. A step that gave its place
+ * to a run that outlasted it (`gavePlace`) is left out: that run's stop stays listed.
  */
 async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -375,6 +376,7 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs
       WHERE id IN (${list}) AND item_id IS NOT NULL AND parent_run_id IS NULL
         AND ${stepRun('remote_agent_workflow_runs')}
+        AND NOT (${gavePlace('remote_agent_workflow_runs')})
       ORDER BY started_at, ${tie}`,
     params
   );
@@ -391,23 +393,9 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 /** Ids per `IN (...)` list: far under SQLite's and PostgreSQL's bound-parameter limits. */
 const DELETE_CHUNK = 500;
 
-/**
- * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
- * it ended, however long ago it started. Every terminal write records `completed_at` and a
- * resume clears it, so an ended run's `completed_at` is never before its latest start; a row
- * with none (one that has not ended, or an older writer's) is measured from its latest start,
- * the later of `started_at` and `active_phase_started_at`. A CASE rather than GREATEST or
- * SQLite's scalar MAX: both dialects accept it, and a NULL `active_phase_started_at` falls to
- * `started_at`. The file store's `endedAt` states the same rule in TypeScript; the store
- * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
- * start' holds the two together on SQLite, PostgreSQL and the file store.
- */
-const RUN_ENDED_AT =
-  'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
-
-/** Ended (`RUN_ENDED_AT`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
+/** Ended (`runEndedAt`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
 function endedBefore(): string {
-  return `${RUN_ENDED_AT} < ${getDialect().nowMinusDays(1)}`;
+  return `${runEndedAt()} < ${getDialect().nowMinusDays(1)}`;
 }
 
 /**
@@ -478,7 +466,6 @@ export async function deleteOldWorkflowRuns(
         const params: unknown[] = [];
         const list = sqlInList(params, ids);
         await recordItemsMovedOn(query, ids);
-        await closeRunFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
@@ -517,7 +504,7 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
               ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
-        ORDER BY ${RUN_ENDED_AT}, id`,
+        ORDER BY ${runEndedAt()}, id`,
       [olderThanDays]
     );
     const retention: RunFilesRetention = { eligible: [], kept: [] };

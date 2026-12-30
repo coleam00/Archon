@@ -15,7 +15,6 @@ import { BUNDLED_IS_BINARY } from '@archon/paths';
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
-import { publicUrl } from '@archon/paths/public-url';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
 
@@ -23,6 +22,7 @@ import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
 import { checkAiAuth } from './boot/ai-auth-check';
+import { assertPublicUrlAtBoot } from './boot/public-url-check';
 
 await registerHostProviders();
 
@@ -64,11 +64,17 @@ import { sourceBells } from '@archon/core/db/source-bells';
 import { setRemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { pluginRemoteAliases } from '@archon/adapters/forge-host';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
+import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
+import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
-import { installTriggerHost, type InstallTriggerHost } from '@archon/core/workflows/trigger-host';
+import {
+  installTriggerHost,
+  type InstallTriggerHost,
+  serverDrainedHosts,
+} from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
@@ -236,6 +242,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     webAdapter: web.adapter,
     drainQueuedStarts: resourceStarts.drain,
     triggerHostId: resourceStarts.triggerHost.hostId,
+    drainedHostIds: serverDrainedHosts(resourceStarts.triggerHost),
     wakes,
     appVersion,
     githubAppAuth: githubAppAuthProvider ?? undefined,
@@ -312,6 +319,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     onTick: () => {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits();
+      resourceStarts.readPullRequests();
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
@@ -576,6 +584,8 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
+  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  readPullRequests: () => void;
   eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -597,7 +607,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   // here too.
   const triggerHost = await installTriggerHost(workflowHost.deps.store);
   const host = createServerResourceStartHost(
-    [triggerHost.hostId, ...triggerHost.adoptedHostIds],
+    serverDrainedHosts(triggerHost),
     workflowHost,
     platforms
   );
@@ -622,12 +632,26 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
         getLog().error({ err: error }, 'source_observe_failed');
       });
   observeWhenRung(observer, observeWaits);
+  const awaited = {
+    store: workflowHost.deps.store,
+    openReads: hostPullRequestReads(() => workflowHost.deps),
+  };
+  const readPullRequests = (): void =>
+    void readAwaitedPullRequests(awaited)
+      .then(({ merged, errors }) => {
+        for (const err of errors) getLog().error({ err }, 'awaited_pull_request_read_failed');
+        if (merged) requestDrain();
+      })
+      .catch((error: unknown) => {
+        getLog().error({ err: error }, 'awaited_pull_requests_failed');
+      });
   return {
     webhookSources,
     triggerHost,
     requestDrain,
     drain: host.drain,
     observeWaits,
+    readPullRequests,
     eventWatcher,
   };
 }
@@ -638,20 +662,6 @@ function warnOldSources(): TriggerFileReport[] {
   const notices = oldSourcesNotices(path === undefined ? [] : [{ by: 'variable', path }]);
   for (const notice of notices) getLog().warn(notice, 'old_event_sources_ignored');
   return notices;
-}
-
-/**
- * Refuses a bad `ARCHON_PUBLIC_URL` before binding, rather than at the first run that links to
- * it or login that reads it. Also refuses the removed `BETTER_AUTH_URL`: Better Auth still
- * reads it from the environment on its own, so a leftover value would keep overriding the
- * login origin with no visible cause.
- */
-function assertPublicUrlAtBoot(): void {
-  publicUrl();
-  if (process.env.BETTER_AUTH_URL?.trim())
-    throw new Error(
-      'BETTER_AUTH_URL was removed: set ARCHON_PUBLIC_URL to the public URL instead, and unset BETTER_AUTH_URL'
-    );
 }
 
 /**

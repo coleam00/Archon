@@ -1,11 +1,12 @@
 import { stoppedQueueItem } from './queue-items-without-run';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { readItem, readItemOfRun, readWindowItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
-import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
+import { aggregateUsageReports } from './item-usage-sum';
+import { unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -218,6 +219,33 @@ const links: ItemLink[] = [
   },
 ];
 
+/** The start request of a run admitted on `build`. */
+const ADMITTED: ResourceStartRequestInspection = {
+  id: 'admitted',
+  resource: 'build',
+  hostId: 'host',
+  overlap: 'queue',
+  status: 'admitted',
+  runStatus: 'pending',
+  blocker: null,
+  blockerRunStatus: null,
+  launch: {
+    version: 2,
+    run: {
+      id: 'admitted',
+      workflow_name: 'deliver',
+      codebase_id: 'codebase',
+      user_message: '',
+      metadata: {},
+    },
+    execution: {
+      cwd: '/repo',
+      conversationId: 'conversation',
+      isolation: { kind: 'in-place' },
+    },
+  },
+};
+
 const source: ItemReadSource = {
   branchOf: async () => null,
   store: {
@@ -241,6 +269,7 @@ const source: ItemReadSource = {
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
+    findChildRuns: async () => [],
     getProjectIdentity: async () => null,
     getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),
@@ -259,6 +288,7 @@ const source: ItemReadSource = {
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     listQueuedItemStarts: async () => [],
     listHolds: async () => ({ holds: [], allows: [] }),
+    listResourceSlots: async () => [],
     holdsKeeping: async () => [],
     getRunLimit: async () => null,
     listHeldItemStarts: async () => [],
@@ -288,6 +318,53 @@ const source: ItemReadSource = {
 };
 
 describe('reading an item', () => {
+  test('a run ready to continue names the full resource it waits for, and no other run reads one', async () => {
+    const waiting = run('waiting', {
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'pause',
+          kind: 'time',
+          waitingSince: '2026-11-01T09:00:00.000Z',
+          resumeAt: '2026-11-01T09:01:00.000Z',
+        },
+        capacity_wait: { since: '2026-11-01T09:02:00.000Z' },
+      },
+    });
+    const slot = {
+      resource: 'plan',
+      limit: 1,
+      source: 'start' as const,
+      holders: [{ runId: 'holder', workflowName: 'plan' }],
+      waiters: [{ runId: 'waiting', workflowName: 'plan', since: '2026-11-01T09:02:00.000Z' }],
+      queued: [],
+    };
+    const slots = mock(async () => [slot]);
+    const requests = mock(async () => ({ ...ADMITTED, id: 'waiting', resource: 'plan' }));
+    const reading = (own: WorkflowRun[]) =>
+      readItem(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getItemRuns: async () => ({ item, runs: own, descendantIds: [] }),
+            getResourceStartRequest: requests,
+            listResourceSlots: slots,
+          },
+        },
+        item.projectKey,
+        item.key
+      );
+    const read = await reading([first, waiting]);
+    expect(read?.runs.map(({ capacityWait }) => capacityWait)).toEqual([
+      null,
+      { since: '2026-11-01T09:02:00.000Z', slot, ahead: null, runHolds: [] },
+    ]);
+    expect(slots).toHaveBeenCalledTimes(1);
+    await reading([first]);
+    expect(slots).toHaveBeenCalledTimes(1);
+  });
   test('sums only own-run amounts and does not count a child run twice', async () => {
     const own = run('root', {
       status: 'completed',
@@ -472,6 +549,7 @@ describe('reading an item', () => {
           coverage: unknownRunUsageReport(first, 'history_absent').coverage,
         },
         heldBehind: null,
+        capacityWait: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
@@ -498,6 +576,7 @@ describe('reading an item', () => {
           coverage: unknownRunUsageReport(second, 'history_absent').coverage,
         },
         heldBehind: null,
+        capacityWait: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
@@ -937,37 +1016,12 @@ describe('reading an item', () => {
 
   test('an admitted start reads what the observer sees of its executor, and unknown without one', async () => {
     const admitted = run('admitted', { status: 'pending' });
-    const request: ResourceStartRequestInspection = {
-      id: 'admitted',
-      resource: 'build',
-      hostId: 'host',
-      overlap: 'queue',
-      status: 'admitted',
-      runStatus: 'pending',
-      blocker: null,
-      blockerRunStatus: null,
-      launch: {
-        version: 2,
-        run: {
-          id: 'admitted',
-          workflow_name: 'deliver',
-          codebase_id: 'codebase',
-          user_message: '',
-          metadata: {},
-        },
-        execution: {
-          cwd: '/repo',
-          conversationId: 'conversation',
-          isolation: { kind: 'in-place' },
-        },
-      },
-    };
     const pending: ItemReadSource = {
       ...source,
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [admitted], descendantIds: [] }),
-        getResourceStartRequest: async id => (id === 'admitted' ? request : null),
+        getResourceStartRequest: async id => (id === 'admitted' ? ADMITTED : null),
       },
     };
     const awaiting = async (from: ItemReadSource) =>

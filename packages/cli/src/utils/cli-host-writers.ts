@@ -19,9 +19,9 @@ import { cliRunAsUser } from './cli-run-as';
 type Store = IWorkflowStore;
 
 /**
- * The writes a command makes through the workflow host it was given, so through the store
- * the install selects and the run-end drain that wraps it. Built once per command host
- * (`createCliCommandHost`); never over a store of its own.
+ * The writes a command makes through the workflow host it was given: the install's store with
+ * the run-end drain that wraps it, or a dry run's scratch store (`createNodeCommandHost`).
+ * Built once per command host; never over a store of its own.
  */
 export function cliHostWriters(host: Pick<WorkflowHost, 'deps' | 'records'>) {
   const { store } = host.deps;

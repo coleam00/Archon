@@ -490,8 +490,8 @@ type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
- * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
- * answer form fits it.
+ * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or work
+ * that waits for a waker while none passes. No answer form fits it.
  */
 type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
 
@@ -542,7 +542,8 @@ export interface StoppedEntry extends EntryFacts {
 /**
  * A failed run that stopped no item, one that observes its item or one on no item: its card
  * draws the server's text, links the run and offers resume, restart from its record and
- * abandon, as the entry allows.
+ * abandon, as the entry allows. A timer's failures on no item are one entry, with the newest as
+ * the run.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
@@ -550,8 +551,8 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   resumable: RunFailedItem['resumable'];
   restart: RunFailedItem['restart'];
-  /** The run's restart that waits or runs now: while it is set, neither step is offered. */
-  openRestart: RunFailedItem['openRestart'];
+  /** The timer whose failures these are, with how many are open; absent for any other run. */
+  timer: RunFailedItem['timer'];
 }
 
 /**
@@ -618,8 +619,8 @@ export function toAttentionEntries(
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable, restart, openRestart } = item;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, openRestart };
+      const { failedIn, resumable, restart, timer } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, timer };
     }
     if (item.kind === 'refused_start') {
       const { restartOf, workflow } = item.start;

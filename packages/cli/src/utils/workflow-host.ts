@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
-import { loadStoreSelection } from '@archon/core/config/store-selection';
+import {
+  assertFileStoreConfiguration,
+  loadStoreSelection,
+} from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type {
   GitCredentialRunStore,
@@ -65,6 +68,7 @@ export async function createCliWorkflowHost(
   // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
+    await assertFileStoreConfiguration();
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
     host = await createFileWorkflowHost(getFileStoreRoot(), wrapStore);
   } else {
@@ -135,6 +139,39 @@ export async function startWrittenStarts(
       failures.push(error);
     });
   return { startedRuns, failures };
+}
+
+/**
+ * Start what an operation wrote here, before the operation reads it back, as a settlement's
+ * starts are after the close. Their receipts are durable either way: a preparation that refused
+ * or that a fault stopped is recorded on its binding, which the operation reports, so the failure
+ * is logged with the receipts rather than thrown over that report. It is logged at info: the
+ * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
+ * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
+ */
+export function startedHere(
+  host: WorkflowHost,
+  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
+): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
+  return async written => {
+    const { failures } = await startWrittenStarts(host, written);
+    if (failures.length === 0) return;
+    // Loaded only when a start failed, so one that did not pays nothing.
+    const [{ drainFailureReasons }, { unrecordedFaults }] = await Promise.all([
+      import('@archon/core/operations/queued-start-drain'),
+      import('@archon/core/workflows/resource-start-drain-error'),
+    ]);
+    const receiptIds = written.map(({ receipt }) => receipt.id);
+    createLogger(`cli.${operation}`).info(
+      { receiptIds, reasons: drainFailureReasons(failures) },
+      `${operation}.start_failed`
+    );
+    const unrecorded = unrecordedFaults(failures);
+    if (unrecorded.length > 0)
+      throw new Error(
+        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon trigger inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
+      );
+  };
 }
 
 /**

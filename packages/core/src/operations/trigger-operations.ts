@@ -17,7 +17,11 @@ import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
-import { withdrawStart, type WithdrawStartStore } from '../workflows/withdraw-start';
+import {
+  withdrawSameFault,
+  withdrawStart,
+  type WithdrawStartStore,
+} from '../workflows/withdraw-start';
 import { attentionStartSchema } from './attention-operations';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -26,7 +30,9 @@ import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authoriza
 import {
   answerStart,
   startsOf,
+  notBegunRefusalSchemas,
   startUnreadableRefusalSchema,
+  notBegunRefusals,
   startUnreadableRefusals,
 } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
@@ -64,7 +70,7 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
-  startUnreadableRefusalSchema,
+  ...notBegunRefusalSchemas,
   z.object({ code: z.literal('not_grantable'), message: z.string() }),
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
   z.object({ code: z.literal('not_incomplete'), message: z.string() }),
@@ -108,7 +114,7 @@ export const triggerRetryRefusals = refusalSet({
       meaning:
         'The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.',
     },
-    ...startUnreadableRefusals,
+    ...notBegunRefusals,
     not_grantable: {
       kind: 'conflict',
       meaning:
@@ -237,6 +243,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'not_retryable',
       'refused_again',
       'start_unreadable',
+      'start_not_prepared',
       'not_grantable',
       'unknown_ref',
       'not_incomplete',
@@ -261,8 +268,13 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const read = await answerStart(deps.triggerRetry, result.receiptId, result.acceptance);
-        if ('unreadable' in read) return refuse(read.unreadable);
+        const read = await answerStart(
+          deps,
+          deps.triggerRetry,
+          result.receiptId,
+          result.acceptance
+        );
+        if ('notBegun' in read) return refuse(read.notBegun);
         const { start, refused: refusedAgain } = read;
         if (refusedAgain !== undefined)
           return refuse({
@@ -348,6 +360,7 @@ const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('not_queued'), message: z.string() }),
   z.object({ code: z.literal('stops_item'), message: z.string() }),
   z.object({ code: z.literal('preparing'), message: z.string() }),
+  z.object({ code: z.literal('no_message_fault'), message: z.string() }),
   z.object({
     code: z.literal('binding_required'),
     message: z.string(),
@@ -388,6 +401,11 @@ const triggerWithdrawRefusals = refusalSet({
       meaning:
         'The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.',
     },
+    no_message_fault: {
+      kind: 'invalid',
+      meaning:
+        'sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.',
+    },
     ...startUnreadableRefusals,
     ...notPermittedRefusals,
   },
@@ -395,8 +413,8 @@ const triggerWithdrawRefusals = refusalSet({
 
 /**
  * A start withdrawn before it was prepared or once it was refused (`from`), which had captured no
- * source (`not_captured`); or a
- * withdrawn request, and what became of the source its launch captured: `released` (or it
+ * source (`not_captured`), with how many `messages` were withdrawn when `sameFault` asked for all
+ * that share its fault; or a withdrawn request, and what became of the source its launch captured: `released` (or it
  * captured none), `unreadable_launch` when its stored launch did not read so no source could be
  * found, or `left` with why its removal failed, so storage needs inspecting.
  */
@@ -409,6 +427,7 @@ const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
     bindingId: z.string(),
     source: z.literal('not_captured'),
     from: z.enum(['unprepared', 'refused']),
+    messages: z.number().int().positive().optional(),
   }),
 ]);
 export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
@@ -429,6 +448,12 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
       .describe(
         'The binding whose start to withdraw; needed only when a receipt has several that can be'
       ),
+    sameFault: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry'
+      ),
   }),
   result: triggerWithdrawResultSchema,
   refusals: {
@@ -440,12 +465,18 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
       'preparing',
       'binding_required',
       'start_unreadable',
+      'no_message_fault',
     ],
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.triggerRepairs;
     const act = await itemAct(store, actor, via);
-    const withdrawn = await withdrawStart(store, act, input.request, input.binding);
+    const withdrawn = await (input.sameFault ? withdrawSameFault : withdrawStart)(
+      store,
+      act,
+      input.request,
+      input.binding
+    );
     return 'code' in withdrawn
       ? triggerWithdrawRefusals.refuse(withdrawn)
       : { ok: true, result: withdrawn };

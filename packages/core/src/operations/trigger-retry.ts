@@ -11,9 +11,11 @@ import { operatorStartCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowHost } from '../workflows/host-store';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
 import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handoff';
+import type { RecordedHostsStore } from '../workflows/trigger-host';
+import type { StartRetrierDeps } from './start-retrier';
 
 /** What `trigger retry` reads and writes. */
-export interface TriggerRetryDeps {
+export interface TriggerRetryDeps extends StartRetrierDeps {
   triggerRetry: {
     /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
     retry(
@@ -27,7 +29,7 @@ export interface TriggerRetryDeps {
     recordAnswerOwed: IWorkflowStore['recordAnswerOwed'];
     /** Checks the run a grant says it comes from (`itemAct`). */
     getWorkflowRun: IWorkflowStore['getWorkflowRun'];
-  };
+  } & RecordedHostsStore;
 }
 
 /**
@@ -38,7 +40,7 @@ export interface TriggerRetryDeps {
 export function triggerRetryDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   started?: (written: readonly SourceReceiptAcceptance[]) => Promise<void>
-): TriggerRetryDeps {
+): Pick<TriggerRetryDeps, 'triggerRetry'> {
   return {
     triggerRetry: {
       retry: async (receiptId, bindingId, grant) => {
@@ -58,6 +60,7 @@ export function triggerRetryDeps(
       getStartReceipt: id => host.deps.store.getStartReceipt(id),
       recordAnswerOwed: (id, owed) => host.deps.store.recordAnswerOwed(id, owed),
       getWorkflowRun: id => host.deps.store.getWorkflowRun(id),
+      listQueuedStartsOffHosts: hostIds => host.deps.store.listQueuedStartsOffHosts(hostIds),
     },
   };
 }

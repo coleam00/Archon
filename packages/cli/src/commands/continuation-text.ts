@@ -1,8 +1,9 @@
 /**
- * How the CLI reads a continuation's outcome: a wake pass's line per run, and how
- * `workflow signal` says the signalled run continues. Kept apart from the wake command so
- * the signal's text does not load it.
+ * How the CLI reads a continuation: a wake pass's line per run, and who continues a run
+ * `workflow answer` or `workflow signal` moved. Kept apart from the wake command so their text
+ * does not load it.
  */
+import type { RunContinuation } from '@archon/core/operations/answer-continuation';
 import type { SignalContinuation } from '@archon/core/operations/event-wait-operations';
 import type { SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import {
@@ -10,6 +11,7 @@ import {
   spellRunCommand,
   spellWorkflowCommand,
 } from '@archon/workflows/deps';
+import { wakerCommandsText } from '@archon/workflows/no-waker-item';
 
 /** Whether a continuation did what a wake pass asks of it; a refusal a later pass retries does. */
 export function successful(outcome: SettledOutcome): boolean {
@@ -29,22 +31,29 @@ export function describeOutcome(outcome: SettledOutcome): string {
   return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
-/**
- * Who continues a run on a host that wakes none: a waker on the install, and the commands
- * (`wakeWith`) that start one. It does not claim a waker runs: a CLI cannot know.
- */
-export function wakerElsewhereText(wakeWith: readonly string[]): string {
-  return `a waker running on this install continues the run (start one with ${wakeWith.join(' or ')})`;
+/** Who continues an answered or signalled run, and what to do when no waker is known to. */
+export function runContinuationText(continuation: RunContinuation): string {
+  switch (continuation.kind) {
+    case 'scheduled':
+      return 'A waker on this install continues the run on its next pass.';
+    case 'not_scheduled':
+      return `No waker runs on this install, so nothing continues the run yet. Start one with ${wakerCommandsText(continuation.wakeWith)}, or continue this run with ${continuation.resumeCommand}.`;
+    case 'waker_unknown':
+      return `Whether a waker continues the run cannot be known here. If it stays paused, continue it with ${continuation.resumeCommand}, or start a waker with ${wakerCommandsText(continuation.wakeWith)}.`;
+    case 'not_continuable':
+      return `Continue it with ${continuation.resumeCommand}.`;
+  }
 }
 
 /** How a signalled run continues, as the line under the signal's own. */
 export function signalContinuationText(continuation: SignalContinuation): string {
   switch (continuation.kind) {
-    // The CLI continues the run itself; a server reports one of these two.
+    // The CLI continues the run itself; a host that leaves it to a waker reports one of these.
     case 'scheduled':
-      return `Continuation: ${continuation.runId}: this host's next wake pass continues the run.`;
     case 'not_scheduled':
-      return `Continuation: ${continuation.runId}: this host wakes no runs; ${wakerElsewhereText(continuation.wakeWith)}.`;
+    case 'waker_unknown':
+    case 'not_continuable':
+      return `Continuation: ${continuation.runId}: ${runContinuationText(continuation)}`;
     default: {
       const recovery = successful(continuation) ? '' : `\n${signalRecoveryLine(continuation)}`;
       return `Continuation: ${describeOutcome(continuation)}${recovery}`;

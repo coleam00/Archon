@@ -9,8 +9,8 @@
  * excepts. A hold never stops or pauses work already running.
  *
  * A condition (`until`) is a hold on an item that ends by itself: it keeps the item until what it
- * names is so, such as another item having landed. Every read judges it afresh and nothing stores
- * the answer: one that is met keeps nothing, and the next host pass removes it
+ * names is so: another item has landed, or a pull request has merged. Every read judges it afresh
+ * and nothing stores the answer: one that is met keeps nothing, and the next host pass removes it
  * (`liftMetHolds`). It is stored apart from the hold an operator ends, so an item can have that
  * hold and several conditions, and all must be gone or met. No allow excepts a condition.
  *
@@ -74,12 +74,21 @@ const itemLandedSchema = z.object({
   read: holdReadSchema,
 });
 
+const pullRequestMergedSchema = z.object({
+  kind: z.literal('pull_request_merged'),
+  /** The awaited pull request's URL. */
+  pullRequest: z.string(),
+  /** `at` is when the forge was last asked about it, answered or not. */
+  read: holdReadSchema,
+});
+
 /**
  * What a condition waits for. `unreadable` is a stored condition this version cannot judge, such
  * as a kind a newer version set: always `not_yet`, so it keeps the start.
  */
 const holdUntilSchema = z.discriminatedUnion('kind', [
   itemLandedSchema,
+  pullRequestMergedSchema,
   z.object({ kind: z.literal('unreadable'), read: holdReadSchema }),
 ]);
 export type HoldUntil = z.infer<typeof holdUntilSchema>;
@@ -107,12 +116,31 @@ export const holdSchema = z.object({
 export type Hold = z.infer<typeof holdSchema>;
 
 /**
- * A condition that can no longer be met, as attention lists it: the hold without its read, whose
- * time changes on every read, and why.
+ * Why a condition needs a person (`readCondition`), one cause at a time: each has its own remedy
+ * (`unmetHoldLines`). `item_ended` names the item that ended without a merge: the awaited one, or
+ * the part it cannot land without. `pull_request_unreadable` names the item, the awaited one or a
+ * part of it, whose recorded change cannot be read; null when the hold names the pull request
+ * itself.
+ */
+const unmetHoldCauseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('item_ended'), item: workflowItemSchema }),
+  z.object({ kind: z.literal('pull_request_closed') }),
+  z.object({ kind: z.literal('pull_request_unreadable'), item: workflowItemSchema.nullable() }),
+  z.object({ kind: z.literal('waits_on_each_other') }),
+]);
+export type UnmetHoldCause = z.infer<typeof unmetHoldCauseSchema>;
+
+/**
+ * A condition that needs a person (`listUnmetHolds`), as attention lists it: the hold without its
+ * read, whose time changes on every read, the cause, and why in words.
  */
 export const unmetHoldSchema = z.object({
   hold: holdSchema.omit({ until: true }),
-  until: z.discriminatedUnion('kind', [itemLandedSchema.omit({ read: true })]),
+  until: z.discriminatedUnion('kind', [
+    itemLandedSchema.omit({ read: true }),
+    pullRequestMergedSchema.omit({ read: true }),
+  ]),
+  cause: unmetHoldCauseSchema,
   why: z.string(),
 });
 export type UnmetHold = z.infer<typeof unmetHoldSchema>;
@@ -249,11 +277,16 @@ export function runHoldReason(
   );
 }
 
-/** What a condition waits for: `item issue-12 to land`. */
+/** What a condition waits for: `item issue-12 to land`, `pull request <url> to merge`. */
 export function describeAwaited(until: UnmetHold['until'] | HoldUntil): string {
-  return until.kind === 'item_landed'
-    ? `item ${until.item.key} to land`
-    : 'something this version of Archon cannot read';
+  switch (until.kind) {
+    case 'item_landed':
+      return `item ${until.item.key} to land`;
+    case 'pull_request_merged':
+      return `pull request ${until.pullRequest} to merge`;
+    case 'unreadable':
+      return 'something this version of Archon cannot read';
+  }
 }
 
 /**
@@ -268,6 +301,11 @@ export function describeHold(hold: Hold): string {
       ? ''
       : `, which waits for ${describeAwaited(hold.until)} [${hold.until.read.why}]`;
   return `the hold on ${describeHoldScope(hold.target)}${waits} (set by ${hold.setBy} at ${hold.setAt}${reason})`;
+}
+
+/** `describeHold`, and when a condition was last read, for a reader who asks now. */
+export function describeHoldRead(hold: Hold): string {
+  return `${describeHold(hold)}${hold.until === null ? '' : `, read at ${hold.until.read.at}`}`;
 }
 
 /** Each condition with what withdraws it, for a refusal: a condition goes only by its set id. */

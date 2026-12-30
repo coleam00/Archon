@@ -21,7 +21,7 @@ import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } fr
 import { ensureItemInProject } from './items';
 import { dropAnsweredRefusal, dropRestartRefusals, recordRefusedHandoffStops } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
-import { openRestarts } from './start-receipt-reads';
+import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
 
@@ -469,7 +469,8 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
  * refused while it mapped, with its `wake` route. Any other was made before a start was
  * recorded, by the source while mapping the event or by the wake's resolution here
  * (`rejected_by_source`): only the event coming back starts it, so it records the route its
- * source named for that (`refusalRedelivers`), and the reason as `problem`, masked and cut
+ * source named for that (`refusalRedelivers`), the `fault` its source named, which lists it in
+ * attention when it is on no item (`messageEntryKey`), and the reason as `problem`, masked and cut
  * (`storedProblem`), so attention shows what to fix. `preparation_error` keeps it whole for
  * `trigger inspect` and older binaries.
  */
@@ -484,6 +485,7 @@ function evaluatedRefusal(
   }
   return storedBindingRefusal('rejected_by_source', {
     ...(route === undefined ? {} : { route }),
+    ...(evaluated.fault === undefined ? {} : { fault: evaluated.fault }),
     problem: storedProblem(evaluated.reason),
   });
 }

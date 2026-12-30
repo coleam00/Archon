@@ -29,6 +29,8 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
@@ -258,11 +260,16 @@ export async function forgeCommand(
   return response.ok ? 0 : 1;
 }
 
+/** A mistyped or missing word after `archon forge`; its message names the word. */
+class UnknownForgeSubcommandError extends Error {}
+
 async function readForgeInput(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
+  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+    throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {
     throw new Error('Supply the request through --data or --data-file, not both');
@@ -396,10 +403,18 @@ async function dispatchRequest(
   return result;
 }
 
-/** The response with what dispatch reports beside it: how a body was stored, or a next step. */
+/**
+ * The response with what dispatch reports beside it: whether its text was masked, how a body
+ * was stored, or a next step.
+ */
 function dispatchedResponse({ response, audit, remedy }: ForgeDispatchResult): CliForgeResponse {
-  if (!response.ok) return remedy ? { ...response, remedy } : response;
-  return audit.bodyStored ? { ...response, bodyStored: audit.bodyStored } : response;
+  const masked = audit.textMasked ? { textMasked: audit.textMasked } : {};
+  if (!response.ok) return { ...response, ...masked, ...(remedy ? { remedy } : {}) };
+  return {
+    ...response,
+    ...masked,
+    ...(audit.bodyStored ? { bodyStored: audit.bodyStored } : {}),
+  };
 }
 
 /** What a run-owned operation left on the run, and what the caller is told about it. */
@@ -555,6 +570,7 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
+  if (error instanceof UnknownForgeSubcommandError) return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
   if (
     error instanceof ForgeConfigError ||

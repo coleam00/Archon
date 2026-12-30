@@ -77,7 +77,7 @@ import {
   rewriteNodeOutputRefs,
 } from './include/output-refs';
 import { collectComposedSuspensionPaths } from './include/suspension';
-import { collapseWorkflowScope, warnDroppedWorkflowLevelFields } from './include/workflow-scope';
+import { collapseWorkflowScope } from './include/workflow-scope';
 
 /**
  * Maximum include-nesting depth — chains up to this many include levels are allowed; a
@@ -94,6 +94,7 @@ interface IncludeExpansion {
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
   namedScripts: ReadonlyMap<string, ExecInputSource>;
   loadErrors: readonly WorkflowLoadError[];
+  admittedRun: boolean;
   memo: Map<string, ResolvedWorkflow>;
 }
 
@@ -134,12 +135,15 @@ interface NodeListExpansion {
  *
  * `namedScripts` maps a named `script:` reference to the text discovery read for it, so
  * an included block's named scripts are checked for raw reads of its pack settings.
+ *
+ * `admittedRun`: see `ParseContext.admittedRun`.
  */
 export function expandWorkflowIncludes(
   rawByName: Map<string, WorkflowDefinition>,
   commandContents?: ReadonlyMap<string, IncludeCommandContent>,
   loadErrors: readonly WorkflowLoadError[] = [],
-  namedScripts: ReadonlyMap<string, ExecInputSource> = new Map()
+  namedScripts: ReadonlyMap<string, ExecInputSource> = new Map(),
+  admittedRun = false
 ): {
   workflows: Map<string, ResolvedWorkflow>;
   errors: WorkflowLoadError[];
@@ -149,6 +153,7 @@ export function expandWorkflowIncludes(
     commandContents: commandContents ?? new Map(),
     namedScripts,
     loadErrors,
+    admittedRun,
     memo: new Map(),
   };
   const failed = new Set<string>();
@@ -231,6 +236,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
       includeAliases: expanded.includeAliases,
       commandContents: expansion.commandContents,
       sessionInputs: sessionInputNames(collapsed.inputs),
+      admittedRun: expansion.admittedRun,
     }) ||
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
@@ -423,7 +429,6 @@ function expandComposeFanOut(
       `Node '${node.id}': composed fan-out block '${node.include}' contains unsupported suspension-capable path${suspensionPaths.length === 1 ? '' : 's'} ${details}. Composed fan-out is currently limited to deterministic, non-interactive bodies because the parent has no durable per-item pause cursor. Put waits before or after the fan-out, use governed child runs, or follow #2810 for interactive instance support.`
     );
   }
-  warnDroppedWorkflowLevelFields({ id: node.id, kind: 'include', include: node.include }, child);
   // Exercise the exact ordinary-include instantiation once at load time. Width is
   // still deferred, but the block's input contract and packaged command resources
   // are static and must fail before upstream nodes can spend.
@@ -439,6 +444,7 @@ function expandComposeFanOut(
       commandContents: expansion.commandContents,
       namedScripts: expansion.namedScripts,
       includerPack,
+      admittedRun: expansion.admittedRun,
     }
   );
   list.includedRequirements.push(...(child.requires ?? []));
@@ -475,13 +481,13 @@ function expandIncludeDirective(
 ): void {
   const child = expandTarget(expansion, node, stack);
   validateSessionArguments(node, child, sessionInputs, authoredIds);
-  warnDroppedWorkflowLevelFields(node, child);
   list.includedRequirements.push(...(child.requires ?? []));
   const inlined = instantiateResolvedInclude(node, child, {
     commandContents: expansion.commandContents,
     namedScripts: expansion.namedScripts,
     includeId: `${declarationScope}${boundaryIdComponent(node.id)}`,
     includerPack,
+    admittedRun: expansion.admittedRun,
   });
   list.includesById.set(node.id, inlined);
   list.includeAliases.set(inlined.primarySink, node.id);

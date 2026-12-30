@@ -28,6 +28,7 @@
     "./state/*": "./src/state/*.ts",
     "./schemas": "./src/schemas/index.ts",
     "./schemas/*": "./src/schemas/*.ts",
+    "./plugins/*": "./src/plugins/*.ts",
     "./platforms/chat-plugins": "./src/platforms/chat-plugins.ts",
     "./platforms/configured-chat-plugins": "./src/platforms/configured-chat-plugins.ts",
     "./platforms/inspect-chat-plugin": "./src/platforms/inspect-chat-plugin.ts",
@@ -55,6 +56,7 @@
   "testConcurrency": 2,
   "dependencies": {
     "@archon/plugin-manifest": "workspace:*",
+    "@archon/forge": "workspace:*",
     "@archon/git": "workspace:*",
     "@archon/isolation": "workspace:*",
     "@archon/paths": "workspace:*",

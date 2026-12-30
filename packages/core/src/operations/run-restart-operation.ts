@@ -21,6 +21,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { WorkflowHost } from '../workflows/host-store';
 import { restartOfRun, restartStart, type RestartStartDeps } from '../workflows/run-restart';
+import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -44,13 +45,14 @@ import {
 import {
   answerStart,
   startStandingOf,
-  startUnreadableRefusalSchema,
+  notBegunRefusalSchemas,
   startRefusedRefusals,
-  startUnreadableRefusals,
+  notBegunRefusals,
 } from './start-read-back';
+import type { StartRetrierDeps } from './start-retrier';
 
 /** What `runRestart` reads and writes, beside the run target. */
-export interface RunRestartDeps extends RunTargetDeps {
+export interface RunRestartDeps extends RunTargetDeps, StartRetrierDeps {
   /** The engine's rule for who may act on a run, asked before the restart is written. */
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   runRestart: {
@@ -63,7 +65,8 @@ export interface RunRestartDeps extends RunTargetDeps {
         | 'listStoppedItemRuns'
         | 'listRunFailures'
         | 'openRestarts'
-      >;
+      > &
+      RecordedHostsStore;
     codebases: RestartStartDeps['codebases'];
     /**
      * The host the restart's start is recorded for: the install's trigger host
@@ -138,7 +141,7 @@ export const runRestartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
-  startUnreadableRefusalSchema,
+  ...notBegunRefusalSchemas,
   inputInvalidRefusalSchema,
 ]);
 export type RunRestartRefusal = z.infer<typeof runRestartRefusalSchema>;
@@ -182,7 +185,7 @@ export const runRestartRefusals = refusalSet({
         'Neither the caller nor the run names a user to start it as. The message says how to name one.',
     },
     ...startRefusedRefusals,
-    ...startUnreadableRefusals,
+    ...notBegunRefusals,
   },
 });
 
@@ -199,11 +202,13 @@ async function isListedStop(
   run: WorkflowRun
 ): Promise<boolean> {
   if (run.item_id === null) return false;
-  const listed = [
-    ...(await store.listStoppedItemRuns({ runs: [], items: [run.item_id] })),
-    ...(await store.listRunFailures([run.id])),
-  ];
-  return listed.some(entry => !('type' in entry) && entry.id === run.id);
+  const scope = { runs: [run.id], items: [] };
+  const stops = await store.listStoppedItemRuns(scope);
+  const failures = await store.listRunFailures(scope);
+  return (
+    stops.some(entry => !('type' in entry) && entry.id === run.id) ||
+    failures.some(entry => !('type' in entry) && entry.run.id === run.id)
+  );
 }
 
 /** The engine's refusal of `actor` restarting `run`, or undefined when they may. */
@@ -250,14 +255,14 @@ async function restartTarget(
 
 /** The restart of `run` recorded as receipt `receiptId`, as it stands now. */
 async function restartedAs(
-  store: RunRestartDeps['runRestart']['store'],
+  deps: RunRestartDeps,
   run: WorkflowRun,
   receiptId: string,
   alreadyRequested: boolean
 ) {
   // Every restart is written matched; a refusal is its binding's.
-  const read = await answerStart(store, receiptId, { outcome: 'matched' });
-  if ('unreadable' in read) return refuse(read.unreadable);
+  const read = await answerStart(deps, deps.runRestart.store, receiptId, { outcome: 'matched' });
+  if ('notBegun' in read) return refuse(read.notBegun);
   const { start, inspected, refused } = read;
   if (refused !== undefined)
     return refuse({
@@ -309,6 +314,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
       'no_start_user',
       'refused',
       'start_unreadable',
+      'start_not_prepared',
     ],
   },
   run: async (deps, input, actor) => {
@@ -318,7 +324,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const { run, open } = target;
     const forbidden = await forbiddenFor(deps, run, actor);
     if (forbidden !== undefined) return refuse(notPermittedRefusal(forbidden));
-    if (open !== undefined) return restartedAs(runRestart.store, run, open, true);
+    if (open !== undefined) return restartedAs(deps, run, open, true);
     const described = restartOfRun(run);
     if (!described.ok) return refuse(described.refusal);
     const written = await restartStart(runRestart, described.restart, {
@@ -330,7 +336,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const { receiptId, replay } = await runRestart.store.acceptStartReceipt(acceptance);
     // A replay wrote nothing, so there is nothing of this call's to start.
     if (!replay) await runRestart.started([acceptance]);
-    return restartedAs(runRestart.store, run, receiptId, replay);
+    return restartedAs(deps, run, receiptId, replay);
   },
 });
 

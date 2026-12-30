@@ -9,7 +9,10 @@ import type {
   WorkItemOpened,
 } from '@archon/forge';
 import { type ItemWaitAbout, type ItemWaitSubject, itemWaitAboutSchema } from './schemas/item-wait';
-import { sourceReceiptAcceptanceSchema } from './schemas/resource-start';
+import {
+  type SourceReceiptAcceptance,
+  sourceReceiptAcceptanceSchema,
+} from './schemas/resource-start';
 
 export interface WebhookSourceRequest {
   body: string;
@@ -26,16 +29,32 @@ export interface WebhookSourceRequest {
  *
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
- * walk has to repeat the rule.
+ * walk has to repeat the rule. For the same reason it is where a rejection that names no
+ * `fault` gets `unnamed`: only a plugin's rejection is an event that did not fit its rule, and
+ * the engine's own (a wake it could not resolve) never pass here.
  */
-export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine(
-  acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
-  {
-    message:
-      "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
-    path: ['bindings'],
-  }
-);
+export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
+  .refine(
+    acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
+    {
+      message:
+        "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
+      path: ['bindings'],
+    }
+  )
+  .transform(
+    (acceptance): SourceReceiptAcceptance =>
+      acceptance.evaluatedBindings === undefined
+        ? acceptance
+        : {
+            ...acceptance,
+            evaluatedBindings: acceptance.evaluatedBindings.map(evaluated =>
+              evaluated.status === 'rejected'
+                ? { ...evaluated, fault: evaluated.fault ?? { kind: 'unnamed' } }
+                : evaluated
+            ),
+          }
+  );
 
 const changedRepoSchema = z.object({ host: z.string().min(1), path: z.string().min(1) }).strict();
 
@@ -86,6 +105,8 @@ export interface ObservedItemWait {
   about: ItemWaitAbout;
   /** The issue or pull request the wait names, or null when it names none. */
   subject: ItemWaitSubject | null;
+  /** The commit a wait about a branch counts from (`since_commit`), or null when it names none. */
+  sinceCommit: string | null;
   /** The key of the item the wait is on. */
   itemKey: string;
   /** The run that left the wait. */
@@ -259,7 +280,8 @@ export const sourceBellsSchema = z
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
- * the same call names: a commit a wait is about; the head of a branch a wait is about; a
+ * the same call names: a commit a wait is about; a branch a wait is about, since no other
+ * commit than the one that wait counts from; a
  * pull request (its reviews, or its checks
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
@@ -271,9 +293,14 @@ export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
   /**
    * The checks on the head of `branch`, the ones its pushes ran, with the checks the branch
-   * requires. `revision` on the answer is the head that was read.
+   * requires; with `sinceCommit`, those on the newest commit since that one that decides the
+   * branch. `revision` on the answer is the commit that was read.
    */
-  branchChecks(input: { remote: string; branch: string }): Promise<CommitChecksObservation>;
+  branchChecks(input: {
+    remote: string;
+    branch: string;
+    sinceCommit?: string;
+  }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
   /** A commit's checks, with the checks the base of the pull request `number` requires. */
   prChecks(input: { remote: string; number: number; revision: string }): Promise<ChecksObservation>;

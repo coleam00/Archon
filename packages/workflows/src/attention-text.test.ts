@@ -6,11 +6,11 @@ import {
   runAttentionLines,
   runStopRecordLines,
   stopCause,
+  refusalReasonText,
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
-import { reportOpenRestart } from './schemas/start-acceptance';
 
 const CHAT = {};
 const ID = 'run-1';
@@ -88,7 +88,7 @@ describe('runAttentionLines', () => {
       metadata: { operator_pause: operatorPause },
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
-      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes finish',
+      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes, loop rounds and list items finish',
     ]);
   });
 
@@ -392,46 +392,50 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       );
   });
 
-  test('while a restart is open, abandon says it leaves that restart to run', () => {
-    const abandon =
-      'or abandon the failed run, which clears this and leaves that restart to run: archon workflow abandon --run run-9';
-    const lines = (status: 'pending' | 'queued' | 'admitted') =>
-      attentionItemWithoutRunLines({
-        ...runFailed({ error: 'boom' }, 'record'),
-        openRestart: reportOpenRestart({
-          receiptId: 'receipt-1',
-          status,
-          runId: status === 'pending' ? null : 'run-10',
-        }),
-      }).slice(2, -2);
-    expect(lines('pending')).toEqual([
-      'a restart of it is recorded as receipt receipt-1 and waits for its host to prepare it: archon trigger inspect receipt-1',
-      'to drop that restart: archon trigger withdraw --request receipt-1',
-      abandon,
+  test("a timer's entry says how often it failed and since when, and that one abandon closes all", () => {
+    const { item: _item, ...entry } = runFailed({ error: 'boom' }, 'record');
+    const timer = {
+      sourceInstanceId: 'reports',
+      bindingId: 'nightly',
+      firstFailedAt: '2026-12-01T10:00:00.000Z',
+      lastFailedAt: '2026-12-03T10:00:00.000Z',
+    };
+    expect(attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 3 } })).toEqual([
+      'build failed 3 times since 2026-12-01T10:00:00.000Z, last: boom',
+      "timer nightly started it on no item, so nothing else shows this failure; the timer's next run that completes clears it",
+      'to clear this, start it again from its record: archon workflow restart --run run-9',
+      'or resume it: archon workflow resume --run run-9, or abandon it, which closes all 3 failures: archon workflow abandon --run run-9',
+      'show the run: archon workflow get run-9',
     ]);
-    expect(lines('queued')).toEqual([
-      'a restart of it is queued as run-10, which clears this once it starts: archon workflow get run-10',
-      'to drop that restart: archon trigger withdraw --request run-10',
-      abandon,
-    ]);
-    expect(lines('admitted')).toEqual([
-      'a restart of it is running as run-10: archon workflow get run-10',
-      abandon,
+    const once = attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 1 } });
+    expect(once[0]).toBe('build failed: boom');
+    expect(once[3]).toEndWith('or abandon it: archon workflow abandon --run run-9');
+  });
+
+  test('a run on no item says no other run clears it, and offers no new event as a way to', () => {
+    const { item: _item, ...entry } = runFailed({ error: 'boom' }, 'binding');
+    expect(attentionItemWithoutRunLines(entry)).toEqual([
+      'build failed: boom',
+      'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it',
+      'to clear this, resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
+      "it ran on a pull request's head, which a restart from its record cannot read; a new event its binding matches does its work again and leaves this listed",
+      'show the run: archon workflow get run-9',
     ]);
   });
 
   test('any other failure renders as before: restart first', () => {
     expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
       'build failed: boom',
-      'start it again from its record, which closes this: archon workflow restart --run run-9',
+      'start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
       'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
+      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
     expect(attentionItemWithoutRunLines(runFailed({ error: 'boom' }, 'record'))).toEqual([
       'build failed: boom',
-      'no stop on the item shows this failure, and no other step on it clears it',
+      'no stop on the item shows this failure; a later step on it that completes clears it',
       'to clear this, start it again from its record: archon workflow restart --run run-9',
       'or resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
@@ -585,6 +589,73 @@ test("a run's stop record shows the way past its limit, as attention does", () =
   const older = runStopRecordLines(ID, { limit }).join('\n');
   expect(older).toContain('or a start of review by hand');
   expect(older).not.toContain('--grant');
+});
+
+describe('messages a rule refused for the same fault', () => {
+  type Item = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
+  const linesFor = (
+    count: number,
+    {
+      fault = { kind: 'input', input: 'service', field: '/service', problem: 'missing' },
+      route,
+    }: Pick<Item['start'], 'fault' | 'route'> = { route: { kind: 'resend', messageId: 'm-9' } }
+  ) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused-messages:k',
+      start: {
+        receiptId: 'r-9',
+        bindingId: 'alerts',
+        hostId: null,
+        workflow: 'incident',
+        itemKey: null,
+        reason: 'rejected_by_source',
+        fault,
+        reasonText: refusalReasonText({ reason: 'rejected_by_source', fault }),
+        retryable: false,
+        route,
+      },
+      messages: {
+        source: 'pager',
+        count,
+        firstReceivedAt: '2026-12-01T10:00:00.000Z',
+        lastReceivedAt: '2026-12-02T10:00:00.000Z',
+      },
+    });
+
+  test('several say how many, which rule, why, when, and the one withdrawal', () => {
+    const lines = linesFor(3);
+    expect(lines[0]).toBe(
+      "3 messages to binding alerts of source pager started nothing (it starts incident): the event was rejected before a start was recorded: input 'service' reads /service, which the message does not have"
+    );
+    expect(lines[1]).toBe(
+      'the first came 2026-12-01T10:00:00.000Z, the last 2026-12-02T10:00:00.000Z'
+    );
+    expect(lines.join('\n')).toContain('when its sender sends it again with the same id and body');
+    expect(lines.join('\n')).toContain(
+      'archon trigger withdraw --request r-9 --binding alerts --same-fault'
+    );
+    // The entry is no binding's newest start: another start of the binding clears nothing.
+    expect(lines.join('\n')).not.toContain('it clears when the binding next starts');
+  });
+
+  test('one message, whose source named no field and no route', () => {
+    const lines = linesFor(1, { fault: { kind: 'unnamed' } });
+    expect(lines[0]).toStartWith('1 message to binding alerts');
+    expect(lines[0]).toContain('the source did not say which field');
+    expect(lines.join('\n')).toContain('when its source delivers it again');
+  });
+
+  test('a refused label add says it stays until it is withdrawn', () => {
+    expect(linesFor(1, { route: { kind: 'readd_label', label: 'triage' } }).join('\n')).toContain(
+      "remove label 'triage' and add it again; each add is its own event, so the refused one stays"
+    );
+  });
 });
 
 describe('a start its source rejected, listed on its item', () => {

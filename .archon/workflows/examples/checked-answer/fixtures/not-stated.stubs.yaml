@@ -1,0 +1,7 @@
+# The text does not answer the question, and the agent says so. No judge is paid.
+answer: { quote: "", answer: "" }
+exec-code: true
+fixture:
+  authored: not_stated
+  reached: [find, result]
+  inputs: { question: Which law applies?, text: "The fee is 10 euros." }

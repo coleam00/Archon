@@ -3,7 +3,7 @@
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
 import { unmetHoldSchema } from './schemas/hold';
-import { reportedOpenRestartSchema } from './schemas/start-acceptance';
+import { runTimerSchema } from './schemas/item-role';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -25,7 +25,11 @@ import {
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
-import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusalCauseSchema,
+  refusedMessagesSchema,
+} from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
@@ -103,6 +107,8 @@ const askItemSchema = z
     ...itemBase,
     run: answerableRunSchema.optional(),
     message: z.string(),
+    /** The name its workflow gave an ask (`returns.names`), for code that acts on its answer. */
+    name: z.string().optional(),
     form: attentionFormSchema,
     /** An ask's options also say what each one costs. */
     options: z.array(attentionOptionSchema.extend({ cost: z.string().min(1).optional() })),
@@ -111,6 +117,8 @@ const askItemSchema = z
     recommendation: attentionRecommendationSchema.optional(),
     /** Why an ask has no recommendation, in its stage's words, when the stage gave a reason. */
     noRecommendation: z.string().min(1).optional(),
+    /** When the engine answers the question `expired` and its run goes on, if nobody has. */
+    deadline: z.string().datetime().optional(),
     /** An ask's context: what is at stake and why it came up. */
     context: z.string().optional(),
     /** Artifacts an ask points its answerer to. */
@@ -353,7 +361,7 @@ const stoppedItemSchema = z
     cause: z.string().optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
-    /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
+    /** Set when the run was cancelled before it ended, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
     /**
      * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with
@@ -364,16 +372,28 @@ const stoppedItemSchema = z
   .meta({
     id: 'AttentionQueueStoppedItem',
     description:
-      "An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume (`runResume`) or abandon (`runAbandon`).",
+      "An item one of whose steps (not a run that observes the item) failed after launch, or whose newest step completed starting no step and ending nothing, or was cancelled while it was live. The item's end or its merge closes it. A newer step closes one that is no failure as it starts; a failure stays until a later step on the item completes or the run is abandoned (`runAbandon`), and is not listed while a restart or resume of it waits or runs. For a failed run whose outcome is unknown, only its resume (`runResume`) or abandon closes it.",
   });
 
 const runFailedItemSchema = z
   .object({
     kind: z.literal('run_failed'),
     ...itemBase,
-    /** The failed run; `pausedAt` is when it ended. */
+    /** The failed run, for a timer its newest; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
+    /**
+     * Set when the entry is a timer's failures on no item, one included: the pair that names the
+     * timer, how many of its failures are open, and when the first and the newest of them ended.
+     * A failure whose restart or resume waits or runs is not counted while it does.
+     */
+    timer: runTimerSchema
+      .extend({
+        count: z.number().int().positive(),
+        firstFailedAt: z.string(),
+        lastFailedAt: z.string(),
+      })
+      .optional(),
     /**
      * Where the run is started again (`restartFrom`): from its record with
      * `workflow restart`, or, for a run on a pull request's head, from its binding.
@@ -386,16 +406,11 @@ const runFailedItemSchema = z
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
-    /**
-     * The restart of the run that waits or runs now (`openRestarts`); absent when none does.
-     * While it is set, restarting the run again answers with this one.
-     */
-    openRestart: reportedOpenRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
     description:
-      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it.",
+      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them.",
   });
 
 const refusedStartItemSchema = z
@@ -406,7 +421,7 @@ const refusedStartItemSchema = z
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once a later
-     * step moved it on, or always when the binding itself cannot start, when `binding` names
+     * step moved it on or its failure ended, or always when the binding itself cannot start, when `binding` names
      * the file, why and the fix. While a stop on its item is listed, it shows on that stop
      * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
@@ -416,11 +431,18 @@ const refusedStartItemSchema = z
      * when an operator withdraws it (`triggerWithdraw`), which no start on an item does.
      */
     start: refusedStartSchema,
+    /**
+     * Set when the entry stands for every message one rule of an event source refused for the
+     * same `fault` and that names no item. `start` is then the newest of them, and nothing the
+     * source wrote about them is on it (`problem`). Only the messages themselves close it:
+     * each leaves when it is sent again and starts, or is withdrawn.
+     */
+    messages: refusedMessagesSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z
@@ -509,27 +531,29 @@ const unmetHoldItemSchema = z
     /** The held item. */
     item: workflowItemSchema,
     /**
-     * The condition on it, what it waits for, and why that can no longer be: the awaited item
-     * ended without a merge, or items wait on each other. `pausedAt` is when it was set.
+     * The condition on it, what it waits for, and why that needs someone (`cause`, and `why` in
+     * words). `pausedAt` is when it was set.
      */
     ...unmetHoldSchema.shape,
   })
   .meta({
     id: 'AttentionQueueUnmetHoldItem',
     description:
-      'A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed.',
+      'A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `cause` says which, and `why` says it in words. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed.',
   });
 
 /**
- * A start waiting on a host: a binding start not yet prepared, a queued request, or a file-store
- * receipt document that does not read.
+ * A start waiting for a drain of its host: a binding start not yet prepared, a queued request, or
+ * a file-store receipt document that does not read.
  */
-const drainFailedStartSchema = z.discriminatedUnion('kind', [
+const waitingStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
     receiptId: z.string(),
     bindingId: z.string(),
     workflow: z.string().nullable(),
+    /** The fault that stopped its last preparation, as the start stores it; null when none did. */
+    reason: z.string().nullable(),
   }),
   z.object({ kind: z.literal('queued'), requestId: z.string(), resource: z.string() }),
   z.object({ kind: z.literal('damaged_receipt'), document: z.string() }),
@@ -540,25 +564,33 @@ const drainFailedItemSchema = z
     kind: z.literal('drain_failed'),
     ...itemBase,
     /**
-     * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
-     * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
-     * leaves, or one whose stored row does not read, with `workflow` null) and queued
-     * requests. A file-store receipt document that does not read names no receipt or binding,
+     * A host that could not start work waiting on it: its last drain failed (`recordHostDrain`),
+     * or a fault stopped the preparation of a start there (`reason`, `listStartsNotPrepared`),
+     * by a drain or by the command that made the start. After a failed drain `starts` are all
+     * the starts waiting on the host, else the ones with a reason, at least one: binding starts
+     * not yet prepared (what a run end on a replaced engine leaves, or one whose stored row does
+     * not read, with `workflow` null) and queued requests. A file-store receipt document that does not read names no receipt or binding,
      * so it is listed as `damaged_receipt` with `document`, its path under the store directory;
      * it fails every host's drain, so it is listed on every host whose drain failed. They wait
      * for the next drain or wake pass. `cause` is the failure as the drain
-     * reported it. A host with a queued request whose launch does not read is listed as that
-     * request's `unreadable_start` instead, which carries this failure. `drainWith` drains the
-     * host again once the cause is fixed. `pausedAt` is when the host started failing.
+     * reported it and `failedAt` when the host started failing; both are null when no drain
+     * failure is this item's to report, and only its starts say why. The failure of a host with a
+     * queued request whose launch does not read is that request's `unreadable_start` to report.
+     * `drainWith` drains the host again once the cause is fixed. `pausedAt` is `failedAt`, or
+     * when the oldest of `starts` was received.
      */
-    host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
-    starts: z.array(drainFailedStartSchema).min(1),
+    host: z.object({
+      hostId: z.string(),
+      cause: z.string().nullable(),
+      failedAt: z.string().datetime().nullable(),
+    }),
+    starts: z.array(waitingStartSchema).min(1),
     drainWith: z.string(),
   })
   .meta({
     id: 'AttentionQueueDrainFailedItem',
     description:
-      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
+      'A host that could not start work waiting on it, shown in every scope: its last drain failed, which `cause` names, or a fault stopped the preparation of a start there, which the start names as its `reason`. The starts still wait, and the next drain of the host tries them again; once the cause is fixed, the operator drains it (on the CLI: `archon trigger drain --host`). The failed drain of a host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail and gets past each reason, or nothing waits there.',
   });
 
 const usageLimitedStartItemSchema = z
@@ -588,11 +620,24 @@ const noWakerItemSchema = z
     kind: z.literal('no_waker'),
     ...itemBase,
     /** Every due continuation a wake pass would take, in the order it takes them. */
-    continuations: z
-      .array(
-        z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
-      )
-      .min(1),
+    continuations: z.array(
+      z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
+    ),
+    /**
+     * Every event binding a watcher would read: one without a fault, of a source with
+     * `observe`. Empty while a process that watches events runs, such as `archon serve --no-wake`.
+     */
+    rules: z.array(
+      z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
+    ),
+    /**
+     * The starts waiting on the hosts this install drains, at most 100 binding starts of each
+     * host. Empty while a process that watches events runs, since it drains them, or while a run is
+     * live, since its end does. A queued start is listed only when a drain would admit it now
+     * (`listDrainableStarts`). A binding start a hold keeps is left out, and so is any start
+     * `drain_failed` lists: each on a host whose last drain failed, and one with a `reason`.
+     */
+    starts: z.array(waitingStartSchema),
     /** When the gone watch or server last recorded a pass; null when none is recorded. */
     lastPass: z.string().nullable(),
     /** The commands that start a waker on this install's store. */
@@ -601,7 +646,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Continuations that are due while no waker runs on this install. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z

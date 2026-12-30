@@ -21,19 +21,23 @@ import { redeliverMappingRefusals } from './retry-start';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
+  ObservationMetNoWaitError,
   type ObservedItemWait,
   type PinnedReadOf,
   type SourceForgeReader,
   type SourceObservation,
+  sourceObservationSchema,
   type UnservedBinding,
   type WebhookSourceRequest,
+  webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
 import type { SourceBell, SourceBellStore } from './doorbell';
 import { createEventReads } from './event-reads';
 import type { EventWatcherRecorder } from './event-watchers';
-import { aboutIs, onPullRequest, type SourceReads } from './named-reads';
+import { aboutIs, onBranch, onPullRequest, type SourceReads } from './named-reads';
 import { freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
 import type { ObservedRepos } from './observed-repos';
 import {
@@ -42,11 +46,6 @@ import {
   type OpenWait,
   readOpenWaits,
 } from './open-waits';
-import {
-  ObservationMetNoWaitError,
-  sourceObservationSchema,
-  webhookSourceResultSchema,
-} from '@archon/workflows/webhook-source-plugin';
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
@@ -140,8 +139,9 @@ export function createWebhookSourceHost(
     try {
       return { outcome: 'accepted', ...(await dependencies.acceptReceipt(acceptance)) };
     } catch (error) {
-      // Not a persistence failure: nothing was recorded, and the observing pass reads it again.
-      if (error instanceof ObservationMetNoWaitError) throw error;
+      // No persistence failure: nothing was recorded, and the caller decides what that means.
+      if (error instanceof ObservationMetNoWaitError || error instanceof RefusedStartWithdrawnError)
+        throw error;
       if (error instanceof SourceReceiptDigestConflictError) {
         log.warn(
           { sourceInstanceId, stage: 'persist', reason: 'delivery_conflict' },
@@ -513,8 +513,8 @@ export function createItemWaitObserver(input: {
     const { waits, labels, openedIssues } = reads;
     // The forge is asked only about what an open wait names: the item's invariant, held
     // here at the boundary rather than trusted to each plugin. A pull request is named by a
-    // wait on it (`onPullRequest`), a commit by a wait about that value, and a branch's head
-    // only by a wait about that branch. The wait names it where `observedRepos` lets it be read.
+    // wait on it (`onPullRequest`), a commit by a wait about that value, and a branch only by a
+    // wait on it (`onBranch`). The wait names it where `observedRepos` lets it be read.
     const requireNamed = (
       remote: string,
       names: (wait: ObservedItemWait) => boolean,
@@ -561,14 +561,11 @@ export function createItemWaitObserver(input: {
         return call(key, () => forge.commitChecks(request));
       },
       branchChecks: async request => {
-        requireNamed(
-          request.remote,
-          aboutIs({ branch: request.branch }),
-          `is about branch '${request.branch}'`
-        );
-        return call(JSON.stringify(['branch', request.remote, request.branch]), () =>
-          forge.branchChecks(request)
-        );
+        const { remote, branch, sinceCommit } = request;
+        const since = sinceCommit === undefined ? '' : ` since '${sinceCommit}'`;
+        requireNamed(remote, onBranch(branch, sinceCommit), `is about branch '${branch}'${since}`);
+        const key = JSON.stringify(['branch', remote, branch, sinceCommit]);
+        return call(key, () => forge.branchChecks(request));
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);

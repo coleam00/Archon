@@ -12,6 +12,7 @@ import { resumeRun } from './run-resume';
 import { createLogger } from '@archon/paths';
 import {
   createTransactionReads,
+  endedAt,
   isConversationResetTarget,
   listRunEvents,
   newestFirst,
@@ -44,6 +45,7 @@ import {
   waitAnsweredEvent,
   labeledAttentionWait,
   answeredAttentionWait,
+  expiredAttentionWait,
   attentionLabeledEvent,
   waitContinuedEvent,
   waitStartedEvent,
@@ -159,21 +161,6 @@ function ancestorsOfLiveRuns(runs: ReadonlyMap<string, WorkflowRun>): Set<string
   }
   return ancestors;
 }
-
-/** A run's latest start: when it began or was last resumed. */
-const lastStart = (run: WorkflowRun): number =>
-  Math.max(run.started_at.getTime(), run.active_phase_started_at?.getTime() ?? -Infinity);
-
-/**
- * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
- * it ended, however long ago it started. Every terminal write records `completed_at` and a
- * resume clears it, so an ended run's `completed_at` is never before its latest start; a run
- * with none (one that has not ended, or an older writer's) is measured from its latest start.
- * The database store states the same rule in SQL (`RUN_ENDED_AT` in `@archon/core`); the store
- * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
- * start' holds the two together.
- */
-const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? lastStart(run);
 
 /**
  * What keeps a run from an old-run sweep (`deleteOldWorkflowRuns` and run-file retention),
@@ -370,6 +357,14 @@ export function createTransactionView(
       run.metadata.wait = stored;
       record(waitAnsweredEvent(id, answered, write.fromRun));
       return { answered: true };
+    },
+    expireAttentionWait: async (id, pauseId, now) => {
+      const run = runs.get(id);
+      const expired = run && expiredAttentionWait(run, pauseId, now);
+      if (!run || !expired) return { expired: false };
+      run.metadata.wait = workflowWaitContextSchema.parse(expired);
+      record(waitAnsweredEvent(id, expired, undefined));
+      return { expired: true };
     },
     labelAttentionWait: async (id, write) => {
       const run = runs.get(id);

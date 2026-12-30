@@ -572,7 +572,12 @@ export function registerBoundaryReportingTests(
         depends_on: ['source'],
         when: "$source.output == 'go'",
       },
-      { id: 'outer', include: 'collision-middle', with: { route: '$source.output' } },
+      {
+        id: 'outer',
+        include: 'collision-middle',
+        depends_on: ['source'],
+        with: { route: '$source.output' },
+      },
     ]);
     const expanded = expandWorkflowIncludes(
       new Map<string, WorkflowDefinition>([
@@ -585,8 +590,9 @@ export function registerBoundaryReportingTests(
     expect(expanded.errors).toEqual([]);
     const workflow = expanded.workflows.get('collision-parent')!;
     for (const node of workflow.nodes) {
+      // Only the two gated includes fail; 'outer' merely waits for its source.
       for (const boundary of readComposedMeta(node)?.boundaries ?? [])
-        boundary.when = "$source.output = 'go'";
+        if (boundary.when !== undefined) boundary.when = "$source.output = 'go'";
     }
     const deps = createMockDeps();
     const platform = createMockPlatform();

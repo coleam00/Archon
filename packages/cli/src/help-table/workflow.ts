@@ -71,7 +71,8 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'runs',
       spec: 'workflow runs [--json]',
-      description: 'List recent runs (all statuses) for this project',
+      description:
+        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
       prints:
         "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
       scopedFlags: [
@@ -89,6 +90,10 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runListEnded',
+      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
     {
       kind: 'command',
       command: 'workflow',
@@ -121,7 +126,7 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow logs <run-id>',
       description: "Print or follow a run's JSONL transcript",
       prints:
-        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr. It refuses --json',
+        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr',
     },
     {
       kind: 'command',
@@ -158,7 +163,8 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --count-by: count the attention waits opened since then, answered or\n' +
             'still open, by the labels each opened with, and how many carried a\n' +
-            'recommendation and were answered as recommended',
+            'recommendation and were answered as recommended; one that expired counts\n' +
+            'as not answered',
         },
         {
           spec: '--watch',
@@ -186,7 +192,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runPause',
-      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
+      "Request a pause before a running run's next node, loop round or list item\nWhat is running finishes first, a loop or list inside a round or an item and a\nsub-run included; a run with nothing left to start completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
     ),
     operationEntry(
       'runResume',
@@ -210,8 +216,9 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--watch',
           description:
-            'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
-            'exit when Archon is updated, for the supervisor to restart',
+            'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
+            'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
+            'watch you ran by hand stays stopped until you start it',
         },
         {
           spec: '--sources <file>',
@@ -421,7 +428,7 @@ export const workflowHelp: HelpGroup = {
       description:
         'Run declared dry-run fixtures (fixtures/*.stubs.yaml) for a\nworkflow, a workflow folder or pack (by name or directory\npath); relative paths resolve from the invoking directory before the\nrepository root. With no target, runs every fixture. Never creates a\nrun or contacts a provider; exec-code fixtures execute in a\nscratch worktree of HEAD',
       prints:
-        'one result per fixture, then the totals and the workflows that failed to load;\nwith --json, { results, passed, failed, errors }',
+        'one result per fixture, the entries of fixtures/ it ignored, then the totals\nand the workflows that failed to load;\nwith --json, { results, passed, failed, errors }',
     },
     {
       kind: 'command',

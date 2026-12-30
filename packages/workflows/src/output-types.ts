@@ -19,7 +19,7 @@ import {
   UnsupportedSchemaError,
   type SchemaLiteral,
 } from './output-types/schema-to-ts';
-import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError } from './schemas';
+import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError, WorkflowSource } from './schemas';
 import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode } from './schemas';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
@@ -41,7 +41,7 @@ import { shellWord } from '@archon/paths/shell-word';
 export const PACK_OUTPUT_TYPES_FILE = join('.shared', 'outputs.generated.ts');
 
 export interface OutputTypesOptions {
-  /** The project whose `.archon/workflows` a name target resolves in. */
+  /** The project whose `.archon/workflows` a name target resolves in, before the Archon home's. */
   readonly cwd: string;
   /** Where a relative path target and `out` are read from; defaults to `cwd`. */
   readonly targetCwd?: string;
@@ -64,6 +64,8 @@ export interface OutputTypesResult {
   readonly status: 'written' | 'unchanged' | 'current' | 'stale';
   readonly workflows: number;
   readonly nodes: number;
+  /** For the operator: the target came from the Archon home while project files did not load. */
+  readonly notice?: string;
 }
 
 interface NodeTypes {
@@ -82,6 +84,7 @@ interface Selection {
   readonly target: string;
   readonly workflows: readonly WorkflowDefinition[];
   readonly defaultOut?: string;
+  readonly notice?: string;
 }
 
 /** One node's type, or the error naming the workflow, the node and the keyword that stops it. */
@@ -230,15 +233,22 @@ async function existingRealPath(path: string): Promise<string | undefined> {
   }
 }
 
+/** A workflows folder a target resolves in. */
+interface TargetScope {
+  readonly root: string;
+  readonly source: Extract<WorkflowSource, 'project' | 'global'>;
+}
+
 /** A pack directory's workflows, or undefined when the directory holds no workflow folder. */
 async function selectPack(
   context: WorkflowParseContext,
+  source: TargetScope['source'],
   packPath: string,
   target: string
 ): Promise<Selection | undefined> {
   const name = basename(packPath);
   const { files, errors } = await loadPackWorkflows(
-    { ...context, pack: name, source: 'project', label: name },
+    { ...context, pack: name, source, label: name },
     packPath
   );
   if (errors.length > 0) {
@@ -254,18 +264,18 @@ async function selectPack(
   };
 }
 
-/** Every workflow file of the project scope as authored, flat and packaged, with its load errors. */
-async function loadProjectWorkflows(
+/** Every workflow file of the scope as authored, flat and packaged, with its load errors. */
+async function loadScopeWorkflows(
   context: WorkflowParseContext,
-  workflowsRoot: string
+  { root, source }: TargetScope
 ): Promise<{ parsed: ParsedWorkflowFile[]; errors: WorkflowLoadError[] }> {
-  const flat = await loadWorkflowsFromDir(context, workflowsRoot);
+  const flat = await loadWorkflowsFromDir(context, root);
   const parsed = [...flat.workflows.values()];
-  const scope = await readScopePacks(liveFiles, workflowsRoot);
+  const scope = await readScopePacks(liveFiles, root);
   const errors = [...flat.errors, ...scope.errors];
   for (const pack of scope.packs) {
     const loaded = await loadPackWorkflows(
-      { ...context, pack: pack.name, source: 'project', label: pack.name },
+      { ...context, pack: pack.name, source, label: pack.name },
       pack.path
     );
     parsed.push(...loaded.files.map(file => file.parsed));
@@ -326,7 +336,7 @@ async function selectFile(
     );
   }
   const content = await readFile(filePath, 'utf-8');
-  const parsed = parseWorkflow(content, basename(filePath), context.configuredEnvNames);
+  const parsed = parseWorkflow(content, basename(filePath), context);
   if (!parsed.workflow)
     throw new Error(`Workflow file '${filePath}' does not load: ${parsed.error.error}`);
   return { target, workflows: [parsed.workflow] };
@@ -355,15 +365,17 @@ async function packHolding(
   return { name: (await sourcePackFolder(packPath))?.name ?? basename(packPath), path: packPath };
 }
 
-/** One workflow of the project scope: by name, or by the real path of its folder. */
+/**
+ * One workflow of the scope, by name or by the real path of its folder, or the scope's load
+ * errors when it holds none.
+ */
 async function selectWorkflow(
   context: WorkflowParseContext,
-  workflowsRoot: string,
+  scope: TargetScope,
   target: string,
-  folderPath: string | undefined,
-  rerunTarget: string
-): Promise<Selection> {
-  const { parsed, errors } = await loadProjectWorkflows(context, workflowsRoot);
+  folderPath: string | undefined
+): Promise<{ workflow: WorkflowDefinition } | { errors: readonly WorkflowLoadError[] }> {
+  const { parsed, errors } = await loadScopeWorkflows(context, scope);
   const matches: ParsedWorkflowFile[] = [];
   for (const entry of parsed) {
     const matched =
@@ -373,16 +385,17 @@ async function selectWorkflow(
     if (matched) matches.push(entry);
   }
   const [match] = matches;
-  if (match === undefined || matches.length > 1) {
-    const found =
-      match === undefined
-        ? `No pack or workflow '${target}' in ${workflowsRoot}.`
-        : `'${target}' names ${String(matches.length)} workflows in ${workflowsRoot}; name one file.`;
-    const broken =
-      errors.length > 0 ? `\nThese workflow files did not load:\n${formatLoadErrors(errors)}` : '';
-    throw new Error(`${found}${broken}`);
-  }
-  return { target: rerunTarget, workflows: [match.workflow] };
+  if (matches.length > 1)
+    throw new Error(
+      `'${target}' names ${String(matches.length)} workflows in ${scope.root}; name one file.${brokenFiles(errors)}`
+    );
+  return match === undefined ? { errors } : { workflow: match.workflow };
+}
+
+function brokenFiles(errors: readonly WorkflowLoadError[]): string {
+  return errors.length > 0
+    ? `\nThese workflow files did not load:\n${formatLoadErrors(errors)}`
+    : '';
 }
 
 function looksLikePath(target: string): boolean {
@@ -437,11 +450,81 @@ async function resolveTargetPath(
   return targetPath;
 }
 
+/** The pack folder `target` names in the scope. */
+async function selectNamedPack(
+  context: WorkflowParseContext,
+  projectRoot: string,
+  { root, source }: TargetScope,
+  target: string,
+  cwd: string
+): Promise<Selection | undefined> {
+  const packPath = await existingRealPath(join(root, target));
+  if (packPath === undefined || !(await stat(packPath)).isDirectory()) return undefined;
+  return await selectPack(context, source, packPath, await packTarget(projectRoot, packPath, cwd));
+}
+
+/**
+ * How the header names a pack, whichever way the caller did: a pack of the project by its
+ * name, any other, one of the Archon home included, by its path.
+ */
+async function packTarget(projectRoot: string, packPath: string, cwd: string): Promise<string> {
+  return dirname(packPath) === (await existingRealPath(projectRoot))
+    ? basename(packPath)
+    : pathTarget(cwd, packPath);
+}
+
+/**
+ * What a path target selects as it stands: the workflow file, or the pack in the directory.
+ * Undefined for any other directory, which may be a workflow's folder in a scope.
+ */
+async function selectPath(
+  context: WorkflowParseContext,
+  projectRoot: string,
+  targetPath: string,
+  options: OutputTypesOptions,
+  cwd: string
+): Promise<Selection | undefined> {
+  if (!(await stat(targetPath)).isDirectory()) {
+    const writtenPath = (await authoredPath(options, cwd)) ?? targetPath;
+    return await selectFile(context, projectRoot, writtenPath, pathTarget(cwd, targetPath));
+  }
+  const rerunTarget = await packTarget(projectRoot, targetPath, cwd);
+  return await selectPack(context, 'project', targetPath, rerunTarget);
+}
+
+/**
+ * What the scope holds for a name, or for a workflow's folder at `targetPath`; its load
+ * errors when it holds nothing.
+ */
+async function selectInScope(
+  context: WorkflowParseContext,
+  projectRoot: string,
+  scope: TargetScope,
+  target: string,
+  targetPath: string | undefined,
+  cwd: string
+): Promise<Selection | { errors: readonly WorkflowLoadError[] }> {
+  // A bare word is a pack of the scope before it is a workflow name.
+  if (targetPath === undefined) {
+    const pack = await selectNamedPack(context, projectRoot, scope, target, cwd);
+    if (pack !== undefined) return pack;
+  }
+  const found = await selectWorkflow(context, scope, target, targetPath);
+  if ('errors' in found) return found;
+  const rerunTarget = targetPath === undefined ? target : pathTarget(cwd, targetPath);
+  return { target: rerunTarget, workflows: [found.workflow] };
+}
+
+/** What `target` selects: a path as it stands, else a name or folder of the project, then of the Archon home. */
 async function select(options: OutputTypesOptions, cwd: string): Promise<Selection> {
   const { target } = options;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   if (workflowFolder === undefined) throw new Error('No workflow folder is configured.');
-  const workflowsRoot = join(cwd, workflowFolder);
+  const projectRoot = join(cwd, workflowFolder);
+  const scopes: readonly TargetScope[] = [
+    { root: projectRoot, source: 'project' },
+    { root: archonPaths.getHomeWorkflowsPath(), source: 'global' },
+  ];
   const context: WorkflowParseContext = {
     files: liveFiles,
     configuredEnvNames: new Set([
@@ -449,30 +532,24 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
       ...(options.envVarNames ?? []),
     ]),
   };
-  // A bare word is a pack of the project before it is a workflow name.
   const targetPath = await resolveTargetPath(options, cwd);
-  const writtenPath = targetPath === undefined ? undefined : await authoredPath(options, cwd);
-  const packPath = targetPath ?? (await existingRealPath(join(workflowsRoot, target)));
-  const isDirectory = packPath !== undefined && (await stat(packPath)).isDirectory();
-  if (targetPath !== undefined && !isDirectory) {
-    return await selectFile(
-      context,
-      workflowsRoot,
-      writtenPath ?? targetPath,
-      pathTarget(cwd, targetPath)
-    );
+  const byPath = targetPath && (await selectPath(context, projectRoot, targetPath, options, cwd));
+  if (byPath) return byPath;
+  const errors: WorkflowLoadError[] = [];
+  for (const scope of scopes) {
+    const found = await selectInScope(context, projectRoot, scope, target, targetPath, cwd);
+    if ('errors' in found) {
+      errors.push(...found.errors);
+      continue;
+    }
+    if (errors.length === 0) return found;
+    // One of the broken project files may be the one the target means, so they are named.
+    const notice = `Read '${target}' from ${scope.root}, not from ${projectRoot}.${brokenFiles(errors)}`;
+    return { ...found, notice };
   }
-  if (packPath !== undefined && isDirectory) {
-    // A pack of the project reruns by its name; any other pack directory by its path.
-    const packTarget =
-      dirname(packPath) === (await existingRealPath(workflowsRoot))
-        ? basename(packPath)
-        : pathTarget(cwd, packPath);
-    const pack = await selectPack(context, packPath, packTarget);
-    if (pack !== undefined) return pack;
-  }
-  const rerunTarget = targetPath === undefined ? target : pathTarget(cwd, targetPath);
-  return await selectWorkflow(context, workflowsRoot, target, targetPath, rerunTarget);
+  throw new Error(
+    `No pack or workflow '${target}' in ${scopes.map(scope => scope.root).join(' or ')}.${brokenFiles(errors)}`
+  );
 }
 
 /** Generate, or with `check` compare, the output types of the pack or workflow `target` names. */
@@ -495,7 +572,11 @@ export async function generateOutputTypes(options: OutputTypesOptions): Promise<
       : ` --out ${shellWord(projectPath(cwd, await stablePath(path)))}`;
   const command = `archon workflow types ${shellWord(selection.target)}${out}`;
   const rendered = renderOutputTypes(command, selection.workflows);
-  const counts = { workflows: rendered.workflows, nodes: rendered.nodes };
+  const details = {
+    workflows: rendered.workflows,
+    nodes: rendered.nodes,
+    ...(selection.notice !== undefined ? { notice: selection.notice } : {}),
+  };
   let existing: string | undefined;
   try {
     existing = await readFile(path, 'utf-8');
@@ -505,9 +586,9 @@ export async function generateOutputTypes(options: OutputTypesOptions): Promise<
   // A checkout that converts line endings, as git does on Windows by default, hands the
   // committed file back with CRLF. The generator writes LF, so compare on LF.
   const same = existing?.replaceAll('\r\n', '\n') === rendered.content;
-  if (options.check) return { path, status: same ? 'current' : 'stale', ...counts };
-  if (same) return { path, status: 'unchanged', ...counts };
+  if (options.check) return { path, status: same ? 'current' : 'stale', ...details };
+  if (same) return { path, status: 'unchanged', ...details };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, rendered.content);
-  return { path, status: 'written', ...counts };
+  return { path, status: 'written', ...details };
 }

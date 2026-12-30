@@ -32,6 +32,7 @@ mock.module('../credentials/subscription-oauth', () => ({
 }));
 
 const store = await import('./named-credentials');
+const { classifyAndFormatError, formatProviderFailure } = await import('../utils/error-formatter');
 const { longLivedAccessToken, SubscriptionTokenError } = subscriptionOAuth;
 const { decryptToken, getEncryptionKey } = await import('../utils/token-crypto');
 afterAll(async () => await db.close());
@@ -90,6 +91,45 @@ describe('credentials', () => {
     await expect(reader('openai')).rejects.toThrow(
       "The openai credential 'work' cannot be used: it was removed."
     );
+  });
+});
+
+describe('a chat error that echoes a stored credential shows it masked', () => {
+  function expectMasked(secret: string): void {
+    const text = `upstream refused ${secret} for this call`;
+    expect(classifyAndFormatError(new Error(text))).toBe(
+      '⚠️ upstream refused [REDACTED] for this call'
+    );
+    expect(formatProviderFailure({ class: 'unknown', evidence: text }, [])).toContain(
+      'upstream refused [REDACTED] for this call'
+    );
+  }
+
+  test('an API key', async () => {
+    const apiKey = 'stored-api-key-echo-1';
+    await store.saveCredential({ vendor: 'openai', name: 'work', kind: 'api_key', apiKey });
+    await store.readCredential(await idOf('openai', 'work'));
+    expectMasked(apiKey);
+  });
+
+  test('a refreshed OAuth grant, with the token minted from it', async () => {
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
+    });
+    mint.mockImplementationOnce(async () => ({
+      newCredentials: {
+        access: 'refreshed-access-echo',
+        refresh: 'refreshed-refresh-echo',
+        expires: 4102444800000,
+      },
+      apiKey: 'minted-token-echo',
+    }));
+    await store.readCredential(await idOf('anthropic', 'work'));
+    for (const secret of ['refreshed-access-echo', 'refreshed-refresh-echo', 'minted-token-echo'])
+      expectMasked(secret);
   });
 });
 

@@ -312,7 +312,8 @@ export function describeSqliteAttentionReadTablesConformance(
  * for an answer in a checkout, an ask and a wait a completed run left, a stopped and a failed
  * step, a failed run that observes its item, a start refused at its limit, a start a run's end
  * refused because its binding cannot start (listed on its item, with its standing there) and
- * a start queued behind a running one. Returns the runs, for the watch's scoped read.
+ * a start queued behind a running one, and an item that waits for another one to land, whose
+ * recorded change is then looked for. Returns the runs, for the watch's scoped read.
  */
 async function seedEveryReader(harness: Harness): Promise<string[]> {
   const { store } = harness;
@@ -355,6 +356,16 @@ async function seedEveryReader(harness: Harness): Promise<string[]> {
   if (running?.status !== 'admitted') throw new Error(`Expected admitted: ${running?.status}`);
   const queued = (await start('pr-13', {})).result;
   if (queued?.status !== 'queued') throw new Error(`Expected queued: ${queued?.status}`);
+  const held = paused.item_id === null ? null : await store.getItem(paused.item_id);
+  if (held === null) throw new Error('The paused run has no item');
+  const { projectKey } = held;
+  await store.recordItemTitle({ projectKey, key: 'pr-15', title: 'Awaited' });
+  await store.setCondition({
+    target: { scope: 'item', projectKey, key: 'pr-14' },
+    until: { kind: 'item_landed', key: 'pr-15' },
+    setBy: 'stage',
+    reason: null,
+  });
   const failed = await failOnItem(harness, 'build', 'pr-11');
   const handedOff = randomUUID();
   await store.acceptStartReceipt({

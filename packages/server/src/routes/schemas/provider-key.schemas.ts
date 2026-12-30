@@ -87,14 +87,12 @@ export type AgentCredentialsSchemaConformance = [
 ];
 
 /**
- * GET /api/auth/providers response. `manage` says whether this caller may store and remove
- * credentials (the operator or an admin); `available` is the server-owned catalog of
- * connectable vendor ids (registry-derived) so the client never duplicates it; `agents` is
+ * GET /api/auth/providers response. `available` is the server-owned catalog of connectable
+ * vendor ids (registry-derived) so the client never duplicates it; `agents` is
  * the agent → credential matrix (#1955) the console settings cards render from.
  */
 export const providerKeyListResponseSchema = z
   .object({
-    manage: z.boolean(),
     available: z.array(z.string()),
     /** Subset of vendors that support subscription (OAuth) login. */
     subscriptionAvailable: z.array(z.string()),

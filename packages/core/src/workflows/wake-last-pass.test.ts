@@ -10,7 +10,7 @@ import {
   recordWakePass,
   wakeJobId,
   wakeLastPassPath,
-  wakerAbsence,
+  wakerStanding,
   wakerPassPath,
   writeWakeLastPass,
 } from './wake-last-pass';
@@ -88,7 +88,7 @@ describe('a waker that does not follow the job', () => {
   });
 });
 
-describe('whether no waker can pass', () => {
+describe('whether a waker passes', () => {
   const GONE_PID = 424_242;
   const kill = process.kill.bind(process);
   afterEach(() => mock.restore());
@@ -120,7 +120,7 @@ describe('whether no waker can pass', () => {
 
   test('no record at all proves no waker: no job, no pass and no server', async () => {
     const { archonHome } = await home();
-    expect(await wakerAbsence(now, archonHome)).toEqual({ absent: true, lastPass: null });
+    expect(await wakerStanding(now, archonHome)).toEqual({ standing: 'absent', lastPass: null });
   });
 
   test("an installed job's record or a one-shot's of any age keeps it unknown, a failed pass too", async () => {
@@ -128,8 +128,8 @@ describe('whether no waker can pass', () => {
     for (const ok of [true, false]) {
       const job = await home();
       await writeWakeLastPass(job.job, pass('2026-11-01T00:00:00.000Z', GONE_PID, hostname(), ok));
-      expect(await wakerAbsence(now, job.archonHome)).toEqual({
-        absent: false,
+      expect(await wakerStanding(now, job.archonHome)).toEqual({
+        standing: 'unknown',
         record: 'job',
         path: job.job,
       });
@@ -138,8 +138,8 @@ describe('whether no waker can pass', () => {
         once.once,
         pass('2026-12-02T08:00:00.000Z', GONE_PID, hostname(), ok)
       );
-      expect(await wakerAbsence(now, once.archonHome)).toEqual({
-        absent: false,
+      expect(await wakerStanding(now, once.archonHome)).toEqual({
+        standing: 'unknown',
         record: 'once',
         path: once.once,
       });
@@ -151,15 +151,15 @@ describe('whether no waker can pass', () => {
     const { archonHome, watch } = await home();
     // Exactly 10 seconds old: a live co-writer may still rewrite it.
     await writeWakeLastPass(watch, pass('2026-12-02T11:59:50.000Z'));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({
-      absent: false,
+    expect(await wakerStanding(now, archonHome)).toMatchObject({
+      standing: 'unknown',
       record: 'watch',
       path: watch,
       reason: 'recent',
     });
     await writeWakeLastPass(watch, pass('2026-12-02T11:59:49.999Z'));
-    expect(await wakerAbsence(now, archonHome)).toEqual({
-      absent: true,
+    expect(await wakerStanding(now, archonHome)).toEqual({
+      standing: 'absent',
       lastPass: '2026-12-02T11:59:49.999Z',
     });
   });
@@ -169,9 +169,9 @@ describe('whether no waker can pass', () => {
     const { archonHome, watch } = await home();
     const stale = '2026-12-02T11:00:00.000Z';
     await writeWakeLastPass(watch, pass(stale, GONE_PID, hostname(), false));
-    expect(await wakerAbsence(now, archonHome)).toEqual({ absent: true, lastPass: stale });
+    expect(await wakerStanding(now, archonHome)).toEqual({ standing: 'absent', lastPass: stale });
     await writeWakeLastPass(watch, pass(stale, process.pid, hostname(), true));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({ absent: false });
+    expect(await wakerStanding(now, archonHome)).toMatchObject({ standing: 'unknown' });
   });
 
   test('a live pid, another or unrecorded host, an unreadable record and a shared database stay unknown', async () => {
@@ -179,23 +179,23 @@ describe('whether no waker can pass', () => {
     const { archonHome, watch } = await home();
     const stale = '2026-12-02T11:00:00.000Z';
     await writeWakeLastPass(watch, pass(stale, process.pid));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({
-      absent: false,
+    expect(await wakerStanding(now, archonHome)).toMatchObject({
+      standing: 'unknown',
       reason: 'pid_live',
     });
     await writeWakeLastPass(watch, pass(stale, GONE_PID, 'another-host'));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({
-      absent: false,
+    expect(await wakerStanding(now, archonHome)).toMatchObject({
+      standing: 'unknown',
       reason: 'other_host',
     });
     await writeWakeLastPass(watch, pass(stale, GONE_PID, null));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({
-      absent: false,
+    expect(await wakerStanding(now, archonHome)).toMatchObject({
+      standing: 'unknown',
       reason: 'no_host',
     });
     await writeFile(watch, '{ not json');
-    expect(await wakerAbsence(now, archonHome)).toEqual({
-      absent: false,
+    expect(await wakerStanding(now, archonHome)).toEqual({
+      standing: 'unknown',
       record: 'unreadable',
       path: watch,
     });
@@ -203,10 +203,56 @@ describe('whether no waker can pass', () => {
     const previous = process.env.DATABASE_URL;
     process.env.DATABASE_URL = 'postgresql://unused.invalid/archon';
     try {
-      expect(await wakerAbsence(now, empty.archonHome)).toEqual({ absent: false, record: 'store' });
+      expect(await wakerStanding(now, empty.archonHome)).toEqual({
+        standing: 'unknown',
+        record: 'store',
+      });
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
     }
+  });
+
+  test('a recent record of a live process on this host proves a waker, whatever record sits beside it', async () => {
+    const recent = '2026-12-02T11:59:58.000Z';
+    const { archonHome, job, once, watch } = await home();
+    await writeWakeLastPass(watch, pass(recent, process.pid, hostname(), false));
+    expect(await wakerStanding(now, archonHome)).toEqual({
+      standing: 'present',
+      record: 'watch',
+      path: watch,
+      lastPass: recent,
+      reason: 'recent',
+    });
+    await writeWakeLastPass(once, pass(recent));
+    expect(await wakerStanding(now, archonHome)).toEqual({
+      standing: 'present',
+      record: 'once',
+      path: once,
+    });
+    await writeWakeLastPass(job, pass(recent));
+    expect(await wakerStanding(now, archonHome)).toEqual({
+      standing: 'present',
+      record: 'job',
+      path: job,
+    });
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = 'postgresql://unused.invalid/archon';
+    try {
+      expect(await wakerStanding(now, archonHome)).toEqual({
+        standing: 'present',
+        record: 'store',
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+    // A pid that is live here says nothing about a record another host wrote.
+    const other = await home();
+    await writeWakeLastPass(other.watch, pass(recent, process.pid, 'another-host'));
+    expect(await wakerStanding(now, other.archonHome)).toMatchObject({
+      standing: 'unknown',
+      reason: 'other_host',
+    });
   });
 });

@@ -11,6 +11,7 @@ import { exitReasonAsksResume } from './run-terminal-reason';
 export * from './run-status';
 export * from './run-wait';
 export * from './node-output';
+export * from './run-definitions';
 export * from './run-metadata';
 export * from './child-block';
 export * from './run-attention';

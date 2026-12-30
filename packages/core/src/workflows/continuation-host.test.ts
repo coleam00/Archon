@@ -28,9 +28,13 @@ const mockListDueWorkflowContinuations = mock(
 const mockDeferWorkflowContinuation = mock(async () => undefined);
 const mockUpdateWorkflowRun = mock(async () => undefined);
 const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true }));
+const mockExpireAttentionWait = mock<IWorkflowStore['expireAttentionWait']>(async () => ({
+  expired: true,
+}));
 const store = {
   listDueWorkflowContinuations: mockListDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
+  expireAttentionWait: mockExpireAttentionWait,
   updateWorkflowRun: mockUpdateWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
 };
@@ -181,6 +185,56 @@ describe('continuation host scanner', () => {
     expect(resume).not.toHaveBeenCalled();
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
+  describe('a question past its deadline', () => {
+    const now = new Date('2026-08-24T11:00:01.000Z');
+    const cursor = { kind: 'answered' as const, nodeId: 'ask', pauseId: 'ask-1' };
+    beforeEach(() => {
+      mockExpireAttentionWait.mockReset();
+      mockListDueWorkflowContinuations.mockResolvedValue([
+        run('overdue', 'paused', {
+          wait: {
+            owner: 'node',
+            nodeId: 'ask',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'ask-1',
+            message: 'Ship it?',
+            waitingSince: '2026-08-24T10:00:00.000Z',
+            deadlineAt: '2026-08-24T11:00:00.000Z',
+          },
+        }),
+      ]);
+    });
+    // `expired: false`: an operator's answer landed first, and the run continues with it.
+    test.each([true, false])(
+      'is expired before its run continues as an answered one (expired: %s)',
+      async expired => {
+        const order: string[] = [];
+        mockExpireAttentionWait.mockImplementation(async () => {
+          order.push('expire');
+          return { expired };
+        });
+        const resume = mock(async (_run: WorkflowRun, _cursor: WorkflowResumeCursor) => {
+          order.push('resume');
+          return true;
+        });
+        await expect(scanDueWorkflowContinuations(now, resume)).resolves.toBe(1);
+        expect(order).toEqual(['expire', 'resume']);
+        expect(mockExpireAttentionWait).toHaveBeenCalledWith('overdue', 'ask-1', now);
+        expect(resume.mock.calls[0]?.[1]).toEqual(cursor);
+      }
+    );
+    test('is neither continued nor deferred when the expiry could not be written', async () => {
+      const error = new Error('database is locked');
+      mockExpireAttentionWait.mockRejectedValue(error);
+      const resume = mock(async () => ({ kind: 'unavailable' as const, reason: 'not reached' }));
+      expect(await wakeDueWorkflowContinuations(store, now, resume)).toEqual([
+        { runId: 'overdue', kind: 'failed', error },
+      ]);
+      expect(resume).not.toHaveBeenCalled();
+      expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+    });
+  });
   test('resumes a paused wait even when the run retains historical quota metadata', async () => {
     const scheduled = {
       reason: 'quota' as const,
@@ -289,6 +343,11 @@ describe('a refused continuation keeps the wake report kinds', () => {
     );
     expect(outcomes.map(outcome => outcome.kind)).toEqual([kind]);
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
+      id,
+      kind === 'waiting_for_capacity' ? '2026-08-24T11:00:00.000Z' : '2026-08-24T11:01:00.000Z',
+      timeCursor
+    );
   });
 });
 
@@ -413,9 +472,10 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(outcomes).toEqual([
     { runId: 'full', kind: 'waiting_for_capacity', blocker, message: 'busy' },
   ]);
+  // Now, not a minute later: the due list holds the run until the slot has room.
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
     'full',
-    '2026-08-24T11:01:00.000Z',
+    '2026-08-24T11:00:00.000Z',
     timeCursor
   );
 });

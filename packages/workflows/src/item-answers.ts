@@ -69,6 +69,8 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
     ref: z.string(),
     /** What was asked. */
     question: z.string(),
+    /** The name its workflow gave the ask (`returns.names`); absent on an ask without one. */
+    name: z.string().optional(),
     /** Null for a withdrawal. */
     answer: storedAttentionAnswerSchema.nullable(),
     /** The option the answer chose and what it does; null when none is recorded. */
@@ -144,6 +146,7 @@ function askAnswer({ id, runId, ask, closed }: StoredItemAsk): ItemAnswer | null
     via: closed.act.via,
     ref: askItemRef(id),
     question: ask.question,
+    ...(ask.name === undefined ? {} : { name: ask.name }),
     answer,
     chosen: answer === null ? null : (chosenAskOption(ask, answer) ?? null),
     withdrawn: answer === null,

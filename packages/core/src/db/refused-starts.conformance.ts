@@ -4,11 +4,13 @@
  * refusal saw; work it did not see moves the item on, by run identity and execution claim,
  * never by clock. A timestamp is set only to pin the clock a case is about. Then which refused
  * hand starts on no item are listed (`listStoredRefusedStarts`), by what their
- * caller was answered (`answerStart`).
+ * caller was answered (`answerStart`), and how messages a source refused are one entry per
+ * binding and fault.
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
   OPERATOR_START_BINDING_ID,
@@ -24,7 +26,7 @@ import {
 } from '@archon/workflows/store-conformance';
 import { answerStart } from '../operations/start-read-back';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
-import { refusalStanding } from './refused-starts';
+import { refusalStanding, refusedMessagesUpTo } from './refused-starts';
 import { starts } from './start-limits.conformance';
 
 const ONCE = { limit: { name: 'once', starts: 1 } };
@@ -503,6 +505,63 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       expect(await listedReceipts(harness)).toEqual([next]);
     }));
 
+  test('messages refused on no item are one entry per source, binding and fault, a resent one once, beside the refusal of a schedule', () =>
+    withHarness(async harness => {
+      const tick = await refusedTick(harness, 0);
+      const first = await refusedMessage(harness, 1);
+      const second = await refusedMessage(harness, 2);
+      await refusedMessage(harness, 3, { fault: { ...NO_SERVICE, field: '/name' } });
+      await refusedMessage(harness, 4, { bindingId: 'other' });
+      await refusedMessage(harness, 5, { source: 'mail' });
+      const entries = async () =>
+        (await harness.store.listRefusedStarts()).map(({ receiptId, messages }) => [
+          receiptId,
+          messages?.count,
+          messages?.firstReceivedAt,
+          messages?.lastReceivedAt,
+        ]);
+      const one = (minute: number) => [expect.any(String), 1, at(minute), at(minute)];
+      const others = [one(3), one(4), one(5)];
+      const listed = await entries();
+      expect(listed).toHaveLength(5);
+      expect(listed).toEqual(
+        expect.arrayContaining([
+          [tick, undefined, undefined, undefined],
+          [second, 2, at(1), at(2)],
+          ...others,
+        ])
+      );
+
+      // Sent again twice and refused each time, the first message is still one, from when it came.
+      const again = await refusedMessage(harness, 6, { retries: first });
+      const last = await refusedMessage(harness, 7, { retries: again });
+      expect(await entries()).toContainEqual([last, 2, at(1), at(2)]);
+      // Refused for another fault once its rule was partly fixed, it is in that fault's entry.
+      const moved = await refusedMessage(harness, 8, {
+        retries: last,
+        fault: { ...NO_SERVICE, field: '/name' },
+      });
+      const after = await entries();
+      expect(after).toHaveLength(5);
+      expect(after).toContainEqual([second, 1, at(2), at(2)]);
+      expect(after).toContainEqual([moved, 2, at(1), at(3)]);
+    }));
+
+  test('the messages up to a named one are those of its entry received no later, also once it left', () =>
+    withHarness(async harness => {
+      const first = await refusedMessage(harness, 1);
+      const second = await refusedMessage(harness, 2);
+      await refusedMessage(harness, 2, { bindingId: 'other' });
+      const later = await refusedMessage(harness, 3);
+      const upTo = (receiptId: string, bindingId = 'alerts') =>
+        refusedMessagesUpTo({ receiptId, bindingId });
+      expect(await upTo(second)).toEqual([first, second]);
+      await refusedMessage(harness, 4, { retries: second });
+      expect(await upTo(second)).toEqual([first]);
+      expect(await upTo(later)).toEqual([first, later]);
+      expect(await upTo(await refusedTick(harness, 5), 'tick')).toBeNull();
+    }));
+
   test('an answer leaves its caller owed the outcome unless it refuses the start or names its run', () =>
     withHarness(async harness => {
       const { launch } = resourceStartFixtures(
@@ -620,6 +679,47 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     return id;
   }
 
+  const NO_SERVICE = {
+    kind: 'input',
+    input: 'service',
+    field: '/service',
+    problem: 'missing',
+  } as const satisfies MappingFault;
+
+  const at = (minute: number): string => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+
+  /** A message a source refused on no item in `minute`, or its resend; its receipt. */
+  async function refusedMessage(
+    harness: Harness,
+    minute: number,
+    {
+      fault = NO_SERVICE,
+      bindingId = 'alerts',
+      source = 'pager',
+      retries,
+    }: { fault?: MappingFault; bindingId?: string; source?: string; retries?: string } = {}
+  ): Promise<string> {
+    const id = randomUUID();
+    await harness.store.acceptStartReceipt({
+      receipt: {
+        id,
+        sourceInstanceId: source,
+        deliveryId: id,
+        contentDigest: id,
+        receivedAt: at(minute),
+        occurredAt: null,
+        sourceActor: null,
+        ...(retries === undefined ? {} : { retries }),
+      },
+      outcome: 'unmatched',
+      bindings: [],
+      evaluatedBindings: [
+        { bindingId, bindingRevision: id, status: 'rejected', reason: 'did not fit', fault },
+      ],
+    });
+    return id;
+  }
+
   /** Preparation refuses the start `receiptId` records: its workflow is gone. */
   async function refuseStart(harness: Harness, receiptId: string): Promise<void> {
     const identity = { receiptId, bindingId: OPERATOR_START_BINDING_ID, ownerId: 'owner' };
@@ -633,7 +733,9 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
 
   /** The operation that wrote the start answers its caller now. */
   const answered = (harness: Harness, receiptId: string) =>
-    answerStart(harness.store, receiptId, { outcome: 'matched' });
+    answerStart({ hostWaking: 'wakes_none', drainsHost: () => false }, harness.store, receiptId, {
+      outcome: 'matched',
+    });
 
   const listedReceipts = async (harness: Harness) =>
     (await harness.store.listRefusedStarts()).map(start => start.receiptId).sort();

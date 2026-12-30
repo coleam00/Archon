@@ -22,7 +22,7 @@ export interface SettingSection {
   settings: readonly string[];
 }
 
-function SettingRow({ setting }: { setting: Setting }): ReactElement {
+function SettingRow({ setting, known }: { setting: Setting; known: boolean }): ReactElement {
   const set = setting.value !== null;
   const shown = setting.value ?? setting.default;
   return (
@@ -30,28 +30,39 @@ function SettingRow({ setting }: { setting: Setting }): ReactElement {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="font-mono text-sm text-text-primary">{setting.name}</span>
         <span className="text-console-11 text-text-tertiary">
-          {set ? 'set by the project' : 'pack default'}
+          {!known ? 'value could not be read' : set ? 'set by the project' : 'pack default'}
         </span>
       </div>
       {setting.description === null ? null : (
         <p className="mt-1 text-console-12 text-text-secondary">{setting.description}</p>
       )}
-      <p
-        data-setting-value
-        className="mt-1 break-words font-mono text-console-12 text-text-primary"
-      >
-        {shown === null || shown === '' ? <span className="text-text-tertiary">empty</span> : shown}
-      </p>
+      {!known ? null : (
+        <p
+          data-setting-value
+          className="mt-1 break-words font-mono text-console-12 text-text-primary"
+        >
+          {shown === null || shown === '' ? (
+            <span className="text-text-tertiary">empty</span>
+          ) : (
+            shown
+          )}
+        </p>
+      )}
     </li>
   );
 }
 
-/** The settings as a list, under the pack's sections when it declares any. */
+/**
+ * The settings as a list, under the pack's sections when it declares any. Without `known`,
+ * the project's values could not be read, so no row claims one or the pack's default.
+ */
 export function PackSettings({
   settings,
+  known,
   sections = [],
 }: {
   settings: readonly Setting[];
+  known: boolean;
   sections?: readonly SettingSection[];
 }): ReactElement {
   const inSection = new Set(sections.flatMap(section => section.settings));
@@ -71,7 +82,7 @@ export function PackSettings({
           )}
           <ul className="divide-y divide-border">
             {group.settings.map(setting => (
-              <SettingRow key={setting.name} setting={setting} />
+              <SettingRow key={setting.name} setting={setting} known={known} />
             ))}
           </ul>
         </section>
@@ -111,7 +122,9 @@ export function PackSettingsPage(): ReactElement {
         {graph !== undefined && graph.settings.length === 0 ? (
           <p className="text-console-12 text-text-tertiary">This pack declares no settings.</p>
         ) : null}
-        {graph === undefined ? null : <PackSettings settings={graph.settings} />}
+        {graph === undefined ? null : (
+          <PackSettings settings={graph.settings} known={graph.settingsFile.read} />
+        )}
       </div>
     </section>
   );

@@ -18,7 +18,7 @@ export function refusedStartFields({
   causedBy,
   restartOf,
   retryable,
-}: Omit<RefusedStart, 'refusedAt' | 'codebase' | 'item'>): RefusedStartFields {
+}: Omit<RefusedStart, 'refusedAt' | 'messages' | 'codebase' | 'item'>): RefusedStartFields {
   return {
     receiptId,
     bindingId,

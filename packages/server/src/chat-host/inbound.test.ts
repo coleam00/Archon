@@ -112,6 +112,7 @@ beforeEach(async () => {
       webAdapter: {} as never,
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
+      drainedHostIds: ['test-host'],
       wakes: false,
       appVersion: 'test',
     })),

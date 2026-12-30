@@ -22,6 +22,7 @@ import { describeItemRunConfigConformance } from './item-run-configs.conformance
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
+import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import {
   describeLinkedStartConformance,
@@ -50,13 +51,18 @@ import { describeSqlFoldedRefusedStartConformance } from './folded-refused-start
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlItemFailureConformance } from './item-failures.conformance';
+import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
-import { stoppedItemRunsSql } from './item-stops';
+import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
 import { receiptBindingsSql } from './start-receipt-reads';
 import { listItemLinksSql } from './item-links';
-import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import {
+  OBSERVES_ITEM_METADATA_KEY,
+  RUN_FAILED_METADATA_KEY,
+} from '@archon/workflows/schemas/item-role';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import {
@@ -82,6 +88,7 @@ import {
   readReceipt,
   wakeReceipt,
 } from './item-waits.conformance';
+import { endedRunsSql } from './workflow-run-lists';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
@@ -184,17 +191,28 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const scope of [undefined, { runs: ids(), items: ids() }]) {
         const params: unknown[] = [];
         const plan = await explain(stoppedItemRunsSql(params, scope), params);
-        // The later-step check seeks from the run's start, and the last-step seek and it
-        // read only steps: neither filters observing runs out after the lookup.
-        const later = node(plan, 'n');
-        expect(later).toContain('using idx_workflow_runs_item_steps');
-        expect(later).toMatch(/Index Cond: .*started_at >= r\.started_at/);
-        expect(later).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        if (scope !== undefined) {
-          const last = node(plan, 'l');
-          expect(last).toContain('using idx_workflow_runs_item_steps');
-          expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        }
+        // The seek for an item's newest step reads only steps: it filters no observing run out
+        // after the lookup.
+        const newest = node(plan, 'l');
+        expect(newest).toContain('using idx_workflow_runs_item_steps');
+        expect(newest).not.toContain(OBSERVES_ITEM_METADATA_KEY);
+      }
+      // Both reads of failures take each named item's open ones from the index of those alone.
+      const scopedFailures: typeof stoppedItemRunsSql = (params, scope) =>
+        runFailuresSql(params, ids(), scope);
+      for (const read of [stoppedItemRunsSql, scopedFailures]) {
+        const params: unknown[] = [];
+        const plan = await explain(read(params, { runs: ids(), items: ids() }), params);
+        const open = node(plan, 'f');
+        expect(open).toContain('using idx_workflow_runs_open_failures');
+        expect(open).not.toContain(RUN_FAILED_METADATA_KEY);
+      }
+      // On no item, the whole read visits open failures only, and a scoped one those of the named
+      // runs' timers.
+      for (const scope of [undefined, { runs: ids(), items: [] }]) {
+        const params: unknown[] = [];
+        const plan = (await explain(runFailuresSql(params, [], scope), params)).join('\n');
+        expect(plan).toContain('idx_workflow_runs_open_failures_no_item');
       }
       // An item's active links are read from each side's partial index, so its ended link
       // history costs nothing.
@@ -238,6 +256,32 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         const details = plan.rows.map(row => row['QUERY PLAN']).join('\n');
         expect(details).toContain('using idx_start_receipts_retries_receipt_id');
         expect(details).toContain('Index Cond: (retries_receipt_id = b.receipt_id)');
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+  test('the ended-run list reads its page and counts through its own indexes', async () => {
+    const harness = await makeHarness();
+    try {
+      for (const [ending, index] of [
+        [{ kind: 'failed' }, 'idx_workflow_runs_ended_failed'],
+        [{ kind: 'named', outcome: 'replan' }, 'idx_workflow_runs_ended_named'],
+      ] as const) {
+        const { page, total, named } = endedRunsSql({ since: new Date(), limit: 20, ending });
+        for (const [{ sql, params }, by] of [
+          [page, index],
+          [total, index],
+          [named, 'idx_workflow_runs_ended_named'],
+        ] as const) {
+          const plan = await harness.db.withTransaction(async query => {
+            // An empty table is cheapest to scan; the index is used only if it can serve the read.
+            await query('SET LOCAL enable_seqscan = off');
+            const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [...params]);
+            return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+          });
+          expect(plan).toMatch(new RegExp(`${by}[\\s\\S]*Index Cond: \\(+COALESCE\\(`));
+        }
       }
     } finally {
       await harness.close();
@@ -444,6 +488,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
   describeHoldConformance(makeHarness);
+  describeAwaitedPullRequestConformance(makeHarness);
   describeLinkedStartConformance(makeHarness);
   test('a linked start and an unlink of its link are ordered: the unlink waits for the completion', async () => {
     const harness = await makeHarness();
@@ -522,7 +567,9 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
+  describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);

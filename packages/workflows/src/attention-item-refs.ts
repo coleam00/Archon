@@ -3,6 +3,7 @@
  * waits it left, and the item it stopped. Each is built and read back only here. A run id is a
  * UUID, so no run ref takes any of these forms.
  */
+import type { RunTimer } from './schemas/item-role';
 
 const ASK_REF_PREFIX = 'ask:';
 
@@ -54,9 +55,17 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
 
 const RUN_FAILED_REF_PREFIX = 'run-failed:';
 
-/** The ref of a failed run that observes its item; nothing reads it back. */
+/** The ref of a failed run no stop shows; nothing reads it back. */
 export function runFailedRef(runId: string): string {
   return `${RUN_FAILED_REF_PREFIX}${runId}`;
+}
+
+/**
+ * The ref of a timer's failures on no item, the same however many there are; nothing reads it
+ * back. Each part is encoded, so no two timers share one.
+ */
+export function timerFailedRef({ sourceInstanceId, bindingId }: RunTimer): string {
+  return `${RUN_FAILED_REF_PREFIX}timer:${encodeURIComponent(sourceInstanceId)}:${encodeURIComponent(bindingId)}`;
 }
 
 const REFUSED_REF_PREFIX = 'refused:';
@@ -64,6 +73,16 @@ const REFUSED_REF_PREFIX = 'refused:';
 /** The ref of a refused start no run caused; nothing reads it back. */
 export function refusedStartRef(receiptId: string, bindingId: string): string {
   return `${REFUSED_REF_PREFIX}${receiptId}:${bindingId}`;
+}
+
+const REFUSED_MESSAGES_REF_PREFIX = 'refused-messages:';
+
+/**
+ * The ref of the messages one rule refused for one fault, by the store's key for them. It stays
+ * the same while messages come and go; nothing reads it back.
+ */
+export function refusedMessagesRef(key: string): string {
+  return `${REFUSED_MESSAGES_REF_PREFIX}${key}`;
 }
 
 const PREPARING_REF_PREFIX = 'preparing:';
@@ -89,7 +108,7 @@ export function undrainedStartRef(requestId: string): string {
 
 const UNMET_HOLD_REF_PREFIX = 'unmet-hold:';
 
-/** The ref of a condition that can no longer be met, by its hold's id; nothing reads it back. */
+/** The ref of a condition that waits for good unless someone acts, by its hold's id; nothing reads it back. */
 export function unmetHoldRef(holdId: string): string {
   return `${UNMET_HOLD_REF_PREFIX}${holdId}`;
 }
@@ -115,7 +134,7 @@ export function containerLeakedRef(envId: string): string {
   return `${CONTAINER_LEAKED_REF_PREFIX}${envId}`;
 }
 
-/** The ref of the install's one item of due continuations no waker resumes. */
+/** The ref of the install's one item of work that waits for a waker while none passes. */
 export const NO_WAKER_REF = 'no-waker';
 
 /** The ref of the install's one item of trigger files that do not read. */
@@ -132,6 +151,8 @@ export function isItemWithoutRunRef(ref: string): boolean {
     stoppedRunIdOfRef(ref) !== undefined ||
     (ref.startsWith(RUN_FAILED_REF_PREFIX) && ref.length > RUN_FAILED_REF_PREFIX.length) ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
+    (ref.startsWith(REFUSED_MESSAGES_REF_PREFIX) &&
+      ref.length > REFUSED_MESSAGES_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||

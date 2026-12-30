@@ -93,6 +93,8 @@ export async function handleMessage(
   // stripping a bot mention) must not let a command masquerade as a plain
   // AI turn. Mirrors the trim already done inside parseSlashCommand.
   const trimmedMessage = message.trim();
+  // Read by the catch: an error thrown before the turn's request is prepared holds none of them.
+  let credentialValues: readonly string[] = [];
   try {
     // First, and for commands too: a message refused later would leave a conversation
     // without an owner.
@@ -227,7 +229,7 @@ export async function handleMessage(
     // Fall back to loadConfig only when no codebase is scoped (discoveredConfig is undefined).
     const config = discoveredConfig ?? (await loadConfig());
     const { turn, pendingLaunch } = await withTurnCredential(context, async turnCredential => {
-      const { providerKey, requestOptions, caps } = await prepareChatTurnRequest({
+      const request = await prepareChatTurnRequest({
         platform,
         conversationId,
         conversation,
@@ -244,6 +246,8 @@ export async function handleMessage(
         // on every install. The prompt builder decides which operations it applies to.
         mayAdmin: await adminMay(context.actor, context.operatorDeps.userOf),
       });
+      const { providerKey, requestOptions, caps } = request;
+      credentialValues = request.credentialValues;
 
       // 5. Send to AI provider
       const aiClient = getAgentProvider(providerKey);
@@ -258,6 +262,7 @@ export async function handleMessage(
           session,
           conversation,
           requestOptions,
+          credentialValues,
         },
         providerKey
       );
@@ -279,7 +284,7 @@ export async function handleMessage(
   } catch (error) {
     const err = toError(error);
     getLog().error({ err, conversationId }, 'orchestrator_message_failed');
-    const userMessage = classifyAndFormatError(err, platform);
+    const userMessage = classifyAndFormatError(err, platform, credentialValues);
     try {
       await platform.sendMessage(conversationId, userMessage);
     } catch (sendError) {

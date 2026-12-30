@@ -22,8 +22,9 @@ function ownersAccepting(flag: string): FlagOwner[] {
   return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
-      const [command = '', ...subcommand] = path.split(' ');
-      return { command, subcommand: subcommand.join(' ') };
+      // The help entry `workflow event` covers `workflow event emit`.
+      const [command = '', subcommand] = path.split(' ');
+      return { command, subcommand };
     });
 }
 
@@ -140,7 +141,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--json',
-    description: 'Print JSON, on a command whose usage shows [--json]',
+    description:
+      'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
   },
   {
@@ -162,10 +164,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--all',
     description: 'All projects, not only the current one',
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'runs' },
-    ],
+    owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--status <status>',
@@ -201,11 +200,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--open',
     description:
       'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
-    spec: '--limit <n>',
-    description: 'Max rows (default 20)',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {

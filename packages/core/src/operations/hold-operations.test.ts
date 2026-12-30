@@ -60,6 +60,10 @@ describe('openedBy', () => {
   });
 });
 
+const notRead = async (): Promise<never> => {
+  throw new Error('not called');
+};
+
 describe('who a hold records as its setter', () => {
   const set = holdOperationEntries.holdSet;
 
@@ -69,13 +73,14 @@ describe('who a hold records as its setter', () => {
       written,
       userOf: async () => ({ role: 'admin', display_name: null, email: null }),
       holds: {
+        readPullRequest: notRead,
         codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async ({ setBy }) => {
             written.push(setBy);
             return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
           },
-          setItemCondition: async () => {
+          setCondition: async () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
@@ -122,12 +127,13 @@ describe('a withdrawal drains the queued starts after the write', () => {
       calls,
       userOf: async () => null,
       holds: {
+        readPullRequest: notRead,
         codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async () => {
             throw new Error('not called');
           },
-          setItemCondition: async () => {
+          setCondition: async () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),

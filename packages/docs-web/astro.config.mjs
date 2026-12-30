@@ -2,61 +2,14 @@ import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
-
-// Preserve old entry bookmarks without claiming that an author republished their pack.
-// The former listing redirects to the GitHub topic index.
-const retiredRegistrySlugs = [
-  'archon-piv-loop',
-  'archon-fix-github-issue',
-  'archon-comprehensive-pr-review',
-  'archon-ralph-dag',
-  'video-generic',
-  'archon-idea-to-wo',
-  'archon-smart-mr-review',
-  'archon-resolve-mr-conflicts',
-  'archon-comprehensive-mr-review',
-  'piv-system-evolution',
-  'harness-score',
-  'pocock-skills-workflow-family',
-  'token-max-site-factory',
-  'image-node-factory',
-];
-const retiredRegistryRedirects = Object.fromEntries(
-  retiredRegistrySlugs.map((slug) => [
-    `/workflows/${slug}/`,
-    '/guides/global-workflows/#installed-workflow-packs',
-  ])
-);
-
-// Pages folded into the value-first path (#4622). Their URLs stay public through these redirects.
-const foldedPageRedirects = {
-  '/book/': '/getting-started/why-archon/',
-  '/book/what-is-archon/': '/getting-started/why-archon/',
-  '/book/first-five-minutes/': '/getting-started/quick-start/',
-  '/book/how-it-works/': '/reference/sdlc-workflows/',
-  '/book/essential-workflows/': '/reference/sdlc-workflows/',
-  '/book/isolation/': '/guides/worktrees/',
-  '/book/first-command/': '/getting-started/first-workflow/',
-  '/book/first-workflow/': '/getting-started/first-workflow/',
-  '/book/dag-workflows/': '/reference/workflow-language/',
-  '/book/hooks-and-quality/': '/guides/hooks/',
-  '/book/quick-reference/': '/reference/cli/',
-  '/getting-started/what-archon-is-not/': '/getting-started/why-archon/',
-  '/getting-started/concepts/': '/getting-started/why-archon/',
-  '/getting-started/overview/': '/getting-started/quick-start/',
-  '/guides/authoring-workflows/': '/reference/workflow-language/',
-  '/guides/attention-queue/': '/getting-started/operate/',
-};
+import { redirects } from './src/redirects.ts';
+import sidebar from './src/content/sidebar.json' with { type: 'json' };
 
 export default defineConfig({
   site: 'https://archon.diy',
   // Keep the existing Markdown and llms.txt rendering across Astro's processor change.
   markdown: { processor: unified() },
-  redirects: {
-    ...retiredRegistryRedirects,
-    ...foldedPageRedirects,
-    '/workflows/': '/plugins/',
-  },
+  redirects: { ...redirects },
   integrations: [
     starlight({
       title: 'Archon',
@@ -89,34 +42,11 @@ export default defineConfig({
         { label: '🗺️  Roadmap', link: '/roadmap/' },
         { label: '🎨  Brand', link: '/brand/' },
         { label: 'Plugins', link: '/plugins/' },
-        {
-          label: 'Getting Started',
-          items: [{ autogenerate: { directory: 'getting-started' } }],
-        },
-        {
-          label: 'Upgrading',
-          items: [{ autogenerate: { directory: 'upgrading' } }],
-        },
-        {
-          label: 'Guides',
-          items: [{ autogenerate: { directory: 'guides' } }],
-        },
-        {
-          label: 'Adapters',
-          items: [{ autogenerate: { directory: 'adapters' } }],
-        },
-        {
-          label: 'Deployment',
-          items: [{ autogenerate: { directory: 'deployment' } }],
-        },
-        {
-          label: 'Reference',
-          items: [{ autogenerate: { directory: 'reference' } }],
-        },
-        {
-          label: 'Contributing',
-          items: [{ autogenerate: { directory: 'contributing' } }],
-        },
+        // The groups `archon docs` serves are these: the CLI reads the same file.
+        ...sidebar.map(({ label, directory }) => ({
+          label,
+          items: [{ autogenerate: { directory } }],
+        })),
       ],
       customCss: ['./src/styles/custom.css'],
       routeMiddleware: './src/starlightRouteData.ts',
@@ -124,7 +54,7 @@ export default defineConfig({
         starlightLlmsTxt({
           description:
             'Archon is a factory builder: YAML workflows run by AI agents, scripts and your decisions.',
-          details: `Archon runs multi-step workflows written in YAML. Agents judge, code computes, and a run pauses as an attention item when it needs your decision. The bundled sdlc pack takes an issue to a merged pull request through intake, a build queue and a merge queue. Repository runs work in their own git worktree. Runs start from the CLI, the Web UI or a chat platform.`,
+          details: `Archon runs multi-step workflows written in YAML. Agents judge, code computes, and a run pauses as an attention item when it needs your decision. The bundled sdlc-reference pack takes a labelled issue to a merged pull request in five stages and teaches how to build a pack. Repository runs work in their own git worktree. Runs start from the CLI, the Web UI or a chat platform.`,
 
           // No exclusions - include all Starlight docs for maximum sitemap coverage
           exclude: [],

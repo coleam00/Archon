@@ -29,6 +29,7 @@ import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
 import { resolveProjectRun } from '../workflows/run-id';
 import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
+import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -53,10 +54,11 @@ import {
 import {
   answerStart,
   startStandingOf,
-  startUnreadableRefusalSchema,
+  notBegunRefusalSchemas,
   startRefusedRefusals,
-  startUnreadableRefusals,
+  notBegunRefusals,
 } from './start-read-back';
+import type { StartRetrierDeps } from './start-retrier';
 import type { RefusedStart } from '../workflows/start-state';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
@@ -70,7 +72,7 @@ import type { WorkflowOperations } from './workflow-operations';
 type OperatorActor = Extract<RunActor, { kind: 'operator' }>;
 
 /** What `runStart` reads and writes, beside the project lookup. */
-export interface RunStartDeps extends RunTargetDeps {
+export interface RunStartDeps extends RunTargetDeps, StartRetrierDeps {
   /** The engine's rule for who may act on a run, asked of the run a start continues. */
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   runStart: {
@@ -83,7 +85,8 @@ export interface RunStartDeps extends RunTargetDeps {
       | 'findWorkflowRunsByIdPrefix'
       | 'getItem'
       | 'getProjectByKey'
-    >;
+    > &
+      RecordedHostsStore;
     codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
     isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
     /** The conversation a start names, read to check the caller may reach it. */
@@ -258,7 +261,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
-  startUnreadableRefusalSchema,
+  ...notBegunRefusalSchemas,
   inputInvalidRefusalSchema,
 ]);
 export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
@@ -276,7 +279,8 @@ export const runStartRefusals = refusalSet({
     },
     missing_inputs: {
       kind: 'invalid',
-      meaning: 'The workflow requires inputs that got no value. inputs names them.',
+      meaning:
+        'The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.',
     },
     unknown_run: {
       kind: 'unknown',
@@ -288,7 +292,7 @@ export const runStartRefusals = refusalSet({
         'The run that adopt or supersedes names cannot be continued by this start. The message says why.',
     },
     ...startRefusedRefusals,
-    ...startUnreadableRefusals,
+    ...notBegunRefusals,
   },
 });
 
@@ -564,6 +568,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       'continuation_refused',
       'refused',
       'start_unreadable',
+      'start_not_prepared',
     ],
   },
   run: async (deps, input, actor) => {
@@ -574,8 +579,8 @@ const runStart = operation(operatorDeclarations.runStart, {
     const receiptId = acceptance.receipt.id;
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
-    const read = await answerStart(deps.runStart.store, receiptId, acceptance);
-    if ('unreadable' in read) return refuse(read.unreadable);
+    const read = await answerStart(deps, deps.runStart.store, receiptId, acceptance);
+    if ('notBegun' in read) return refuse(read.notBegun);
     if (read.refused !== undefined)
       return refuse(
         refusalOfStart(

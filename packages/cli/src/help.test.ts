@@ -17,7 +17,7 @@ import {
 import { operationFacts, resultOutline } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
-import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { cliArgOptions, SHARED_FLAGS } from './args';
 import {
   type AnyOperation,
   type OperationDeclaration,
@@ -27,7 +27,13 @@ import {
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
-import { ACCEPTED_FLAGS, modeOf } from './accepted-flags';
+import {
+  ACCEPTED_FLAGS,
+  declaredCommand,
+  declaredPaths,
+  modeOf,
+  UNADVERTISED_PATHS,
+} from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
@@ -119,14 +125,37 @@ describe('help shows only flags the command accepts', () => {
   const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
     rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
-  it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
-    const globals: readonly string[] = GLOBAL_FLAGS;
+  /** The declared paths a help entry covers: its own, and those that extend it. */
+  const commandsOf = (entry: string): string[] =>
+    declaredPaths().filter(path => path === entry || path.startsWith(`${entry} `));
+
+  /** False for a bare group, as `trigger <list|schedule|...>` names one: its commands have entries. */
+  const namesNoGroup = (positionals: readonly string[]): boolean => {
+    const { path, runs } = declaredCommand(positionals);
+    return runs || path.length < positionals.length;
+  };
+
+  it('every declared command has a help entry', () => {
+    const covered = new Set(
+      helpEntries.flatMap(({ command, subcommand }) =>
+        commandsOf([command, ...(subcommand === undefined ? [] : [subcommand])].join(' '))
+      )
+    );
+    const missing = declaredPaths().filter(path => !covered.has(path));
+    expect(missing.filter(path => !UNADVERTISED_PATHS.includes(path))).toEqual([]);
+  });
+
+  it('every owner of a listed flag accepts it, and a flag no command owns is shared', () => {
+    const shared: readonly string[] = SHARED_FLAGS;
     for (const { spec, owners = [] } of orderedFlags)
       for (const name of flagsIn(spec)) {
-        if (owners.length === 0) expect(globals, spec).toContain(name);
+        if (owners.length === 0) expect(shared, spec).toContain(name);
         for (const { command, subcommand } of owners) {
-          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
-          expect(refusal(positionals, [name]), spec).toBeUndefined();
+          const path = [command, ...(subcommand?.split(' ') ?? [])].join(' ');
+          const accepting = commandsOf(path).filter(
+            words => refusal(words.split(' '), [name]) === undefined
+          );
+          expect(accepting, `${path}: ${spec}`).not.toEqual([]);
         }
       }
   });
@@ -134,23 +163,27 @@ describe('help shows only flags the command accepts', () => {
   it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
-      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
+      expect(commandsOf(base.join(' ')), base.join(' ')).not.toEqual([]);
       const scopedFlags = entry.kind === 'command' ? (entry.scopedFlags ?? []) : [];
       for (const flag of [{ spec: entry.spec }, ...scopedFlags]) {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
-        // spec shows go in one argv, so they select the mode as dispatch would.
+        // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
+        // its own test below: a synopsis may offer it in place of another flag.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
-        for (const positionals of invocationsOf(flag.spec, relativeTo))
+        for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
-            refusal(positionals, flagsIn(flag.spec)),
+            refusal(
+              positionals,
+              flagsIn(flag.spec).filter(name => name !== 'json')
+            ),
             `${positionals.join(' ')}: ${flag.spec}`
           ).toBeUndefined();
       }
     }
   });
 
-  const globals: readonly string[] = GLOBAL_FLAGS;
-  /** The non-global flags each Options block of `archon <argv> --help` shows, by its title. */
+  const shared: readonly string[] = SHARED_FLAGS;
+  /** The flags that are not shared, as each Options block of `archon <argv> --help` shows them, by its title. */
   const optionBlocks = (
     argv: readonly string[],
     values: Record<string, unknown> = {}
@@ -160,12 +193,12 @@ describe('help shows only flags the command accepts', () => {
         title,
         flags
           .flatMap(({ spec }) => flagsIn(spec))
-          .filter(flag => !globals.includes(flag))
+          .filter(flag => !shared.includes(flag))
           .sort(),
       ])
     );
   const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
-    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
+    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !shared.includes(flag));
 
   /**
    * The flags that select an operation: its mode flag, its selecting input flag, or
@@ -210,7 +243,9 @@ describe('help shows only flags the command accepts', () => {
       // The argv an installed timer runs; no operator types it.
       if (path === 'home backup-schedule run') continue;
       const shown = [...optionBlocks(path.split(' ')).values()].flat();
-      expect(shown, path).toEqual(expect.arrayContaining([...flags]));
+      expect(shown, path).toEqual(
+        expect.arrayContaining(flags.filter(flag => !shared.includes(flag)))
+      );
     }
   });
 
@@ -237,6 +272,16 @@ describe('help shows only flags the command accepts', () => {
     }
   });
 
+  it('a command accepts --json exactly when its usage shows [--json]', () => {
+    for (const entry of helpEntries) {
+      if (entry.kind === 'group') continue;
+      for (const positionals of invocationsOf(entry.spec, []))
+        expect(refusal(positionals, ['json']) === undefined, positionals.join(' ')).toBe(
+          flagsIn(entry.spec).includes('json')
+        );
+    }
+  });
+
   it('attention --watch is its own mode: its help omits the list flags it refuses', () => {
     const argv = ['workflow', 'attention'];
     const overview = [...optionBlocks(argv).values()].flat();
@@ -246,6 +291,13 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
     const shown = [...optionBlocks(argv, watch).values()].flat();
     for (const flag of refused) expect(shown).not.toContain(flag);
+  });
+
+  it("a command's own account of a global flag is not shown for the operation beside it", () => {
+    const showing = helpOptionGroups(['workflow', 'runs'])
+      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
+      .map(({ title }) => title);
+    expect(showing).toEqual(['Options:']);
   });
 
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
@@ -485,7 +537,7 @@ describe('help spec spacing', () => {
 
   it('separates the real forge workitem.label.remove row from its description', () => {
     expect(renderHelp('forge')).toContain(
-      '  forge workitem.label.remove Remove one label from an issue or pull request, keeping the rest'
+      '  forge workitem.label.remove [--json]\n                             Remove one label from an issue or pull request, keeping the rest'
     );
   });
 });
@@ -553,7 +605,7 @@ describe('exit codes in help', () => {
       'the watch of a command',
       ['workflow', 'wake'],
       {},
-      { ...plain, 75: expect.stringContaining('Archon was updated') },
+      { ...plain, 75: expect.stringContaining('Archon changed') },
     ],
     [
       'every code of a command with subcommands',
@@ -1101,6 +1153,11 @@ describe('CLI help output', () => {
     expect(help.notes).toEqual([]);
   });
 
+  // The template shows required fields only, so the notes carry the rule for the two optional ones.
+  it('says in forge pr.edit --help that an edit names a title, a body or both', () => {
+    expect(renderHelp('forge', 'pr.edit')).toContain('Name a title, a body or both.');
+  });
+
   it('prints the subject kind as a choice in forge workitem.label.add --help', () => {
     const templates = exampleTemplates(
       renderHelpFor(['forge', 'workitem.label.add']),
@@ -1190,8 +1247,8 @@ Commands:
   tracker sync [--json]      Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release --project <key> [--data-file <path|->] [--json]
                              Let go of a project's tracker pass held by a process this host cannot prove gone
-  forge resolve              Resolve an explicit remote through optional forge plugins
-  forge checks               Observe checks for an explicit qualified pull request
+  forge resolve [--json]     Resolve an explicit remote through optional forge plugins
+  forge checks [--json]      Observe checks for an explicit qualified pull request
   user <list|link|role>      List users, link identities and manage roles as the operator
   operator token create --name <name> [--data-file <path|->] [--json]
                              Create a named operator token for HTTP and MCP callers; it is shown only once
@@ -1210,7 +1267,9 @@ Commands:
   project config <id|name> [--json] Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
-                             (--folder for a directory to run in place, with or without git)
+                             (--folder for a directory to run in place, with or without git). A taken name or storage folder
+                             is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
+                             for a repository without an owner, or <name>-2 for a folder project
   project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
@@ -1227,9 +1286,10 @@ Commands:
   event list [--project <id|name|key>] [--data-file <path|->] [--json]
                              List each project's event bindings: what each starts, how it is served, its last read and
                              fault; its fire-only bindings with their command; and the watchers
-  hold set [--project <id|name|key>] [--item <key>] [--install] [--until-item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+  hold set [--project <id|name|key>] [--item <key>] [--install] [--until-item <key>] [--until-pull-request <url>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Hold new runs on a --project, an --item in it, or the whole --install;
-                             running runs continue. With --until-item, hold the --item only until that item has landed
+                             running runs continue. With --until-item or --until-pull-request, hold the --item
+                             only until that item has landed or that pull request has merged
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
@@ -1264,7 +1324,7 @@ Commands:
   workflow list [name] [--full] [--json]
                              List compact workflow descriptions
                              Use <name> --full for one exact description
-  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
+  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias>=<provider>/<model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
                              Start a run as the console, the API and chat do: recorded for this install's host,
                              which admits, queues or refuses it, then follow its output to its end and exit with
                              its result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how
@@ -1279,7 +1339,10 @@ Commands:
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
   workflow status [--json]   Show running/paused workflows for this project
-  workflow runs [--json]     List recent runs (all statuses) for this project
+  workflow runs [--json]     List recent runs (all statuses) for this project; to ask what failed since a time, use --since
+  workflow runs --since <40m|24h|7d|2w|ISO> [--failed] [--outcome <name>] [--project <id|name|key>] [--all] [--limit <n>] [--data-file <path|->] [--json]
+                             List the runs that failed since a time, by status or by the boolean outcome they completed
+                             with, each with why; or, with --outcome, those that completed with that named outcome
   workflow get <run-id> [--json] Show detail for a single run (any status)
   workflow artifacts <run-id> [path] [--json]
                              List a run's artifact files, or print one
@@ -1291,7 +1354,9 @@ Commands:
                              List, count or stream the attention queue, wait for it to change, or read the item one
                              run stands for (defaults to the current project)
   workflow pause [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
-                             Request a pause before a running run's next node; a run with no node left completes
+                             Request a pause before a running run's next node, loop round or list item
+                             What is running finishes first, a loop or list inside a round or an item and a
+                             sub-run included; a run with nothing left to start completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
                              With --item: the item's running run; refuses when several are
   workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
@@ -1439,14 +1504,21 @@ Commands:
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin search [words] [--json] Find plugins listed on archon.diy/plugins
   plugin check <folder|owner/repo[/path][@tag]> [--json]
-                             For publishers: whether a plugin can be installed, on which platforms, and what to fix
-  plugin add <owner/repo[/path][@tag]>
-                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
-  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
+                             For publishers: whether a plugin can be installed, on which platforms, and what to fix.
+                             It never starts the plugin, so a pass does not prove that it runs
+  plugin add <folder|owner/repo[/path][@tag]>
+                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
+                             or a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are
+                             left out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken
+                             before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
+  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
+                             a pack from a folder, as the folder is now, without the files Git ignores
   plugin remove <id>         Delete the files an installed plugin wrote
-  plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
-  plugin list [--json]       Show installed plugins with tag and commit
-  doctor                     Verify installed provider diagnostics, DB, holds, and adapters
+  plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
+  plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
+  doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
+                             each subscription login stored in Archon that has expired or expires within five minutes and
+                             saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
   update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
@@ -1472,7 +1544,9 @@ Commands:
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
-  validate workflows [name] [--json] Validate workflow definitions and their references
+  docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
+                             every page and example pack, or one page as Markdown
+  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
   help [command] [subcommand] Show this help message
@@ -1500,11 +1574,11 @@ Options:
   --spawn                    setup: Open the setup wizard in a new terminal window
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Print JSON, on a command whose usage shows [--json]
+  --json                     Print JSON, on a command whose usage shows [--json]; any other command refuses it
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer
-  --all                      workflow status|runs: All projects, not only the current one
+  --all                      workflow status: All projects, not only the current one
   --status <status>          workflow runs: Only runs in one status (running, completed, failed, ...)
   --item <key>               workflow runs: Read the item's runs, open questions and answers
                              workflow wait: The item to wait on: its live runs, and its starts still waiting to run
@@ -1512,8 +1586,7 @@ Options:
   --no-item                  trigger fire: Start the run on no item instead of inheriting the firing run's item
   --priority                 trigger fire: Give the start's item priority once, when the fire is accepted
   --open                     workflow runs: The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out
-  --limit <n>                workflow runs: Max rows (default 20)
-                             workflow items: Items a page (default 20, at most 100)
+  --limit <n>                workflow items: Items a page (default 20, at most 100)
   --timeout <seconds>        workflow wait: Give up after N seconds (default: wait indefinitely)
   --follow                   workflow logs: Stream appended rows until the run ends
   --format <jsonl|text>      workflow logs: jsonl (default) prints the exact transcript;
@@ -1526,12 +1599,13 @@ Options:
 Examples:
   archon chat "What does the orchestrator do?"
   archon workflow list
-  archon workflow run --workflow archon-investigate --project my-app --message "Why does login fail?"
-  archon workflow run --workflow archon-implement --project my-app --branch feature-auth --message "Implement auth"
-  archon workflow run --workflow archon-investigate --project my-app --no-follow --json
-  archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json
+  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42
+  archon workflow run --workflow sdlc-build --project my-app --item issue-42 --input issue=42 --branch fix/login
+  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42 --no-follow --json
+  archon workflow dry-run sdlc-triage --input issue=42 --stubs ./stubs.yaml --json
   archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
+  archon workflow runs --since 7d --failed
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json
@@ -1548,7 +1622,7 @@ Examples:
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
-  archon workflow run --workflow archon-review --project my-app --adopt <run-id> --message "Review the changes"
+  archon workflow run --workflow sdlc-review --project my-app --item issue-42 --input issue=42 --adopt <run-id>
   archon forge <operation> --help    # that operation's request fields and an example
   archon skill add
   archon skill add /path/to/project
@@ -1599,7 +1673,7 @@ Examples:
 it('provider and plugin add help exposes the supported commands and plugin example', () => {
   expect(renderHelp('provider', 'add')).toContain('provider add <id...>');
   const plugin = renderHelp('plugin', 'add');
-  expect(plugin).toContain('plugin add <owner/repo[/path][@tag]>');
+  expect(plugin).toContain('plugin add <folder|owner/repo[/path][@tag]>');
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 

@@ -42,7 +42,10 @@ function withdrawnBinding({
   receiptId,
   bindingId,
   from,
+  messages,
 }: Extract<TriggerWithdrawResult, { receiptId: string }>): string {
+  if (messages !== undefined)
+    return `Withdrew ${messages === 1 ? '1 message' : `${String(messages)} messages`} that binding ${bindingId} refused for the same fault, up to receipt ${receiptId}: none of them starts, also when sent again. Any message that came later stays in attention.`;
   return from === 'refused'
     ? `Withdrew the refused start of receipt ${receiptId} (binding ${bindingId}): it will not run and is out of attention. Its refusal stays readable: archon trigger inspect ${receiptId}`
     : `Withdrew the start of receipt ${receiptId} (binding ${bindingId}) before it was prepared; it had captured no source.`;
@@ -124,13 +127,14 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
         ? `${subject} was ${binding.refusal === null ? '' : 'refused, then '}withdrawn before it ran.`
         : admissionLine(subject, receiptId, binding.disposition);
     case 'pending':
+    case 'failed':
+      if (binding.error !== null)
+        return `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`;
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
         : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
     case 'preparing':
       return `${subject} is being prepared.`;
-    case 'failed':
-      return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
     case 'rejected':
       return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)}` : ''}.`;
     case 'unmatched':

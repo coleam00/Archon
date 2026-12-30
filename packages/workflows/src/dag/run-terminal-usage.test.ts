@@ -1733,6 +1733,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     store: MockWorkflowStore,
     options: {
       asks?: boolean;
+      names?: string[];
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
       nodes?: DagNode[];
@@ -1747,7 +1748,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
           name: 'leaves-asks',
           nodes: options.nodes ?? [resultNode],
           returns: 'decide',
-          ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
+          ...(options.asks === false ? {} : { result: { asks: 'asks', names: options.names } }),
         },
         workflowRun: options.workflowRun ?? makeWorkflowRun('asks-run'),
       })
@@ -1867,7 +1868,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await runVerdict(refused);
     const sent = (mockSendQueryDag.mock.calls[0]?.[3] as { outputFormat?: { schema: unknown } })
       ?.outputFormat?.schema as { properties: Record<string, unknown> };
-    expect(sent.properties.asks).toEqual(itemAsksJsonSchema(options));
+    expect(sent.properties.asks).toEqual(itemAsksJsonSchema({ options }));
     expect(step(refused, 'node_failed')).toBeDefined();
     expect(step(refused, 'node_completed')).toBeUndefined();
     expect(prompts()).not.toContain('decide');
@@ -1892,10 +1893,30 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
   });
 
+  it('fails naming the name when two asks the run leaves carry it, and opens neither', async () => {
+    const named = { ...anAsk, name: 'route' };
+    mockStructuredResult({ summary: 'done', asks: [named, named] });
+    const store = createMockStore();
+    await run(store, { names: ['route', 'scope'] });
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
+      "returns.asks 'asks' on node 'decide': [1].name 'route' is already the name of another ask"
+    );
+  });
+
   it('completes with the waits the run leaves, and fails naming the field when two name one event', async () => {
-    const checks = { event: 'checks', about: 'a'.repeat(40), subject: null, within_minutes: 30 };
+    const checks = {
+      event: 'checks',
+      about: 'a'.repeat(40),
+      subject: null,
+      since_commit: null,
+      within_minutes: 30,
+    };
     const review = { event: 'review', about: 'a'.repeat(40), within_minutes: 30 };
-    const waits = [checks, { ...review, subject: { kind: 'pr' as const, number: 34 } }];
+    const waits = [
+      checks,
+      { ...review, subject: { kind: 'pr' as const, number: 34 }, since_commit: null },
+    ];
     const complete = async (left: readonly unknown[], node: DagNode = resultNode) => {
       mockStructuredResult({ summary: 'done', waits: left });
       const store = createMockStore();
@@ -1917,10 +1938,9 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     };
     expect(await complete(waits)).toEqual({ waits });
     // A review wait that names no subject is not refused.
-    expect(await complete([{ ...review, subject: null }])).toEqual({
-      waits: [{ ...review, subject: null }],
-    });
-    // A script written before `subject` existed leaves a wait that names none.
+    const noSubject = { ...review, subject: null, since_commit: null };
+    expect(await complete([noSubject])).toEqual({ waits: [noSubject] });
+    // A script written before `subject` and `since_commit` existed leaves a wait with neither.
     const script: DagNode = {
       id: 'decide',
       kind: 'exec',
@@ -1928,7 +1948,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       script: `printf '%s' '${JSON.stringify({ summary: 'done', waits: [review] })}'`,
       output_format: asksSchema,
     };
-    expect(await complete([], script)).toEqual({ waits: [{ ...review, subject: null }] });
+    expect(await complete([], script)).toEqual({ waits: [noSubject] });
 
     // The schema cannot hold "each event once"; the engine's check does.
     mockStructuredResult({ summary: 'done', waits: [checks, checks] });
@@ -1954,7 +1974,15 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
   });
 
   it('records its checkout only for a wake its pack declares that takes it for a wait it leaves', async () => {
-    const waits = [{ event: 'checks', about: 'a'.repeat(40), subject: null, within_minutes: 30 }];
+    const waits = [
+      {
+        event: 'checks',
+        about: 'a'.repeat(40),
+        subject: null,
+        since_commit: null,
+        within_minutes: 30,
+      },
+    ];
     const handoff = { runId: 'waits-run', branch: 'archon/host', commit: 'b'.repeat(40) };
     /** Complete a run of `waits` whose pack declares one wake binding on it. */
     const leaveWaits = async (wake: Record<string, unknown>) => {
@@ -2056,8 +2084,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
 
   it('fails the run naming the field when the asks value has the wrong type, and opens none', async () => {
     // The node's own output check refuses it. Its node_failed error is what `workflow get`
-    // prints as the run's reason (`terminalReason`); the run-level summary is the generic
-    // one every node failure has.
+    // prints as the run's reason (`terminalReason`).
     mockStructuredResult({ summary: 'done', asks: 'keep the flag' });
     const store = createMockStore();
     await run(store);
@@ -2287,7 +2314,15 @@ describe('executeDagWorkflow -- what a run on an item records about it as it com
       {
         stage: 'replan',
         why: 'x',
-        waits: [{ event: 'checks', about: 'a'.repeat(40), subject: null, within_minutes: 60 }],
+        waits: [
+          {
+            event: 'checks',
+            about: 'a'.repeat(40),
+            subject: null,
+            since_commit: null,
+            within_minutes: 60,
+          },
+        ],
       },
       { waits: true },
     ],

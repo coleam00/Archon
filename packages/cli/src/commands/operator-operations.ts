@@ -10,11 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
-import { createLogger } from '@archon/paths';
-import {
-  attentionProjectForCwd,
-  operatorAttentionQueue,
-} from '@archon/core/operations/attention-queue';
+import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
@@ -23,7 +19,6 @@ import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
-  drainFailureReasons,
   queuedStartDrainOf,
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
@@ -65,12 +60,12 @@ import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
+import { cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
-import { startWrittenStarts } from '../utils/workflow-host';
+import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
@@ -83,6 +78,8 @@ import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
+import { scopedToCwd } from './cwd-project-scope';
+import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
@@ -102,7 +99,7 @@ import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
-import { getArchonVersion } from './version';
+import { getArchonVersion } from '../utils/archon-version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
@@ -167,6 +164,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...TRIGGER_OPERATION_TEXT,
   ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
+  ...RUN_LIST_ENDED_TEXT,
   ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
@@ -444,12 +442,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
 }
 
-/**
- * The CLI host's part in the operator operations. The attention feed, given no `--project`
- * or `--all`, reads the working directory's project, as the attention list does; core takes
- * its scope only from its input. The feed's `project` names only a registered project, so an
- * unregistered directory's project cannot be passed to it.
- */
+/** The CLI host's part in the operator operations. */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
     runStart: {
@@ -464,17 +457,18 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           : (await import('./workflow-run-follow')).followStartedRun(host, result, cwd),
     },
     attentionFeed: {
-      input: async input => {
-        if (input.project !== undefined || input.all === true) return input;
-        const project = await attentionProjectForCwd(host.records.codebases, cwd);
-        if (project.codebaseId === null)
-          throw new Error(
-            'This directory is not a registered project, so `--wait` has no project to scope to. ' +
-              'Pass --all, or register it with `archon project add --path <dir>`; `archon workflow attention` ' +
-              'without --wait lists its runs from here.'
-          );
-        return { ...input, project: project.codebaseId };
-      },
+      input: input =>
+        scopedToCwd(
+          host,
+          cwd,
+          input,
+          '--wait',
+          '`archon workflow attention` without --wait lists its runs from here.'
+        ),
+    },
+    runListEnded: {
+      input: input =>
+        scopedToCwd(host, cwd, input, '--since', 'or name another project with --project.'),
     },
   };
 }
@@ -546,30 +540,6 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
 }
 
 /**
- * Start what an operation wrote here, before the operation reads it back, as a settlement's
- * starts are after the close. Their receipts are durable either way: a preparation that refused
- * or failed is recorded on its binding, which the operation reports, so the failure is logged
- * with the receipts rather than thrown over that report. It is logged at info: the operation's
- * translated refusal is what the operator reads, and the CLI prints warn and above by default.
- */
-function startedHere(
-  host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
-): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
-  return async written => {
-    const { failures } = await startWrittenStarts(host, written);
-    if (failures.length > 0)
-      createLogger(`cli.${operation}`).info(
-        {
-          receiptIds: written.map(({ receipt }) => receipt.id),
-          reasons: drainFailureReasons(failures),
-        },
-        `${operation}.start_failed`
-      );
-  };
-}
-
-/**
  * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
  */
@@ -599,7 +569,7 @@ export async function cliOperatorDeps(
   // Resolved only when a start is written: most operations never read it, and choosing it
   // can open the store.
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
-  // A CLI wakes no runs: a server, a wake pass or a resume continues an answered pause.
+  // A CLI wakes no runs, so an answer reports whether a waker on the install does.
   const hostWaking = 'wakes_none';
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
@@ -621,11 +591,18 @@ export async function cliOperatorDeps(
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     hostWaking,
+    // It drains only what a command asks for, so it tries no start again by itself.
+    drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
+    endedRuns: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     triggerRepairs: { store: host.deps.store },
-    holds: { store: host.deps.store, codebases: host.records.codebases },
+    holds: {
+      store: host.deps.store,
+      codebases: host.records.codebases,
+      readPullRequest: cliPullRequestReader(forgeTrustedEnv),
+    },
     credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },

@@ -274,6 +274,7 @@ test.each([false, true])(
         filename,
         errorType: 'parse_error',
         error: expect.stringContaining(`${filename}:2:14: YAML syntax error:`),
+        source: 'bundled',
       });
       const diagnostic = result.errors.find(entry => entry.filename === filename)?.error;
       expect(diagnostic).toContain('ARCHON_BUNDLE_SECRET_SENTINEL');
@@ -382,7 +383,16 @@ test.each([false, true])(
           mode: { type: 'enum', values: ['a', 'b'], default: 'a', section: 'Gates' },
           policy: { type: 'string', file: true, section: 'Docs' },
         });
-        expect((await resolveRunStartInputs(project, shipped.workflow, undefined)).inputs).toEqual({
+        expect(
+          (
+            await resolveRunStartInputs(
+              { root: project },
+              { root: project },
+              shipped.workflow,
+              undefined
+            )
+          ).inputs
+        ).toEqual({
           mode: 'b',
         });
       }

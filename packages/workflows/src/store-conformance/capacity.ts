@@ -4,7 +4,13 @@ import type { ResourceStartIntent } from '../schemas/resource-start';
 import { readCapacityWait } from '../schemas/run-metadata';
 import { deadlineWaitCursor, type IWorkflowStore } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures';
+import {
+  CONFORMANCE_CODEBASE_ID,
+  CONFORMANCE_CONVERSATION_ID,
+  pauseAtAttention,
+  questionDue,
+  rejection,
+} from './fixtures';
 
 /**
  * A resource's limit, as its starts declare it or leave it and as the install config changes
@@ -277,6 +283,33 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       expect(await read()).toEqual({ holders: [holderOf(b)], waiters: [] });
     });
 
+    test('a full slot holds back the continuation of an overdue question, not its expiry', async () => {
+      const [asking, filling] = [start(), start()];
+      const [question, holder] = [asking.launch.run.id, filling.launch.run.id];
+      const pause = { nodeId: 'ask', pauseId: 'ask-1' };
+      const answered = { kind: 'answered', ...pause } as const;
+      const due = async () =>
+        (await store.listDueWorkflowContinuations(new Date(), 50)).map(run => run.id);
+      expect(await store.admitResourceStart(asking)).toMatchObject({ status: 'admitted' });
+      await store.claimPendingWorkflowRun(question);
+      await pauseAtAttention(store, question, questionDue());
+      await store.releasePausedRunSlot(question, { kind: 'pause', ...pause });
+      expect(await store.admitResourceStart(filling)).toMatchObject({ status: 'admitted' });
+      await store.claimPendingWorkflowRun(holder);
+
+      expect(await due()).toEqual([question]);
+      expect(await store.expireAttentionWait(question, 'ask-1', new Date())).toEqual({
+        expired: true,
+      });
+      expect(await rejection(store.resumeWorkflowRun(question, answered))).toMatchObject({
+        refusal: 'waiting',
+      });
+      expect(await due()).toEqual([]);
+      await store.completeWorkflowRun(holder, { duration_ms: 1 });
+      expect(await due()).toEqual([question]);
+      expect((await store.resumeWorkflowRun(question, answered)).status).toBe('running');
+    });
+
     test('a queued request on a host outside the given set is listed with the run it waits behind', async () => {
       const [holder, here, elsewhere] = [start(), start(), start('queue', 'other-host')];
       expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
@@ -293,6 +326,30 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
         }),
       ]);
       expect(await store.listQueuedStartsOffHosts(['host', 'other-host'])).toEqual([]);
+    });
+
+    test('a queued request is drainable once no unfinished run, a paused one included, holds it', async () => {
+      const [holder, next, last] = [start(), start(), start()];
+      for (const intent of [holder, next, last]) await store.admitResourceStart(intent);
+      const { id } = holder.launch.run;
+      await store.claimPendingWorkflowRun(id);
+      expect(await store.listDrainableStarts()).toEqual([]);
+      await store.pauseWorkflowRunForWait(
+        id,
+        {
+          owner: 'node',
+          nodeId: 'later',
+          kind: 'time',
+          pauseId: 'later',
+          waitingSince: new Date().toISOString(),
+          resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+        { kind: 'started', stepName: 'later' }
+      );
+      expect((await store.getWorkflowRun(id))?.status).toBe('paused');
+      expect(await store.listDrainableStarts()).toEqual([]);
+      await store.cancelWorkflowRun(id);
+      expect(await store.listDrainableStarts()).toEqual([next.launch.run.id]);
     });
 
     test("a host's failed drain is listed from its first failure until a drain of it succeeds", async () => {

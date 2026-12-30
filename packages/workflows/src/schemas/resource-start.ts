@@ -17,6 +17,7 @@ import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
 import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
@@ -72,6 +73,12 @@ export function readResourceStartReceiptId(
 export const RUN_SOURCE_ACTOR = 'archon-run';
 
 /**
+ * `sourceActor.source` of a receipt a timer's tick caused: `id` is the timer's binding id. A
+ * binary from before it reads such a start as any other receipt's.
+ */
+export const TIMER_SOURCE_ACTOR = 'archon-timer';
+
+/**
  * `sourceActor.source` of a receipt the end of a run caused (a run-ended binding): `id`
  * is the ended run and `display` the outcome it completed with, when that is not empty.
  */
@@ -118,8 +125,8 @@ export function formOfSource(
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, an operator's restart or start, or another source (a
- * schedule, a webhook, an operator's fire).
+ * run left settling, a node that fired, an operator's restart or start, a timer's tick, or
+ * another source (a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -130,6 +137,8 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
+  /** A tick of the timer `sourceInstanceId` and the start's binding name together. */
+  z.object({ kind: z.literal('timer'), receiptId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -161,6 +170,8 @@ export function startCause(receipt: {
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
   if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
   if (actor?.source === OPERATOR_START_SOURCE_ACTOR) return { kind: 'operator_start' };
+  if (actor?.source === TIMER_SOURCE_ACTOR)
+    return { kind: 'timer', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -528,10 +539,9 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
-            /**
-             * The start a rejected binding would have made, without the inputs that did not
-             * map: kept so its refusal names its workflow and is placed in its project.
-             */
+            /** The part of the rule a rejected event did not fit, as its source names it. */
+            fault: mappingFaultSchema.optional(),
+            /** The start it would have made, without its event inputs, to name and place it. */
             intent: resourceStartBindingIntentSchema.optional(),
           })
           .strict()

@@ -22,6 +22,7 @@ import {
   type WorkflowSourceMetadata,
   type WorkflowWithSource,
   type RunDefinitions,
+  type RunPackSettings,
 } from './schemas';
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
@@ -36,6 +37,7 @@ import {
   resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
+  type FrozenPackSettings,
   type InstalledPacksRoot,
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
@@ -82,6 +84,8 @@ export interface PreparedWorkflowSource {
   roots: WorkflowSourceRoots;
   /** Where the project definitions came from; recorded on the run beside the capture. */
   definitions?: RunDefinitions;
+  /** Set when the capture holds the run's pack settings; recorded on the run beside it. */
+  packSettings?: RunPackSettings;
 }
 
 /**
@@ -336,6 +340,7 @@ export function preparedWorkflowSourceRecord(
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
+    ...(prepared.packSettings !== undefined ? { pack_settings: prepared.packSettings } : {}),
   };
 }
 
@@ -367,6 +372,8 @@ export async function prepareWorkflowSource(
     includeProjectConfig?: boolean;
     /** Where the definitions came from, recorded on the run. */
     definitions?: RunDefinitions;
+    /** The project's pack settings to freeze with the source, and where they came from. */
+    packSettings?: FrozenPackSettings;
   }
 ): Promise<PreparedWorkflowSource> {
   // Read the SOURCE's command policy, not the target's. A repo may point `commands.folder`
@@ -402,6 +409,7 @@ export async function prepareWorkflowSource(
     ...(opts.installedFrom !== undefined ? { installedFrom: opts.installedFrom } : {}),
     ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
     ...(opts.includeProjectConfig ? { includeProjectConfig: true } : {}),
+    ...(opts.packSettings ? { packSettingsRoot: opts.packSettings.root } : {}),
   });
   return {
     runId,
@@ -410,6 +418,7 @@ export async function prepareWorkflowSource(
     anchor: capture.anchor,
     roots: capturedSourceRoots(capture.anchor),
     ...(opts.definitions !== undefined ? { definitions: opts.definitions } : {}),
+    ...(opts.packSettings ? { packSettings: opts.packSettings.record } : {}),
   };
 }
 

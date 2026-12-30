@@ -318,7 +318,7 @@ test.each([
     reason: `'${shownConfig}' is not valid YAML (`,
   },
   {
-    // The parser's reason contains "token", which the formatter takes for a credential in other errors.
+    // The parser's reason contains "token".
     problem: 'a nested mapping on one line',
     yaml: 'a: b: c\n',
     reason: `'${shownConfig}' is not valid YAML (`,
@@ -338,7 +338,7 @@ test.each([
         expect.stringContaining(inLog(repoConfig)),
       ]);
 
-      for (const command of ['/workflow list', '/workflow run x', '/workflow reload']) {
+      for (const command of ['/workflow list', '/workflow run x']) {
         posted.length = 0;
         await mention(20, command);
         expect(posted).toHaveLength(1);
@@ -555,14 +555,12 @@ test('/status and a workflow that does not load name no server path on a thread'
     for (const [command, shown] of [
       ['/status', 'Working Directory: [project]'],
       ['/workflow list', 'found "[project]/.archon/scripts/dup.'],
-      ['/workflow reload', 'found "[project]/.archon/scripts/dup.'],
       ['/workflow run dupflow', 'Fix the problem and try again.'],
     ]) {
       posted.length = 0;
       await mention(31, command);
       expect(posted).toEqual([expect.stringContaining(shown)]);
       expect(posted[0]).not.toContain(root);
-      expect((await privateReplies('example/repo#31', command)).join()).toContain(repository);
     }
   } finally {
     await removeTempTree(join(repository, '.archon/scripts'));
@@ -588,6 +586,29 @@ test('a missing App install keeps its install link when the repository name hold
   });
   expect(posted).toEqual([
     expect.stringContaining('https://github.com/apps/archon/installations/new'),
+  ]);
+});
+
+test('an error that repeats an OpenRouter key Archon does not know is posted without it', async () => {
+  // Built from parts, so no scanner takes this file for a leak.
+  const key = `sk-or-v1-${'0a1b2c3d'.repeat(8)}`;
+  await deliver(34);
+  const operatorDeps = operatorDepsWith({
+    nodeSessions: depsWith<OperatorDeps['nodeSessions']>(
+      {
+        distinctUsers: () => {
+          throw new Error(`gateway refused token "${key}" at commit cc710335c270`);
+        },
+      },
+      'node session dep'
+    ),
+  });
+  await handleMessage(turnAdapter, 'example/repo#34', 'run it', {
+    operatorDeps,
+    actor: { kind: 'user', userId: 'user-1' },
+  });
+  expect(posted).toEqual([
+    expect.stringContaining('gateway refused token "[REDACTED]" at commit cc710335c270'),
   ]);
 });
 

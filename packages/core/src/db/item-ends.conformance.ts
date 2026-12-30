@@ -293,7 +293,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(Date.parse(recorded.at)).toBeGreaterThanOrEqual(before);
       expect(Date.parse(recorded.at)).toBeLessThanOrEqual(Date.now());
       expect(await stoppedRefs(harness)).toEqual([]);
-      // Ending changes no run, and the stop stays recorded, so a binary that predates ends
+      // Ending changes no completed run, and the stop stays recorded, so a binary that predates ends
       // still lists it.
       expect(await harness.store.getWorkflowRunStatus(latest)).toBe('completed');
       expect((await harness.store.listStoppedItemRuns()).map(run => 'id' in run && run.id)).toEqual(
@@ -358,7 +358,13 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const planned = await completeWithAsks(harness, [ask('Keep the flag?')], { item: 'pr-7' });
       const waiting = await startOnItem(harness);
-      const wait = { event: 'checks', about: 'a'.repeat(40), subject: null, within_minutes: 60 };
+      const wait = {
+        event: 'checks',
+        about: 'a'.repeat(40),
+        subject: null,
+        since_commit: null,
+        within_minutes: 60,
+      };
       await harness.store.completeWorkflowRun(waiting, { duration_ms: 1 }, undefined, {
         waits: [wait],
       });

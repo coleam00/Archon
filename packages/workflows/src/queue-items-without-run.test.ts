@@ -1,16 +1,13 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import {
   askQueueItem,
-  noWakerItems,
   refusedStartItems,
   runFailedItems,
   stoppedQueueItem,
   unreadableStartItems,
   unreadTriggerFilesItems,
-  WAKE_SCHEDULE_INSTALL_COMMAND,
-  wakerCommands,
 } from './queue-items-without-run';
 import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
@@ -22,6 +19,13 @@ import type { RefusedStart } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 describe('an ask as a queue item', () => {
+  const store = {
+    getItem: async () => null,
+    getItemPriority: async () => null,
+    getWorkflowRun: async () => null,
+    getProjectIdentity: async () => null,
+    getProjectByKey: async () => null,
+  };
   test("carries each declared option's label, so Needs you shows the option's words", async () => {
     const stored: StoredItemAsk = {
       id: 'a1',
@@ -42,107 +46,23 @@ describe('an ask as a queue item', () => {
       openedAt: '2026-06-03T10:00:00.000Z',
       closed: null,
     };
-    const item = await askQueueItem(
-      {
-        getItem: async () => null,
-        getItemPriority: async () => null,
-        getWorkflowRun: async () => null,
-        getProjectIdentity: async () => null,
-        getProjectByKey: async () => null,
-      },
-      stored
-    );
+    const item = await askQueueItem(store, stored);
     expect(item.options.map(option => [option.id, option.label])).toEqual([
       ['land', 'merge it'],
       ['drop', undefined],
       ['other', 'Other'],
     ]);
-  });
-});
+    expect(item.other).toBe(true);
+    expect(item).not.toHaveProperty('name');
 
-describe('due continuations no waker resumes', () => {
-  const now = new Date('2026-12-02T12:00:00.000Z');
-  const dueRun = (id: string, project: string | null): WorkflowRun => ({
-    origin: null,
-    id,
-    workflow_name: `wf-${id}`,
-    conversation_id: null,
-    parent_conversation_id: null,
-    codebase_id: null,
-    status: 'paused',
-    outcome: null,
-    completed_outcome: null,
-    user_message: '',
-    metadata: {},
-    active_phase_started_at: null,
-    started_at: now,
-    completed_at: null,
-    last_activity_at: null,
-    working_path: null,
-    user_id: null,
-    parent_run_id: null,
-    adopted_from_run_id: null,
-    output_root: project === null ? null : join(getArchonWorkspacesPath(), '_cwd', project),
-    checkout_baseline: null,
-    files_retired_at: null,
-    item_id: null,
-  });
-  const store = { getProjectIdentity: async () => null };
-  const sourceOf = (
-    runs: WorkflowRun[],
-    lastPass: string | null | undefined,
-    wakeWith: string[] = ['start a waker']
-  ) => ({
-    absence: async () => (lastPass === undefined ? undefined : { lastPass }),
-    due: mock(async (_now: Date) => runs),
-    wakeWith: async () => wakeWith,
-  });
-
-  test("are one item for the install, naming each run with its project, the last pass and the host's waker commands", async () => {
-    const source = sourceOf(
-      [dueRun('a', 'web'), dueRun('b', 'api'), dueRun('c', 'web'), dueRun('d', null)],
-      '2026-12-01T00:00:00.000Z',
-      ['start a waker', 'or this one']
-    );
-    const items = await noWakerItems(store, source, now);
-    expect(source.due).toHaveBeenCalledWith(now);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      kind: 'no_waker',
-      ref: 'no-waker',
-      project: null,
-      lastPass: '2026-12-01T00:00:00.000Z',
-      wakeWith: ['start a waker', 'or this one'],
+    // An ask whose workflow closed `other` offers its own options only; a name is passed on.
+    const closed = await askQueueItem(store, {
+      ...stored,
+      ask: { ...stored.ask, name: 'route', other: false },
     });
-    expect(
-      items[0]?.continuations.map(due => [due.runId, due.workflow, due.project?.key ?? null])
-    ).toEqual([
-      ['a', 'wf-a', '_cwd/web'],
-      ['b', 'wf-b', '_cwd/api'],
-      ['c', 'wf-c', '_cwd/web'],
-      ['d', 'wf-d', null],
-    ]);
-  });
-
-  test('are none while a waker may pass, without reading what is due, or when nothing is due', async () => {
-    const passing = sourceOf([dueRun('a', 'web')], undefined);
-    expect(await noWakerItems(store, passing, now)).toEqual([]);
-    expect(passing.due).not.toHaveBeenCalled();
-    expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
-  });
-});
-
-describe('the commands that start a waker', () => {
-  test('are the wake job and a server on the database store, and the wake job alone on the file store, which no server serves', () => {
-    expect(wakerCommands('database')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve']);
-    expect(wakerCommands('files')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
-  });
-
-  test('leave out the server when a `--no-wake` server asks, since it is the server that wakes none', () => {
-    expect(wakerCommands('database', { noWakeServer: true })).toEqual([
-      WAKE_SCHEDULE_INSTALL_COMMAND,
-    ]);
-    expect(wakerCommands('files', { noWakeServer: true })).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
+    expect(closed.options.map(option => option.id)).toEqual(['land', 'drop']);
+    expect(closed).not.toHaveProperty('other');
+    expect(closed).toMatchObject({ name: 'route', message: 'Merge it?' });
   });
 });
 
@@ -339,6 +259,7 @@ describe('a refused restart', () => {
           itemKey: 'ITEM-1',
           refusal: { reason: 'launch_preparation_failed', problem },
           refusedAt: '2026-12-14T10:00:00.000Z',
+          messages: null,
           causedBy: null,
           restartOf: 'run-1',
           retryable: true,
@@ -432,6 +353,7 @@ describe('a refused start on an item that may end', () => {
     itemKey: item?.key ?? 'ITEM-0',
     refusal: { reason: 'no_default_provider' },
     refusedAt: '2026-12-14T10:00:00.000Z',
+    messages: null,
     causedBy: null,
     restartOf: null,
     retryable: true,
@@ -482,7 +404,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   });
   const itemOf = async (run: WorkflowRun) => {
     const [item] = await runFailedItems({
-      listRunFailures: async () => [run],
+      listRunFailures: async () => [{ run }],
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
@@ -492,7 +414,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item;
@@ -505,6 +427,18 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       error: 'boom',
       resumeAfterFix: true,
     });
+  });
+
+  test('shortens a long error of a run without a terminal record, and says where the rest is', async () => {
+    const run = failedRun('unhandled_error', kept);
+    const error = `exit 3\n${'x'.repeat(5000)}\nfix it: run setup first`;
+    const text = attentionItemWithoutRunLines(
+      await itemOf({ ...run, metadata: { ...run.metadata, error } })
+    )[0];
+    expect(text).toStartWith('build failed: exit 3 xxx');
+    expect(text).toContain('characters left out; all of it: archon workflow get run-9]');
+    expect(text).toEndWith('fix it: run setup first');
+    expect(text!.length).toBeLessThan(800);
   });
 
   test('is not marked once its files are retired, nor for another stop reason', async () => {
@@ -632,7 +566,7 @@ describe('a launch failure on a merged item', () => {
     runsById: Record<string, WorkflowRun> = sourceRuns
   ) =>
     runFailedItems({
-      listRunFailures: async () => runs,
+      listRunFailures: async () => runs.map(run => ({ run })),
       listEventsForRuns: async () => new Map(),
       getItem: async () => ({ id: 'item-1', projectKey: 'acme/web', key: 'pr-7' }),
       getItemPriority: async () => null,
@@ -642,7 +576,7 @@ describe('a launch failure on a merged item', () => {
       listItemLinks: async () => [],
       getItemMerge,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
 
   test('hides a restart started after the merge when its hand-off source run ended before the merge, while keeping post-merge hand-offs and unreadable sources listed', async () => {

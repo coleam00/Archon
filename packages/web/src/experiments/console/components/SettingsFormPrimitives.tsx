@@ -72,3 +72,37 @@ export function UninstalledProviderOption({
   if (provider === '' || providers.some(p => p.id === provider)) return null;
   return <option value={provider}>{provider} (not installed)</option>;
 }
+
+/** A settings panel's last row: what `children` adds, the save error and the save button. */
+export function SaveBar({
+  dirty,
+  saving,
+  error,
+  onSave,
+  children,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  error: string | null;
+  onSave: () => void;
+  children?: ReactNode;
+}): ReactElement {
+  return (
+    <div className="mt-4.5 flex items-center justify-between gap-3">
+      {children}
+      <div className="ml-auto flex items-center gap-3">
+        {error !== null ? (
+          <span className="font-mono text-console-11 text-error">{error}</span>
+        ) : null}
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={!dirty || saving}
+          className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
+        >
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
+      </div>
+    </div>
+  );
+}

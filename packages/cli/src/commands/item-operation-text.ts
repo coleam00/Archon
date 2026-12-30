@@ -8,10 +8,10 @@
 import type { itemListOperationEntries } from '@archon/core/operations/item-list-operations';
 import type { itemOperationEntries } from '@archon/core/operations/item-operations';
 import type { ItemListEntry, ItemWaitsOn } from '@archon/workflows/item-list';
-import { describeAwaited, describeHoldScope } from '@archon/workflows/schemas/hold';
+import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { OperationText } from './operator-operations';
-import { minute, prioritySourceText } from './workflow-item-text';
+import { minute, openConditionText, prioritySourceText } from './workflow-item-text';
 
 type ItemEntries = typeof itemOperationEntries & typeof itemListOperationEntries;
 
@@ -54,7 +54,7 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
     case 'hold':
       return wait.until === null
         ? `the hold on ${describeHoldScope(wait.target)} (${wait.id})`
-        : `${describeAwaited(wait.until)}: ${wait.until.read.why} (hold ${wait.id} on ${describeHoldScope(wait.target)})`;
+        : openConditionText(wait, wait.until);
     case 'time':
       return `${minute(wait.until)}, when run ${wait.runId} continues`;
     case 'signal':

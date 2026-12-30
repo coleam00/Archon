@@ -155,7 +155,9 @@ describe('plugins the config runs, in doctor and plugin list', () => {
     const env = { ARCHON_HOME: home };
     const results = [
       await captureCommand(env, () =>
-        doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
+        doctorCommand({
+          checks: { forge: () => checkForgeConfig(env), chat: () => checkChatConfig(env) },
+        })
       ),
       await captureCommand(env, () =>
         listPlugins({

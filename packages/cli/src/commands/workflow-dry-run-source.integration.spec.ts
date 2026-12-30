@@ -129,4 +129,53 @@ describe('the definitions a dry run reads on a git checkout', () => {
 
     expect(result.trace.map(entry => entry.nodeId)).toEqual(['landed']);
   });
+
+  test('a dry run starts with the pack settings landed on the base, as the real run would', async () => {
+    const { fx, upstream } = landedFixture();
+    const pack = join(upstream, '.archon', 'workflows', 'kit');
+    write(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  token: { required: true }\n');
+    write(join(pack, 'packed', 'packed.yaml'), sample('packed').replace('sample', 'packed'));
+    git(upstream, 'add', '-A');
+    commit(upstream, 'pack');
+    git(upstream, 'push', '-q', 'origin', 'main');
+    await removeTempTree(fx.target);
+    Bun.spawnSync(['git', 'clone', '-q', join(fx.scratch, 'remote.git'), fx.target]);
+    write(join(upstream, '.archon', 'packs', 'kit.yaml'), 'settings:\n  token: landed\n');
+    git(upstream, 'add', '-A');
+    commit(upstream, 'settings');
+    git(upstream, 'push', '-q', 'origin', 'main');
+
+    // Without the landed file the required setting is unset, which refuses the dry run.
+    const result = await dryRun(fx, 'packed');
+
+    expect(result.outcome).toBe('completed');
+  });
+});
+
+test('the JSON of a dry run gives what executed code returned once, as the output text', async () => {
+  const fx = fixture();
+  write(
+    join(fx.target, '.archon', 'workflows', 'typed.yaml'),
+    `name: typed
+description: typed
+nodes:
+  - id: check
+    bash: echo '{"answer":"computed"}'
+    output_format: { type: object, properties: { answer: { type: string } } }
+`
+  );
+  const printed = await captureWorkflowCommand(fx.home, async () => {
+    await workflowDryRunCommand(fx.target, 'typed', '', { execCode: true, json: true });
+  });
+  // Read raw: the result schema would strip a field it does not know.
+  expect((JSON.parse(printed.stdout) as DryRunResult).trace).toEqual([
+    {
+      nodeId: 'check',
+      nodeType: 'bash',
+      state: 'completed',
+      reason: 'executed locally',
+      resolvedText: `echo '{"answer":"computed"}'`,
+      output: '{"answer":"computed"}',
+    },
+  ]);
 });

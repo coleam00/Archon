@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, expect, it, spyOn, test } from 'bun:test';
+import { describe, expect, it, setSystemTime, spyOn, test } from 'bun:test';
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,16 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
 import * as processTools from '@archon/paths/plugin-process';
 import * as windowsTree from '@archon/paths/windows-process-tree';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
+import { forgetRunTrees, keepForRun } from './run-trees';
 import {
   buildSubprocessDockerArgs,
   execOwnedProcessGroup,
   containerCommandName,
+  endRunProcessTrees,
   isSubprocessTimeout,
   NODE_OUTPUT_MAX_BYTES,
   recordNodeProcessTrees,
@@ -65,13 +68,60 @@ posixOnly('an owned probe group reports a surviving tree even after root success
   }
 });
 
-/** The Windows process table showing `pids`: the root of the stubbed tree, or children of it. */
-function listsWindowsProcesses(pids: readonly number[]) {
-  return spyOn(windowsTree, 'readWindowsProcesses').mockImplementation(() => ({
-    takenAt: windowsTree.toFileTime(Date.now()),
-    rows: pids.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: null })),
-  }));
+/**
+ * The Windows process table showing `pids`: the root of the stubbed tree, or children of it.
+ * They stay for `reads` reads, always by default. Each read takes 2 s on a clock the caller
+ * restores with `setSystemTime()`, so the wait for them to leave ends without passing.
+ */
+function listsWindowsProcesses(pids: readonly number[], reads = Infinity) {
+  let read = 0;
+  return spyOn(windowsTree, 'readWindowsProcesses').mockImplementation(() => {
+    setSystemTime(new Date(Date.now() + 2000));
+    const listed = read++ < reads ? pids : [];
+    return {
+      takenAt: windowsTree.toFileTime(Date.now()),
+      rows: listed.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: null })),
+    };
+  });
 }
+
+/** What a run's end reports of a Windows node whose root exited and left process 77 listed. */
+async function endWindowsLeftover(reads?: number): Promise<{ left: string[]; read: number }> {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const child = Object.defineProperties(new childProcess.ChildProcess(), {
+    pid: { value: 424242 },
+    exitCode: { value: 0 },
+  });
+  const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+  const table = listsWindowsProcesses([77], reads);
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  const run = { runId: 'windows-leftover', nodeId: 'build' };
+  try {
+    const tree = spawnOwnedTree('mock-node', [], { stdio: ['ignore', 'pipe', 'pipe'] });
+    await keepForRun({ ...run, pgid: 424242, tree, killed: false, outputHeld: false });
+    return { left: await endRunProcessTrees(run.runId), read: table.mock.calls.length };
+  } finally {
+    forgetRunTrees(run.runId);
+    Object.defineProperty(process, 'platform', platform);
+    table.mockRestore();
+    spawn.mockRestore();
+    setSystemTime();
+  }
+}
+
+test('a Windows leftover that is only exiting is confirmed gone at the run end', async () => {
+  // Listed when the node ended and once more at the run's end, then gone.
+  expect(await endWindowsLeftover(2)).toEqual({ left: [], read: 3 });
+});
+
+test('a Windows leftover still listed after the wait is reported with its pid', async () => {
+  const { left, read } = await endWindowsLeftover();
+  expect(left).toEqual([
+    'process group 424242 of node build (its root exited, and the tree can no longer be reached: 77)',
+  ]);
+  // Read as the node ended, then more than once while the run's end waited.
+  expect(read).toBeGreaterThan(2);
+});
 
 test.each([
   { exit: 'running', terminationFails: false, left: [] },
@@ -137,6 +187,7 @@ test.each([
     table.mockRestore();
     terminate.mockRestore();
     spawn.mockRestore();
+    setSystemTime();
   }
 });
 
@@ -192,6 +243,7 @@ test.each([false, true])(
       table.mockRestore();
       terminate.mockRestore();
       spawn.mockRestore();
+      setSystemTime();
     }
   }
 );

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
 import {
   collectCredentialValues,
+  MIN_PROCESS_SECRET_LENGTH,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
@@ -101,7 +102,7 @@ function startProcess(
     ...collectCredentialValues(
       options.env ?? {},
       options.protectedEnvKeys,
-      Object.values(options.env ?? {}).filter(value => value.length >= 8)
+      Object.values(options.env ?? {}).filter(value => value.length >= MIN_PROCESS_SECRET_LENGTH)
     ),
   ];
   secrets.push(...secrets.map(value => JSON.stringify(value).slice(1, -1)));

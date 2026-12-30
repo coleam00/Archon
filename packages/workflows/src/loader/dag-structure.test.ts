@@ -133,7 +133,11 @@ nodes:
 });
 
 describe('$node.execution.checkoutStart bindings (#3375)', () => {
-  const load = (withValue: string, producerBody = 'prompt: work'): ParseResult =>
+  const load = (
+    withValue: string,
+    producerBody = 'prompt: work',
+    dependsOn = 'implement'
+  ): ParseResult =>
     parseWorkflow(
       `
 name: checkout-binding
@@ -144,7 +148,7 @@ nodes:
   - id: guard
     script: guard
     runtime: bun
-    depends_on: [implement]
+    depends_on: [${dependsOn}]
     with:
       baseline: ${JSON.stringify(withValue)}
 `,
@@ -154,6 +158,13 @@ nodes:
   it('accepts a whole binding to an upstream node that executes against the checkout', () => {
     const result = load('$implement.execution.checkoutStart');
     expect(result.error).toBeNull();
+  });
+
+  it('rejects a producer that is not upstream', () => {
+    const result = load('$implement.execution.checkoutStart', undefined, '');
+    expect(result.error?.error).toBe(
+      "Node 'guard' field 'with.baseline' references '$implement.execution.checkoutStart', which is not an upstream dependency — add 'implement' to 'guard'.depends_on so its output is produced first"
+    );
   });
 
   it('rejects the reference inside other text', () => {

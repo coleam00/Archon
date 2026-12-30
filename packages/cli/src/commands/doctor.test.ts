@@ -1,77 +1,121 @@
-import { describe, it, expect, spyOn, afterEach, beforeEach } from 'bun:test';
-import { doctorCommand } from './doctor';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { getLogLevel, setLogLevel } from '@archon/paths';
+import { captureStreams } from '../test-support/command';
+import type { CheckResult } from './doctor-check';
+import { doctorCommand, type DoctorChecks, type DoctorReport } from './doctor';
+
+const pass = (label: string) => (): CheckResult => ({ label, status: 'pass', message: 'ok' });
+const problem = (label: string, status: 'warn' | 'fail' | 'skip') => (): CheckResult => ({
+  label,
+  status,
+  message: `${label} says ${status}`,
+});
+const throwing = (): never => {
+  throw new Error('blew up');
+};
+const rejecting = async (): Promise<never> => throwing();
 
 describe('doctorCommand', () => {
-  let logSpy: ReturnType<typeof spyOn<Console, 'log'>>;
+  let log: ReturnType<typeof spyOn<Console, 'log'>>;
+  const level = getLogLevel();
 
   beforeEach(() => {
-    logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    // As the CLI sets it for --json, so a log line cannot reach stdout here either.
+    setLogLevel('silent');
+    log = spyOn(console, 'log').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    logSpy.mockRestore();
+    log.mockRestore();
+    setLogLevel(level);
   });
 
-  const passing = (label: string) => async () =>
-    ({ label, status: 'pass', message: 'ok' }) as const;
-  const failing = (label: string) => async () =>
-    ({ label, status: 'fail', message: 'broken' }) as const;
-  const skipping = (label: string) => async () =>
-    ({ label, status: 'skip', message: 'no token' }) as const;
-  const warning = (label: string) => async () =>
-    ({ label, status: 'warn', message: 'worth knowing' }) as const;
-  const throwing = (label: string) => async (): Promise<never> => {
-    throw new Error(`${label} blew up`);
-  };
+  /** The exit code and the text report. */
+  async function text(checks: DoctorChecks): Promise<{ exit: number; printed: string }> {
+    log.mockClear();
+    const exit = await doctorCommand({ checks });
+    return { exit, printed: log.mock.calls.map(([line]) => `${String(line)}\n`).join('') };
+  }
 
-  const summary = (): string | undefined =>
-    logSpy.mock.calls.map(args => String(args[0] ?? '')).at(-1);
+  /** The exit code and the document, which must be all of stdout. */
+  async function json(checks: DoctorChecks): Promise<{ exit: number; report: DoctorReport }> {
+    log.mockClear();
+    const { value: exit, stdout } = await captureStreams(() =>
+      doctorCommand({ json: true, checks })
+    );
+    expect(log).not.toHaveBeenCalled();
+    return { exit, report: JSON.parse(stdout) as DoctorReport };
+  }
 
-  it('returns 0 when every check passes', async () => {
-    const exit = await doctorCommand([passing('A'), passing('B')]);
-    expect(exit).toBe(0);
-    expect(summary()).toBe('All checks passed.');
+  it('prints every result of every check, then how many failed', async () => {
+    expect(
+      await text({
+        a: pass('A'),
+        b: () => [problem('B', 'warn')(), problem('C', 'skip')()],
+        d: rejecting,
+        e: throwing,
+        f: problem('F', 'fail'),
+      })
+    ).toEqual({
+      exit: 1,
+      printed: [
+        'archon doctor — verifying your setup\n',
+        '✓ A: ok',
+        '! B: B says warn',
+        '○ C: C says skip',
+        '✗ unknown: check threw: blew up',
+        '✗ unknown: check threw: blew up',
+        '✗ F: F says fail',
+        '',
+        '3 check(s) failed. Run `archon setup` to reconfigure.',
+        '',
+      ].join('\n'),
+    });
   });
 
-  it('returns 0 when checks are pass + skip (skip is not a failure)', async () => {
-    const exit = await doctorCommand([passing('A'), skipping('B')]);
-    expect(exit).toBe(0);
-  });
-
-  it('returns 1 when any check fails', async () => {
-    const exit = await doctorCommand([passing('A'), failing('B')]);
+  it('with --json, prints each result with its check and state', async () => {
+    expect(await json({ a: pass('A'), b: pass('B') })).toEqual({
+      exit: 0,
+      report: {
+        ok: true,
+        directory: process.cwd(),
+        checks: [
+          { check: 'a', label: 'A', status: 'pass', message: 'ok' },
+          { check: 'b', label: 'B', status: 'pass', message: 'ok' },
+        ],
+      },
+    });
+    const { exit, report } = await json({
+      several: () => [problem('A', 'fail')(), problem('B', 'fail')()],
+      c: pass('C'),
+    });
     expect(exit).toBe(1);
+    expect(report.ok).toBe(false);
+    expect(report.checks).toEqual([
+      { check: 'several', label: 'A', status: 'fail', message: 'A says fail' },
+      { check: 'several', label: 'B', status: 'fail', message: 'B says fail' },
+      { check: 'c', label: 'C', status: 'pass', message: 'ok' },
+    ]);
   });
 
-  it('counts a thrown check as a failure (allSettled rejection branch)', async () => {
-    const exit = await doctorCommand([passing('A'), throwing('B')]);
+  it('with --json, a check that throws is a failed check under its own id', async () => {
+    const { exit, report } = await json({ a: rejecting, b: throwing, c: pass('C') });
     expect(exit).toBe(1);
+    expect(report.ok).toBe(false);
+    const threw = { label: 'unknown', status: 'fail', message: 'check threw: blew up' } as const;
+    expect(report.checks).toEqual([
+      { check: 'a', ...threw },
+      { check: 'b', ...threw },
+      { check: 'c', label: 'C', status: 'pass', message: 'ok' },
+    ]);
   });
 
-  it('continues after a thrown check (Promise.allSettled does not short-circuit)', async () => {
-    const exit = await doctorCommand([throwing('A'), passing('B'), failing('C')]);
-    // 1 throw + 1 fail = 2 failures, but exit code is still 1.
-    expect(exit).toBe(1);
-    // Verify all three were rendered (one per ✓/✗/unknown line).
-    const renderedLines = logSpy.mock.calls
-      .map(args => String(args[0] ?? ''))
-      .filter(s => s.startsWith('✓') || s.startsWith('✗') || s.startsWith('○'));
-    expect(renderedLines.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('a warn is not a failure: exit 0, but it is still rendered', async () => {
-    // `warn` reports a defect the operator should see on an install that
-    // works (e.g. an expired-but-refreshable Pi access token). It must not
-    // flip the exit code — that would break CI on healthy installs — yet it
-    // must still reach the operator rather than being swallowed.
-    const exit = await doctorCommand([passing('A'), warning('B')]);
+  it('a warning or a skip does not change the exit code', async () => {
+    const checks = { a: pass('A'), b: problem('B', 'warn'), c: problem('C', 'skip') };
+    const { exit, printed } = await text(checks);
     expect(exit).toBe(0);
-    expect(summary()).toBe('No check failed; 1 warning(s) above.');
-
-    const warnLine = logSpy.mock.calls
-      .map(args => String(args[0] ?? ''))
-      .find(s => s.startsWith('!'));
-    expect(warnLine).toContain('B');
-    expect(warnLine).toContain('worth knowing');
+    expect(printed).toEndWith('\nNo check failed; 1 warning(s) above.\n');
+    expect(await json(checks)).toMatchObject({ exit: 0, report: { ok: true } });
+    expect((await text({ a: pass('A') })).printed).toEndWith('\nAll checks passed.\n');
   });
 });

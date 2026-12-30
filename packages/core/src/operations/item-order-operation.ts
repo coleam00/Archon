@@ -45,12 +45,13 @@ import { targetProjectSchema } from './run-target';
 import {
   answerStart,
   startStandingOf,
-  startUnreadableRefusalSchema,
+  notBegunRefusalSchemas,
   startRefusedRefusals,
-  startUnreadableRefusals,
+  notBegunRefusals,
 } from './start-read-back';
+import type { StartRetrierDeps } from './start-retrier';
 
-export interface ItemOrderDeps {
+export interface ItemOrderDeps extends StartRetrierDeps {
   /** The one attention queue and item read of the surface (`operatorAttentionQueue`). */
   queue: ItemReadSource;
   itemOrder: {
@@ -94,7 +95,7 @@ export const itemOrderRefusals = refusalSet({
       reason: z.string(),
       refusal: bindingRefusalSchema.optional(),
     }),
-    startUnreadableRefusalSchema,
+    ...notBegunRefusalSchemas,
     inputInvalidRefusalSchema,
   ]),
   byCode: {
@@ -139,7 +140,7 @@ export const itemOrderRefusals = refusalSet({
         "The repository's binding was found, but it cannot start the item. The message says what to fix.",
     },
     ...startRefusedRefusals,
-    ...startUnreadableRefusals,
+    ...notBegunRefusals,
   },
 });
 
@@ -326,6 +327,7 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
       'binding_unusable',
       'refused',
       'start_unreadable',
+      'start_not_prepared',
     ],
   },
   run: async (deps, input, actor) => {
@@ -334,12 +336,15 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
     const resolved = await resolveOrder(deps.itemOrder, input);
     if (!resolved.ok) return refuse(resolved.refusal);
     const { order } = resolved;
-    const recorded = await recordOrder(deps, order, { priority: input.priority, caller });
+    const recorded = await recordOrder(deps, order, {
+      priority: input.priority,
+      caller: caller && { kind: 'run', ...caller },
+    });
     if (!recorded.ok) return refuse(recorded.refusal);
     const { receiptId, acceptance } = recorded;
     await started([acceptance]);
-    const read = await answerStart(host.deps.store, receiptId, acceptance);
-    if ('unreadable' in read) return refuse(read.unreadable);
+    const read = await answerStart(deps, host.deps.store, receiptId, acceptance);
+    if ('notBegun' in read) return refuse(read.notBegun);
     const refusal = refusalOfOrder(order.item.key, receiptId, read);
     if (refusal !== undefined) return refuse(refusal);
     const { binding } = order.binding.config;

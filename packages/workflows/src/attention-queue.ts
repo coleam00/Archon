@@ -135,9 +135,9 @@ export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'cont
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
 /** The queue item of a queued request on a host this install does not drain. */
 export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
-/** The queue item of a condition that can no longer be met. */
+/** The queue item of a condition that waits for good unless someone acts. */
 export type UnmetHoldQueueItem = Extract<AttentionQueueItem, { kind: 'unmet_hold' }>;
-/** The queue item of a host whose last drain failed while starts wait on it. */
+/** The queue item of a host that could not start work waiting on it. */
 export type DrainFailedQueueItem = Extract<AttentionQueueItem, { kind: 'drain_failed' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */

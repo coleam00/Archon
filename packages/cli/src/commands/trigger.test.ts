@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fireItemKey } from '@archon/core/workflows/fire-binding';
+import { fireItemKey, fireItemWithoutInstall } from '@archon/core/workflows/fire-binding';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
@@ -44,6 +44,32 @@ describe('the item a fire starts on', () => {
     await expect(
       fireItemKey({ ...fire, inherited, config: mapped, eventInputs: { other: 1 } })
     ).rejects.toThrow();
+  });
+});
+
+describe('the item of a fire that has no install to read', () => {
+  const file = (config: typeof unmapped) => ({ source: { file: 'fire.json', config } });
+  const rule = { source: null };
+  const eventInputs = { number: 7 };
+
+  test.each([
+    ['--item on a rule', { ...rule, item: 'named' }, { kind: 'key', key: 'named' }],
+    ['--no-item on a rule', { ...rule, noItem: true }, { kind: 'none' }],
+    ['a rule, whose mapping is unknown', { ...rule, priority: true }, { kind: 'unsettled' }],
+    ['a file that maps its item', file(mapped), { kind: 'key', key: 'issue-7' }],
+    ['a file that would inherit the run item', file(unmapped), { kind: 'unsettled' }],
+  ] as const)('%s', async (_, fired, expected) => {
+    expect(await fireItemWithoutInstall({ eventInputs, ...fired })).toEqual(expected);
+  });
+
+  test('refuses priority on no item, and a file that needs an ended run', async () => {
+    await expect(
+      fireItemWithoutInstall({ ...rule, eventInputs, noItem: true, priority: true })
+    ).rejects.toThrow('--priority needs an item');
+    const ended = { ...unmapped, on: { runEnded: { checkout: 'continue' } } } as never;
+    await expect(fireItemWithoutInstall({ ...file(ended), eventInputs })).rejects.toThrow(
+      'on.runEnded.checkout'
+    );
   });
 });
 

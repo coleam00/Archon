@@ -9,6 +9,7 @@ import {
   isIncludeDirective,
   collectLoopBodyNodeIds,
 } from '../schemas';
+import { isBindingDirectiveShape } from '../schemas/node-bindings';
 import { attentionOptionSchema } from '../schemas/wait-node';
 import {
   parseWhenExpression,
@@ -31,6 +32,7 @@ import {
 import { visitNodeTemplateSlots, type TemplateSurface } from '../template-walker';
 import {
   COMPILED_LOOP_COMMAND,
+  readComposedMeta,
   resolveIncludeOutputAliases,
   type IncludeCommandContent,
   type LoopWithCompiledCommand,
@@ -218,10 +220,117 @@ export interface DagScope {
   readonly enclosingNodes: ReadonlyMap<string, AuthoredNode> | undefined;
   readonly includeAliases: ReadonlyMap<string, string> | undefined;
   readonly sessionInputs: ReadonlySet<string> | undefined;
-  readonly eligibleResumeSources: ReadonlyMap<string, AuthoredNode> | undefined;
   readonly loopBodyIds: ReadonlySet<string> | undefined;
   readonly commandContents: ReadonlyMap<string, IncludeCommandContent> | undefined;
-  transitiveDepsOf(nodeId: string): Set<string>;
+  /** The loop_group whose body this scope is, and the scope that holds the group. */
+  readonly within: LoopBodyPosition | undefined;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun: boolean;
+  /** The nodes upstream of `nodeId`, those of the enclosing scopes included. */
+  upstreamOf(nodeId: string): ReadonlySet<string>;
+}
+
+export interface LoopBodyPosition {
+  readonly scope: DagScope;
+  readonly groupId: string;
+}
+
+/** A node as its author wrote it: an inlined node by its own id and workflow. */
+export function describeNode(node: AuthoredNode): string {
+  if (isIncludeDirective(node)) return `include '${node.id}' of workflow '${node.include}'`;
+  const composed = readComposedMeta(node);
+  return composed === undefined
+    ? `node '${node.id}'`
+    : `node '${composed.nodeId}' inside included workflow '${composed.origin}'`;
+}
+
+/**
+ * Why `readerId` may not read what `producerId` recorded, or null when it may. A read is
+ * sound only when the producer is upstream: otherwise nothing makes the reader wait, and what
+ * it finds, usually an empty text, depends on timing. An outer producer is upstream of a loop_group
+ * body through the group, so the dependency that is missing there is the group's.
+ *
+ * An id no scope holds is not judged here; the checks for unknown nodes report it.
+ */
+function outputOrderProblem(readerId: string, producerId: string, scope: DagScope): string | null {
+  if (scope.admittedRun || scope.upstreamOf(readerId).has(producerId)) return null;
+  // The producer's scope, and the member of it that is the reader or holds the reader.
+  let holder = scope;
+  let memberId = readerId;
+  while (!holder.nodesById.has(producerId)) {
+    if (holder.within === undefined) return null;
+    memberId = holder.within.groupId;
+    holder = holder.within.scope;
+  }
+  if (memberId === producerId) {
+    return memberId === readerId
+      ? 'which is the node itself; a node cannot read its own output'
+      : `which encloses it, so its output is recorded only after '${readerId}' has run`;
+  }
+  // An include's nodes carry the ids expansion gave them; its author wrote the include.
+  const member = holder.nodesById.get(memberId);
+  const reader = (member && readComposedMeta(member)?.includes[0]) ?? memberId;
+  const producer = authoredProducerId(producerId, scope);
+  if (holder.upstreamOf(producerId).has(memberId)) {
+    return `which is not an upstream dependency: '${producer}' itself waits for '${reader}', so it always runs later`;
+  }
+  return `which is not an upstream dependency — add '${producer}' to '${reader}'.depends_on so its output is produced first`;
+}
+
+/** A producer id as its reader's author wrote it: an include's returned node by the include. */
+export function authoredProducerId(producerId: string, scope: DagScope): string {
+  return scope.includeAliases?.get(producerId) ?? producerId;
+}
+
+/** The load error for a `reference` that `field` of `reader` may not read, or null. */
+export function referenceOrderError(
+  reader: AuthoredNode,
+  field: string,
+  reference: string,
+  producerId: string,
+  scope: DagScope
+): string | null {
+  const problem = outputOrderProblem(reader.id, producerId, scope);
+  if (problem === null) return null;
+  const subject = describeNode(reader);
+  // A block's author knows the inputs its nodes were composed with as `inputs`.
+  const authoredField = field.replace(/^composed\./, '');
+  return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} field '${authoredField}' references '${reference}', ${problem}`;
+}
+
+/** The first `$node.output` in `text` whose producer is not upstream of `reader`. */
+function textOrderError(
+  reader: AuthoredNode,
+  field: string,
+  text: string,
+  scope: DagScope,
+  bodyNodes?: readonly AuthoredNode[]
+): string | null {
+  for (const [, producerId] of text.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))) {
+    if (producerId === INPUTS_SCOPE || bodyNodes?.some(({ id }) => id === producerId)) continue;
+    const reference = outputRefText(authoredProducerId(producerId, scope), undefined);
+    const error = referenceOrderError(reader, field, reference, producerId, scope);
+    if (error !== null) return error;
+  }
+  return null;
+}
+
+/**
+ * The order of the references an include's `with:` holds, where its author wrote them.
+ * Expansion copies them into the block, where the same rule would name the block's nodes.
+ */
+function checkIncludeArguments(node: AuthoredNode, scope: DagScope): string | null {
+  if (!isIncludeDirective(node)) return null;
+  for (const [name, value] of Object.entries(node.with ?? {})) {
+    const error =
+      typeof value === 'string'
+        ? textOrderError(node, `with.${name}`, value, scope)
+        : isBindingDirectiveShape(value)
+          ? textOrderError(node, `with.${name}.from`, value.from, scope)
+          : null;
+    if (error !== null) return error;
+  }
+  return null;
 }
 
 /** A runtime-substituted text slot whose node-output references are checked. */
@@ -241,13 +350,14 @@ interface OutputPathRef {
 }
 
 /**
- * Every runtime-substituted node-output reference of `node` points to a known node in its
- * current or enclosing loop scope, and no `when:` compares a free-form AI output to a literal.
+ * Every runtime-substituted node-output reference of `node` points to a known node upstream
+ * of it, and no `when:` compares a free-form AI output to a literal.
  */
 export function checkNodeReferences(node: AuthoredNode, scope: DagScope): string | null {
   return (
     checkTemplateReferences(node, scope) ??
-    checkWaitReferences(node, scope) ??
+    checkIncludeArguments(node, scope) ??
+    checkWaitOptions(node, scope) ??
     checkWhenCondition(node, scope)
   );
 }
@@ -320,24 +430,26 @@ function commandBodySource(
 
 function checkTemplateReferences(node: AuthoredNode, scope: DagScope): string | null {
   for (const source of templateReferenceSources(node, scope)) {
-    const error = checkTemplateReferenceSource(node.id, source, scope);
+    const error = checkTemplateReferenceSource(node, source, scope);
     if (error !== null) return error;
   }
   return null;
 }
 
 function checkTemplateReferenceSource(
-  nodeId: string,
+  node: AuthoredNode,
   source: TemplateReferenceSource,
   scope: DagScope
 ): string | null {
+  const nodeId = node.id;
   const unsupported = unsupportedReferenceError(nodeId, source);
   if (unsupported !== null) return unsupported;
   const refs = textOutputPathRefs(source.text);
   return (
     unknownPriorNodeError(nodeId, source, refs, scope) ??
     declaredOutputPathError(nodeId, source, refs, scope) ??
-    unknownTemplateNodeError(nodeId, source, scope)
+    unknownTemplateNodeError(nodeId, source, scope) ??
+    textOrderError(node, source.field, source.text, scope, source.bodyNodes)
   );
 }
 
@@ -517,54 +629,14 @@ function unknownTemplateNodeError(
   return null;
 }
 
-function checkWaitReferences(node: AuthoredNode, scope: DagScope): string | null {
+function checkWaitOptions(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node) || !isWaitNode(node)) return null;
-  const { nodesById, enclosingNodes } = scope;
-  const waitSources: (readonly [string, string])[] = [];
-  if (node.wait.until !== undefined) waitSources.push(['wait.until', node.wait.until]);
-  if (node.wait.event !== undefined) waitSources.push(['wait.event', node.wait.event]);
-  if (node.wait.attention !== undefined) waitSources.push(['wait.attention', node.wait.attention]);
-  for (const [key, label] of Object.entries(node.wait.labels ?? {}))
-    waitSources.push([`wait.labels.${key}`, label]);
-  if (typeof node.wait.recommendation === 'string')
-    waitSources.push(['wait.recommendation', node.wait.recommendation]);
-  if (typeof node.wait.options === 'string') {
-    waitSources.push(['wait.options', node.wait.options]);
-    const shapeError = referencedOptionsShapeError(
-      node.wait.options,
-      id => nodesById.get(id) ?? enclosingNodes?.get(id)
-    );
-    if (shapeError !== undefined) return `Node '${node.id}' field 'wait.options': ${shapeError}`;
-  }
-  for (const [field, text] of waitSources) {
-    const error = waitProducerError(node.id, field, text, scope);
-    if (error !== null) return error;
-  }
-  return null;
-}
-
-function waitProducerError(
-  nodeId: string,
-  field: string,
-  text: string,
-  scope: DagScope
-): string | null {
-  const outputRefPattern = new RegExp(OUTPUT_REF_SOURCE, 'g');
-  let m: RegExpExecArray | null;
-  while ((m = outputRefPattern.exec(text)) !== null) {
-    const producerId = m[1];
-    if (
-      producerId === undefined ||
-      producerId === INPUTS_SCOPE ||
-      scope.enclosingNodes?.has(producerId)
-    ) {
-      continue;
-    }
-    if (!scope.transitiveDepsOf(nodeId).has(producerId)) {
-      return `Node '${nodeId}' field '${field}' references '$${producerId}.output', which is not an upstream dependency — add '${producerId}' to '${nodeId}'.depends_on so the wait condition is produced first`;
-    }
-  }
-  return null;
+  if (typeof node.wait.options !== 'string') return null;
+  const error = referencedOptionsShapeError(
+    node.wait.options,
+    id => scope.nodesById.get(id) ?? scope.enclosingNodes?.get(id)
+  );
+  return error === undefined ? null : `Node '${node.id}' field 'wait.options': ${error}`;
 }
 
 function checkWhenCondition(node: AuthoredNode, scope: DagScope): string | null {
@@ -589,6 +661,7 @@ function checkWhenCondition(node: AuthoredNode, scope: DagScope): string | null 
   }
   return (
     unknownWhenNodeError(node.id, node.when, expression, scope) ??
+    whenOrderError(node, node.when, expression, scope) ??
     wholeOutputComparisonError(node.id, expression, scope)
   );
 }
@@ -607,6 +680,23 @@ function unknownWhenNodeError(
     if (ref.kind !== 'node') continue;
     if (scope.nodesById.has(ref.nodeId) || scope.enclosingNodes?.has(ref.nodeId)) continue;
     return `Node '${nodeId}' field 'when' references unknown node '${when.slice(...refSpan)}'. In a composed workflow, pass caller data through declared 'inputs:' and caller 'with:' instead of referencing a caller node directly`;
+  }
+  return null;
+}
+
+function whenOrderError(
+  node: AuthoredNode,
+  when: string,
+  expression: readonly (readonly WhenAtom[])[],
+  scope: DagScope
+): string | null {
+  for (const { ref, refSpan } of expression.flat()) {
+    if (ref.kind !== 'node') continue;
+    const reference = when
+      .slice(...refSpan)
+      .replace(ref.nodeId, authoredProducerId(ref.nodeId, scope));
+    const error = referenceOrderError(node, 'when', reference, ref.nodeId, scope);
+    if (error !== null) return error;
   }
   return null;
 }
