@@ -102,7 +102,7 @@ archon workflow try --workflow my-draft --project my-app --source ../my-app-draf
 
 ## When the start waits or is refused
 
-A start waits when its slot is full, or when another run has the item or the checkout. It already has an id: `archon workflow get <run-id>` says what it waits for, and `archon trigger withdraw --request <run-id>` drops it. Pass `--no-queue` to refuse instead of waiting.
+A start waits when its slot is full, or when another run has the item or the checkout. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting.
 
 A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. [Starts](/guides/starts/) covers holds, capacity and refused starts.
 
