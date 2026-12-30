@@ -71,7 +71,10 @@ export async function prepareCodeExecution(
           issueContext: '',
           typedArtifactsFile: probe?.typedArtifactsFile ?? '',
           nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
-          nodeExecution: execution ?? null,
+          nodeExecution:
+            execution === undefined
+              ? null
+              : { ...execution, simulation: { noticesFile: ctx.noticesFile } },
           inputEnvKeys: Object.keys(inputs.env),
         }),
       },

@@ -168,13 +168,12 @@ export function attachComposedFanOutBody(node: object, body: readonly DagNode[])
  * (`collapseWorkflowScope`) remove the workflow-level layer afterwards.
  *
  * Absent on purpose:
- *   - Run-owned fields (`worktree`, `container`, `budget`,
- *     `mutates_checkout`): decisions belonging to whoever started the run, not to the
- *     file that happens to hold a node. These stay workflow-level and are warned about
- *     when a composed workflow declares them.
+ *   - Run-owned fields (`RUN_OWNED_FIELDS` in `include/workflow-scope.ts`): decisions
+ *     belonging to whoever started the run, not to the file that happens to hold a node.
+ *     These stay workflow-level, and `archon validate workflows` reports one an include drops.
  *   - `webSearchMode`: node-affecting in spirit but the ONE workflow-level field with
  *     no node-level counterpart (#2556 settled that it keeps none), so there is nowhere
- *     to write it. It is a real hole in the invariant, stated in the drop-warning and in
+ *     to write it. It is a real hole in the invariant, stated in that report and in
  *     the authoring guide rather than papered over with a node-level field.
  */
 export const WORKFLOW_SCOPED_FIELDS = [

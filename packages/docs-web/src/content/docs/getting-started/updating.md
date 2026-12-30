@@ -35,7 +35,7 @@ Runs that failed because they lost access need `archon workflow resume --run <ru
 
 | Install | What differs |
 |---|---|
-| Quick installer | `--ref v0.21.1` picks a release. The old binary stays beside the new one as `archon.previous`. If the folder needs `sudo`, it stops before it holds anything and prints the installer command to run |
+| Quick installer | `--ref v0.21.1` picks a release. The old binary stays beside the new one as `archon.previous`. On Windows it waits up to 10 seconds for a file another program holds, then stops with the old binary in place. If the folder needs `sudo`, it stops before it holds anything and prints the installer command to run |
 | Homebrew | `--ref` is refused. It stops if the formula is pinned |
 | Source | Run it in the checkout. It moves the branch forward to its upstream; `--ref` picks another commit |
 | PostgreSQL, any install | Take your own dump first, then run `archon update --database-backed-up` |

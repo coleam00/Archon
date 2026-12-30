@@ -528,7 +528,10 @@ export function pendingWorkflowWaitDeadline(
  * filter, which applies this and the release rule (`releasedUsageLimitRuns`); the store
  * conformance suite pins the two together.
  */
-export function workflowWaitDue(wait: WorkflowDeadlineWaitContext, now: number): boolean {
+export function workflowWaitDue(
+  wait: Pick<WorkflowDeadlineWaitContext, 'kind' | 'resumeAt'> & { signaledAt?: string },
+  now: number
+): boolean {
   return (
     Date.parse(wait.resumeAt) <= now || (wait.kind === 'event' && wait.signaledAt !== undefined)
   );

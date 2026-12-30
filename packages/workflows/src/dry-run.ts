@@ -44,6 +44,7 @@ import {
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
+import { readDryRunNotices } from './dry-run/notices';
 import { simulateNodes } from './dry-run/simulate';
 
 export {
@@ -207,6 +208,7 @@ function createDryRunContext(
     artifactsDir: join(tempRoot, 'artifacts'),
     stateDir: join(tempRoot, 'state'),
     logDir: join(tempRoot, 'logs'),
+    noticesFile: join(tempRoot, 'notices.jsonl'),
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
     trace: [],
@@ -283,6 +285,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
           },
   });
   const outputs = new Map<string, NodeOutput>();
+  let notices: DryRunResult['notices'];
   try {
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
@@ -290,6 +293,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     await runWithRunRepository(repository, () =>
       simulateNodes(options.workflow.plan, outputs, ctx)
     );
+    notices = await readDryRunNotices(ctx.noticesFile);
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }
@@ -314,6 +318,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     unusedStubs: [...new Set([...Object.keys(ctx.stubs), ...Object.keys(ctx.iterationStubs)])]
       .filter(id => !ctx.consumedStubs.has(id))
       .sort(),
+    notices,
     ...(summary ? { summary } : {}),
   });
   return { result, computed: ctx.computed };
@@ -356,6 +361,7 @@ export function formatDryRunTrace(result: DryRunResult): string {
     '',
     ...result.trace.flatMap(formatDryRunTraceEntry),
   ];
+  if (result.notices.length > 0) lines.push('', ...result.notices.map(formatDryRunNotice));
   lines.push(
     '',
     `Simulation outcome: ${result.outcome}`,
@@ -395,6 +401,12 @@ export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const suffix = entry.reason ? ` — ${entry.reason}` : '';
   const iteration = entry.iteration ? ` [iteration ${String(entry.iteration)}]` : '';
   return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${suffix}`;
+}
+
+function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {
+  const from = node === null ? '' : ` from ${node}`;
+  const tags = Object.entries(labels).map(([key, value]) => ` [${key}=${value}]`);
+  return `Notice (not sent)${from}: ${text}${tags.join('')}`;
 }
 
 function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {

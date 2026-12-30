@@ -2,7 +2,10 @@ import type { z } from 'zod';
 import { CallingRunUnknownError } from '@archon/core/operations/item-act';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { CliCaller } from './cli-caller';
-import { nodeProcessIdentitySchema } from '@archon/workflows/schemas/node-execution';
+import {
+  nodeProcessIdentitySchema,
+  type NodeProcessIdentity,
+} from '@archon/workflows/schemas/node-execution';
 
 /** The run and node a CLI call made from inside a workflow node acts for. */
 export interface CallingNode {
@@ -14,6 +17,7 @@ const callingIdentitySchema = nodeProcessIdentitySchema.pick({
   runId: true,
   path: true,
   pack: true,
+  simulation: true,
 });
 
 /** The node identity the engine hands a node process, checked against `WORKFLOW_ID`. */
@@ -49,6 +53,14 @@ export function readCallingNode(runId: string, env: NodeJS.ProcessEnv): CallingN
  */
 export function readCallingPack(runId: string, env: NodeJS.ProcessEnv): string | undefined {
   return readNodeIdentity(runId, env).pack?.key;
+}
+
+/** Set when a dry run executes the calling node: no store knows its run. */
+export function readCallingSimulation(
+  runId: string,
+  env: NodeJS.ProcessEnv
+): NodeProcessIdentity['simulation'] {
+  return readNodeIdentity(runId, env).simulation;
 }
 
 /**

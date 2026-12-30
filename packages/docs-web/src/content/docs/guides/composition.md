@@ -47,7 +47,7 @@ Both name the workflow exactly, with no variables. Its result is `$<id>.output`:
 
 The nodes are put in when your workflow loads, named `<include>__<node>`, such as `review__inspect`. You see these names in logs, stubs and `archon workflow get`. Includes can nest three levels deep.
 
-**What comes along.** The nodes run on the `provider`, `model`, `effort` and other agent options of their own file. The included file's `worktree`, `container`, `budget`, `mutates_checkout`, `resource` and `webSearchMode` are dropped with a warning: set them on the workflow you start. Its `requires` counts for your run.
+**What comes along.** The nodes run on the `provider`, `model`, `effort` and other agent options of their own file. The included file's `worktree`, `container`, `budget`, `mutates_checkout`, `resource`, `observes` and `webSearchMode` are dropped: set them on the workflow you start. `archon validate workflows` says in an `INFO` line which ones that workflow does not set and what applies instead. It does not compare values, so a field you set yourself is not listed. Its `requires` counts for your run.
 
 **Order.** A node that depends on the include waits for all of its last nodes. A `when:` on the include skips all of it. If both the include and its first node have a `when:`, and one contains `||`, the workflow does not load.
 

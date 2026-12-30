@@ -165,6 +165,7 @@ function failure(
     missingStubs: [],
     toleratedMissingStubs: [],
     unusedStubs: [],
+    notices: [],
   };
   return fixtureOutputsFailure(
     { result, computed: new Map(computed === undefined ? [] : [['n', computed]]) },
