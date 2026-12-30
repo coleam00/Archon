@@ -263,6 +263,39 @@ export async function drainedHosts(store: RecordedHostsStore): Promise<ReadonlyS
   return new Set((await installHosts(store)).hostIds);
 }
 
+/** The hosts this install drains, as far as they can be known now. */
+export interface KnownDrainedHosts {
+  hostIds: ReadonlySet<string>;
+  /** False when the trigger files may name hosts that `hostIds` lacks. */
+  complete: boolean;
+}
+
+/**
+ * `drainedHosts` for the attention queue, which still lists everything else while the triggers
+ * directory cannot be listed. The hosts are then the ones `trigger-host.json` keeps, which this
+ * does not write, and `complete` is false: a host outside them may be one only an unlisted file
+ * names. The queue's `unread_trigger_files` item reports the directory. Any other fault throws.
+ */
+export async function knownDrainedHosts(store: RecordedHostsStore): Promise<KnownDrainedHosts> {
+  try {
+    return { hostIds: await drainedHosts(store), complete: true };
+  } catch (error) {
+    // This read throws only when the directory cannot be listed; a broken file is one of its failures.
+    const listed = await readTriggerFileHosts(getTriggersPath()).then(
+      () => true,
+      () => false
+    );
+    if (listed) throw error;
+  }
+  // Without the file or a pin, choosing the host would read the directory again.
+  const chosen =
+    process.env.ARCHON_TRIGGER_HOST?.trim() || readTriggerHostFile(getTriggerHostPath()) !== null;
+  return {
+    hostIds: new Set(chosen ? keptHosts(await installTriggerHost(store)) : []),
+    complete: false,
+  };
+}
+
 /**
  * Whether this install drains host `hostId`. The trigger files are read only for a host
  * `trigger-host.json` does not keep yet, so a known host is answered while they cannot be read.
