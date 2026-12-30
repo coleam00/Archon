@@ -9,8 +9,9 @@
  *
  * This module also owns how a drain is reported, so every surface reports it the same:
  * how a raw drain becomes the report (`queuedStartDrainOf`), with the starts it refused apart
- * from its failures, how a failure is explained (`drainFailureReasons`), and which waiting hosts
- * it did not cover (`undrainedHosts`).
+ * from its failures, how a drain that throws becomes a report too (`reportedDrain`), how a
+ * failure is explained (`drainFailureReasons`), and which waiting hosts it did not cover
+ * (`undrainedHosts`).
  * The same explanation is the cause a host's failed drain records for attention
  * (`recordHostDrain`), without the refused starts, which attention lists as themselves.
  */
@@ -21,9 +22,13 @@ import { refusedStartReportLines } from '@archon/workflows/attention-text';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { drainFault } from '../workflows/resource-start-drain-error';
 
-/** A drain that failed: its host, or none when a trigger file naming hosts did not read. */
+/**
+ * A drain that failed: its host, or none when a trigger file naming hosts did not read, or, with
+ * `notRun`, when the drain threw before its first host, so it drained none.
+ */
 export const queuedStartDrainFailureSchema = z.object({
   hostId: z.string().optional(),
+  notRun: z.literal(true).optional(),
   error: z.string(),
 });
 
@@ -78,11 +83,11 @@ export function drainFailureReasons(errors: readonly unknown[]): string {
 export function queuedStartDrainOf(drain: {
   hostIds: readonly string[];
   refusedStarts: readonly RefusedStartFields[];
-  failures: readonly { hostId?: string; error: unknown }[];
+  failures: readonly { hostId?: string; notRun?: true; error: unknown }[];
 }): QueuedStartDrain {
-  const failures = drain.failures.flatMap(({ hostId, error }) => {
+  const failures = drain.failures.flatMap(({ hostId, notRun, error }) => {
     const fault = drainFault(error);
-    return fault === undefined ? [] : [{ hostId, fault }];
+    return fault === undefined ? [] : [{ hostId, notRun, fault }];
   });
   const failed = new Set(failures.map(failure => failure.hostId));
   return {
@@ -91,11 +96,31 @@ export function queuedStartDrainOf(drain: {
       ...start,
       lines: refusedStartReportLines(start),
     })),
-    failures: failures.map(({ hostId, fault }) => ({
+    failures: failures.map(({ hostId, notRun, fault }) => ({
       ...(hostId === undefined ? {} : { hostId }),
+      ...(notRun === undefined ? {} : { notRun }),
       error: drainFailureReasons([fault]),
     })),
   };
+}
+
+/**
+ * Run the drain that follows a written change, and report it. The change stands whatever the
+ * drain does, so a throw from `drain`, which includes building the host it drains through, is
+ * reported as a failure (`notRun`) rather than thrown over the change's result.
+ */
+export async function reportedDrain(
+  drain: () => Promise<Parameters<typeof queuedStartDrainOf>[0]>
+): Promise<QueuedStartDrain> {
+  try {
+    return queuedStartDrainOf(await drain());
+  } catch (error) {
+    return queuedStartDrainOf({
+      hostIds: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error }],
+    });
+  }
 }
 
 /**

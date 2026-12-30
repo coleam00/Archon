@@ -151,6 +151,23 @@ test("withdrawing the update's hold drains what it kept, and startHeld reports w
   ]);
 });
 
+test("a drain that cannot run after the update's withdrawal is reported, and the hold is withdrawn", async () => {
+  const deps = await connectUpdateDeps(['archon'], {});
+  const writes = await deps.openForWrites();
+  const mine = await writes.setHold();
+  if (mine.alreadySet) throw new Error('the install was already held');
+  // Which hosts to drain cannot be read, so the drain throws before its first host.
+  await writeFile(join(root, 'home', 'trigger-host.json'), 'not json');
+
+  expect(await writes.withdrawIfSet(mine.setId)).toBe(true);
+  expect(await deps.currentHold()).toBeNull();
+  expect(await writes.startHeld()).toEqual([
+    expect.stringMatching(
+      /^The hold is withdrawn, but the drain after it could not run.*\n {2}The cause: The trigger host file/
+    ),
+  ]);
+});
+
 test('a home with no database yet is read as empty and left without one', async () => {
   const deps = await connectUpdateDeps(['archon'], {});
   expect(deps.store).toMatchObject({ kind: 'sqlite', exists: false });
