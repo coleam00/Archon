@@ -6,7 +6,8 @@ import {
   type AdmissionTransaction,
 } from './admission-transaction';
 import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
-import { decideStart } from '../start-admission';
+import { decideStart, resumeRunHolder } from '../start-admission';
+import { readCapacityWait } from '../schemas/run-metadata';
 import {
   type ReusableCheckout,
   type ResourceCapacityOverride,
@@ -66,6 +67,7 @@ import {
   readRun,
   readRunState,
   listRuns,
+  listRunSnapshots,
   recoverBeforeRead,
   runPath,
 } from './commit';
@@ -246,6 +248,36 @@ export async function createFileWorkflowStore(
       );
     }
     return documents;
+  }
+  /**
+   * The runs among `due` that wait for their slot and may not take it back now: the resume
+   * claim's own rule (`resumeRunHolder`). The slots are read only when a run waits, and nothing
+   * is committed. When they cannot be read, none is kept: one bad record must not stop every
+   * continuation, so the claim decides each run, and one that fails on that record backs off as
+   * any failure does.
+   */
+  async function keptFromSlot(due: readonly WorkflowRun[]): Promise<ReadonlySet<string>> {
+    const kept = new Set<string>();
+    const waiting = due.filter(run => readCapacityWait(run.metadata) !== undefined);
+    if (waiting.length === 0) return kept;
+    try {
+      const admission = createAdmissionTransaction(
+        root,
+        options.listReusableCheckouts,
+        options.resourceCapacity
+      );
+      const runs = await listRunSnapshots(root);
+      for (const { id, status, metadata } of waiting) {
+        const request = await admission.request(id);
+        if (status !== 'paused' || request?.status !== 'admitted') continue;
+        const slot = await admission.slotRoom(request.resource, runs);
+        if (resumeRunHolder(slot, { id, status, metadata })) kept.add(id);
+      }
+      return kept;
+    } catch (error) {
+      log.warn({ err: error }, 'file_store.continuation_slots_unreadable');
+      return new Set();
+    }
   }
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
@@ -572,8 +604,11 @@ export async function createFileWorkflowStore(
       );
       return result;
     },
-    listDueWorkflowContinuations: (now, limit) =>
-      query('all', view => view.listDueWorkflowContinuations(now, limit)),
+    listDueWorkflowContinuations: async (now, limit = 25) => {
+      const due = await query('all', view => view.listDueWorkflowContinuations(now));
+      const kept = await keptFromSlot(due);
+      return due.filter(run => !kept.has(run.id)).slice(0, limit);
+    },
     deferWorkflowContinuation: (id, retry, cursor) =>
       write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
     answerAttentionWait: (id, answered) =>

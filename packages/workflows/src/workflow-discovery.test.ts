@@ -1306,6 +1306,41 @@ nodes:
     );
   });
 
+  describe('the scope of a load error', () => {
+    it('labels an error with the scope its file came from, also one expansion found', async () => {
+      const home = join(testDir, 'scoped-home');
+      const previousHome = process.env.ARCHON_HOME;
+      process.env.ARCHON_HOME = home;
+      try {
+        await mkdir(join(home, 'workflows'), { recursive: true });
+        await writeFile(join(home, 'workflows', 'home-bad.yaml'), 'description: no name\n');
+        await writeWorkflowFile(testDir, 'project-bad.yaml', 'description: no name\n');
+        const script = 'nodes:\n  - id: run\n    script: check\n    runtime: uv\n';
+        await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+        await writeFile(join(testDir, '.archon', 'scripts', 'check.ts'), 'console.log(1)\n');
+        await writeFile(
+          join(home, 'workflows', 'home-script.yaml'),
+          `name: home-script\ndescription: d\n${script}`
+        );
+        await writeWorkflowFile(
+          testDir,
+          'project-include.yaml',
+          'name: project-include\ndescription: d\nnodes:\n  - id: block\n    include: nowhere\n'
+        );
+        const { errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+        expect(errors.map(error => [error.filename, error.source]).sort()).toEqual([
+          ['home-bad.yaml', 'global'],
+          ['home-script.yaml', 'global'],
+          ['project-bad.yaml', 'project'],
+          ['project-include.yaml', 'project'],
+        ]);
+      } finally {
+        if (previousHome === undefined) delete process.env.ARCHON_HOME;
+        else process.env.ARCHON_HOME = previousHome;
+      }
+    });
+  });
+
   describe('discoverWorkflows with null cwd (no project context)', () => {
     it('skips project scope and returns no project-source workflows', async () => {
       // When no codebase is registered the LIST endpoint passes null so bundled
@@ -1363,6 +1398,7 @@ nodes:
         [
           'name: block',
           'description: shared block',
+          'mutates_checkout: false',
           'nodes:',
           '  - id: work',
           '    prompt: do it',
@@ -1392,6 +1428,10 @@ nodes:
       const parent = byName.get('parent');
       expect(parent).toBeDefined();
       expect(parent?.parseWarnings ?? []).toEqual([]);
+      // What it drops of the block is no parse warning: `workflow list` and `run` print those.
+      expect(parent?.droppedByIncludes).toEqual([
+        { block: 'block', fields: [{ field: 'mutates_checkout', unset: expect.any(String) }] },
+      ]);
     });
   });
 

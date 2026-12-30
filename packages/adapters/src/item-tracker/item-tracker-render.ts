@@ -9,6 +9,7 @@ import type { ForgeSubjectRef, RepoRef } from '@archon/forge';
 import type { TrackedProject } from '@archon/core/config/config-types';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { pauseAnswerCommands } from '@archon/workflows/pause-answer';
+import { askOffersOther } from '@archon/workflows/schemas/ask-option';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
 import type { RunAttention } from '@archon/workflows/schemas/run-attention';
@@ -139,6 +140,9 @@ export function renderAsk(ask: StoredItemAsk): TrackerComment {
   const commentMarker = marker('ask', ask.id);
   const ref = `ask:${ask.id}`;
   const { question, context, options, recommendation, no_recommendation } = ask.ask;
+  const ownWords = askOffersOther(ask.ask)
+    ? ', or in your own words with `--choose other --text "<answer>"`'
+    : '';
   return {
     marker: commentMarker,
     body: [
@@ -160,7 +164,7 @@ export function renderAsk(ask: StoredItemAsk): TrackerComment {
           : `No recommendation: ${line(no_recommendation)}`
         : `Recommended: \`${recommendation.option}\`. ${line(recommendation.why)}`,
       '',
-      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`, or in your own words with \`--choose other --text "<answer>"\`. Withdraw it with \`archon workflow withdraw --ref ${ref}\`.`,
+      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`${ownWords}. Withdraw it with \`archon workflow withdraw --ref ${ref}\`.`,
       '',
     ].join('\n'),
   };

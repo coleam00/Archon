@@ -165,7 +165,7 @@ Full documentation is at **[archon.diy/docs](https://archon.diy/docs/)**.
 | [Quickstart](https://archon.diy/getting-started/quick-start/) | Install and first run |
 | [Workflow language](https://archon.diy/reference/workflow-language/) | Write your own YAML workflows |
 | [Operate runs](https://archon.diy/getting-started/operate/) | Watch runs, answer the ones that need you, read results |
-| [CLI reference](https://archon.diy/reference/cli/) | Every command and flag |
+| [CLI reference](https://archon.diy/reference/cli/) | Call `archon` from a script: exit codes, JSON, names. `archon <command> --help` has each command |
 | [Configuration](https://archon.diy/reference/configuration/) | Config options, model tiers and aliases, env vars |
 | [Claude and Codex](https://archon.diy/getting-started/agents/), [Pi](https://archon.diy/getting-started/pi/) | Install, log in and configure an agent |
 | [Docker](https://archon.diy/deployment/docker/) | Run Archon in a container or on a server |

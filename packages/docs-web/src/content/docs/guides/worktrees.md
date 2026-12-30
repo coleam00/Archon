@@ -1,6 +1,6 @@
 ---
 title: Where a run works
-description: Read this when runs could touch the same files, a run needs local files or a setup step, a run used an old workflow, or worktrees pile up.
+description: Read this when runs could touch the same files, several runs write into one folder, a run needs local files or a setup step, a run used an old workflow, or worktrees pile up.
 category: guides
 area: isolation
 audience: [user]
@@ -110,6 +110,111 @@ A run then works **in the folder itself**, live, and sees every repository. Arch
 The same works for a folder without git. To keep a run away from the live files until you agree, use [container isolation](/guides/container-isolation/).
 
 For work on one service, register that repository as its own project as well. Its runs get worktrees as usual.
+
+## Several runs in one folder
+
+Runs that must write where people and other programs look, such as `papers/` or `customers/`, can work in the project's folder side by side. Put this at the top of the workflow:
+
+```yaml
+worktree: { enabled: false }
+mutates_checkout: false
+```
+
+The second line is a [promise that nothing checks](/reference/workflow-language/#runs-that-share-a-folder). Such a run never commits or switches branch, and its scripts let only one run write a file at a time. Archon does not find a script that breaks this. Choose a way for each file:
+
+| The file | Way |
+|---|---|
+| Belongs to one run | A name of its own |
+| Must be made once, by whichever run is first | Create only when it is not there |
+| Collects entries from many runs | Append |
+| One of several that a run writes over a few nodes | A lease on a state document |
+| Is read, changed and written back | `resource:` on a `workflow:` child |
+
+**A name of its own.** Put the run's id in it:
+
+```yaml
+- id: save
+  bash: mkdir -p papers && echo "text" > "papers/$WORKFLOW_ID.md"
+```
+
+**Create only when it is not there.** With `wx` the write fails when the file exists, and so does the node of the second run:
+
+```yaml
+- id: save
+  runtime: bun
+  script: |
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    mkdirSync('customers', { recursive: true });
+    writeFileSync('customers/acme.yaml', 'name: Acme\n', { flag: 'wx' });
+```
+
+**Append.** Use one `appendFileSync` call per entry, and never read the file and write it back. An editor that saves the whole file can still drop a line:
+
+```yaml
+- id: note
+  runtime: bun
+  script: |
+    import { appendFileSync, mkdirSync } from 'node:fs';
+    import { runId } from 'archon:script';
+    mkdirSync('notes', { recursive: true });
+    appendFileSync('notes/lessons.md', `- lesson of ${runId()}\n`);
+```
+
+**A lease on a state document.** The run that has the lease writes the files, and another run's `take` fails:
+
+```yaml
+- id: take
+  runtime: bun
+  script: |
+    import { emit, refuse, state } from 'archon:script';
+    const { revision } = state.get('clients/acme');
+    const lease = state.put('clients/acme', 'writing', { ifRevision: revision, lease: 'take' });
+    if (!lease.ok) refuse(`Another run writes for this client: ${lease.conflict}`);
+    else emit({ taken: true });
+- id: write
+  depends_on: [take]
+  bash: mkdir -p clients/acme && echo "offer" > clients/acme/offer.md
+- id: give-back
+  depends_on: [write]
+  runtime: bun
+  script: |
+    import { refuse, state } from 'archon:script';
+    const { revision } = state.get('clients/acme');
+    const done = state.put('clients/acme', 'written', { ifRevision: revision, held: true, lease: 'release' });
+    if (!done.ok) refuse(`Not saved: ${done.conflict}`);
+```
+
+A lease does not stop a writer that ignores it. A failed run keeps its lease until you resume it and it completes, or you abandon it. See [hand out work](/reference/state/#hand-out-work).
+
+**`resource:` on a `workflow:` child.** When reading and writing must be one step, put both in a workflow of their own that holds a resource. Runs that need it wait for each other:
+
+```yaml
+name: add-row
+description: Add one row to the overview
+worktree: { enabled: false }
+mutates_checkout: false
+resource: overview
+inputs: { row: { required: true } }
+nodes:
+  - id: rewrite
+    runtime: bun
+    script: |
+      import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+      import { input } from 'archon:script';
+      const old = existsSync('overview.csv') ? readFileSync('overview.csv', 'utf8') : '';
+      writeFileSync('overview.csv', `${old}${input('row')}\n`);
+```
+
+The workflow that needs a row calls it:
+
+```yaml
+- id: row
+  workflow: add-row
+  with: { row: $WORKFLOW_ID }
+```
+
+- **Call it with `workflow:`, not `include:`.** An include [drops the `resource:`](/guides/composition/#include-a-workflow), and two runs can then lose a row.
+- It orders only the runs that take the same resource, and only while the resource [admits one run at a time](/guides/starts/#limit-how-many-run-at-once), which is the default.
 
 ## What is cleaned up
 

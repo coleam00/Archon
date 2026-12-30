@@ -24,11 +24,9 @@ nodes:
   - id: commit-script
     runtime: bun
     script: |
-      const command = JSON.parse(process.env.ARCHON_CLI_COMMAND);
-      const child = Bun.spawn([...command, 'state', 'patch', 'review/ledger'], { stdin: 'pipe', stdout: 'inherit', stderr: 'inherit' });
-      child.stdin.write(JSON.stringify({ops:[{op:'append', path:'/seen', value:process.env.WORKFLOW_ID}]}));
-      child.stdin.end();
-      if (await child.exited !== 0) throw new Error('State commit failed');
+      import { runId, state } from 'archon:script';
+      state.update('review/ledger', current => ({ seen: [...(current?.seen ?? []), runId()] }));
+      state.update('review/shared', () => runId(), { install: true });
   - id: commit-bash
     depends_on: [commit-script]
     bash: |
@@ -90,6 +88,9 @@ nodes:
   const gets = await run(['state', 'get', 'review/ledger']);
   expect(gets.code, gets.stderr).toBe(0);
   expect(JSON.parse(gets.stdout)).toMatchObject({ revision: 2, value: { seen: [runId] } });
+  const shared = await run(['state', 'get', 'review/shared', '--install']);
+  expect(shared.code, shared.stderr).toBe(0);
+  expect(JSON.parse(shared.stdout)).toMatchObject({ scope: { kind: 'install' }, value: runId });
   const puts = await Promise.all(
     [0, 1].map(value =>
       run(['state', 'put', 'review/ledger', '--if-revision', '2'], JSON.stringify({ value }))
