@@ -68,7 +68,7 @@ export interface ScopedChange {
   packages: Map<string, string>;
   rootScripts: boolean;
   pack: boolean;
-  /** Files CI's classifier treats as prose or inert: nothing checks them. */
+  /** Files CI's classifier treats as prose or inert: no type-check or test covers them. */
   unchecked: string[];
 }
 
@@ -370,7 +370,7 @@ function printScope(scope: ChangeScope, graph: WorkspaceGraph, lint: LintPlan): 
   console.log(`Root scripts (scripts/): ${scope.rootScripts ? 'checked' : 'skipped'}`);
   console.log(`Pack (.archon/workflows): ${scope.pack ? 'checked' : 'skipped'}`);
   if (scope.unchecked.length > 0) {
-    console.log('Prose and inert files, which nothing checks:');
+    console.log('Prose and inert files, which no type-check or test covers:');
     for (const file of scope.unchecked) console.log(`  ${file}`);
   }
   printLint(lint);

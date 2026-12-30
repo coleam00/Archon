@@ -1,7 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
+import { brokenSiteLinks } from '../packages/docs-web/src/links';
 import { BASELINE_PATH, baselineEntries, parseBaseline } from './check-mock-modules';
+import {
+  countedWords,
+  DOCS_CEILINGS,
+  DOCS_DIR,
+  type DocsCeilings,
+  docsGrowth,
+  type Growth,
+  isOperatorPage,
+} from './docs-size';
 
 /**
  * Code may grow freely up to a ceiling; above it, a change may not make it worse. A touched
@@ -43,6 +53,15 @@ import { BASELINE_PATH, baselineEntries, parseBaseline } from './check-mock-modu
  * `check-mock-modules.ts`) is committed, so its own check cannot tell a grandfathered site from
  * one a change just added with `--write`. Here every entry it gains against the merge base is
  * refused, waived for the whole file by `Ratchet-Allow: scripts/mock-module-baseline.json`.
+ *
+ * Operator docs are held by words (`docs-size.ts` says which pages and words count). A page may not
+ * end above `DOCS_CEILINGS.page` with more words than at the merge base, waived by
+ * `Ratchet-Allow: <path>`. The pages together may not end above `DOCS_CEILINGS.total` with
+ * more words than at the merge base, waived by
+ * `Ratchet-Allow: packages/docs-web/src/content/docs`. One change can need both trailers.
+ *
+ * The command also fails on a broken internal link anywhere in the docs site, touched or not
+ * (`packages/docs-web/src/links.ts`). That is not growth: it compares nothing and has no waiver.
  */
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
@@ -327,7 +346,12 @@ export interface RatchetResult {
   allowed: string[];
   /** The trailers that would allow every failure. */
   remedies: string[];
+  /** What to do instead of allowing them, once per kind of failure. */
+  advice: Set<string>;
 }
+
+const CODE_ADVICE = `Above the ceiling (complexity ${COMPLEXITY_CEILING}, ${LINE_CEILING} lines), bring each back to its base value or to the ceiling.`;
+const DOCS_ADVICE = `A docs page may not grow above ${DOCS_CEILINGS.page} words, nor the operator pages together above ${DOCS_CEILINGS.total}. Edit the page that owns the fact, remove what is told twice, or leave out what \`--help\` already says.`;
 
 /** The ceilings below which code may grow; a test passes its own to exercise the comparison. */
 export interface Ceilings {
@@ -387,8 +411,8 @@ function complexityGrowth(
   { path, base, head }: ScoredFile,
   moved: MovedUnits,
   ceiling: number
-): { finding: string; key: string }[] {
-  const findings: { finding: string; key: string }[] = [];
+): Growth[] {
+  const findings: Growth[] = [];
   if (head === null) return findings;
   for (const [identity, afterScores] of head.units) {
     const sameFile = base?.units.get(identity) ?? [];
@@ -414,10 +438,36 @@ function complexityGrowth(
   return findings;
 }
 
+/** Growth of the operator pages this change touches, and of the total they are part of. */
+function docsFindings(
+  mergeBase: string,
+  touched: ReadonlyMap<string, string | null>,
+  repo: string,
+  ceilings: DocsCeilings
+): Growth[] {
+  const headWords = (path: string): number =>
+    isOperatorPage(path) ? countedWords(headContent(path, repo) ?? '') : 0;
+  const baseWords = (path: string | null): number =>
+    path !== null && isOperatorPage(path)
+      ? countedWords(git(['show', `${mergeBase}:${path}`], repo))
+      : 0;
+  const changes = [...touched].map(([path, basePath]) => ({
+    path,
+    before: baseWords(basePath),
+    after: headWords(path),
+  }));
+  const pages = nulList(
+    git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', DOCS_DIR], repo)
+  );
+  const total = pages.reduce((sum, path) => sum + headWords(path), 0);
+  return docsGrowth(changes, total, ceilings);
+}
+
 export function checkRatchet(
   repo: string,
   baseRef: string,
-  ceilings: Ceilings = { complexity: COMPLEXITY_CEILING, lines: LINE_CEILING }
+  ceilings: Ceilings = { complexity: COMPLEXITY_CEILING, lines: LINE_CEILING },
+  docsCeilings: DocsCeilings = DOCS_CEILINGS
 ): RatchetResult {
   const mergeBase = findMergeBase(repo, baseRef);
   const inScope = biomeScope(git(['show', `${mergeBase}:biome.jsonc`], repo));
@@ -426,31 +476,31 @@ export function checkRatchet(
   const moved = findMovedUnits(files);
 
   const allow = allowances(mergeBase, repo);
-  const result: RatchetResult = { failures: [], allowed: [], remedies: [] };
-  const report = (finding: string, key: string): void => {
+  const result: RatchetResult = { failures: [], allowed: [], remedies: [], advice: new Set() };
+  const report = ({ finding, key }: Growth, advice: string): void => {
     if (allow.has(key)) {
       result.allowed.push(`${finding} (allowed by Ratchet-Allow: ${key})`);
     } else {
       result.failures.push(finding);
       result.remedies.push(`Ratchet-Allow: ${key}`);
+      result.advice.add(advice);
     }
   };
 
   for (const { path, base, head } of files) {
     if (head === null) continue;
-    for (const { finding, key } of complexityGrowth(
-      { path, base, head },
-      moved,
-      ceilings.complexity
-    )) {
-      report(finding, key);
+    for (const growth of complexityGrowth({ path, base, head }, moved, ceilings.complexity)) {
+      report(growth, CODE_ADVICE);
     }
     const grown = lineGrowth(path, base, head, ceilings.lines);
-    if (grown !== null) report(grown, path);
+    if (grown !== null) report({ finding: grown, key: path }, CODE_ADVICE);
   }
   mockBaselineGrowth(mergeBase, touched, repo).forEach(entry =>
-    report(`${BASELINE_PATH}: gains ${entry}`, BASELINE_PATH)
+    report({ finding: `${BASELINE_PATH}: gains ${entry}`, key: BASELINE_PATH }, CODE_ADVICE)
   );
+  for (const growth of docsFindings(mergeBase, touched, repo, docsCeilings)) {
+    report(growth, DOCS_ADVICE);
+  }
   return result;
 }
 
@@ -481,18 +531,29 @@ function baseRefFrom(argv: readonly string[]): string {
 }
 
 if (import.meta.main) {
-  const { failures, allowed, remedies } = checkRatchet(REPO_ROOT, baseRefFrom(Bun.argv.slice(2)));
-  for (const line of allowed) console.log(line);
-  if (failures.length > 0) {
+  const result = checkRatchet(REPO_ROOT, baseRefFrom(Bun.argv.slice(2)));
+  const broken = await brokenSiteLinks();
+  for (const line of result.allowed) console.log(line);
+  if (result.failures.length > 0) {
     console.error(
       [
-        'Complexity ratchet failed:',
-        ...failures.map(failure => `  ${failure}`),
-        `Above the ceiling (complexity ${COMPLEXITY_CEILING}, ${LINE_CEILING} lines), bring each back to its base value or to the ceiling. To land an increase on purpose, add a commit trailer for it:`,
-        ...remedies.map(remedy => `  ${remedy}`),
+        'Ratchet failed:',
+        ...result.failures.map(failure => `  ${failure}`),
+        ...result.advice,
+        "To land an increase on purpose, add a commit trailer for it and say why in that commit's message:",
+        ...result.remedies.map(remedy => `  ${remedy}`),
       ].join('\n')
     );
-    process.exit(1);
   }
+  if (broken.length > 0) {
+    console.error(
+      [
+        `Broken links in ${DOCS_DIR}:`,
+        ...broken.map(link => `  ${link}`),
+        'Point each at a page or heading that exists. No trailer allows a broken link.',
+      ].join('\n')
+    );
+  }
+  if (result.failures.length > 0 || broken.length > 0) process.exit(1);
   console.log('Ratchet check passed.');
 }
