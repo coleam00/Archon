@@ -44,6 +44,7 @@ import {
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
+import { formatDryRunFire } from './dry-run/fires';
 import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 
@@ -292,6 +293,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
   });
   const outputs = new Map<string, NodeOutput>();
   let notices: DryRunResult['notices'];
+  let fires: DryRunResult['fires'];
   try {
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
@@ -300,6 +302,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
       simulateNodes(options.workflow.plan, outputs, ctx)
     );
     notices = await ctx.store.notices();
+    fires = await ctx.store.fires();
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }
@@ -325,6 +328,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
       .filter(id => !ctx.consumedStubs.has(id))
       .sort(),
     notices,
+    fires,
     ...(summary ? { summary } : {}),
   });
   return { result, computed: ctx.computed };
@@ -368,6 +372,7 @@ export function formatDryRunTrace(result: DryRunResult): string {
     ...result.trace.flatMap(formatDryRunTraceEntry),
   ];
   if (result.notices.length > 0) lines.push('', ...result.notices.map(formatDryRunNotice));
+  if (result.fires.length > 0) lines.push('', ...result.fires.flatMap(formatDryRunFire));
   lines.push(
     '',
     `Simulation outcome: ${result.outcome}`,

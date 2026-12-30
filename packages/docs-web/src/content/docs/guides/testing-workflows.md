@@ -52,7 +52,7 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 - A node from an included workflow is `<include>__<node>`. A node in a loop body keeps its own id.
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
-`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Two things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices, which it lists instead of sending.
+`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending.
 
 ## Keep tests as fixtures
 
@@ -167,6 +167,22 @@ fixture:
   outputs: { report: 42 visits }
 exec-code: true
 ```
+
+### Test steps that fire a rule
+
+`trigger.fire` and `archon trigger fire` start nothing in code that a dry run or a fixture executes. `archon workflow dry-run` lists each fire after the trace, and `--json` has them under `fires`:
+
+```text
+Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":"42"}, item not given, delivery id "review-42"
+  not checked: whether the rule is registered in that project, and what its file says; ...
+```
+
+`trigger.fire` returns `disposition: null` and a `receiptId` that names no receipt. So a script that reads the started run's id from `disposition` takes its path for no id.
+
+- **Checked, and refused as in a run:** the options, the `--inputs` file, a `--binding` file, the run config, and the form of each `--model`.
+- **Not checked, and listed as such:** whether a named rule is registered, the rule's user, whether the workflow takes the inputs, whether the delivery id was used before, and whether the start would be admitted. Use [`archon trigger check`](/guides/triggers/) for registered rules.
+
+`archon workflow test` does not print the fires. Let the script return what it decided, and check that with [`outputs`](#check-what-a-script-returned).
 
 ## Prove that a test can fail
 

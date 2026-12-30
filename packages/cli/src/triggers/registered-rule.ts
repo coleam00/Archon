@@ -40,7 +40,11 @@ export interface FiringRun {
 
 type RuleHost = Pick<WorkflowHost, 'deps' | 'records'>;
 
-function packOf({ pack, rule }: RuleName, firing: FiringRun | null): string {
+/**
+ * The pack a rule is named in: its own, else the calling node's.
+ * @throws FireRefusedError when neither names one.
+ */
+export function packOf({ pack, rule }: RuleName, firing: Pick<FiringRun, 'pack'> | null): string {
   const key = pack ?? firing?.pack;
   if (key !== undefined) return key;
   throw new FireRefusedError(

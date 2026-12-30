@@ -6,6 +6,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import type { DryRunFire } from '@archon/workflows/dry-run/fires';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
@@ -142,6 +143,14 @@ async function inheritedItemKey(
   );
 }
 
+/** Refuses `--priority` on a start that is on no item, as there is nothing to give it to. */
+function assertPriorityItem(itemKey: string | undefined): asserts itemKey is string {
+  if (itemKey === undefined)
+    throw new FireRefusedError(
+      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
+    );
+}
+
 /**
  * Whether the fire asks its acceptance to give the item priority. The acceptance that records
  * the delivery writes it, so the item must be known and its checkout's project registered
@@ -155,10 +164,7 @@ async function firePriority(
   cwd: string
 ): Promise<boolean> {
   if (!asked || recorded) return false;
-  if (itemKey === undefined)
-    throw new FireRefusedError(
-      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
-    );
+  assertPriorityItem(itemKey);
   await findOrRegisterCodebase(
     host,
     cwd,
@@ -192,10 +198,11 @@ export function boundItemKey(
  * through `inherited` only when nothing before it decides. A binding that maps its item never
  * inherits one, and a fire whose inputs cannot name the item is refused before anything
  * is recorded. A recorded delivery keeps its first acceptance's item, so only `--item` and
- * `--no-item` are read for it.
+ * `--no-item` are read for it. `config` is null for a rule that was not looked up: its mapping
+ * is unknown, so `inherited` answers for that too.
  */
 export async function fireItemKey(fire: {
-  config: TriggerConfig;
+  config: TriggerConfig | null;
   explicit: string | undefined;
   noItem: boolean;
   eventInputs: Readonly<Record<string, unknown>> | undefined;
@@ -205,8 +212,38 @@ export async function fireItemKey(fire: {
   const { config } = fire;
   if (fire.noItem) return undefined;
   if (fire.explicit !== undefined || fire.recorded) return fire.explicit;
-  if (config.item === undefined) return fire.inherited();
+  if (config?.item === undefined) return fire.inherited();
   return boundItemKey({ ...config, item: config.item }, fire.eventInputs ?? {});
+}
+
+/**
+ * The item of a fire as far as it is settled without an install, for a dry run, whose run has no
+ * item and which looks up no rule (`source` is null then). `unsettled` is an item the rule's
+ * mapping or the calling run would decide.
+ * @throws FireRefusedError for what the binding file or the flags alone refuse.
+ */
+export async function fireItemWithoutInstall(
+  fire: Pick<BindingFire, 'item' | 'noItem' | 'priority' | 'eventInputs'> & {
+    source: Pick<BindingFire, 'file' | 'config'> | null;
+  }
+): Promise<DryRunFire['item']> {
+  const { source } = fire;
+  if (source !== null) assertOwnCheckout(source.file, source.config);
+  let settled = true;
+  const key = await fireItemKey({
+    config: source?.config ?? null,
+    explicit: fire.item,
+    noItem: fire.noItem === true,
+    eventInputs: fire.eventInputs,
+    recorded: false,
+    inherited: async () => {
+      settled = false;
+      return undefined;
+    },
+  });
+  if (!settled) return { kind: 'unsettled' };
+  if (fire.priority === true) assertPriorityItem(key);
+  return key === undefined ? { kind: 'none' } : { kind: 'key', key };
 }
 
 /**
