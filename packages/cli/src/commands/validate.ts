@@ -12,18 +12,10 @@ import {
   workflowLoadErrorName,
   workflowSourceSchema,
   type WorkflowLoadError,
-  type ResolvedWorkflow,
   type WorkflowSource,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import {
-  buildPackGraph,
-  declaredStops,
-  nearestPackBindings,
-  packWorkflowName,
-} from '@archon/workflows/pack-graph';
-import { packBindingKind, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
-import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
+import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
 import { writeStdout } from '../utils/stdout';
 import {
   validateWorkflowResources,
@@ -42,8 +34,6 @@ import type {
   CommandValidationResult,
 } from '@archon/workflows/validator';
 import { loadConfig } from '@archon/core';
-import { startedWorkflowInputProblems } from '@archon/core/workflows/binding-workflow';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
@@ -61,7 +51,7 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { includeIssues } from './validate-include';
-import { packBindingResults } from './validate-pack-bindings';
+import { bindingInputIssues, packBindingResults } from './validate-pack-bindings';
 import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
@@ -318,7 +308,7 @@ async function collectWorkflowResults(
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
   const stops = stopIssues(workflowEntries);
-  const bindingInputs = bindingInputIssues(workflowEntries);
+  const bindingInputs = bindingInputIssues(packGroups(workflowEntries).values());
   const targets = workflowTargetIssues(catalog.map(entry => entry.workflow));
   for (const entry of reported) {
     const { workflow, source, parseWarnings } = entry;
@@ -361,87 +351,6 @@ function packGroups(entries: readonly WorkflowWithSource[]): Map<string, Workflo
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
   return groups;
-}
-
-/**
- * What is wrong with the inputs of each binding a pack declares, as errors by workflow name
- * (`bindingInputProblems`). A workflow the pack's manifest does not list is
- * `packBindingResults`'.
- */
-function bindingInputIssues(
-  entries: readonly WorkflowWithSource[]
-): Map<string, ValidationIssue[]> {
-  const issues = new Map<string, ValidationIssue[]>();
-  for (const workflows of packGroups(entries).values()) {
-    const stages = workflows.map(entry => entry.workflow);
-    for (const [id, binding] of Object.entries(nearestPackBindings(workflows) ?? {}))
-      for (const { workflow, problem, hint } of bindingInputProblems(binding, stages))
-        issues.set(workflow, [
-          ...(issues.get(workflow) ?? []),
-          {
-            level: 'error',
-            field: 'pack_bindings',
-            message: `binding '${id}' in ${PACK_DECLARATION_PATH}: ${problem}`,
-            hint,
-          },
-        ]);
-  }
-  return issues;
-}
-
-/**
- * - An input a wake binding reads, as `{ input }`, that its `wake.workflow` does not declare:
- *   the run that left the wait has no such input, so the read maps nothing on every start.
- *   `archon pack bindings` refuses it too.
- * - Inputs the started workflow would refuse on every start, such as a required one, or the
- *   message it needs, that the binding does not give (`packStartInputProblems`).
- */
-function bindingInputProblems(
-  binding: PackBinding,
-  stages: readonly ResolvedWorkflow[]
-): { workflow: string; problem: string; hint: string }[] {
-  const wake = packWakeInputProblems(binding, stages);
-  const name = packWorkflowName(
-    stages.map(stage => stage.name),
-    binding.workflow
-  );
-  const started = stages.filter(stage => stage.name === name);
-  const reads = wake === undefined ? [] : wake.problems.map(problem => ({ ...wake, problem }));
-  return [
-    ...reads.map(({ waiting, problem }) => ({
-      workflow: waiting,
-      problem,
-      hint: 'Declare the input in the waiting workflow, or map it from somewhere else; a wake start reads the inputs of the run that left the wait.',
-    })),
-    ...started.flatMap(stage =>
-      packStartInputProblems(binding, stage).map(problem => ({
-        workflow: stage.name,
-        problem,
-        hint: "Every start of this binding is refused. Fix the binding's `inputs:`, or the workflow's.",
-      }))
-    ),
-  ];
-}
-
-/**
- * Why every start of a pack's binding would be refused for its inputs, by the check a written
- * binding gets (`startedWorkflowInputProblems`). An input only a start knows is checked by
- * name. A workflow without `inputs:` takes any text the operator's repository fills in
- * (`repo`, `binding`), so those are not checked there.
- */
-function packStartInputProblems(binding: PackBinding, workflow: ResolvedWorkflow): string[] {
-  const literals: Record<string, string> = {};
-  const mapped: string[] = [];
-  for (const [name, input] of Object.entries(binding.inputs)) {
-    if (typeof input === 'string') literals[name] = input;
-    else if (workflow.inputs !== undefined || !('repo' in input || 'binding' in input))
-      mapped.push(name);
-  }
-  return startedWorkflowInputProblems(
-    { workflow },
-    literals,
-    packBindingKind(binding) === 'fire' ? 'at-fire' : { mapped }
-  );
 }
 
 /** What a run leaves, named in the singular, for a stop that holds only without it. */
