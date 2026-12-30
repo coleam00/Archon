@@ -361,7 +361,7 @@ describe('how a failed run goes on', () => {
     restart,
   });
   const resume =
-    'to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9';
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9';
   const fromRecord =
     'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
   const fromBinding =

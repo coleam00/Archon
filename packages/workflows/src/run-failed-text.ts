@@ -106,7 +106,7 @@ export function failedRunAdvice(
   const ways = [
     ...(refusal === undefined
       ? [
-          `${fix}, then resume ${run}; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
+          `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
         ]
       : []),
     ...(again === undefined ? [] : [again]),

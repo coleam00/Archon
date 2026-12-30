@@ -391,7 +391,7 @@ test("a failed run prints the server's lines, links the run and offers what the 
   const resumable = runFailed('run-6', 'inspect', true, [
     "inspect failed: Bash node 'review' failed: the provider refused the request",
     'no stop on the item shows this failure; a later step on it that completes clears it',
-    'to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-6',
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-6',
     'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-6',
   ]);
   // A run on a pull request's head: its restart is from its binding, which no button takes.
@@ -939,7 +939,7 @@ test('a stopped card whose run can be resumed offers Resume before Restart, and 
     'stage-build',
     [
       'stage-build failed: exit 1',
-      'to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9',
+      'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9',
       'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9',
     ],
     true,
