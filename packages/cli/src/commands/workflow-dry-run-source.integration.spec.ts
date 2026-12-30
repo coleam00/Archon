@@ -151,3 +151,31 @@ describe('the definitions a dry run reads on a git checkout', () => {
     expect(result.outcome).toBe('completed');
   });
 });
+
+test('the JSON of a dry run gives what executed code returned once, as the output text', async () => {
+  const fx = fixture();
+  write(
+    join(fx.target, '.archon', 'workflows', 'typed.yaml'),
+    `name: typed
+description: typed
+nodes:
+  - id: check
+    bash: echo '{"answer":"computed"}'
+    output_format: { type: object, properties: { answer: { type: string } } }
+`
+  );
+  const printed = await captureWorkflowCommand(fx.home, async () => {
+    await workflowDryRunCommand(fx.target, 'typed', '', { execCode: true, json: true });
+  });
+  // Read raw: the result schema would strip a field it does not know.
+  expect((JSON.parse(printed.stdout) as DryRunResult).trace).toEqual([
+    {
+      nodeId: 'check',
+      nodeType: 'bash',
+      state: 'completed',
+      reason: 'executed locally',
+      resolvedText: `echo '{"answer":"computed"}'`,
+      output: '{"answer":"computed"}',
+    },
+  ]);
+});

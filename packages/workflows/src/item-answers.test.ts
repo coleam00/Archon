@@ -61,6 +61,13 @@ describe("an item's answers", () => {
     ]);
   });
 
+  test("an ask's entry carries its name, and no name when it has none", () => {
+    const named = { ...ask, id: 'ask-2', position: 1, ask: { ...ask.ask, name: 'route' } };
+    const { answers } = itemAnswerTimeline({ events: [], rulings: [], asks: [ask, named] });
+    const asked = answers.filter(answer => answer.kind === 'ask');
+    expect(asked.map(answer => ('name' in answer ? answer.name : null))).toEqual([null, 'route']);
+  });
+
   test('each entry that cannot be read is named, and an answer without one keeps its entry', () => {
     const { answers, unreadable } = itemAnswerTimeline({
       events: [

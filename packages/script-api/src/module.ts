@@ -637,6 +637,8 @@ export interface TriggerFireOptions {
    * takes them.
    */
   readonly model?: readonly string[];
+  /** Give the item these starts are on priority (`--priority`); refused without an item. */
+  readonly priority?: boolean;
 }
 
 /** A fire's receipt and the admission its binding's request got; null when it got none. */
@@ -647,12 +649,14 @@ export interface TriggerFired {
 
 export const trigger = {
   /**
-   * Fire a trigger binding (`archon trigger fire`): `binding` is the binding's config
-   * file, `inputs` its event inputs. The run starts under the binding's resource,
-   * capacity and overlap policy, and records this run and node as its source.
+   * Fire a trigger binding (`archon trigger fire`). `{ rule: 'sweep' }` names a rule of this
+   * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
+   * project; a string is the path of a binding file no pack registered. `inputs` are its event
+   * inputs. The run starts under the binding's resource, capacity and overlap policy, and
+   * records this run and node as its source.
    */
   fire(
-    binding: string,
+    binding: string | { readonly rule: string },
     inputs: Readonly<Record<string, unknown>> = {},
     options: TriggerFireOptions = {}
   ): TriggerFired {
@@ -671,10 +675,10 @@ export const trigger = {
     const model = (options.model ?? []).flatMap(spec => ['--model', spec]);
     const answer = withJsonFile(sorted, path =>
       archon('trigger fire', [
-        '--binding',
-        binding,
+        ...(typeof binding === 'string' ? ['--binding', binding] : ['--rule', binding.rule]),
         ...config,
         ...model,
+        ...(options.priority === true ? ['--priority'] : []),
         ...delivery,
         ...item,
         '--inputs',

@@ -1324,7 +1324,7 @@ Commands:
   workflow list [name] [--full] [--json]
                              List compact workflow descriptions
                              Use <name> --full for one exact description
-  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
+  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias>=<provider>/<model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
                              Start a run as the console, the API and chat do: recorded for this install's host,
                              which admits, queues or refuses it, then follow its output to its end and exit with
                              its result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how
@@ -1540,7 +1540,7 @@ Commands:
   telemetry no-match         Record an agent decision that no workflow fits
   docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
                              every page and example pack, or one page as Markdown
-  validate workflows [name] [--json] Validate workflow definitions and their references
+  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
   help [command] [subcommand] Show this help message

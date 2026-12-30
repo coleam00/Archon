@@ -103,6 +103,8 @@ const askItemSchema = z
     ...itemBase,
     run: answerableRunSchema.optional(),
     message: z.string(),
+    /** The name its workflow gave an ask (`returns.names`), for code that acts on its answer. */
+    name: z.string().optional(),
     form: attentionFormSchema,
     /** An ask's options also say what each one costs. */
     options: z.array(attentionOptionSchema.extend({ cost: z.string().min(1).optional() })),

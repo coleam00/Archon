@@ -21,7 +21,6 @@
 import { shellWord } from '@archon/paths/shell-word';
 import { mkdir, rm } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { getArchonHome } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import { problemsText } from '@archon/core/workflows/config-problems';
@@ -33,15 +32,12 @@ import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schem
 import { changeTriggerFiles } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
+import { installedTimers, type TimerJob } from '../triggers/installed-timers';
 import {
-  type InstalledJob,
-  type InstalledSchedule,
   installedScheduleInterval,
-  listNativeSchedules,
   type NativeScheduleOptions,
   scheduleId,
 } from '../triggers/native-schedule';
-import { timerConfigPath } from '../triggers/timer-job';
 import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
 import {
   executeEvents,
@@ -90,12 +86,6 @@ async function executeApply(plan: ApplyPlan): Promise<void> {
     place: writes(plan).map(({ name, document }) => ({ name, text: fileText(document) })),
     remove: plan.remove.map(file => file.name),
   });
-}
-
-/** An installed timer job, readable, and the file it fires. */
-export interface TimerJob {
-  job: InstalledSchedule & InstalledJob;
-  configPath: string;
 }
 
 /** A timer binding the pack produces: its file and the binding `trigger fire` reads there. */
@@ -285,12 +275,9 @@ async function ownedTimerJobs(
   schedules: NativeScheduleOptions
 ): Promise<TimerJobs> {
   const { owned, fired }: TimerJobs = { owned: [], fired: new Set() };
-  for (const job of await listNativeSchedules(getArchonHome(), schedules)) {
+  for (const { job, configPath } of await installedTimers(schedules)) {
     // `trigger check` reports an unreadable job; what it fires cannot be told here.
-    if ('unreadable' in job) continue;
-    const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
-    if (configPath === undefined) continue;
+    if (configPath === null) continue;
     fired.add(configPath);
     const file = await readPackFile(configPath);
     if (file?.pack !== undefined && ownedBy(file, scope))

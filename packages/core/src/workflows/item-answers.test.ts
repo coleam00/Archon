@@ -42,6 +42,15 @@ describe("the item's answers a binding passes", () => {
     });
   });
 
+  test('an ask carries its name, and no name when it has none', () => {
+    const plain = answered('2026-12-11T09:30:00.000Z');
+    const named = { ...plain, ask: { ...plain.ask, name: 'route' } };
+    expect(settledAnswer(plain)).not.toHaveProperty('name');
+    expect(itemAnswers({ events: [], asks: [named], rulings: [] })).toMatchObject({
+      entries: [{ name: 'route', question: 'Keep the flag?', option: { id: 'keep' } }],
+    });
+  });
+
   test('a withdrawn ruling is not passed', () => {
     const lifted = ruling('r-1', '2026-12-11T09:10:00.000Z', '2026-12-11T09:20:00.000Z');
     expect(itemAnswers({ events: [], asks: [], rulings: [lifted] })).toEqual({ entries: [] });

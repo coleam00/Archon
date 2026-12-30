@@ -128,6 +128,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'trigger execute': ['host'],
   'trigger fire': [
     'binding',
+    'rule',
+    'project',
     'config',
     'model',
     'delivery-id',
@@ -159,7 +161,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'user list': [],
   'user role': [],
   'validate commands': ['json'],
-  'validate workflows': ['workflow-source', 'json'],
+  'validate workflows': ['all', 'workflow-source', 'json'],
   version: [],
   'workflow artifacts': [CHAT, 'json'],
   'workflow dry-run': [
