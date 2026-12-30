@@ -463,7 +463,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           cwd,
           input,
           '--wait',
-          '`archon workflow attention` without --wait lists its runs from here.'
+          '`archon workflow attention` without --wait shows the whole install from here.'
         ),
     },
     runListEnded: {
