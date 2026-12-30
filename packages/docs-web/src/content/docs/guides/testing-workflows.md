@@ -20,7 +20,7 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 ## Validate
 
-`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. Validation also warns about each outcome that would leave an [item](/guides/items-and-stages/) stopped. That is no problem for a workflow you only start by hand.
+`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the [item](/guides/items-and-stages/) stopped.
 
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
@@ -115,7 +115,7 @@ node 'check' output.answer: expected "", got "Refused answer"
 - In a loop, the last round counts.
 - Values that Archon knows as secrets are masked in the message.
 
-Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the walk does not complete. `authored` is different: it accepts the outcome from a stub.
+Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
 
 ### Loops
 
