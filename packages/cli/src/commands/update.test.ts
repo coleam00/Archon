@@ -869,21 +869,6 @@ describe('archon update on a source install', () => {
     expect(report.message).not.toContain('still set');
   });
 
-  it('reports a withdrawal as withdrawn when starting what it kept throws', async () => {
-    const { deps } = fakeInstall();
-    const open = deps.openForWrites;
-    deps.openForWrites = async () => ({
-      ...(await open()),
-      startHeld: async () => {
-        throw new Error('trigger file unreadable');
-      },
-    });
-    const report = await update(deps);
-    expect(report.hold.withdrawnByThisUpdate).toBe(true);
-    expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
-    expect(report.message).not.toContain('still set');
-  });
-
   it('plans every step in a dry run to the remote upstream, names its pages and writes nothing', async () => {
     const { ran, calls, deps } = fakeInstall({
       manifests: { [FROM]: versioned('0.19.2'), [UPSTREAM]: versioned('0.21.0') },

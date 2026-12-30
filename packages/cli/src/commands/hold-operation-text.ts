@@ -117,7 +117,8 @@ export const HOLD_OPERATION_TEXT: {
               allow =>
                 `Removed the allow: ${describeHold(allow.excepts)} keeps ${describeHoldScope(allow.target)} again.`
             );
-      return [...lines, ...openedLines(result, 'The hold is withdrawn')].join('\n');
+      const done = result.withdrawn === 'hold' ? 'The hold is withdrawn' : 'The allow is removed';
+      return [...lines, ...openedLines(result, done)].join('\n');
     },
   },
   holdList: {

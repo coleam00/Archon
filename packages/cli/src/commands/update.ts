@@ -685,14 +685,7 @@ class Update {
     }
     hold.withdrawnByThisUpdate = true;
     this.steps.record('withdraw', 'done', 'the hold this update set is withdrawn');
-    let failures: string[];
-    try {
-      failures = await writes.startHeld();
-    } catch (error) {
-      failures = [
-        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.`,
-      ];
-    }
+    const failures = await writes.startHeld();
     if (failures.length === 0) {
       this.steps.record('start-held', 'done', 'what the hold kept is started');
       return this.finish(`${updated}.`);

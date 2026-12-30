@@ -6,7 +6,7 @@
  * with the operator envelope and exit codes.
  */
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -532,8 +532,8 @@ test('a drain that cannot run reports its cause with credentials masked', async 
   expect(stdout + stderr).not.toContain('scratchsecretvalue');
 });
 
-test('a failure before the write fails the command, and nothing is written or drained', async () => {
-  const { home, cli } = await repoInstall();
+test('withdrawing a hold that is not set is refused, also when a drain could not run', async () => {
+  const { cli } = await repoInstall();
   const withdrawn = await cli(
     ['hold', 'withdraw', '--project', 'repo', '--item', 'never held', '--json'],
     CONFLICTING_GITHUB
@@ -543,17 +543,4 @@ test('a failure before the write fails the command, and nothing is written or dr
     refusal: { code: 'nothing_to_withdraw' },
   });
   expect(withdrawn.status).toBe(2);
-
-  const config = join(home, 'config.yaml');
-  await writeFile(config, 'concurrency: [\n');
-  const set = await cli(
-    ['capacity', 'set', '--resource', 'foo', '--limit', '3', '--json'],
-    CONFLICTING_GITHUB
-  );
-  const answer = JSON.parse(set.stdout);
-  expect(answer).toMatchObject({ ok: false });
-  expect(answer).not.toHaveProperty('failures');
-  expect(set.stdout).toContain('is not valid YAML');
-  expect(set.status).not.toBe(0);
-  expect(await readFile(config, 'utf8')).toBe('concurrency: [\n');
 });

@@ -82,6 +82,38 @@ test("a withdrawal whose drain could not run says so, and does not call its wait
   ]);
 });
 
+test('removing an allow whose drain could not run says the allow is removed, not the hold', async () => {
+  const item = {
+    scope: 'item' as const,
+    item: { id: 'item-1', projectKey: 'repo', key: 'other', title: null },
+    project: null,
+  };
+  const text = await HOLD_OPERATION_TEXT['holdWithdraw'].text(
+    {
+      withdrawn: 'allow',
+      allows: [
+        {
+          target: item,
+          excepts: hold,
+          setBy: 'operator',
+          setAt: '2026-12-14T00:00:00.000Z',
+          reason: null,
+        },
+      ],
+      stillHeld: [],
+      waitingHosts: [],
+      drainedHosts: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error: 'the settings conflict.' }],
+      undrainedHosts: [],
+    },
+    store
+  );
+  expect(text).toStartWith('Removed the allow: ');
+  expect(text).toContain('The allow is removed, but the drain after it could not run');
+  expect(text).not.toContain('The hold is withdrawn');
+});
+
 test('hold list names the project of each item hold so equal item keys read apart', async () => {
   const holds = ['alpha', 'beta'].map((projectKey, index) => ({
     id: `hold-${String(index)}`,
