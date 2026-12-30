@@ -264,10 +264,11 @@ function packApply(
  * What gives a file's binding a run-as user this install knows. A pack's file is applied again:
  * an edit by hand would keep it from the pack's later updates. A registration is changed in a
  * copy and added again, and any other file, such as a timer's config, is changed in place.
- * Without a file, for a start that knows only its binding, it says what to set.
+ * Without a file, for a start that knows only its binding, it says what to set. That text also
+ * reaches chat and MCP, in the stored problem of a refused start, so its command is labelled.
  */
 export function runAsUserFix(file?: Pick<OnBindingFile, 'file' | 'pack'>): string {
-  const known = 'a user this install knows (`archon trigger whoami` prints yours)';
+  const known = 'a user this install knows (on the CLI: `archon trigger whoami` prints yours)';
   if (file === undefined) return `set its runAsUserId to ${known}`;
   const apply = packApply(file.pack);
   if (apply !== undefined)

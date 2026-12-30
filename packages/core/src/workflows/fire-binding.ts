@@ -38,9 +38,12 @@ import { firedSource } from './trigger-files';
 
 /** A fire that cannot be recorded as asked, with why. Nothing was recorded or started. */
 export class FireRefusedError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  /** The message without its remedy, for a caller that gives one of its own. */
+  readonly problem: string;
+  constructor(message: string, options?: ErrorOptions & { problem?: string }) {
     super(message, options);
     this.name = 'FireRefusedError';
+    this.problem = options?.problem ?? message;
   }
 }
 
@@ -99,7 +102,8 @@ export async function assertKnownRunAsUser(
   config: TriggerConfig
 ): Promise<void> {
   const refusal = await bindingRefusal(config.binding, knownUserIn(host.records.users));
-  if (refusal !== null) throw new FireRefusedError(refusalText(refusal));
+  if (refusal !== null)
+    throw new FireRefusedError(refusalText(refusal), { problem: `${refusal.problem}.` });
 }
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
