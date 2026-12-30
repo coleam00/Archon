@@ -72,7 +72,7 @@ A [message that did not fit its event binding](/guides/event-sources/#when-a-mes
 ### What replaces a refused start
 
 - On an item: a run that starts or resumes there later. A start that the same event made does not count.
-- A timer's start: the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
+- A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
 - Any other start on no item: nothing. A later message does not answer an earlier one, so each start stays in attention until you retry or withdraw it.
 
 `archon start inspect <start-id>` then shows the state `replaced` and, in `by`, the id of the run or start that replaced it. `archon workflow get <id>` shows that one. A replaced start cannot be retried. If its work is still wanted, start it by hand.

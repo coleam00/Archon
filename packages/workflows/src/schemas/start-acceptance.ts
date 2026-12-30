@@ -58,7 +58,7 @@ export class ItemStartsMovedError extends Error {
 /** What starts the work of a refused start that is not retried any more. */
 function startAnewText({ bindingId }: RecordedStart): string {
   const command = operatorStartCommand(bindingId);
-  return `If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`;
+  return `If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event, or start its workflow by hand (on the CLI: archon workflow run)' : `start it anew (on the CLI: ${command})`}.`;
 }
 
 /** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
