@@ -13,7 +13,7 @@ import * as connection from '../db/connection';
 import * as itemStopsDb from '../db/item-stops';
 import * as refusedStartsDb from '../db/refused-starts';
 import type { TransactionQuery } from '../db/resource-slots';
-import { runsUnderRepair } from '../db/run-repairs';
+import { runsOfOneFailure, runsUnderRepair } from '../db/run-repairs';
 
 const query: TransactionQuery = (sql, params) => connection.getDatabase().query(sql, params);
 
@@ -91,12 +91,19 @@ export async function listStoppedItemRuns(
  * (`runsUnderRepair`). A repair holds back its own failure only: the other failures of its timer
  * stay in the timer's entry. The repairs are read first, so the entry's count leaves theirs out;
  * one that ends in between ended its failure before the failures are read.
+ *
+ * A run `scope` names covers every run of the same failure (`runsOfOneFailure`), so a repair that
+ * ends without completing lists the failure it held back, on no item too.
  */
 export async function listRunFailures(
   scope?: StoppedItemRunsScope
 ): ReturnType<IWorkflowStore['listRunFailures']> {
   if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
-  return itemStopsDb.listRunFailures(await runsUnderRepair(), scope);
+  const held = await runsUnderRepair();
+  if (scope === undefined) return itemStopsDb.listRunFailures(held);
+  const failures = await runsOfOneFailure(query, scope.runs);
+  const runs = [...new Set([...failures.values()].flatMap(ids => [...ids]))];
+  return itemStopsDb.listRunFailures(held, { ...scope, runs });
 }
 
 /**

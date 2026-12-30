@@ -307,6 +307,13 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
       expect(await listed(harness)).toEqual([]);
       await store.cancelWorkflowRun(cancelled);
       expect(await listed(harness)).toEqual([failed]);
+      // A watch is told only of the cancelled run, and lists what that held back.
+      const told = (runId: string) => listed(harness, { shown: [], changed: [runId] });
+      expect(await told(cancelled)).toEqual([failed]);
+      const superseding = await continueRun(harness, failed, CONTINUATION_MODES.supersede);
+      expect(await told(superseding)).toEqual([]);
+      await store.cancelWorkflowRun(superseding);
+      expect(await told(superseding)).toEqual([failed]);
       // One that fails takes the entry over, and one that completes ends it.
       const again = await fail(harness, await restart(harness, failed));
       expect(await listed(harness)).toEqual([again]);

@@ -429,8 +429,9 @@ export type RunFailedItemStore = ItemDoneStore &
  * which failures ended or are held back, and which are one entry: those of one timer on no item,
  * under one ref, with the newest as the failed run. None of them says where its item stands
  * (`itemStanding`).
- * With `scope`, only the failures it covers, as `stoppedItems` reads its stops: a restart that is
- * cancelled lists the failure it held back again.
+ * With `scope`, only the failures it covers, as `stoppedItems` reads its stops: naming a restart
+ * that was cancelled lists the failure it held back again. No run event names one that was
+ * withdrawn, so a watch lists its failure at the next sweep (`stoppedReadSchedule`).
  */
 export async function runFailedItems(
   store: RunFailedItemStore,
