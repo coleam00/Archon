@@ -1417,7 +1417,7 @@ describe('file copying', () => {
     expect(env.status).toBe('active');
     expect(env.warnings).toEqual([
       "`.env` from worktree.copyFiles was not copied into this run's worktree: the copy failed (EACCES).",
-      "worktree.copyFiles.1 was not copied into this run's worktree: it must be a path that stays inside the repository.",
+      "worktree.copyFiles.1 was not copied into this run's worktree: it must be a relative path that stays inside the repository.",
     ]);
   });
 });
