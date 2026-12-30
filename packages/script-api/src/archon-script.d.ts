@@ -3402,6 +3402,46 @@ declare module 'archon:script' {
         readonly by: string | null;
       };
     } | {
+      readonly kind: 'owner_elsewhere';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly run: {
+        readonly id: string;
+        readonly workflow: string;
+        readonly parentRunId: string;
+        readonly fanOut: {
+          readonly parentRunId: string;
+          readonly nodeId: string;
+          readonly index: number;
+        } | null;
+        readonly context: {
+          readonly artifactsDir: string | null;
+          readonly transcript: string | null;
+          readonly workingPath: string | null;
+          readonly branch: string | null;
+        };
+      };
+      readonly owner: {
+        readonly host: string;
+        readonly pid: number;
+      };
+      readonly lastSeenAt: string;
+      readonly lastActivityAt: string | null;
+    } | {
       readonly kind: 'stopping';
       readonly ref: string;
       readonly project: {
@@ -3621,7 +3661,12 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeAfterFix?: true;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+        readonly childLimits?: ReadonlyArray<{
+          readonly workflow: string;
+          readonly limit: 'budget_refused' | 'max_iterations';
+          readonly checkout?: string;
+        }>;
       };
       readonly cancelled?: true;
       readonly restartable?: true;
@@ -3650,7 +3695,12 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeAfterFix?: true;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+        readonly childLimits?: ReadonlyArray<{
+          readonly workflow: string;
+          readonly limit: 'budget_refused' | 'max_iterations';
+          readonly checkout?: string;
+        }>;
       };
       readonly timer?: {
         readonly sourceInstanceId: string;
@@ -3660,7 +3710,6 @@ declare module 'archon:script' {
         readonly lastFailedAt: string;
       };
       readonly restart: 'record' | 'binding';
-      readonly resumable: boolean;
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -3755,6 +3804,7 @@ declare module 'archon:script' {
       readonly messages?: {
         readonly source: string;
         readonly count: number;
+        readonly kept: number;
         readonly firstReceivedAt: string;
         readonly lastReceivedAt: string;
       };
@@ -5148,6 +5198,46 @@ declare module 'archon:script' {
           readonly by: string | null;
         };
       } | {
+        readonly kind: 'owner_elsewhere';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly run: {
+          readonly id: string;
+          readonly workflow: string;
+          readonly parentRunId: string;
+          readonly fanOut: {
+            readonly parentRunId: string;
+            readonly nodeId: string;
+            readonly index: number;
+          } | null;
+          readonly context: {
+            readonly artifactsDir: string | null;
+            readonly transcript: string | null;
+            readonly workingPath: string | null;
+            readonly branch: string | null;
+          };
+        };
+        readonly owner: {
+          readonly host: string;
+          readonly pid: number;
+        };
+        readonly lastSeenAt: string;
+        readonly lastActivityAt: string | null;
+      } | {
         readonly kind: 'stopping';
         readonly ref: string;
         readonly project: {
@@ -5367,7 +5457,12 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeAfterFix?: true;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+          readonly childLimits?: ReadonlyArray<{
+            readonly workflow: string;
+            readonly limit: 'budget_refused' | 'max_iterations';
+            readonly checkout?: string;
+          }>;
         };
         readonly cancelled?: true;
         readonly restartable?: true;
@@ -5396,7 +5491,12 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeAfterFix?: true;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+          readonly childLimits?: ReadonlyArray<{
+            readonly workflow: string;
+            readonly limit: 'budget_refused' | 'max_iterations';
+            readonly checkout?: string;
+          }>;
         };
         readonly timer?: {
           readonly sourceInstanceId: string;
@@ -5406,7 +5506,6 @@ declare module 'archon:script' {
           readonly lastFailedAt: string;
         };
         readonly restart: 'record' | 'binding';
-        readonly resumable: boolean;
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
@@ -5501,6 +5600,7 @@ declare module 'archon:script' {
         readonly messages?: {
           readonly source: string;
           readonly count: number;
+          readonly kept: number;
           readonly firstReceivedAt: string;
           readonly lastReceivedAt: string;
         };

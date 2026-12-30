@@ -53,6 +53,7 @@ import {
   deleteRunEventsPastRetention,
   listOldWorkflowRuns,
   listRunFilesRetention,
+  recordOwnerSeen,
   recordPendingRunConversation,
   retireRunFiles,
   updateWorkflowRunMetadataIfPending,
@@ -346,7 +347,8 @@ export function createWorkflowStore(): IWorkflowStore {
     pendingRunSlotFull,
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
-    acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
+    acceptStartReceipt: (input, keep) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { keep }),
     acceptGrantedRetry: (input, grant) =>
       acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
     countItemStartReceipts,
@@ -486,6 +488,7 @@ export function createWorkflowStore(): IWorkflowStore {
     updateWorkflowRunMetadataIfPending,
     recordPendingRunConversation,
     updateWorkflowActivity: workflowDb.updateWorkflowActivity,
+    recordOwnerSeen,
     getWorkflowRunStatus: workflowDb.getWorkflowRunStatus,
     completeWorkflowRun: workflowDb.completeWorkflowRun,
     failWorkflowRun: workflowDb.failWorkflowRun,

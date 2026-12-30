@@ -6,7 +6,7 @@ area: workflows
 audience: [user]
 status: current
 sidebar:
-  order: 23
+  order: 24
 ---
 
 A pack is a folder of workflows that belong together. They share files and settings, and the pack can say which workflow starts after which. A single workflow does not need one.
@@ -196,7 +196,7 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
+[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
 
 ### Register them
 

@@ -107,7 +107,11 @@ export type OperationFlags = Record<string, unknown>;
 /** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
+  | 'getWorkflowRun'
+  | 'findChildRuns'
+  | 'listQueuedStartsOffHosts'
+  | 'getProjectByKey'
+  | QueuedStartRead
 >;
 
 /**
@@ -619,7 +623,7 @@ export async function cliOperatorDeps(
     oauthGrants,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
-    ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
+    ...triggerRetryDeps(host, bundledSourcePlugins, startedHere(host, 'trigger_retry')),
     // A restart is recorded on the install's trigger host, which every CLI drain covers, and
     // prepared here, its run detached, before the operation reads it back, as a retry's
     // starts are.

@@ -15,7 +15,7 @@ A source file names the plugin by the absolute path of an ES module: `"module": 
 
 ```ts
 export default function create({ sourceInstanceId, config, bindings, observingOnly }) {
-  return { receive, observe, bindings: describe(bindings) };
+  return { receive, observe, kept, bindings: describe(bindings) };
 }
 ```
 
@@ -32,6 +32,9 @@ The types and schemas are in [`webhook-source-plugin.ts`](https://github.com/col
 - `receive(request)` checks the signature and returns the receipt with the bindings it starts. A binding that matched the event but cannot map it goes in `evaluatedBindings`, with `status: 'rejected'`, a `reason` and:
   - `fault`: the part of the binding that did not fit. [Attention groups messages by it](/guides/event-sources/#when-a-message-does-not-fit-its-binding). It is `{ kind: 'input', input, field, problem }`, `{ kind: 'item', field, problem }` or `{ kind: 'wake', field, problem }`, where `problem` is `missing` or `unusable`, or `{ kind: 'checkout' }` when the event names no pull request to check out. Without it, attention says that the source did not name the field.
   - `intent`: the start as the binding configures it, without values from the event. Attention takes the workflow and the project from it.
+- `kept`, if you can map a verified message again later: `{ headers, map }`. Archon then keeps a message that a binding refused, and [one command starts it](/guides/event-sources/#when-a-message-does-not-fit-its-binding) after the binding is fixed. Without `kept`, only the system sending the message again starts it.
+  - `headers` names the request headers that the mapping reads, in lower case. Archon stores those and the body. Leave out every signature.
+  - `map(message)` gets `{ body, headers, receivedAt }` and returns the acceptance that `receive` returned for it, by the bindings as they are now, with the same `deliveryId` and `contentDigest`. Archon calls it only for a message that `receive` verified, so do not check the signature or require the secret. It is also called when `observingOnly` is true.
 - `observe(input)`, if the system can be polled, reads through the forge reader it is given.
 - `bindings` describes every binding you were given. Archon learns what a binding starts only from here:
   - A binding you cannot run: `{ bindingId, refused: [{ path, message }] }`, where `path` names the field.

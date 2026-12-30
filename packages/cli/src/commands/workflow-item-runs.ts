@@ -236,8 +236,9 @@ export async function workflowWaitItemCommand(
   return exitCode;
 }
 
-/** 0 when a run needs attention or lost its owner, 3 when the deadline came first, else 1. */
+/** 0 when a run needs attention, lost its owner or waits for one gone quiet elsewhere, 3 when the deadline came first, else 1. */
 function waitItemExitCode(outcomes: readonly WaitOutcome['kind'][]): CommandExit<'workflow wait'> {
-  if (outcomes.includes('attention') || outcomes.includes('owner_lost')) return 0;
+  const answers: readonly WaitOutcome['kind'][] = ['attention', 'owner_lost', 'owner_elsewhere'];
+  if (outcomes.some(outcome => answers.includes(outcome))) return 0;
   return outcomes.includes('deadline') ? COMMAND_EXITS['workflow wait'].deadline.code : 1;
 }

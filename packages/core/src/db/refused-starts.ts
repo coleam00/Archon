@@ -31,7 +31,8 @@ import {
   type RefusalCause,
   type RefusedMessages,
   refusalRedelivers,
-  refusedStartRetryable,
+  refusalRetryable,
+  withoutSourceText,
 } from '@archon/workflows/schemas/binding-refusal';
 import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
 import type { ItemStopped } from '@archon/workflows/schemas/run-metadata';
@@ -43,15 +44,16 @@ import {
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
-import { retryingReceiptSql } from './start-receipt-reads';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { readItemLinks } from './item-links';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
+import { isMessageKept, keptMessageReceipts } from './kept-messages';
 import { liveStepOn, queuedItemStarts, storedStartCause } from './item-step';
 import { causingRun, causingRunOf, refusalStopRun, steppedPast } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
+import { retryingReceiptSql } from './retry-chain';
 import { workOrderStore } from './work-order-store';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -83,7 +85,7 @@ export interface StoredRefusedStart {
   causeCodebaseId: string | null;
   /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
   restartOf: string | null;
-  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
+  /** `archon trigger retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
 }
 
@@ -182,12 +184,10 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
 }
 
 /**
- * `start`, the newest of `messages`, as the entry for them. `problem` is left out: a source wrote
- * it, so it may quote the message, and attention shows the `fault` in its place.
+ * `start`, the newest of `messages`, as the entry for them, without its source's own words.
  */
 function messagesStart(start: StoredRefusedStart, messages: RefusedMessages): StoredRefusedStart {
-  const { problem: _problem, ...refusal } = start.refusal;
-  return { ...start, refusal, messages };
+  return { ...start, refusal: withoutSourceText(start.refusal), messages };
 }
 
 /**
@@ -225,19 +225,25 @@ async function messageEntries(
   }
   const entries = new Map<RefusedStartRow, RefusedMessages>();
   if (held.size === 0) return entries;
-  const { rows: resent } = await query<{ id: string; first_received_at: string | Date }>(
-    resentMessagesSql
-  );
-  const firstReceived = new Map(resent.map(row => [String(row.id), row.first_received_at]));
+  const { rows: resent } = await query<{
+    id: string;
+    first_id: string;
+    first_received_at: string | Date;
+  }>(resentMessagesSql);
+  const firstOf = new Map(resent.map(row => [String(row.id), row]));
+  const kept = await keptMessageReceipts(query);
   for (const [key, messages] of held) {
     const came = messages.map(row =>
-      new Date(firstReceived.get(String(row.receipt_id)) ?? row.received_at).getTime()
+      new Date(firstOf.get(String(row.receipt_id))?.first_received_at ?? row.received_at).getTime()
     );
     const newest = messages.reduce((a, b) => (isNewer(b, a) ? b : a));
     entries.set(newest, {
       key,
       source: newest.source_instance_id,
       count: messages.length,
+      kept: messages.filter(({ receipt_id }) =>
+        kept.has(String(firstOf.get(String(receipt_id))?.first_id ?? receipt_id))
+      ).length,
       firstReceivedAt: new Date(came.reduce((a, b) => Math.min(a, b))).toISOString(),
       lastReceivedAt: new Date(came.reduce((a, b) => Math.max(a, b))).toISOString(),
     });
@@ -251,17 +257,17 @@ const isNewer = (a: RefusedStartRow, b: RefusedStartRow): boolean =>
     ? String(a.receipt_id) > String(b.receipt_id)
     : receivedAt(a) > receivedAt(b);
 
-/** When the first receipt of each refused start that is itself a retry was received. */
-const resentMessagesSql = `WITH RECURSIVE chain(id, received_at, earlier) AS (
-      SELECT r.id, r.received_at, r.retries_receipt_id
+/** The first receipt of each refused start that is itself a retry, and when it was received. */
+const resentMessagesSql = `WITH RECURSIVE chain(id, at_id, received_at, earlier) AS (
+      SELECT r.id, r.id, r.received_at, r.retries_receipt_id
         FROM remote_agent_start_receipt_bindings b
         JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
        WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
          AND r.retries_receipt_id IS NOT NULL
       UNION
-      SELECT chain.id, e.received_at, e.retries_receipt_id
+      SELECT chain.id, e.id, e.received_at, e.retries_receipt_id
         FROM chain JOIN remote_agent_start_receipts e ON e.id = chain.earlier)
-    SELECT id, MIN(received_at) AS first_received_at FROM chain GROUP BY id`;
+    SELECT id, at_id AS first_id, received_at AS first_received_at FROM chain WHERE earlier IS NULL`;
 
 /** See `IStartWithdrawalStore.refusedMessagesUpTo`. */
 export async function refusedMessagesUpTo({
@@ -425,7 +431,12 @@ async function storedRefusedStart(
           : { runId: causedBy.runId, workflow: causedBy.workflow },
       causeCodebaseId: causedBy?.codebaseId ?? null,
       restartOf,
-      retryable: refusedStartRetryable(row.intent, refusal.data),
+      retryable: refusalRetryable({
+        intent: row.intent,
+        refusal: refusal.data,
+        messageKept:
+          refusalRedelivers(refusal.data) && (await isMessageKept(query, String(row.receipt_id))),
+      }),
     },
     causing: causedBy,
   };

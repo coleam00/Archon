@@ -305,7 +305,7 @@ export function runOperatorConformance(
           deleteProject,
         },
         // No surface starts what a retry writes here; its host's drain would.
-        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
+        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
         runTargets: { store, codebases: records.codebases },
         endTurns: { store },
         // Conversations are private here, so a surface that signs a user in shows who may

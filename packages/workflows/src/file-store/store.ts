@@ -339,6 +339,7 @@ export async function createFileWorkflowStore(
     recordPendingRunConversation: (id, conversations) =>
       write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
+    recordOwnerSeen: id => write([id], view => view.recordOwnerSeen(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
     resumeWorkflowRun: async (id, cursor, use) => {

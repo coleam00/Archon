@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { operatorStartCommand, withdrawCommand } from '../trigger-commands';
+import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
 
 /**
@@ -70,9 +71,14 @@ export interface IStartAcceptanceStore {
    * A retry (`retries`) of a refused start that was withdrawn throws
    * `RefusedStartWithdrawnError` and writes nothing. It takes turns with that withdrawal
    * (`withdrawStartBinding`), so of the two only one takes effect.
+   *
+   * `keep` is the verified message the acceptance is of. It is kept, with the receipt, when a
+   * binding was refused before its start was recorded (`refusalRedelivers`), until each such
+   * refusal is started or withdrawn (`keptMessage`). A store without items keeps none.
    */
   acceptStartReceipt(
-    input: SourceReceiptAcceptance
+    input: SourceReceiptAcceptance,
+    keep?: KeptSourceMessage
   ): Promise<{ receiptId: string; replay: boolean }>;
   /**
    * Record whether the caller of start `receiptId` is owed its outcome: it is when it was

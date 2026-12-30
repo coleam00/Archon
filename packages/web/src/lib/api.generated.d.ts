@@ -3322,7 +3322,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed */
+    /** Start a refused binding start again from the start it recorded, or start the kept messages an event binding refused for one fault, each once, or hand a stopped run's end on to the trigger files that did not read when it completed */
     post: {
       parameters: {
         query?: never;
@@ -3347,6 +3347,7 @@ export interface paths {
         };
         /**
          * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
+         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -3380,7 +3381,7 @@ export interface paths {
         };
         /**
          * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
-         *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         *     - `not_retryable`: The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
@@ -12196,6 +12197,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -12684,6 +12687,7 @@ export interface components {
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueOwnerElsewhereItem']
       | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
@@ -12972,7 +12976,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13025,6 +13029,57 @@ export interface components {
         at: string;
         by: string | null;
       };
+    };
+    /** @description A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends. */
+    AttentionQueueOwnerElsewhereItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'owner_elsewhere';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      owner: {
+        host: string;
+        pid: number;
+      };
+      /** Format: date-time */
+      lastSeenAt: string;
+      /** Format: date-time */
+      lastActivityAt: string | null;
     };
     /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
@@ -13216,8 +13271,23 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -13353,8 +13423,23 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       timer?: {
         sourceInstanceId: string;
@@ -13365,9 +13450,8 @@ export interface components {
       };
       /** @enum {string} */
       restart: 'record' | 'binding';
-      resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `triggerRetry` with `sameFault` starts the `kept` ones, each once, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13397,6 +13481,7 @@ export interface components {
       messages?: {
         source: string;
         count: number;
+        kept: number;
         /** Format: date-time */
         firstReceivedAt: string;
         /** Format: date-time */
@@ -14022,6 +14107,7 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueOwnerElsewhereItem']
             | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
@@ -15095,6 +15181,171 @@ export interface components {
           };
         }
       | {
+          bindingId: string;
+          started: {
+            receiptId: string;
+            retries: string;
+            replay: boolean;
+            start: {
+              receiptId: string;
+              /** @enum {string} */
+              outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+              reason?: string;
+              bindings: {
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                /** @enum {string} */
+                status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+                error: string | null;
+                retryable: boolean;
+                refusal: {
+                  reason: string;
+                  limit?: {
+                    name: string;
+                    starts: number;
+                    granted: number;
+                    used: number;
+                    bindingId: string;
+                    workflow: string;
+                    receiptId?: string;
+                  };
+                  fileSetting?: {
+                    setting: string;
+                    path: string;
+                    /** @enum {string} */
+                    origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                    settingsFile?: string;
+                  };
+                  checkoutHeld?: {
+                    runId: string;
+                    /** @enum {string} */
+                    waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                    itemKey?: string;
+                    requestId?: string;
+                  };
+                  binding?: {
+                    file: string;
+                    reason: string;
+                    fix: string;
+                  };
+                  route?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'redeliver';
+                        deliveryId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'resend';
+                        messageId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'readd_label';
+                        label: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                      };
+                  fault?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'input';
+                        input: string;
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'item';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'checkout';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unnamed';
+                      };
+                  problem?: string;
+                  inputs?: string[];
+                } | null;
+                disposition:
+                  | {
+                      /** @enum {string} */
+                      status: 'admitted';
+                      /** Format: uuid */
+                      requestId: string;
+                      /** Format: uuid */
+                      runId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'queued';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'skipped';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | unknown;
+                withdrawn: boolean;
+              }[];
+              unread?: string;
+            };
+          }[];
+          notStarted: {
+            receiptId: string;
+            reason: string;
+            start?: {
+              receiptId: string;
+              command: string;
+            };
+          }[];
+        }
+      | {
           ref: string;
           runId: string;
           files: (
@@ -15305,6 +15556,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'no_message_fault';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'refused_again';
           message: string;
           receiptId: string;
@@ -15472,6 +15728,16 @@ export interface components {
           binding?: string;
           /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
           grant?: boolean;
+        }
+      | {
+          /** @description The refused receipt, as the attention queue or the trigger list names it */
+          receipt: string;
+          binding?: string;
+          /**
+           * @description Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now
+           * @enum {boolean}
+           */
+          sameFault: true;
         }
       | {
           /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
@@ -19147,6 +19413,7 @@ export interface components {
               | 'stalled'
               | 'unreadable'
               | 'owner_lost'
+              | 'owner_elsewhere'
               | 'stopping'
               | 'overdue_wait'
               | 'stopped'
@@ -25094,6 +25361,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -25256,6 +25525,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       attention: components['schemas']['RunAttention'] | (never | null);
       /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
@@ -26224,6 +26495,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;

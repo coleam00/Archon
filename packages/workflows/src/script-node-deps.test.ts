@@ -148,6 +148,7 @@ function createMockStore(): IWorkflowStore {
     ),
     updateWorkflowRun: mock(() => Promise.resolve()),
     updateWorkflowActivity: mock(() => Promise.resolve()),
+    recordOwnerSeen: mock(() => Promise.resolve()),
     getWorkflowRunStatus: mock(() => Promise.resolve('running' as const)),
     completeWorkflowRun: mock(() => Promise.resolve({ startReceipts: [] })),
     failWorkflowRun: mock(() => Promise.resolve({ failed: true })),

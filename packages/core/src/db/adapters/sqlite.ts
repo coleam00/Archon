@@ -622,7 +622,8 @@ export class SqliteAdapter implements IDatabase {
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
         completed_outcome TEXT,
-        files_retired_at TEXT
+        files_retired_at TEXT,
+        owner_seen_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.
@@ -909,6 +910,14 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE (retry_receipt_id, binding_id),
         FOREIGN KEY (retry_receipt_id, binding_id)
           REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
+      -- The content of a refused message; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+        receipt_id TEXT PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        headers TEXT NOT NULL,
+        kept_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (

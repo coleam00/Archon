@@ -228,6 +228,38 @@ describe('workflowWaitCommand', () => {
     expect(payload).not.toHaveProperty('attention');
   });
 
+  it('says where a quiet sub-run on another host ran and what to do, as text and as JSON', async () => {
+    const elsewhere = {
+      run: { id: 'far-child', parentRunId: FULL_ID },
+      owner: { host: 'other-host', pid: 7 },
+      lastSeenAt: '2026-12-30T07:00:00.000Z',
+      lastActivityAt: null,
+    };
+    const result = {
+      kind: 'owner_elsewhere',
+      runId: FULL_ID,
+      observedStatus: 'paused',
+      elsewhere,
+    } as const;
+    mockWaitForRunAttention.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+      0
+    );
+    const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain('on other-host: archon workflow resume --run far-child');
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(0);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+      ok: true,
+      action: 'wait',
+      runId: FULL_ID,
+      result: 'owner_elsewhere',
+      observedStatus: 'paused',
+      elsewhere,
+    });
+  });
+
   it('announces the attachment on stderr, leaving stdout one --json document', async () => {
     const stderrSpy = spyOnStderr();
     mockWaitForRunAttention.mockImplementationOnce(async (_store, _runId, opts) => {

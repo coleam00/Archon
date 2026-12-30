@@ -595,7 +595,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   const webhookSources = createWebhookSourceHost(
     createEventSet({ host: 'server', bundled: bundledSourcePlugins }),
     {
-      acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
+      acceptReceipt: (input, keep) => workflowHost.deps.store.acceptStartReceipt(input, keep),
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),

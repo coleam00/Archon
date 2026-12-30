@@ -199,6 +199,37 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
   ]);
 });
 
+test('a sub-run on another machine is an entry with its text and run, and offers no resume', async () => {
+  const items: components['schemas']['RunsNeedingAttentionResponse']['items'] = [
+    {
+      kind: 'owner_elsewhere',
+      ref: 'child-1',
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      run: {
+        id: 'child-1',
+        workflow: 'item',
+        parentRunId: 'parent-1',
+        fanOut: null,
+        context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+      },
+      owner: { host: 'other-host', pid: 7 },
+      lastSeenAt: '2026-12-30T10:00:00.000Z',
+      lastActivityAt: null,
+    },
+  ];
+  const lines = ['its process ran on other-host'];
+  respond({ runs: [], items, answerRefusals: {}, lines: { 'child-1': lines } });
+  const { stuck, entries } = await listRunsNeedingAttention();
+  expect(stuck).toEqual([]);
+  expect(entries).toMatchObject([
+    { kind: 'owner_elsewhere', lines, run: { id: 'child-1', workflow: 'item' } },
+  ]);
+});
+
 describe('an entry no run holds that is not an ask', () => {
   const stopped: Extract<
     components['schemas']['RunsNeedingAttentionResponse']['items'][number],
@@ -214,7 +245,7 @@ describe('an entry no run holds that is not an ask', () => {
     pausedAt: '2026-12-01T10:00:00.000Z',
     stoppedIn: { runId: 'run-9', workflow: 'stage-build', outcome: null },
     summary: null,
-    failed: { error: 'provider stream ended before settled' },
+    failed: { error: 'provider stream ended before settled', resumeRefusal: 'checkout_released' },
     restartable: true,
   };
   // A start no run caused, refused: an entry that is not a stop.
@@ -246,7 +277,7 @@ describe('an entry no run holds that is not an ask', () => {
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
   const stoppedLines = [
     'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
+    'to clear this, start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9',
   ];
 
   test('keeps its ref and item, and the text the server wrote for it', async () => {
@@ -267,7 +298,7 @@ describe('an entry no run holds that is not an ask', () => {
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
         // The server says its text offers the restart.
         restartable: true,
-        resumeAfterFix: false,
+        resumable: false,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -298,23 +329,32 @@ describe('an entry no run holds that is not an ask', () => {
     ).toEqual([false, true]);
   });
 
-  test('a stop offers resume exactly when the server marks its failure resumeAfterFix', async () => {
-    const offBranch = {
+  test('a stop offers resume exactly when its run can be resumed and its outcome is known', async () => {
+    const resumable = {
       ...stopped,
       ref: 'stopped:run-8',
-      failed: { error: 'the run ended off its branch', resumeAfterFix: true as const },
+      failed: { error: 'exit 1', resumeRefusal: null },
+    };
+    const unknown = {
+      ...stopped,
+      ref: 'stopped:run-7',
+      failed: { error: 'timed out', outcomeUnknown: ['merge'], resumeRefusal: null },
     };
     respond({
       runs: [],
-      items: [stopped, offBranch],
+      items: [stopped, resumable, unknown],
       answerRefusals: {},
-      lines: { [stopped.ref]: stoppedLines, [offBranch.ref]: stoppedLines },
+      lines: {
+        [stopped.ref]: stoppedLines,
+        [resumable.ref]: stoppedLines,
+        [unknown.ref]: stoppedLines,
+      },
     });
     expect(
       (await listRunsNeedingAttention()).entries.map(entry =>
-        entry.kind === 'stopped' ? entry.resumeAfterFix : undefined
+        entry.kind === 'stopped' ? entry.resumable : undefined
       )
-    ).toEqual([false, true]);
+    ).toEqual([false, true, false]);
   });
 
   test("a refused restart's entry names the run it restarts", async () => {
@@ -337,7 +377,15 @@ describe('an entry no run holds that is not an ask', () => {
     const failedIn = { runId: 'run-9', workflow: 'inspect' };
     respond({
       runs: [],
-      items: [{ ...shared, kind: 'run_failed', ref, failedIn, failed: { error: 'refused' } }],
+      items: [
+        {
+          ...shared,
+          kind: 'run_failed',
+          ref,
+          failedIn,
+          failed: { error: 'refused', resumeRefusal: null },
+        },
+      ],
       answerRefusals: {},
       lines: { [ref]: ['inspect failed: refused'] },
     });

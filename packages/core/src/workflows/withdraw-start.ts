@@ -17,7 +17,7 @@ import { endItemCommand } from '@archon/workflows/item-end-command';
 import {
   type BindingRefusal,
   refusalRouteLine,
-  refusedStartRetryable,
+  refusalRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
@@ -28,6 +28,12 @@ import {
   refusalRetryCommand,
   withdrawCommand,
 } from '@archon/workflows/trigger-commands';
+import {
+  hasBinding,
+  listedBindings,
+  noSuchBindingText,
+  refusedMessageEntry,
+} from './refused-message-entry';
 import { startStateOf, type StartState } from './start-state';
 import { withdrawQueuedStart, type WithdrawnSource } from './queued-launch-source';
 
@@ -95,36 +101,29 @@ export async function withdrawSameFault(
   id: string,
   named?: string
 ): Promise<Withdrawn | NotWithdrawn> {
-  const receipt = await store.getStartReceipt(id);
-  if (receipt === null)
-    return {
-      code: 'unknown_start',
-      message: `No start receipt has id ${id}. Name the receipt of a refused message, as attention does.`,
-    };
-  if (named !== undefined && !hasBinding(receipt, named)) return noSuchBinding(receipt, named);
-  const faulty = receipt.bindings.filter(({ refusal }) => refusal?.fault !== undefined);
-  if (named === undefined && faulty.length > 1)
-    return {
-      code: 'binding_required',
-      message: `Receipt ${id} was refused by several bindings; name one: ${listed(faulty)}.`,
-      bindings: faulty.map(binding => binding.bindingId),
-    };
-  const bindingId = named ?? faulty[0]?.bindingId;
-  const held =
-    bindingId === undefined ? null : await store.refusedMessagesUpTo({ receiptId: id, bindingId });
-  if (bindingId === undefined || held === null)
-    return {
-      code: 'no_message_fault',
-      message: `Receipt ${id} holds no message its binding refused for a fault attention lists messages by, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand(id, bindingId)}).`,
-    };
+  const entry = await refusedMessageEntry(store, id, named);
+  if ('code' in entry)
+    switch (entry.code) {
+      case 'unknown_receipt':
+      case 'unknown_binding':
+        return { code: 'unknown_start', message: entry.message };
+      case 'binding_required':
+        return entry;
+      case 'no_message_fault':
+        return {
+          code: entry.code,
+          message: `${entry.message}, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand(id, entry.bindingId)}).`,
+        };
+    }
+  const { bindingId, receiptIds } = entry;
   let messages = 0;
-  for (const receiptId of held)
+  for (const receiptId of receiptIds)
     if (await store.withdrawStartBinding({ receiptId, bindingId, from: 'refused', act }))
       messages += 1;
   return messages === 0
     ? {
         code: 'not_queued',
-        message: `No message that binding ${bindingId} refused for this fault up to receipt ${id} is left to withdraw: each was sent again or withdrawn. ${readIt(id)}`,
+        message: `No message that binding ${bindingId} refused for this fault up to receipt ${id} is left to withdraw: each was started, refused again or withdrawn. ${readIt(id)}`,
       }
     : { source: 'not_captured', receiptId: id, bindingId, from: 'refused', messages };
 }
@@ -181,7 +180,7 @@ async function withdrawBinding(
  */
 async function onItsItem(
   store: Pick<WithdrawStartStore, 'refusedStartStanding'>,
-  { receiptId, bindingId, intent }: StartBindingInspection,
+  { receiptId, bindingId, intent, messageKept }: StartBindingInspection,
   refusal: BindingRefusal
 ): Promise<NotWithdrawn | null> {
   const found = await store.refusedStartStanding(receiptId, bindingId);
@@ -194,7 +193,7 @@ async function onItsItem(
       message: `${refused} no longer stops its item, so there is nothing to withdraw: ${refusalStandingText(standing, item.key)}.`,
     };
   const held = standing.state === 'held' ? ` (now ${refusalStandingText(standing, item.key)})` : '';
-  const again = refusedStartRetryable(intent, refusal)
+  const again = refusalRetryable({ intent, refusal, messageKept })
     ? `Retry it once its cause allows it (on the CLI: ${refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal)})`
     : `It is not retried: ${refusalRouteLine(refusal)}`;
   return {
@@ -218,19 +217,6 @@ async function startOf(
 const readIt = (id: string): string =>
   `Read where it stands (on the CLI: archon trigger inspect ${id}).`;
 
-const allBindings = (receipt: StartReceiptInspection): { bindingId: string }[] => [
-  ...receipt.bindings,
-  ...receipt.damagedBindings,
-];
-
-const hasBinding = (receipt: StartReceiptInspection, bindingId: string): boolean =>
-  allBindings(receipt).some(binding => binding.bindingId === bindingId);
-
-const noSuchBinding = (receipt: StartReceiptInspection, bindingId: string): NotWithdrawn => ({
-  code: 'unknown_start',
-  message: `Receipt ${receipt.id} has no binding ${bindingId}; it has ${listed(allBindings(receipt))}.`,
-});
-
 /** The start a withdrawal of `receipt` is for: the binding named, or the only one it can take. */
 function withdrawableStart(
   receipt: StartReceiptInspection,
@@ -243,7 +229,7 @@ function withdrawableStart(
   const bindings = named(receipt.bindings);
   const damaged = named(receipt.damagedBindings);
   if (bindingId !== undefined && !hasBinding(receipt, bindingId))
-    return noSuchBinding(receipt, bindingId);
+    return { code: 'unknown_start', message: noSuchBindingText(receipt, bindingId) };
   const open = bindings.filter(
     ({ status, disposition, refusal, retriedBy }) =>
       CLAIMABLE_START_BINDING_STATUSES.includes(status) ||
@@ -255,7 +241,7 @@ function withdrawableStart(
   if (only !== undefined)
     return {
       code: 'binding_required',
-      message: `Receipt ${receipt.id} made several starts that can be withdrawn; name one binding: ${listed(open)}.`,
+      message: `Receipt ${receipt.id} made several starts that can be withdrawn; name one binding: ${listedBindings(open)}.`,
       bindings: open.map(binding => binding.bindingId),
     };
   const preparing = bindings.find(binding => binding.status === 'preparing');
@@ -276,9 +262,6 @@ function withdrawableStart(
     message: `Receipt ${receipt.id} has no start left to withdraw: ${stand.join('; ') || (receipt.reason ?? 'it started nothing')}. ${readIt(receipt.id)}`,
   };
 }
-
-const listed = (bindings: readonly { bindingId: string }[]): string =>
-  bindings.map(binding => binding.bindingId).join(', ') || 'none';
 
 function beingPrepared(
   receiptId: string,

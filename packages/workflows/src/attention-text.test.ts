@@ -334,7 +334,7 @@ describe('a stopped wake refused while it mapped', () => {
   });
 });
 
-describe('a failed run whose stop reason asks for a fix and a resume', () => {
+describe('how a failed run goes on', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
   const stopped = (
@@ -359,41 +359,116 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     failedIn: { runId: 'run-9', workflow: 'build' },
     failed,
     restart,
-    resumable: true,
   });
-  /** Resume is offered, and before every restart line. */
-  const leadsWithResume = (lines: string[]): void => {
-    const resume = lines.findIndex(line => line.includes('archon workflow resume --run run-9'));
-    expect(resume).toBeGreaterThan(0);
-    const restarts = lines.flatMap((line, index) =>
-      line.includes('restart --run') || line.includes('a new event its binding matches')
-        ? [index]
-        : []
-    );
-    expect(restarts.length).toBeGreaterThan(0);
-    for (const restart of restarts) expect(resume).toBeLessThan(restart);
-  };
-  const error =
-    "Workflow 'build' ended, and its worktree is on 'other'. Nothing was moved: put the work on 'feat', switch the worktree at '/w' back to it, then resume the run.";
+  const resume =
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9';
+  const fromRecord =
+    'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
+  const fromBinding =
+    "start it again with a new event its binding matches, which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
+  const otherInputs =
+    'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>';
+  const abandonIt = 'or abandon it: archon workflow abandon --run run-9';
 
-  test('a stopped entry leads with resume under the error that names the fix', () => {
-    const lines = attentionItemWithoutRunLines(stopped({ error, resumeAfterFix: true }));
-    expect(lines[0]).toContain('then resume the run.');
-    leadsWithResume(lines);
-    const resume = lines.findIndex(line => line.includes('fix what its error names'));
-    const end = lines.findIndex(line => line.includes('or end the item, which closes this:'));
-    expect(end).toBeGreaterThan(resume);
+  test('one that can be resumed leads with the resume, and its restart says it repeats steps', () => {
+    const failed = { error: 'boom', resumeRefusal: null };
+    expect(attentionItemWithoutRunLines(stopped(failed))).toEqual([
+      'build failed: boom',
+      resume,
+      `or ${fromRecord}`,
+      otherInputs,
+      'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
+      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
+      'show the run: archon workflow get run-9',
+      'read the item: archon workflow runs --item-of run-9',
+    ]);
+    for (const [restart, again] of [
+      ['record', fromRecord],
+      ['binding', fromBinding],
+    ] as const)
+      expect(attentionItemWithoutRunLines(runFailed(failed, restart))).toEqual([
+        'build failed: boom',
+        'no stop on the item shows this failure; a later step on it that completes clears it',
+        resume,
+        `or ${again}`,
+        abandonIt,
+        'show the run: archon workflow get run-9',
+        'read the item: archon workflow runs --item-of run-9',
+      ]);
   });
 
-  test('a run_failed entry leads with resume, from its record or its binding', () => {
-    for (const restart of ['record', 'binding'] as const)
-      leadsWithResume(
-        attentionItemWithoutRunLines(runFailed({ error, resumeAfterFix: true }, restart))
+  test.each([
+    ['files_retired', 'run-file retention removed its files', ''],
+    ['source_unavailable', 'its workflow source is gone or could not be used', ''],
+    ['no_checkout', 'it failed before its checkout was prepared', ''],
+    ['checkout_released', 'its worktree was removed or is being removed', ''],
+    [
+      'checkout_missing',
+      'its working directory does not exist on this host; if another host has it, resume it there',
+      '',
+    ],
+    [
+      'budget_refused',
+      'its run budget refuses more work, and a resume keeps that budget and what the run used',
+      'raise or change the budget in the workflow, then ',
+    ],
+    [
+      'max_iterations',
+      'a loop_group in it used all its max_iterations, and a resume starts no other round',
+      'raise max_iterations in the workflow, then ',
+    ],
+    [
+      'child_limit',
+      'that workflow is in an installed pack, and a resume keeps the pack as it was when the run started',
+      '',
+    ],
+  ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why, first) => {
+    const failed = { error: 'boom', resumeRefusal };
+    for (const [lines, others] of [
+      [attentionItemWithoutRunLines(stopped(failed)), otherInputs],
+      [attentionItemWithoutRunLines(runFailed(failed, 'record')), abandonIt],
+    ] as const) {
+      const refused = lines.indexOf(`it cannot be resumed: ${why}`);
+      expect(refused).toBeGreaterThan(0);
+      expect(lines.slice(refused + 1, refused + 3)).toEqual([
+        `to clear this, ${first}${fromRecord}`,
+        others,
+      ]);
+      expect(lines.join('\n')).not.toContain('workflow resume');
+    }
+  });
+
+  test('limits its children used up are raised first, whichever command follows', () => {
+    const childLimits = [
+      { workflow: 'review', limit: 'max_iterations', checkout: '/work/run-9' },
+      { workflow: 'deploy', limit: 'budget_refused' },
+    ] as const;
+    const lines = (resumeRefusal: 'checkout_released' | null) =>
+      attentionItemWithoutRunLines(
+        runFailed({ error: 'boom', resumeRefusal, childLimits: [...childLimits] }, 'record')
       );
+    const limits = [
+      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      'the limit is in deploy, which it started: its run budget refuses more work',
+    ];
+    const restart = `raise max_iterations in review in the project and raise or change the budget in deploy, then ${fromRecord}`;
+    const open = lines(null);
+    const at = open.indexOf(limits[0]);
+    expect(open.slice(at, at + 2)).toEqual(limits);
+    expect(open[at + 2]).toStartWith(
+      "to clear this, raise max_iterations in review in this run's checkout (/work/run-9) and raise or change the budget in deploy, then resume it;"
+    );
+    expect(open[at + 3]).toBe(`or ${restart}`);
+    const refused = lines('checkout_released');
+    expect(refused.slice(at, at + 4)).toEqual([
+      ...limits,
+      'it cannot be resumed: its worktree was removed or is being removed',
+      `to clear this, ${restart}`,
+    ]);
   });
 
-  test("a timer's entry says how often it failed and since when, and that one abandon closes all", () => {
-    const { item: _item, ...entry } = runFailed({ error: 'boom' }, 'record');
+  test("a timer's entry says how often it failed and since when, advises on its newest run, and one abandon closes all", () => {
+    const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal: null }, 'record');
     const timer = {
       sourceInstanceId: 'reports',
       bindingId: 'nightly',
@@ -403,43 +478,39 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     expect(attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 3 } })).toEqual([
       'build failed 3 times since 2026-12-01T10:00:00.000Z, last: boom',
       "timer nightly started it on no item, so nothing else shows this failure; the timer's next run that completes clears it",
-      'to clear this, start it again from its record: archon workflow restart --run run-9',
-      'or resume it: archon workflow resume --run run-9, or abandon it, which closes all 3 failures: archon workflow abandon --run run-9',
+      resume.replace('resume it;', 'resume the newest run;'),
+      `or ${fromRecord.replace('start it', 'start the newest run')}`,
+      'or abandon the newest run, which closes all 3 failures: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
     ]);
     const once = attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 1 } });
     expect(once[0]).toBe('build failed: boom');
-    expect(once[3]).toEndWith('or abandon it: archon workflow abandon --run run-9');
+    expect(once.slice(2, 5)).toEqual([resume, `or ${fromRecord}`, abandonIt]);
   });
 
   test('a run on no item says no other run clears it, and offers no new event as a way to', () => {
-    const { item: _item, ...entry } = runFailed({ error: 'boom' }, 'binding');
-    expect(attentionItemWithoutRunLines(entry)).toEqual([
-      'build failed: boom',
-      'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it',
-      'to clear this, resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
+    const lines = (resumeRefusal: 'checkout_released' | null) => {
+      const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal }, 'binding');
+      return attentionItemWithoutRunLines(entry);
+    };
+    const [separate, show] = [
       "it ran on a pull request's head, which a restart from its record cannot read; a new event its binding matches does its work again and leaves this listed",
       'show the run: archon workflow get run-9',
-    ]);
-  });
-
-  test('any other failure renders as before: restart first', () => {
-    expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
+    ];
+    expect(lines(null)).toEqual([
       'build failed: boom',
-      'start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
-      'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
-      'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
-      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
-      'show the run: archon workflow get run-9',
-      'read the item: archon workflow runs --item-of run-9',
+      'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it',
+      resume,
+      abandonIt,
+      separate,
+      show,
     ]);
-    expect(attentionItemWithoutRunLines(runFailed({ error: 'boom' }, 'record'))).toEqual([
-      'build failed: boom',
-      'no stop on the item shows this failure; a later step on it that completes clears it',
-      'to clear this, start it again from its record: archon workflow restart --run run-9',
-      'or resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
-      'show the run: archon workflow get run-9',
-      'read the item: archon workflow runs --item-of run-9',
+    // With no way to go on, the abandon is what clears it.
+    expect(lines('checkout_released').slice(2)).toEqual([
+      'it cannot be resumed: its worktree was removed or is being removed',
+      abandonIt.replace('or ', 'to clear this, '),
+      separate,
+      show,
     ]);
   });
 });
@@ -623,6 +694,7 @@ describe('messages a rule refused for the same fault', () => {
       messages: {
         source: 'pager',
         count,
+        kept: 0,
         firstReceivedAt: '2026-12-01T10:00:00.000Z',
         lastReceivedAt: '2026-12-02T10:00:00.000Z',
       },

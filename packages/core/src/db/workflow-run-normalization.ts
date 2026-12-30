@@ -20,7 +20,8 @@ type RawRunColumn =
   | 'completed_at'
   | 'last_activity_at'
   | 'checkout_baseline'
-  | 'files_retired_at';
+  | 'files_retired_at'
+  | 'owner_seen_at';
 
 /**
  * A workflow-run row as either dialect returns it, before `normalizeWorkflowRun`.
@@ -39,6 +40,7 @@ export type WorkflowRunRow = Omit<WorkflowRun, RawRunColumn> & {
   last_activity_at: string | Date | null;
   checkout_baseline: unknown;
   files_retired_at: string | Date | null;
+  owner_seen_at?: string | Date | null;
 };
 
 /** A JSON object column as either dialect returns it (text or parsed); null otherwise. */
@@ -128,6 +130,7 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
       row.last_activity_at === null ? null : toHydratedTimestamp(row.last_activity_at),
     files_retired_at:
       row.files_retired_at === null ? null : toHydratedTimestamp(row.files_retired_at),
+    owner_seen_at: row.owner_seen_at == null ? null : toHydratedTimestamp(row.owner_seen_at),
     origin,
     conversation_id: origin?.conversationId ?? null,
     parent_conversation_id: origin?.parentConversationId ?? null,

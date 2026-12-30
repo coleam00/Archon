@@ -217,6 +217,30 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(await call('triggerRetry', { receipt: refusedId, extra: true })).toEqual(
         refused('input_invalid')
       );
+      // `sameFault` takes the messages of one entry, so a start that is none has no others, and
+      // it is no grant.
+      expect(await call('triggerRetry', { receipt: refusedId, sameFault: true })).toEqual(
+        refused('no_message_fault')
+      );
+      expect(await call('triggerRetry', { receipt: crypto.randomUUID(), sameFault: true })).toEqual(
+        refused('unknown_receipt')
+      );
+      expect(
+        await call('triggerRetry', { receipt: refusedId, sameFault: true, grant: true })
+      ).toEqual(refused('input_invalid'));
+      // A message Archon did not keep is reported with why, not dropped.
+      const unkept = await refusedWhileMapping(['alerts'], {
+        source: 'unkept-mail',
+        receivedAt: new Date().toISOString(),
+      });
+      expect(await call('triggerRetry', { receipt: unkept, sameFault: true })).toEqual({
+        ok: true,
+        result: {
+          bindingId: 'alerts',
+          started: [],
+          notStarted: [{ receiptId: unkept, reason: expect.any(String) }],
+        },
+      });
       // By a stopped item's ref: a ref of another kind, or a run that does not exist, names none.
       expect(await call('triggerRetry', { ref: `stopped:${crypto.randomUUID()}` })).toEqual(
         refused('unknown_ref')

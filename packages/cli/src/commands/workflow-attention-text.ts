@@ -20,6 +20,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
+import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { limitCredentialLines } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
@@ -96,6 +97,8 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       ];
     case 'stalled':
       return stalledLines(item);
+    case 'owner_elsewhere':
+      return ownerElsewhereLines(item);
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
     case 'stopping':
@@ -115,6 +118,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
 /** When the run that holds `item` paused or stalled, as its heading says it. */
 function heldSince(item: RunAttentionQueueItem): string {
   if (item.kind === 'owner_lost') return 'owner gone';
+  if (item.kind === 'owner_elsewhere') return 'on another machine';
   if (item.pausedAt === null) return 'pause time not recorded';
   const age = `${formatAge(item.pausedAt)} ago`;
   if (item.kind === 'stopping') return `stopping, asked ${age}`;

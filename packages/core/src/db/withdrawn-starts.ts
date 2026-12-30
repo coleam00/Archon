@@ -24,12 +24,13 @@ import { storedStartCause } from './item-step';
 import { endAbandonedFailures } from './item-failures';
 import { dropAnsweredRefusal } from './item-stops';
 import { getItem } from './items';
+import { keptMessage, settleKeptMessages } from './kept-messages';
 import { isNotAUuid } from './not-a-uuid';
 import { refusedMessagesUpTo } from './refused-starts';
 import { runsOfOneFailure } from './run-repairs';
 import type { TransactionQuery } from './resource-slots';
+import { retryingReceiptSql } from './retry-chain';
 import { sqlInList } from './sql-in-list';
-import { retryingReceiptSql } from './start-receipt-reads';
 import { takeRefusedStartTurn } from './start-receipt-writes';
 import { storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -66,7 +67,8 @@ async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal
  * column's CHECK admits no new value, and `complete` is the one status no binary, this or an
  * older one, claims, owes, refuses, lists as refused or retries. `withdrawn_at` is what says the
  * start was withdrawn. A refused start keeps its refusal and its error; the entry its causing
- * run's stop shows goes, as when it is retried.
+ * run's stop shows goes, as when it is retried, and so does the kept content of its message when
+ * no other binding needs it.
  */
 async function withdrawStartBinding({
   receiptId,
@@ -76,7 +78,9 @@ async function withdrawStartBinding({
 }: BindingWithdrawal): Promise<boolean> {
   return getDatabase().withTransaction(async query => {
     if (from === 'refused') await takeRefusedStartTurn(query, { receiptId, bindingId });
-    return closeWithdrawnBinding(query, { receiptId, bindingId, from, act });
+    const withdrawn = await closeWithdrawnBinding(query, { receiptId, bindingId, from, act });
+    if (withdrawn && from === 'refused') await settleKeptMessages(query, receiptId);
+    return withdrawn;
   });
 }
 
@@ -240,5 +244,6 @@ export const createStartWithdrawals = (
   withdrawQueuedResourceStart,
   withdrawStartBinding,
   refusedMessagesUpTo,
+  keptMessage,
   listWithdrawnItemStarts: itemId => listWithdrawnItemStarts(itemId, projectKeyOf),
 });

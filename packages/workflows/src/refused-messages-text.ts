@@ -10,8 +10,9 @@ import { withdrawCommand } from './trigger-commands';
  */
 export function refusedMessagesLines(
   start: RefusedStartQueueItem['start'],
-  { source, count, firstReceivedAt, lastReceivedAt }: NonNullable<RefusedStartQueueItem['messages']>
+  messages: NonNullable<RefusedStartQueueItem['messages']>
 ): string[] {
+  const { source, count, firstReceivedAt, lastReceivedAt } = messages;
   const { receiptId, bindingId, workflow, reasonText } = start;
   const [what, them, all] =
     count === 1
@@ -22,7 +23,7 @@ export function refusedMessagesLines(
     count === 1
       ? `it came ${lastReceivedAt}`
       : `the first came ${firstReceivedAt}, the last ${lastReceivedAt}`,
-    ...refusedMessagesFixLines(start),
+    ...refusedMessagesFixLines(start, messages),
     'a later message that fits starts its own run and does not clear this',
     `or, when nobody wants ${them} any more, withdraw ${all}, which starts nothing, also when sent again, and closes this entry until a new message has the fault: ${withdrawCommand(receiptId, bindingId, { sameFault: true })}`,
     `see the newest refusal: archon trigger inspect ${receiptId}`,

@@ -17,7 +17,7 @@ import {
   unreadTriggerFileLines,
   unreadTriggerFilesLines,
 } from './trigger-file-text';
-import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
+import { failedRunAdvice, RESTART_REPEATS, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
@@ -82,12 +82,11 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
- * the project it is run from, and this text is read from anywhere (`get` takes a full run id
- * from any directory), so it names `--project` too: sub-runs are in their parent's project.
- * Not `--all`, which a chat with a project selected refuses, while it accepts `--project`
- * naming that project. It names no stored field: a parent an older
- * build paused keeps its children elsewhere. Spelled for the CLI
- * on every surface: `attention` is a CLI verb (and an HTTP route), with no chat command.
+ * the project it is run from, and this text is read from anywhere, so it names `--project` too:
+ * sub-runs are in their parent's project. Not `--all`, which a chat with a project selected
+ * refuses, while it accepts `--project` naming that project. It names no stored field: a parent
+ * an older build paused keeps its children elsewhere. Spelled for the CLI on every surface:
+ * `attention` is a CLI verb (and an HTTP route), with no chat command.
  */
 export function childBlockLines(block: {
   nodeId: string;
@@ -224,7 +223,7 @@ const inspectLine = (receiptId: string): string =>
 
 /** The restart that answers a refused restart, on its stop or its own entry. */
 const restartAgainLine = (runId: string): string =>
-  `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+  `once that is fixed, restart it again, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
 
 /** Whether a refused start on a stop is a restart of its run (`archon workflow restart`). */
 const isRestart = (start: { bindingId: string }) => start.bindingId === RESTART_BINDING_ID;
@@ -485,16 +484,14 @@ function stoppedItemLines(item: StoppedItem): string[] {
 }
 
 /**
- * A failed step: its error, and what closes it: a restart that completes, the item's end or the
- * run's abandon. A run its error says to fix and resume leads with that resume. A restart repeats
- * its inputs or names others. An unknown outcome is resumed or abandoned after checking it.
+ * A failed step: its error, and what closes it: its resume or restart (`failedRunAdvice`), the
+ * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed
+ * or abandoned after checking what the node did; a restart would not close it.
  */
-function failedLines(
-  item: StoppedItem,
-  { error, outcomeUnknown, resumeAfterFix }: NonNullable<StoppedItem['failed']>
-): string[] {
+function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
+  const { error, outcomeUnknown } = failure;
   const { runId, workflow } = item.stoppedIn;
-  // Its refused starts follow its error; a refused restart's answer is the `again` line.
+  // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     ...refusedStartLines(item.refused ?? []),
@@ -510,15 +507,15 @@ function failedLines(
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
-  const again = `start it again from its record, which closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   return [
     ...failed,
-    ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
-    `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
-    ...(item.item
-      ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
-      : []),
-    `or abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+    ...failedRunAdvice(runId, failure, 'record', [
+      `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+      ...(item.item
+        ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
+        : []),
+      `abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+    ]),
     show,
     readItem,
   ];
@@ -556,8 +553,9 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps are CLI-spelled on every
- * surface: `logs` exists only in the CLI, and chat reaches `end-turn` only as a tool.
+ * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps
+ * are CLI-spelled on every surface: `logs` exists only in the CLI, and chat reaches `end-turn`
+ * only as a tool. `blockedLines` says what a run blocked on sub-runs does, for a view that read them.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
  * operator paused needs only a resume: any wait beside the pause is history. An attention
@@ -566,7 +564,8 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 export function runAttentionLines(
   surface: WorkflowCommandSurface,
   run: RunAttentionInput,
-  limit?: LimitFailure
+  limit?: LimitFailure,
+  blockedLines: typeof childBlockLines = childBlockLines
 ): string[] {
   if (runStopRequest(run) !== undefined) return [];
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
@@ -603,7 +602,7 @@ export function runAttentionLines(
         `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'blocked_on_children':
-      return [...lines, ...childBlockLines(attention)];
+      return [...lines, ...blockedLines(attention)];
     case 'unreadable':
       return [...lines, ...unreadableRunLines(surface, attention)];
   }

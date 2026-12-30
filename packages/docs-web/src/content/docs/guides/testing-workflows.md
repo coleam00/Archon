@@ -52,7 +52,7 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 - A node from an included workflow is `<include>__<node>`. A node in a loop body keeps its own id.
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
-`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending.
+`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending. Other `archon` commands that can change your install [are refused](#test-steps-that-call-other-archon-commands).
 
 ## Keep tests as fixtures
 
@@ -89,7 +89,7 @@ The `fixture:` block takes these keys:
 | `session-continues` | Which node's session a `context: { resume }` node continues |
 | `state` | The state documents that code finds, by name. Needs `exec-code: true` |
 
-Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network.
+Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network. Its calls to `archon` [cannot change your install](#test-steps-that-call-other-archon-commands).
 
 ### Check what a script returned
 
@@ -183,6 +183,16 @@ Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":
 - **Not checked, and listed as such:** whether a named rule is registered, the rule's user, whether the project directory and the workflow exist, whether the workflow takes the inputs, which item the start is on when the fire does not settle it, whether the delivery id was used before, and whether the start could be prepared and would be admitted. Use [`archon trigger check`](/guides/triggers/) for registered rules.
 
 `archon workflow test` does not print the fires. Let the script return what it decided, and check that with [`outputs`](#check-what-a-script-returned).
+
+### Test steps that call other Archon commands
+
+In code that a dry run or a fixture executes, `archon` cannot change your install:
+
+- **Commands that only read work.** They read your real install: `archon workflow get`, `archon item list`, `archon hold list`.
+- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 1 and says that it does not work in a dry run. To test the steps after it, stub the node that calls it.
+- **`archon forge` still reaches the forge.** A comment or a merge it makes is real.
+
+This holds for the `archon` command. A request that the code sends to a running Archon server still changes the install.
 
 ## Prove that a test can fail
 

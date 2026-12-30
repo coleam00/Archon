@@ -312,8 +312,8 @@ export const attentionStartSchema = z.object({
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused, recorded its start and no
-       * retry has taken it on yet (`refusedBindingRetryable`).
+       * `archon trigger retry` can start it again: it was refused, recorded its start or
+       * has its message kept, and no retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
       /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */

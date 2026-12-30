@@ -10,7 +10,11 @@ import { hostname } from 'node:os';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import { attentionQueueItemSchema, listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItemOfRun } from '@archon/workflows/item-read';
-import { CONTINUATION_RETRY_MS, type WorkflowResumeCursor } from '@archon/workflows/store';
+import {
+  CONTINUATION_RETRY_MS,
+  ResumeCheckoutReleasedError,
+  type WorkflowResumeCursor,
+} from '@archon/workflows/store';
 import { readContinuationGiveUp } from '@archon/workflows/schemas/continuation-give-up';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
@@ -160,10 +164,18 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       expect(later.has(paused.runId)).toBe(false);
 
       // The failed run is a stop nothing moves on: attention lists it and the item stands
-      // failed at it, with a restart from its record.
+      // failed at it, with a restart from its record. It offers no resume, which the store refuses.
       const failedReads = await reads(harness, failed.runId);
       expect(failedReads.standing).toMatchObject({ state: 'failed', runId: failed.runId });
-      expect(failedReads.listed).toEqual([expect.objectContaining({ kind: 'stopped' })]);
+      expect(failedReads.listed).toEqual([
+        expect.objectContaining({
+          kind: 'stopped',
+          failed: { error: 'usage limit', resumeRefusal: 'checkout_released' },
+        }),
+      ]);
+      await expect(harness.store.resumeWorkflowRun(failed.runId)).rejects.toBeInstanceOf(
+        ResumeCheckoutReleasedError
+      );
 
       // The paused run is listed with the give-up, in the published fields of an unreadable
       // entry alone, and the item stands stopped at it.

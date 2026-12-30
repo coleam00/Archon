@@ -126,7 +126,8 @@ export async function workflowStatusCommand(
 }
 
 /**
- * Block until a run needs attention, loses its owner, or reaches the caller's deadline.
+ * Block until a run needs attention, loses its owner, waits for a sub-run gone quiet on another
+ * host, or reaches the caller's deadline.
  *
  * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the

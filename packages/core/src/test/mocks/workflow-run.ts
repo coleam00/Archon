@@ -23,5 +23,6 @@ export const mockWorkflowRun: WorkflowRun = {
   output_root: null,
   checkout_baseline: null,
   files_retired_at: null,
+  owner_seen_at: null,
   item_id: null,
 };

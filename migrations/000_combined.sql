@@ -1108,6 +1108,14 @@ ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS completed_outcom
 ALTER TABLE remote_agent_workflow_runs
   ADD COLUMN IF NOT EXISTS files_retired_at TIMESTAMP WITH TIME ZONE;
 
+-- When the process executing the run last said it was there (#8741): it writes this as it
+-- begins and once a minute until it stops, whatever step runs. It is only shown, so that
+-- another machine on this database can say how long ago it was seen. Nothing ends a run or
+-- allows a second start on it. NULL until a build that writes it executes the run. Declared
+-- as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS owner_seen_at TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.
@@ -1211,6 +1219,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
   UNIQUE (retry_receipt_id, binding_id),
   FOREIGN KEY (retry_receipt_id, binding_id)
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+);
+
+-- The content of a message a binding refused, so `archon trigger retry` can start it once the
+-- binding is right. receipt_id is the message's first receipt. headers is a JSON object of the
+-- request headers its source plugin named, never a signature. The row is removed when every
+-- binding that refused the message recorded its start or had it withdrawn; the receipt stays, so a
+-- repeated delivery is still recognised.
+CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+  receipt_id UUID PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  headers TEXT NOT NULL,
+  kept_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.

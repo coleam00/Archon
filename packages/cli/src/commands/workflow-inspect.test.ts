@@ -1272,6 +1272,57 @@ describe('workflowGetCommand', () => {
     }
   );
 
+  it.each([
+    ['quiet', 60, false],
+    ['seen lately', 1, true],
+  ])(
+    'names every sub-run a parent waits for, with one on another host %s',
+    async (_case, minutes, promises) => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const parentId = '11111111-0000-4000-8000-000000000001';
+      const local = '11111111-0000-4000-8000-000000000002';
+      const remote = '11111111-0000-4000-8000-000000000003';
+      const subRun = (id: string, host: string): WorkflowRun => ({
+        ...mockWorkflowRun,
+        id,
+        status: 'running',
+        parent_run_id: parentId,
+        started_at: new Date(Date.now() - 120 * 60_000),
+        owner_seen_at: new Date(Date.now() - minutes * 60_000),
+        metadata: { [EXECUTION_OWNER_METADATA_KEY]: { host, pid: 7 } },
+      });
+      await queueRun({
+        id: parentId,
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'each',
+            kind: 'children',
+            pauseId: 'p',
+            waitingSince: '2026-12-30T00:00:00.000Z',
+            childRunIds: [local, remote],
+          },
+        },
+      });
+      const children = workflowDb.findChildRuns as ReturnType<typeof mock>;
+      children.mockImplementation(async (id: string) =>
+        id === parentId ? [subRun(local, hostname()), subRun(remote, 'other-host')] : []
+      );
+      try {
+        expect(await workflowGetCommand(createTestWorkflowHost(), parentId)).toBe(0);
+      } finally {
+        children.mockImplementation(async () => []);
+      }
+      const printed = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+      for (const said of [local, remote, 'other-host']) expect(printed).toContain(said);
+      expect(printed.includes('continues by itself')).toBe(promises);
+      expect(printed.includes(`on other-host: archon workflow resume --run ${remote}`)).toBe(
+        !promises
+      );
+    }
+  );
+
   const mockFailedGet = async (
     node: TerminalRecord['nodes'][number],
     error: string
