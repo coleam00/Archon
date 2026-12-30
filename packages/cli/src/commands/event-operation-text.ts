@@ -1,6 +1,10 @@
 /** How `archon event list` reads as CLI text. The command itself is the operator table's. */
 import type { eventOperationEntries } from '@archon/core/operations/event-operations';
-import type { EventsRead, ListedEventBinding } from '@archon/core/workflows/events-read';
+import type {
+  EventsRead,
+  ListedClockRule,
+  ListedEventBinding,
+} from '@archon/core/workflows/events-read';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { OperationText } from './operator-operations';
 
@@ -44,6 +48,22 @@ function bindingLines(binding: ListedEventBinding): string[] {
   ];
 }
 
+function lastTimeText({ standing, recordedAt, receiptId }: ListedClockRule['last']): string {
+  if (standing === 'before_rule')
+    return 'before the rule was added or changed, so it starts nothing';
+  if (standing === 'owed') return 'not started';
+  return recordedAt === null
+    ? 'started by hand'
+    : `start recorded ${recordedAt} (archon trigger inspect ${receiptId})`;
+}
+
+const clockLines = ({ bindingId, workflow, timeZone, next, last, file }: ListedClockRule) => [
+  `  ${bindingId} starts ${workflow} at a clock time (${timeZone}):`,
+  `    next ${next}`,
+  `    last ${last.scheduledFor}: ${lastTimeText(last)}`,
+  `    file: ${file}`,
+];
+
 /** Lines under their heading, or nothing. */
 const headed = (heading: string, lines: readonly string[]): string[] =>
   lines.length === 0 ? [] : [heading, ...lines];
@@ -69,9 +89,10 @@ export function eventsText(read: EventsRead): string {
               `  ${sourceInstanceId}: ${module}, ${everySeconds === null ? 'does not observe' : `polled every ${String(everySeconds)}s`}${loaded ? '' : ', does not load as it is'} (${file})`
           )
         )),
-    ...projects.flatMap(({ project, events, fires }) => [
+    ...projects.flatMap(({ project, events, clocks, fires }) => [
       ...headed(`${project?.name ?? 'No registered project'}:`, [
         ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),
+        ...clocks.flatMap(clockLines),
         ...fires.flatMap(({ bindingId, workflow, command }) => [
           `  ${bindingId} starts ${workflow} when fired:`,
           `    ${command}`,

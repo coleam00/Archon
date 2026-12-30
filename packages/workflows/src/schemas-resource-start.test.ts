@@ -318,6 +318,48 @@ describe('item mapping', () => {
     ]);
   });
 
+  test('a clock names times, days and a zone, and stands with no other form or item', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const eight = { at: '08:00', days: 'weekdays', timeZone: 'Europe/Stockholm' };
+    const problems = (clock: unknown, beside: object = {}) =>
+      triggerConfigSchema
+        .safeParse({
+          version: 1,
+          sourceInstanceId: 'source',
+          binding: {
+            bindingId: 'b',
+            bindingRevision: null,
+            hostId: 'h',
+            runAsUserId: 'u',
+            resource: 'r',
+            overlap: 'queue',
+            launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+          },
+          clock,
+          ...beside,
+        })
+        .error?.issues.map(({ path }) => path.join('.')) ?? [];
+    for (const clock of [
+      eight,
+      { ...eight, at: ['07:00', '13:30'], days: ['monday', 'friday'], input: 'scheduled_for' },
+      { ...eight, days: { monthDay: 28 } },
+      { ...eight, days: { monthDay: 'last' }, timeZone: 'UTC' },
+    ])
+      expect(problems(clock)).toEqual([]);
+    for (const at of ['8:00', '24:00', '08:60', [], ['08:00', '08:00'], 8])
+      expect(problems({ ...eight, at })).toEqual(['clock.at']);
+    for (const days of ['mondays', [], ['monday', 'monday'], { monthDay: 29 }, { month_day: 1 }])
+      expect(problems({ ...eight, days })[0]).toStartWith('clock.days');
+    for (const timeZone of ['+01:00', 'Europe/Nowhere', ''])
+      expect(problems({ ...eight, timeZone })).toEqual(['clock.timeZone']);
+    expect(problems({ ...eight, limit: 1 })).toEqual(['clock']);
+    expect(problems(eight, { schedule: { intervalSeconds: 60, runAtLoad: false } })).toEqual([
+      'schedule',
+    ]);
+    expect(problems(eight, { on: { runFailed: { workflowName: 'w' } } })).toEqual(['on']);
+    expect(problems(eight, { item: { field: 'number' } })).toEqual(['item']);
+  });
+
   test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
     const { triggerConfigSchema } = await import('./schemas/resource-start');
     const file = (on: unknown) =>

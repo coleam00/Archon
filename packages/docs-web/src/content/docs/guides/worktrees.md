@@ -71,6 +71,7 @@ worktree:
 **`copyFiles`** copies each listed file or folder from the registered checkout.
 
 - Nothing is copied unless you list it. An entry that does not exist is skipped without a word; one that cannot be copied is named in a [notice](/getting-started/operate/) on the run, and the run goes on.
+- Paths are relative to the repository root. Absolute entries (such as `/.env`) and paths outside the repository are skipped and named in a notice; `/` fails the config load.
 - List the real `.env`, not `.env.example`. The example is tracked, so the worktree has it already.
 - List only files that git ignores **on the base branch**. An ignore rule you have not committed is not in the worktree, so the copied `.env` shows up as a new file that an agent may commit. So does a copy of a tracked file.
 - A copied `.env` is a file in the worktree. Archon does not load it into the run.

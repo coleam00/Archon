@@ -13,6 +13,8 @@ import {
   runResultConversationId,
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
+import { clockTimes } from '@archon/core/workflows/clock-times';
+import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
 import { startOfRequest } from '@archon/core/workflows/start-state';
@@ -39,7 +41,7 @@ import {
 } from './trigger-fire-flags';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { unservedCommand } from '../routes/context';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStderr } from '../utils/stdout';
 import {
   claimDetachedRunProcessOwner,
   DETACHED_RUN_OWNER_ENV,
@@ -511,7 +513,18 @@ async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
   const added = await addTriggerFile(host.deps.store, resolve(file));
   await recordByHand(resolve(file));
-  await writeJsonLine({ added });
+  await writeJsonLine({ added, ...(await addedClock(added)) });
+}
+
+/** When a file just added starts next, if it is a clock rule; one that does not read says why. */
+async function addedClock(added: string): Promise<{ clock?: { next: string; timeZone: string } }> {
+  const { bindings, unread } = await readClockBindings(getTriggersPath());
+  for (const { file, reason, fix } of unread)
+    if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
+  const rule = bindings.find(({ file }) => file === added);
+  if (rule === undefined) return {};
+  const { next } = clockTimes(rule.clock, new Date());
+  return { clock: { next: next.scheduledFor, timeZone: rule.clock.timeZone } };
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {

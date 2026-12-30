@@ -1,8 +1,8 @@
 /**
  * The host's attention observer. Some attention items open with no write and no deadline:
  * a run whose owner process is gone (`owner_lost`, including a start nobody executes), the
- * install's `no_waker` (work that waits for a waker while none passes), and trigger files that
- * do not read. Only a probe finds them. One process per host probes them, at
+ * install's `no_waker` (work that waits for a waker while none passes), a clock time that passed
+ * without a start, and trigger files that do not read. Only a probe finds them. One process per host probes them, at
  * {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what it finds
  * changes, so every waiter in every process wakes on the sequence as it does for a write, and
  * none re-reads the list on a timer.
@@ -37,6 +37,7 @@ import {
 import {
   hostOwnerObserver,
   installNoWakerItems,
+  installOverdueClockItems,
   unreadTriggerFiles,
 } from '../operations/attention-queue';
 import { eventSourceReports } from '../workflows/events-read';
@@ -56,14 +57,19 @@ function getLog(): ReturnType<typeof createLogger> {
 /** What the observer reads: the probes' stores, and the host id's. */
 export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
   Parameters<typeof installNoWakerItems>[0] &
+  Parameters<typeof installOverdueClockItems>[0] &
   RecordedHostsStore;
 
 /**
  * A digest of what this host observes now: the runs whose owner is proven gone, the install's
- * `no_waker` item, the unread trigger files and what its event files need, by the probes the
+ * `no_waker` item, the unread trigger files, the clock times that did not start and what its event
+ * files need, by the probes the
  * attention list runs. Only the digest is stored.
  */
-export async function observeHostAttention(store: ObservedStore): Promise<string> {
+export async function observeHostAttention(
+  store: ObservedStore,
+  now = new Date()
+): Promise<string> {
   const owners = hostOwnerObserver(store);
   const runs = splitAttentionRead(await owners.runs()).values;
   const lost = await observeLostOwners(owners, runs);
@@ -79,6 +85,7 @@ export async function observeHostAttention(store: ObservedStore): Promise<string
     // so a fixed host fact keeps a change of holder from reading as a change.
     noWaker: await installNoWakerItems(store, 'wakes_none'),
     unread: await unreadTriggerFiles(),
+    overdueClock: await installOverdueClockItems(store, now),
     // Read without this process's environment, which another holder of the lease may not share.
     // A watcher records what its own environment names, and that is read here.
     events: await eventSourceReports({}),

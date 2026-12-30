@@ -34,7 +34,9 @@ export interface TriggerFileChange {
  * (`handOffIncomplete`). So `replaceFileAsync` stages the file under a `.tmp` name, which the
  * loader skips, and renames it into place within the directory: a completing run sees the
  * old file or the whole new one, never part of one, and overlapping adds of one name never
- * share a staged copy. The file's contents are left to the loader and `archon trigger check`.
+ * share a staged copy. A file that already holds the text is left as it is, because a clock rule
+ * counts from its file's last change: a container that adds its files at every start would
+ * otherwise drop the time it missed while it was down. The file's contents are left to the loader and `archon trigger check`.
  */
 export async function changeTriggerFiles(
   store: RecordedHostsStore,
@@ -49,10 +51,20 @@ export async function changeTriggerFiles(
       );
   if (placed.some(({ target }) => existsSync(target))) await rememberFileHosts(store);
   if (placed.length > 0) await mkdir(directory, { recursive: true });
-  for (const { text, target } of placed) await replaceFileAsync(target, text);
+  for (const { text, target } of placed)
+    if (!(await holds(target, text))) await replaceFileAsync(target, text);
   await rememberFileHosts(store);
   // Gone already means nothing is left to remove.
   for (const name of remove) await rm(join(directory, name), { force: true });
+}
+
+async function holds(target: string, text: string): Promise<boolean> {
+  try {
+    return (await readFile(target, 'utf8')) === text;
+  } catch {
+    // Missing, or not readable: the write decides, and reports what is wrong.
+    return false;
+  }
 }
 
 /** Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went. */
