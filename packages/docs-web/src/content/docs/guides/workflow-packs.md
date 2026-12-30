@@ -108,7 +108,7 @@ settings:
 - **A run in a worktree reads the file from the project's base branch**, with your checkout's uncommitted files on top. So a value counts once it has landed there, also for open pull requests, and a pull request cannot change the settings it is checked by. A run in place reads its own folder.
 - A file that a `file: true` setting names is opened in the run's own checkout.
 - With an unknown name or a wrong type, the run starts and then ends `failed` before any node, with the reason in `archon workflow get <run-id>`. `archon validate workflows` finds both before that.
-- A `required` setting without a value refuses the run the same way, and `validate` exits 1 on it, also when you mean to pass the value with `--input`. For an installed pack, name the workflow or add `--all`, because `validate` alone checks only your own workflows:
+- A `required` setting without a value refuses the run the same way, and `validate` exits 1 on it, also when you mean to pass the value with `--input`. Without a name, it checks the settings of an installed or bundled pack only when your project has a settings file for that pack. With no such file, name the workflow or add `--all`:
 
   ```text
   ERROR [pack_settings] /work/my-app/.archon/packs/review-kit.yaml: pack 'review-kit' requires setting 'max_usd'; set it under 'settings:' or pass --input.
