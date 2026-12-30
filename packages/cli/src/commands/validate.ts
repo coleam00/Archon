@@ -24,6 +24,7 @@ import {
   discoverAvailableCommands,
   discoverAvailableScripts,
   makeWorkflowResult,
+  childSettingsIssues,
   workflowTargetIssues,
 } from '@archon/workflows/validator';
 import type {
@@ -309,7 +310,8 @@ async function collectWorkflowResults(
 
   const stops = stopIssues(workflowEntries);
   const bindingInputs = bindingInputIssues(packGroups(workflowEntries).values());
-  const targets = workflowTargetIssues(catalog.map(entry => entry.workflow));
+  const workflows = catalog.map(entry => entry.workflow);
+  const targets = workflowTargetIssues(workflows);
   for (const entry of reported) {
     const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
@@ -319,7 +321,10 @@ async function collectWorkflowResults(
       workflowSource: source,
     });
 
-    issues.push(...(await packSettingsIssues(cwd, workflow)));
+    issues.push(
+      ...(await packSettingsIssues(cwd, workflow)),
+      ...(await childSettingsIssues(workflow, workflows, cwd))
+    );
 
     if (workflow.pack?.forge !== undefined) {
       forgePlugins ??= discoverInstalledForgePlugins(forgeTrustedEnv).catch((error: unknown) =>

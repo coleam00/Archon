@@ -83,13 +83,16 @@ inputs:
     type: enum
     values: [github, linear]
     default: github
+  max_usd:
+    description: The most one run may spend, in dollars
+    required: true
   style_guide:
     description: The project's own style guide
     file: true
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, so **quote a number**: `max_files: "20"`. A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here and in the project's file: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes, so quote a `default:` in a pack that must load there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 
@@ -98,12 +101,20 @@ The project gives its values in `.archon/packs/<pack>.yaml`:
 settings:
   check_command: bun run test
   strict: true
+  max_usd: 5
 ```
 
 - `<pack>` is the folder's name. **For an installed pack it is `<owner>.<plugin>`**, such as `acme.review-kit.yaml`.
 - **A run in a worktree reads the file from the project's base branch**, with your checkout's uncommitted files on top. So a value counts once it has landed there, also for open pull requests, and a pull request cannot change the settings it is checked by. A run in place reads its own folder.
 - A file that a `file: true` setting names is opened in the run's own checkout.
 - With an unknown name or a wrong type, the run starts and then ends `failed` before any node, with the reason in `archon workflow get <run-id>`. `archon validate workflows` finds both before that.
+- A `required` setting without a value refuses the run the same way, and `validate` exits 1 on it, also when you mean to pass the value with `--input`. Without a name, it checks the settings of an installed or bundled pack only when your project has a settings file for that pack. With no such file, name the workflow or add `--all`:
+
+  ```text
+  ERROR [pack_settings] /work/my-app/.archon/packs/review-kit.yaml: pack 'review-kit' requires setting 'max_usd'; set it under 'settings:' or pass --input.
+  ```
+
+  A workflow that starts another one with `workflow:` gets the same error on that node. A value that every run must be given is not a setting: declare it `required` under the workflow's own `inputs:`.
 - The strongest value wins: the run's `--input`, then this file, then a default in the workflow, then the pack's default.
 - A run settles its values once, when it starts. A resumed run keeps them.
 
@@ -221,7 +232,7 @@ archon workflow test review-change
 archon workflow types review-kit
 ```
 
-`validate` checks files, references and settings. `test` replays the fixtures without a model; see [Test a workflow](/guides/testing-workflows/). `types` writes TypeScript types for what the nodes return, so that a script which reads a missing field does not compile. Add `--check` to it in CI.
+`validate` checks files, references and settings. It reads the settings file of the project you run it in, so while you write a pack, give its `required` settings a value there. `test` replays the fixtures without a model; see [Test a workflow](/guides/testing-workflows/). `types` writes TypeScript types for what the nodes return, so that a script which reads a missing field does not compile. Add `--check` to it in CI.
 
 To try a pack against a project before you install or commit it, name its folder: `archon workflow try --workflow review-change --project my-app --source ../review-kit`. The folder needs an `archon-plugin.json` for this.
 

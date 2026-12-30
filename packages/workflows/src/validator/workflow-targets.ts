@@ -5,7 +5,13 @@ import { BUNDLED_WORKFLOWS, BUNDLED_WORKFLOW_OWNERS } from '../defaults/bundled-
 import { parseBundledWorkflow } from '../workflow-discovery/scopes';
 import { resolveWorkflowName } from '../router';
 import type { JsonValue } from '../output-ref';
-import { resolveCallerInputs, WorkflowInputContractError } from '../workflow-inputs';
+import { validateProjectPackSettings } from '../pack-settings';
+import {
+  resolveCallerInputs,
+  type StartMessage,
+  suppliedWithMessage,
+  WorkflowInputContractError,
+} from '../workflow-inputs';
 import type { ResourceValidation } from './context';
 import { allNodes, composedBodyNodes } from './nodes';
 import type { ValidationIssue } from './types';
@@ -111,6 +117,55 @@ function cycleIssue(
   ];
 }
 
+/** The inputs and message `node` authors for its child. A fan-out item is known only at run time. */
+function authoredStart(node: WorkflowNode): {
+  inputs: Record<string, JsonValue>;
+  message: StartMessage;
+} {
+  const inputs: Record<string, JsonValue> = { ...node.with };
+  if (node.fan_out?.as !== undefined) inputs[node.fan_out.as] = null;
+  const message = node.fan_out
+    ? { text: node.fan_out.items, implied: true }
+    : { text: node.input ?? '', implied: false };
+  return { inputs, message };
+}
+
+/**
+ * Each problem of the project's pack settings, read at `root`, that would refuse the child a
+ * `workflow:` node of `workflow` starts, on that node. An error, unlike `childStartIssue`: the
+ * project's settings file is at fault, which a run that rewrites its child does not repair.
+ * `workflows` is the whole discovered catalog; a target not in it is not reported.
+ */
+export async function childSettingsIssues(
+  workflow: ResolvedWorkflow,
+  workflows: readonly ResolvedWorkflow[],
+  root: string
+): Promise<ValidationIssue[]> {
+  const issues: ValidationIssue[] = [];
+  for (const node of workflowNodes(workflow)) {
+    const child = resolveWorkflowName(node.workflow, workflows);
+    if (child === undefined) continue;
+    const { inputs, message } = authoredStart(node);
+    // `implied`: a start that gives both a message and its input is `childStartIssue`'s to report.
+    const filled = suppliedWithMessage(
+      inputs,
+      child.inputs,
+      { ...message, implied: true },
+      child.name
+    );
+    // A name that is only a setting of the child's pack sets nothing: its start refuses it.
+    const supplied = Object.keys(filled).filter(name => Object.hasOwn(child.inputs ?? {}, name));
+    for (const problem of await validateProjectPackSettings({ root }, { root }, child, supplied))
+      issues.push({
+        level: 'error',
+        nodeId: node.id,
+        field: 'pack_settings',
+        message: `starts '${child.name}', which would be refused: ${problem}`,
+      });
+  }
+  return issues;
+}
+
 /**
  * Why the child `node` starts would refuse the inputs and message the node authors, by the
  * contract the start itself runs. A warning, because the target is resolved when the node
@@ -123,11 +178,7 @@ function childStartIssue(
 ): ValidationIssue[] {
   const child = resolveWorkflowName(node.workflow, workflows);
   if (child === undefined) return [];
-  const inputs: Record<string, JsonValue> = { ...node.with };
-  if (node.fan_out?.as !== undefined) inputs[node.fan_out.as] = null;
-  const message = node.fan_out
-    ? { text: node.fan_out.items, implied: true }
-    : { text: node.input ?? '', implied: false };
+  const { inputs, message } = authoredStart(node);
   try {
     resolveCallerInputs(
       inputs,

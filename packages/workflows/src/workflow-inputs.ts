@@ -160,7 +160,8 @@ function requiredThroughWith(calleeLabel: string, names: readonly string[]): str
   return `${calleeLabel} requires input${one ? '' : 's'} ${quoteNames(names)}. Pass ${one ? 'it' : 'them'} through 'with:'.`;
 }
 
-function requiresCallerValue(spec: WorkflowInputSpec): boolean {
+/** Whether every start must supply this input itself: a start that does not is refused. */
+export function requiresCallerValue(spec: WorkflowInputSpec): boolean {
   return spec.session === true || spec.required === true;
 }
 

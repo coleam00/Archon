@@ -125,6 +125,14 @@ describe('parsePackDeclaration', () => {
     expect(declared.warnings?.[0]).toContain('secton');
   });
 
+  it.each(['5', '1.10'])('reads the number default %s as it is written', written => {
+    const declared = parsePackDeclaration(
+      `inputs:\n  version:\n    default: ${written}\n`,
+      'p/.pack/pack.yaml'
+    );
+    expect(declared.settings).toEqual({ version: { type: 'string', default: written } });
+  });
+
   it('refuses file: true on a non-string setting, naming the file and setting', () => {
     const parse = (): unknown =>
       parsePackDeclaration(
@@ -428,6 +436,27 @@ describe('readProjectPackSettings', () => {
     await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(projectFile());
   });
 
+  it.each(['5', '1.10', '0123', '+4512345', '12345678901234567890', '5 # five'])(
+    'reads the number %s as it is written',
+    async written => {
+      const expected = { label: written.replace(' # five', '') };
+      await writeProject(`settings:\n  label: ${written}\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+      await writeProject(`settings:\r\n  label: ${written}\r\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+    }
+  );
+
+  it.each([
+    ['strict: 5', "must be true or false, got '5'"],
+    // Neither has a text that is certain to be the value read, so neither may arrive.
+    ['forge: gh\n  label: 1.10\n  label: 1.20', "setting 'label' must be a string"],
+    ['reviewers: &n 1.10\n  label: *n', "setting 'label' must be a string"],
+  ])('refuses the number in %p', async (settings, reason) => {
+    await writeProject(`settings:\n  ${settings}\n`);
+    await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(reason);
+  });
+
   it('refuses any setting for a pack that declares none', async () => {
     await writeProject('settings:\n  forge: gh\n');
     await expect(
@@ -672,6 +701,60 @@ describe('validateProjectPackSettings file settings', () => {
       expect(refusal?.fileSetting.origin).toBe(origin);
       expect(reported).toEqual(refusal === undefined ? [] : [refusal.message]);
     }
+  });
+});
+
+describe('validateProjectPackSettings required settings', () => {
+  type PackWorkflow = Pick<ResolvedWorkflow, 'pack' | 'inputs'>;
+  const settings: Record<string, PackSettingSpec> = {
+    max_usd: { type: 'string', required: true },
+    mode: { type: 'enum', values: ['fast', 'slow'], required: true },
+  };
+  const workflow: PackWorkflow = {
+    pack: { key: 'alpha', source: 'project', workflow: 'stage', settings },
+  };
+  const validate = (of: PackWorkflow, supplied?: string[]): Promise<string[]> =>
+    validateProjectPackSettings({ root: cwd }, { root: cwd }, of, supplied);
+
+  async function writeProject(yaml: string): Promise<void> {
+    await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), yaml);
+  }
+
+  it('reports what a start is refused for, and nothing when it starts', async () => {
+    const cases: { project: string; inputs?: PackWorkflow['inputs']; starts: boolean }[] = [
+      { project: 'settings: {}\n', starts: false },
+      { project: 'settings:\n  mode: fast\n', starts: false },
+      { project: 'settings:\n  mode: fast\n  max_usd: 5\n', starts: true },
+      {
+        project: 'settings:\n  mode: fast\n',
+        inputs: { max_usd: { default: '5' } },
+        starts: true,
+      },
+    ];
+    for (const { project, inputs, starts } of cases) {
+      await writeProject(project);
+      const of = { ...workflow, inputs };
+      const refusal = await resolveRunStartInputs({ root: cwd }, { root: cwd }, of, undefined).then(
+        () => [],
+        (e: unknown) => [(e as PackSettingsError).message]
+      );
+      expect(refusal).toHaveLength(starts ? 0 : 1);
+      expect(await validate(of)).toEqual(refusal);
+    }
+  });
+
+  it('reports a required setting with a refused value once', async () => {
+    await writeProject('settings:\n  mode: quick\n  max_usd: 5\n');
+    const errors = await validate(workflow);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("setting 'mode' must be one of");
+  });
+
+  it('counts a setting the start passes, or the workflow requires as its input, as set', async () => {
+    expect(await validate(workflow, ['max_usd', 'mode'])).toEqual([]);
+    const inputs = { max_usd: { required: true }, mode: { required: true } };
+    expect(await validate({ ...workflow, inputs })).toEqual([]);
   });
 });
 
