@@ -63,7 +63,11 @@ interface LoadedUsage {
   histories: Map<string, UsageHistory>;
   /** An entry for each run read `so_far` that has an unsettled `workflow:` node. */
   unsettled: Map<string, UnsettledChildren>;
+  /** How a root, and a child of an unsettled node, is read. */
+  readingOf: ReadingRule;
 }
+
+type ReadingRule = (run: WorkflowRun) => UsageReading;
 
 /**
  * What a warning may carry about a store read that failed. A database error's message can quote
@@ -113,35 +117,32 @@ async function loadHistories(
 }
 
 /** The runs with these ids. An id whose row is missing or does not read is left out. */
-async function readChildRuns(
+export async function readRuns(
   store: RunUsageReadStore,
-  childIds: readonly string[]
+  runIds: readonly string[]
 ): Promise<WorkflowRun[]> {
-  if (childIds.length === 0) return [];
+  if (runIds.length === 0) return [];
   try {
-    return await store.getWorkflowRunsByIds(childIds);
+    return await store.getWorkflowRunsByIds(runIds);
   } catch (error) {
-    getLog().warn(
-      { ...storeReadFailure(error), childRunIds: childIds },
-      'run_usage.child_lookup_batch_unavailable'
-    );
+    getLog().warn({ ...storeReadFailure(error), runIds }, 'run_usage.run_lookup_batch_unavailable');
   }
-  // One malformed row rejects the combined lookup. Read each child on its
-  // own so a readable sibling keeps its usage and only the bad row is
+  // One malformed row rejects the combined lookup. Read each run on its
+  // own so a readable one keeps its usage and only the bad row is
   // reported as unavailable.
-  const children: WorkflowRun[] = [];
-  for (const id of childIds) {
+  const runs: WorkflowRun[] = [];
+  for (const id of runIds) {
     try {
       const rows = await store.getWorkflowRunsByIds([id]);
-      children.push(...rows.filter(row => row.id === id));
-    } catch (childError) {
+      runs.push(...rows.filter(row => row.id === id));
+    } catch (runError) {
       getLog().warn(
-        { ...storeReadFailure(childError), childRunId: id },
-        'run_usage.child_lookup_unavailable'
+        { ...storeReadFailure(runError), runId: id },
+        'run_usage.run_lookup_unavailable'
       );
     }
   }
-  return children;
+  return runs;
 }
 
 function evidenceKey({ id, reading }: RunToRead): string {
@@ -199,7 +200,7 @@ function childReadings(
   return [
     ...[...(unsettled ?? [])].map(([id, { run, path }]) => ({
       id,
-      reading: usageReading(loaded.runs.get(id) ?? run),
+      reading: loaded.readingOf(loaded.runs.get(id) ?? run),
       path,
       run,
     })),
@@ -216,7 +217,7 @@ async function loadChildren(
   loaded: LoadedUsage
 ): Promise<void> {
   const seen = new Set<string>();
-  let level: RunToRead[] = roots.map(run => ({ id: run.id, reading: usageReading(run) }));
+  let level: RunToRead[] = roots.map(run => ({ id: run.id, reading: loaded.readingOf(run) }));
   while (level.length > 0) {
     const children = new Map<string, RunToRead>();
     for (const parent of level) {
@@ -231,13 +232,37 @@ async function loadChildren(
     );
     const found = [...unloaded.values()].filter(run => run !== undefined);
     const named = [...unloaded].flatMap(([id, run]) => (run === undefined ? [id] : []));
-    await loadHistories(store, [...found, ...(await readChildRuns(store, named))], loaded);
+    await loadHistories(store, [...found, ...(await readRuns(store, named))], loaded);
   }
 }
 
 interface ResolvedEvidence {
   result: EvidenceReport | ChildUsageReport;
   cycleCut: boolean;
+}
+
+/** The evidence of each child of a run (`childReadings`), by child run id. */
+function resolveChildren(
+  { id: runId, reading }: RunToRead,
+  fold: DagUsageFold,
+  loaded: LoadedUsage,
+  cache: Map<string, UsageEvidence>,
+  ancestors: ReadonlySet<string>
+): {
+  children: Map<string, ChildUsageReport>;
+  unsettledChildren: Map<string, UnsettledChildReport>;
+  cycleCut: boolean;
+} {
+  const children = new Map<string, ChildUsageReport>();
+  const unsettledChildren = new Map<string, UnsettledChildReport>();
+  let cycleCut = false;
+  for (const child of childReadings(runId, reading, fold, loaded)) {
+    const resolved = resolveEvidence(child, loaded, cache, ancestors);
+    if (child.path === undefined) children.set(child.id, resolved.result);
+    else unsettledChildren.set(child.id, { ...resolved.result, path: child.path });
+    cycleCut ||= resolved.cycleCut;
+  }
+  return { children, unsettledChildren, cycleCut };
 }
 
 function resolveEvidence(
@@ -258,16 +283,13 @@ function resolveEvidence(
       result: { evidence: unknownRunUsageEvidence(run, 'history_unavailable', reading) },
       cycleCut: false,
     };
-  const next = new Set([...ancestors, runId]);
-  const children = new Map<string, ChildUsageReport>();
-  const unsettledChildren = new Map<string, UnsettledChildReport>();
-  let cycleCut = false;
-  for (const child of childReadings(runId, reading, history.fold, loaded)) {
-    const resolved = resolveEvidence(child, loaded, cache, next);
-    if (child.path === undefined) children.set(child.id, resolved.result);
-    else unsettledChildren.set(child.id, { ...resolved.result, path: child.path });
-    cycleCut ||= resolved.cycleCut;
-  }
+  const { children, unsettledChildren, cycleCut } = resolveChildren(
+    { id: runId, reading },
+    history.fold,
+    loaded,
+    cache,
+    new Set([...ancestors, runId])
+  );
   const unsettled = reading === 'so_far' ? loaded.unsettled.get(runId) : undefined;
   const evidence = collectRunUsageEvidence(run, history.fold, {
     reading,
@@ -293,26 +315,50 @@ export async function readRunUsageReports(
   store: RunUsageReadStore,
   roots: readonly WorkflowRun[]
 ): Promise<Map<string, RunUsageReport>> {
-  const loaded: LoadedUsage = { runs: new Map(), histories: new Map(), unsettled: new Map() };
+  const read = await readRunEvidence(store, roots, usageReading);
+  return new Map([...read].map(([id, { evidence }]) => [id, toRunUsageReport(evidence)]));
+}
+
+export interface RunEvidence {
+  evidence: UsageEvidence;
+  /** Absent when the run's history could not be read. */
+  fold?: DagUsageFold;
+  /** The children of its unsettled nodes, by run id; absent when they could not be listed. */
+  unsettledChildren?: ReadonlyMap<string, UnsettledChildReport>;
+}
+
+/** The evidence of each root, read as `readingOf` says, with what it was collected from. */
+export async function readRunEvidence(
+  store: RunUsageReadStore,
+  roots: readonly WorkflowRun[],
+  readingOf: ReadingRule
+): Promise<Map<string, RunEvidence>> {
+  const loaded: LoadedUsage = {
+    runs: new Map(),
+    histories: new Map(),
+    unsettled: new Map(),
+    readingOf,
+  };
   await loadHistories(store, roots, loaded);
   await loadChildren(store, roots, loaded);
   const cache = new Map<string, UsageEvidence>();
-  const reports = new Map<string, RunUsageReport>();
+  const read = new Map<string, RunEvidence>();
   for (const root of roots) {
-    const resolved = resolveEvidence(
-      { id: root.id, reading: usageReading(root) },
-      loaded,
-      cache,
-      new Set()
-    );
-    reports.set(
-      root.id,
-      'evidence' in resolved.result
-        ? toRunUsageReport(resolved.result.evidence)
-        : unknownRunUsageReport(root, 'history_unavailable')
-    );
+    const toRead: RunToRead = { id: root.id, reading: readingOf(root) };
+    const { result } = resolveEvidence(toRead, loaded, cache, new Set());
+    const evidence =
+      'evidence' in result
+        ? result.evidence
+        : unknownRunUsageEvidence(root, 'history_unavailable', toRead.reading);
+    const fold = loaded.histories.get(root.id)?.fold;
+    const unlisted = (loaded.unsettled.get(root.id)?.limitations.length ?? 0) > 0;
+    const unsettledChildren =
+      fold === undefined || unlisted
+        ? undefined
+        : resolveChildren(toRead, fold, loaded, cache, new Set([root.id])).unsettledChildren;
+    read.set(root.id, { evidence, fold, unsettledChildren });
   }
-  return reports;
+  return read;
 }
 
 /**

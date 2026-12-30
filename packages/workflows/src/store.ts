@@ -815,20 +815,20 @@ export interface IWorkflowStore
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
-   * Atomically cancel the run and persist its matching lifecycle event. A won `halt_node` cancel on
-   * a run that has not failed writes `cancelled_by_node`, commits `options.nodeEvent` before the
-   * event and returns it. Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * Atomically cancel the run with its lifecycle event. A won `halt_node` cancel on a run that has
+   * not failed writes `cancelled_by_node`, commits `options.nodeEvent` before the event and returns it.
    */
   cancelWorkflowRun(
     id: string,
     event?: WorkflowCancellationEventDetails,
     options?: WorkflowCancellationOptions
   ): Promise<{ cancelled: boolean; nodeEvent?: NodeStateEventInput }>;
-  /**
-   * Atomically identify and cancel a fan-out child owned by the engine.
-   * Reports terminal telemetry after a won commit (see completeWorkflowRun).
-   */
-  cancelFanOutRun(id: string, reason: FanOutCancelReason): Promise<{ cancelled: boolean }>;
+  /** {@link cancelWorkflowRun} for a fan-out child the engine ends: a later resume may drive it again. */
+  cancelFanOutRun(
+    id: string,
+    reason: FanOutCancelReason,
+    options?: Pick<WorkflowCancellationOptions, 'usage'>
+  ): Promise<{ cancelled: boolean }>;
 
   /**
    * Create a workflow event. Implementations MUST NOT throw — catch all errors

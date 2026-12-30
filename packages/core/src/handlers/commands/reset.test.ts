@@ -68,7 +68,8 @@ describe('CommandHandler', () => {
 
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         // "resumable", not "pending": pending is itself a status name and reads
         // as "waiting" to a user.
@@ -212,7 +213,8 @@ describe('CommandHandler', () => {
         expect(result.message).not.toContain('next message starts fresh');
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         expect(mockUpdateConversation).toHaveBeenCalledWith(baseConversation.id, {
           cwd: null,
@@ -238,7 +240,8 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('Reset is incomplete — retry /reset');
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         expect(mockUpdateConversation).toHaveBeenCalledWith(baseConversation.id, {
           cwd: null,

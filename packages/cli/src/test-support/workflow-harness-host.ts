@@ -67,6 +67,8 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         persistWorkflowEvent: mockPersistWorkflowEvent,
         getCodebase: async () => null,
         getWorkflowRun: (...args) => operationWorkflowDb.getWorkflowRun(...args),
+        getWorkflowRunsByIds: (...args) => operationWorkflowDb.getWorkflowRunsByIds(...args),
+        listUsageHistories: async () => new Map(),
         findChildRuns: (...args) => operationWorkflowDb.findChildRuns(...args),
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),

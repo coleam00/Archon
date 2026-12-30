@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { readRunEndUsage } from '@archon/workflows/run-end-usage';
 import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -478,10 +479,18 @@ export async function abandonResumableRunsForConversation(
   for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
   const cancelledBefore = await readCancelledSubruns(ctx, probed);
   await assertNoExecutorAnswers(ctx, probed);
-  const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, locked => {
-    for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
-    assertSnapshotProbed(probed, locked);
-  });
+  const usage = await readRunEndUsage(
+    ctx.store,
+    probed.map(run => run.id)
+  );
+  const runs = await ctx.store.cancelResumableRunsForConversation(
+    conversationId,
+    locked => {
+      for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
+      assertSnapshotProbed(probed, locked);
+    },
+    usage
+  );
   // A checkout only sub-runs cancelled before work in is not this reset's to release.
   const checkouts = groupByCheckout([...runs, ...cancelledBefore]).filter(checkout =>
     checkout.runs.some(run => runs.includes(run))

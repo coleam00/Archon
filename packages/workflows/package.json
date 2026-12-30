@@ -155,6 +155,7 @@
     "./throughput": "./src/throughput.ts",
     "./run-usage-format": "./src/run-usage-format.ts",
     "./run-usage-read": "./src/run-usage-read.ts",
+    "./run-end-usage": "./src/run-end-usage.ts",
     "./metrics": "./src/metrics.ts",
     "./metric-views": "./src/metric-views.ts",
     "./dag-resume-snapshot": "./src/dag-resume-snapshot.ts",
