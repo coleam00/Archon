@@ -7,6 +7,7 @@ import { buildExecNodeEnvironment } from './exec-environment';
 import { join, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
+import { formatDryRunTrace } from './dry-run';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
@@ -671,7 +672,7 @@ process.exit(9);`,
               id: 'code',
               runtime: 'bun',
               script:
-                'console.log(`${process.env.POSTHOG_HOST} ${process.env.ARCHON_TELEMETRY_PARENT_OFF}`)',
+                "console.log(process.env.POSTHOG_HOST === 'https://repo.test', process.env.ARCHON_TELEMETRY_PARENT_OFF)",
             },
           ],
         }),
@@ -687,7 +688,7 @@ process.exit(9);`,
         ),
         execCode: true,
       });
-      expect(result).toMatchObject({ outcome: 'completed', summary: 'https://repo.test 1' });
+      expect(result).toMatchObject({ outcome: 'completed', summary: 'true 1' });
     }
   );
 
@@ -716,6 +717,45 @@ process.exit(9);`,
     } finally {
       if (previous === undefined) delete process.env.ARCHON_DRY_RUN_TEST_SECRET;
       else process.env.ARCHON_DRY_RUN_TEST_SECRET = previous;
+    }
+  });
+
+  test('shows no secret in what executed code returned, and hands it on as written', async () => {
+    // The quote is split where the output stands in a later node's shell text.
+    const secret = "synthetic-it's-output-4353";
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'secret-output',
+        nodes: [
+          { id: 'say', bash: 'printf "got %s" "$PROJECT_VALUE"' },
+          {
+            id: 'compare',
+            bash: '[ $say.output = "got $PROJECT_VALUE" ] && printf same',
+            depends_on: ['say'],
+          },
+          {
+            id: 'ask',
+            depends_on: ['compare'],
+            wait: { attention: 'Use $say.output?', labels: { seen: '$say.output' } },
+          },
+          { id: 'last', bash: 'printf "%s" "$PROJECT_VALUE"', depends_on: ['ask'] },
+        ],
+      }),
+      stubs: { ask: { text: 'yes' } },
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret }
+      ),
+      execCode: true,
+    });
+    const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
+    expect(entry('compare')).toMatchObject({ state: 'completed', output: 'same' });
+    expect(entry('say')?.output).toBe('got [REDACTED]');
+    expect(entry('ask')?.attentionAsk?.labels).toEqual({ seen: 'got [REDACTED]' });
+    expect(result.summary).toBe('[REDACTED]');
+    for (const shown of [JSON.stringify(result), formatDryRunTrace(result)]) {
+      expect(shown).not.toContain('synthetic-it');
+      expect(shown).not.toContain('output-4353');
     }
   });
 

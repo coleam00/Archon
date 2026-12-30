@@ -42,7 +42,6 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -62,6 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
+import { dryRunCredentialValues } from './dry-run/shown-result';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
@@ -592,11 +592,7 @@ async function checkFixture(
         { result, computed },
         parsed.declaration,
         ws.workflow.returns,
-        collectCredentialValues(
-          { ...process.env, ...config?.envVars },
-          config?.protectedEnvKeys,
-          config?.protectedCredentialValues
-        )
+        dryRunCredentialValues(config)
       );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)

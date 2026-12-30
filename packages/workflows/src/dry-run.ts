@@ -47,6 +47,7 @@ import {
 import { formatDryRunFire } from './dry-run/fires';
 import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
+import { shownDryRunResult } from './dry-run/shown-result';
 
 export {
   dryRunResultSchema,
@@ -250,7 +251,7 @@ export class DryRunProbeTreeSurvivedError extends Error {
   }
 }
 
-/** A walk's public result, and what only the fixture check reads from the same walk. */
+/** A walk's result, and what only the fixture check reads from the same walk. */
 export interface DryRunSimulation {
   readonly result: DryRunResult;
   /**
@@ -262,10 +263,19 @@ export interface DryRunSimulation {
   readonly computed: ReadonlyMap<string, JsonValue>;
 }
 
+/**
+ * Simulate a workflow and return what an operator may see of it. Only executed code can read
+ * a secret, so a simulation of stubs alone is returned as it is.
+ */
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
-  return (await simulateWorkflow(options)).result;
+  const { result } = await simulateWorkflow(options);
+  return options.execCode ? shownDryRunResult(result, options.config) : result;
 }
 
+/**
+ * The simulation as it ran, outputs unmasked, for a caller that compares values. Outputs
+ * and resolved text it shows go through `shownDryRunResult` first.
+ */
 export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
   assertDisjointStubs(options.stubs ?? {}, iterationStubs);

@@ -1,8 +1,5 @@
 import { resolveBashPath } from '@archon/git';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { bashInvocation } from '../bash-invocation';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { inputEnvVars, type RequiredOutputRefContext } from '../dag/references';
@@ -30,6 +27,7 @@ import {
 import { writeDryRunInvocationListings } from './invocation-listings';
 import { loopIterationCompletes, type SimulatedCompletion } from './loop-completion';
 import { prepareCodeExecution } from './nodes/exec';
+import { dryRunCredentialValues } from './shown-result';
 import {
   assertAuthoredBindings,
   assertAuthoredOutput,
@@ -72,11 +70,7 @@ export async function evaluateLoopCompletion(
     return completion;
   const label = `Node '${node.id}' ${node.kind === 'loop' ? 'loop' : 'loop_group'}.until_bash`;
   const timeout = node.timeout ?? 300_000;
-  let credentialValues = collectCredentialValues(
-    { ...process.env, ...ctx.envVars },
-    ctx.protectedEnvKeys,
-    ctx.protectedCredentialValues
-  );
+  let credentialValues = dryRunCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(
       node,

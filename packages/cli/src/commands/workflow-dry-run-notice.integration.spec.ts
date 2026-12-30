@@ -26,7 +26,8 @@ nodes:
     runtime: bun
     script: |
       import { notice } from 'archon:script';
-      notice('Merged 7', { kind: 'merged' });
+      const token = process.env.SCRATCH_TOKEN;
+      notice('Merged 7 with ' + token, { kind: 'merged', by: token });
   - id: rounds
     depends_on: [script-says]
     loop_group:
@@ -40,7 +41,8 @@ nodes:
 
   let stored: unknown;
   // The nodes call this checkout's CLI, as they do when its own process entry starts them.
-  const env: NodeJS.ProcessEnv = {};
+  const secret = 'synthetic-notice-4353';
+  const env: NodeJS.ProcessEnv = { SCRATCH_TOKEN: secret };
   publishArchonCliCommand(env);
   const run = await captureWorkflowCommand(
     home,
@@ -58,11 +60,16 @@ nodes:
     'Dry run: notice listed, not recorded (2 of 50 for this run).'
   );
   expect(result.notices).toEqual([
-    { text: 'Merged 7', labels: { kind: 'merged' }, node: 'script-says' },
+    {
+      text: 'Merged 7 with [REDACTED]',
+      labels: { kind: 'merged', by: '[REDACTED]' },
+      node: 'script-says',
+    },
     { text: 'Merged 8', labels: {}, node: 'rounds.bash-says' },
   ]);
   expect(formatDryRunTrace(result)).toContain(
-    'Notice (not sent) from script-says: Merged 7 [kind=merged]\nNotice (not sent) from rounds.bash-says: Merged 8\n'
+    'Notice (not sent) from script-says: Merged 7 with [REDACTED] [kind=merged] [by=[REDACTED]]\nNotice (not sent) from rounds.bash-says: Merged 8\n'
   );
+  expect(run.output).not.toContain(secret);
   expect(stored).toEqual([]);
 }, 30_000);
