@@ -54,6 +54,10 @@ export const route = {
   // subcommand runs.
   answer: workflowRoute(unservedCommand),
   withdraw: workflowRoute(unservedCommand),
+  // `workflow resume` is an operation only. The owner it starts is a process of its own.
+  resume: workflowRoute(unservedCommand),
+  // `workflow restart` is an operation only.
+  restart: workflowRoute(unservedCommand),
   // `trigger retry` is an operation only; dispatch always selects it.
   retry: workflowRoute(unservedCommand),
   // `capacity list` and `capacity set` are operations only.

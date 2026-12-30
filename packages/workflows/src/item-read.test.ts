@@ -737,7 +737,10 @@ describe('reading an item', () => {
       ...source,
       // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
-        const stop = await stoppedQueueItem(source.store, failed);
+        const stop = await stoppedQueueItem(
+          { ...source.store, readCheckoutRefusal: async () => undefined },
+          failed
+        );
         return stop === null || holding !== null ? [] : [stop];
       },
       store: {

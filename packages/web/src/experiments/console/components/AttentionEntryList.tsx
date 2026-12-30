@@ -118,7 +118,7 @@ function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
       <TextLines lines={entry.lines} />
       {entry.restartable ? (
         <div className="mt-2">
-          <StoppedRunActions run={entry.stoppedIn} resumeAfterFix={entry.resumeAfterFix} />
+          <StoppedRunActions run={entry.stoppedIn} resumable={entry.resumable} />
         </div>
       ) : null}
     </>

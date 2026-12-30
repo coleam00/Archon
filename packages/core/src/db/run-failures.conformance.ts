@@ -183,7 +183,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         );
       // Each once, as run_failed, by its fixed reason; the ordinary failure on a merged item
       // stays hidden.
-      const masked = { error: LAUNCH_FAILED_REASON };
+      const masked = { error: LAUNCH_FAILED_REASON, resumeRefusal: 'no_checkout' as const };
       expect(await failedByRef()).toEqual({
         [`run-failed:${observer}`]: masked,
         [`run-failed:${step}`]: masked,
@@ -204,13 +204,15 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       });
       const restarts = Object.fromEntries(
         (await listed(harness)).flatMap(item =>
-          item.kind === 'run_failed' ? [[item.failedIn.runId, [item.restart, item.resumable]]] : []
+          item.kind === 'run_failed'
+            ? [[item.failedIn.runId, [item.restart, item.failed.resumeRefusal]]]
+            : []
         )
       );
       // Neither has a checkout to resume in: each failed before it was prepared.
       expect([restarts[step], restarts[onOpen]]).toEqual([
-        ['record', false],
-        ['binding', false],
+        ['record', 'no_checkout'],
+        ['binding', 'no_checkout'],
       ]);
       // A step's launch failure names its restart and its dismissal.
       const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
@@ -218,7 +220,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       const lines = attentionItemWithoutRunLines(stepEntry).join('\n');
       expect(lines).toContain(`restart --run ${step}`);
       expect(lines).toContain(`abandon --run ${step}`);
-      expect(lines).not.toContain(`resume ${step}`);
+      expect(lines).not.toContain('workflow resume');
       // A later step closes the ones on its item once it completes, and an abandon its own run's.
       await completeOnItem(harness, 'audit', 'done', undefined, 'pr-7');
       await store.cancelWorkflowRun(onOpen);
@@ -398,7 +400,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     });
     const [item] = await listed(harness);
     if (item?.kind !== 'run_failed') throw new Error('Expected the refused run as run_failed');
-    expect(item.failed).toEqual({ error: refusal });
+    expect(item.failed).toEqual({ error: refusal, resumeRefusal: 'no_checkout' });
     // The lines the console's card and `workflow attention` print.
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(refusal);
   });

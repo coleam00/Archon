@@ -15,6 +15,8 @@ import {
   attentionRecommendationSchema,
 } from './schemas/wait-node';
 import {
+  childLimitSchema,
+  failedResumeRefusalSchema,
   runAttentionUnreadableReasonSchema,
   toolCallAttentionSchema,
   workflowItemSchema,
@@ -90,16 +92,18 @@ const itemBase = {
 
 /**
  * Why a run failed: its error or null; `outcomeUnknown` names nodes whose outcome is uncertain,
- * and `resumeAfterFix` marks a run its error says to fix and then resume.
+ * and `resumeRefusal` says whether it can be resumed.
  */
 const failedRunSchema = z.object({
   error: z.string().nullable(),
   outcomeUnknown: z.array(z.string()).optional(),
   /**
-   * Set when the run's error asks for a fix and then a resume, which its record allows
-   * (`resumesAfterFix`): attention leads with the resume, the restart second.
+   * Null when the run can be resumed (`runResume`), which is then the first advice; otherwise
+   * why it cannot (`readFailedResume`).
    */
-  resumeAfterFix: z.literal(true).optional(),
+  resumeRefusal: failedResumeRefusalSchema.nullable(),
+  /** The limits its `workflow:` children used up, to raise before a resume or a restart. */
+  childLimits: z.array(childLimitSchema).optional(),
 });
 
 const askItemSchema = z
@@ -400,13 +404,6 @@ const runFailedItemSchema = z
      * `workflow restart`, or, for a run on a pull request's head, from its binding.
      */
     restart: z.enum(['record', 'binding']),
-    /**
-     * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
-     * not one whose files retention retired, one that failed because its workflow source
-     * could not be used (it offers its restart), or one that failed before its checkout was
-     * prepared, as a launch failure can.
-     */
-    resumable: z.boolean(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',

@@ -65,7 +65,12 @@ import { restartFrom } from './schemas/start-checkout';
 import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
-import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
+import {
+  FAILED_RUN_EVENT_TYPES,
+  type FailedResumeStore,
+  readFailedResume,
+} from './failed-run-resume';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -244,6 +249,7 @@ export type StoppedItemStore = Pick<
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
 > &
+  FailedResumeStore &
   ItemEndStore;
 
 /**
@@ -260,10 +266,11 @@ export type StoppedItemStore = Pick<
  * changes the item. Each surface spells the commands that read it and act on it.
  */
 export async function stoppedQueueItem(
-  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'>,
+  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'> &
+    FailedResumeStore,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
-  /** A failed run's `workflow_failed` events, which carry what failed first. */
+  /** A failed run's `FAILED_RUN_EVENT_TYPES`, which say what failed and at which limit. */
   failedEvents: readonly WorkflowEventRow[] = [],
   /** For a failed run, its live unknown outcomes (`liveUnknownOutcomes`). */
   unknownOutcomes: readonly LiveUnknownOutcome[] = []
@@ -271,7 +278,7 @@ export async function stoppedQueueItem(
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
   const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
-  const failure = failed ? failedStop(run, failedEvents, unknownOutcomes) : undefined;
+  const failure = failed ? await failedStop(store, run, failedEvents, unknownOutcomes) : undefined;
   const restartable =
     (failure !== undefined && failure.outcomeUnknown === undefined) ||
     (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
@@ -303,20 +310,22 @@ export async function stoppedQueueItem(
  * outcomes (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's
  * stored record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
- * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
+ * Any says whether it can be resumed, and which child limits to raise first (`readFailedResume`).
  */
-function failedStop(
+async function failedStop(
+  store: FailedResumeStore,
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
-): NonNullable<StoppedQueueItem['failed']> {
+): Promise<NonNullable<StoppedQueueItem['failed']>> {
   const { cause, rerun } = describeUnknownOutcomes(unknownOutcomes);
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
     : (runFailureReason(run, events)[0] ?? null);
-  if (isOutcomeUnknownRun(run))
-    return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
-  return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };
+  const resume = await readFailedResume(store, run, events);
+  return isOutcomeUnknownRun(run)
+    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path), ...resume }
+    : { error, ...resume };
 }
 
 /**
@@ -339,7 +348,7 @@ export async function stoppedItems(
   const failedEvents =
     failedIds.length === 0
       ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(failedIds, ['workflow_failed']);
+      : await store.listEventsForRuns(failedIds, FAILED_RUN_EVENT_TYPES);
   const unknownRuns = runs.filter(
     (run): run is WorkflowRun => !isAttentionDegraded(run) && isOutcomeUnknownRun(run)
   );
@@ -410,6 +419,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
 
 /** The store reads the queue item of a failed run that stopped no item needs. */
 export type RunFailedItemStore = ItemDoneStore &
+  FailedResumeStore &
   Pick<
     IWorkflowStore,
     | 'listRunFailures'
@@ -444,7 +454,7 @@ export async function runFailedItems(
   const events =
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(ids, ['workflow_failed']);
+      : await store.listEventsForRuns(ids, FAILED_RUN_EVENT_TYPES);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const failure of failures) {
@@ -467,9 +477,8 @@ export async function runFailedItems(
       labels: {},
       pausedAt: endedAt,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      failed: failedStop(run, events.get(run.id) ?? [], []),
+      failed: await failedStop(store, run, events.get(run.id) ?? [], []),
       restart: restartFrom(run),
-      resumable: recordedResumeRefusal(run) === undefined,
       ...(timer === undefined
         ? {}
         : { timer: { ...timer, lastFailedAt: endedAt ?? timer.firstFailedAt } }),

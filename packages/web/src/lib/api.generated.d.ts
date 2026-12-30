@@ -13216,8 +13216,23 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -13353,8 +13368,23 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
+          | 'child_limit'
+          | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       timer?: {
         sourceInstanceId: string;
@@ -13365,7 +13395,6 @@ export interface components {
       };
       /** @enum {string} */
       restart: 'record' | 'binding';
-      resumable: boolean;
     };
     /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {

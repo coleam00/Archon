@@ -285,7 +285,7 @@ function stopped(
   workflow: string,
   lines: string[],
   restartable = false,
-  resumeAfterFix = false
+  resumable = false
 ): StoppedEntry {
   return {
     ref: `stopped:${runId}`,
@@ -296,7 +296,7 @@ function stopped(
     lines,
     stoppedIn: { runId, workflow },
     restartable,
-    resumeAfterFix,
+    resumable,
   };
 }
 
@@ -329,7 +329,8 @@ const failed = stopped(
   'stage-build',
   [
     'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this once it completes: archon workflow restart --run run-1',
+    'it cannot be resumed: its worktree was removed or is being removed',
+    'to clear this, start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-1',
   ],
   true
 );
@@ -390,7 +391,8 @@ test("a failed run prints the server's lines, links the run and offers what the 
   const resumable = runFailed('run-6', 'inspect', true, [
     "inspect failed: Bash node 'review' failed: the provider refused the request",
     'no stop on the item shows this failure; a later step on it that completes clears it',
-    'to clear this, start it again from its record: archon workflow restart --run run-6',
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-6',
+    'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-6',
   ]);
   // A run on a pull request's head: its restart is from its binding, which no button takes.
   const retired = runFailed(
@@ -655,7 +657,7 @@ const listedStop = {
       pausedAt: null,
       stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
       summary: null,
-      failed: { error: 'provider stream ended before settled' },
+      failed: { error: 'provider stream ended before settled', resumeRefusal: null },
       // The server marks a stop whose text offers the restart.
       restartable: true,
     },
@@ -866,8 +868,7 @@ const listedFailure = {
       labels: {},
       pausedAt: null,
       failedIn: observed.failedIn,
-      failed: { error: 'connection lost' },
-      resumable: true,
+      failed: { error: 'connection lost', resumeRefusal: null },
       restart: 'record',
     },
   ],
@@ -931,15 +932,15 @@ test('the item filter hides the result of a card on another item, and does not r
   }
 });
 
-test('a stopped card with resumeAfterFix offers Resume before Restart, and Resume resumes its run', async () => {
-  const offBranch = stopped(
+test('a stopped card whose run can be resumed offers Resume before Restart, and Resume resumes its run', async () => {
+  const failedStop = stopped(
     'run-9',
     'issue-304',
     'stage-build',
     [
-      'stage-build failed: the run ended off its branch',
-      'fix what its error names, then resume it, which continues in its worktree with its completed steps: archon workflow resume --run run-9',
-      'or start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
+      'stage-build failed: exit 1',
+      'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9',
+      'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9',
     ],
     true,
     true
@@ -956,8 +957,8 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
     { preconnect: originalFetch.preconnect }
   );
   try {
-    const root = await mount('/console/p/web/needs-you', [], [offBranch]);
-    const card = root.querySelector(`[data-attention-entry="${offBranch.ref}"]`);
+    const root = await mount('/console/p/web/needs-you', [], [failedStop]);
+    const card = root.querySelector(`[data-attention-entry="${failedStop.ref}"]`);
     const buttons = [...(card?.querySelectorAll('button') ?? [])];
     expect(buttons.map(button => button.textContent)).toEqual(['Resume', 'Restart']);
     await press(buttons[0]);
@@ -969,12 +970,12 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
   }
 });
 
-test('a stopped card with resumeAfterFix no longer offers Resume once its restart is queued', async () => {
+test('a stopped card whose run can be resumed no longer offers Resume once its restart is queued', async () => {
   // The list read after the restart never answers, so only the restart can take the button away.
   const server = serveRestart(Response.json(queuedRestart));
   server.listed = new Promise(() => {});
   try {
-    const root = await mount('/console/p/web/needs-you', [], [{ ...failed, resumeAfterFix: true }]);
+    const root = await mount('/console/p/web/needs-you', [], [{ ...failed, resumable: true }]);
     await press(restartButton(root));
     await settle();
     const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
