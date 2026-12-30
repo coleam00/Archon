@@ -9,6 +9,7 @@
  * The watch reads only.
  */
 import { splitAttentionRead } from './schemas/attention-degraded';
+import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
@@ -43,6 +44,12 @@ import type {
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import { needsOwnProcess } from './run-attention-resolution';
 import { readRunItemId } from './item-of-run';
+import {
+  elsewhereChanges,
+  isElsewhereItem,
+  readElsewhere,
+  type OwnerElsewhereObserver,
+} from './attention-watch-elsewhere';
 import { scopedRunOf, stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
@@ -95,6 +102,8 @@ export interface AttentionWatchHost
   extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
   /** Without it the stream reports no `owner_lost` and closes no stall for one. */
   ownerLoss?: RunOwnerLossWatch;
+  /** Without it the stream carries no `owner_elsewhere` items. */
+  ownerElsewhere?: OwnerElsewhereObserver;
   doorbell?: WorkflowEventDoorbell;
 }
 
@@ -208,9 +217,11 @@ export async function watchAttentionQueue(
 
   /** The items this stream holds open, by ref. */
   const open = new Map<string, AttentionQueueItem>();
-  /** The open items `runId` holds: one for a pause, one per stalled stream. */
+  /** The open items the row of `runId` tells of: one for a pause, one per stalled stream. */
   const heldBy = (runId: string): RunAttentionQueueItem[] =>
-    [...open.values()].filter(isHeldByRun).filter(item => item.run.id === runId);
+    [...open.values()]
+      .filter(isHeldByRun)
+      .filter(item => item.run.id === runId && !isElsewhereItem(item));
   let follower: WorkflowEventFeedFollower | undefined;
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
@@ -288,7 +299,8 @@ export async function watchAttentionQueue(
             { err: error as Error, runId },
             'workflow.attention_watch_owner_watch_failed'
           );
-          await abortableDelay(pollIntervalMs, signal);
+          // It rejects only when aborted, which the next line reads.
+          await setTimeout(pollIntervalMs, undefined, { signal }).catch(() => undefined);
           if (signal.aborted) return;
         }
       }
@@ -325,7 +337,9 @@ export async function watchAttentionQueue(
   };
 
   // 1. Refill the open set on every connect, reporting rows we cannot read.
-  const { values, degraded } = splitAttentionRead(await listAttentionQueue(source));
+  const listed = await listAttentionQueue(source);
+  const elsewhere = await readElsewhere(source, host.ownerElsewhere, listed);
+  const { values, degraded } = splitAttentionRead([...listed, ...elsewhere]);
   const snapshot = selectAttentionQueue(values, {
     scope,
     labels,
@@ -621,6 +635,14 @@ export async function watchAttentionQueue(
     }
   };
 
+  /** Close and send what `elsewhereChanges` finds; read when the attention signal moved. */
+  const reconcileElsewhere = async (): Promise<void> => {
+    const read = await readElsewhere(source, host.ownerElsewhere);
+    const { closed: gone, opened } = elsewhereChanges(open, read, inWatch);
+    for (const prev of gone) await resolve(prev, position(), null);
+    for (const item of opened) await emitOpen(item, position(), false);
+  };
+
   const emitUnmatched = async (
     { cursor, event }: WorkflowRunDelivery,
     view: RunView | null
@@ -751,6 +773,7 @@ export async function watchAttentionQueue(
               [...open.values()].flatMap(scopedRunOf),
               reconcileItemsWithoutRun
             );
+            await reconcileElsewhere();
             await refreshPriorities();
           }
           await closeLostRunItems();
@@ -773,16 +796,4 @@ export async function watchAttentionQueue(
     throw error;
   }
   return { close };
-}
-
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-  });
 }

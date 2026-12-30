@@ -328,6 +328,7 @@ test('a card links to each run nothing moves, a sub-run too, and offers no answe
       { kind: 'unreadable', reason: 'paused_without_wait', run: { id: 'broken' } },
       { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
       { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
+      { kind: 'owner_elsewhere', run: { id: 'far-child' } },
     ],
   } as unknown as ItemRead;
   const view = await mount([read]);
@@ -338,6 +339,7 @@ test('a card links to each run nothing moves, a sub-run too, and offers no answe
       ['broken', 'Repair needed'],
       ['given-up-child', 'Cannot continue'],
       ['lost-child', 'Owner gone'],
+      ['far-child', 'On another machine'],
     ])
       expect(actions?.querySelector(`a[href="/console/p/web/r/${run}"]`)?.textContent).toContain(
         label

@@ -16,7 +16,8 @@ import {
   isAttentionDegraded,
   type AttentionRead,
 } from '@archon/workflows/schemas/attention-degraded';
-import type { OwnerObserver } from '@archon/workflows/owner-observation';
+import type { AttentionWatchHost } from '@archon/workflows/attention-watch';
+import { waitedOnElsewhere, type OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
 import type { HostWaking } from './answer-continuation';
@@ -249,7 +250,7 @@ const laterTime = (a: string | null, b: string | null): string | null =>
 
 /**
  * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
- * items and the host's attention observer (`services/attention-observer.ts`).
+ * and `owner_elsewhere` items and the host's attention observer (`services/attention-observer.ts`).
  */
 export function hostOwnerObserver(
   store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'> &
@@ -262,6 +263,7 @@ export function hostOwnerObserver(
       awaitingExecution(await store.getResourceStartRequest(run.id), run, {
         observe: pending => observeStartExecutor(store, pending),
       }),
+    elsewhere: (run, now) => waitedOnElsewhere(store, run, now),
   };
 }
 
@@ -410,12 +412,16 @@ export async function installWakerCommands(hostWaking: HostWaking): Promise<stri
   });
 }
 
-/** What the attention watch takes from a host's queue source: everything but the store. */
+/**
+ * What the attention watch takes from a host's queue source: everything but the store. Its
+ * owners are for `owner_elsewhere` alone: the stream reports a lost one through `ownerLoss`.
+ */
 export function watchSource(
   source: AttentionQueueSource
-): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
+): Pick<AttentionWatchHost, 'branchOf' | 'itemsWithoutRun' | 'ownerElsewhere'> {
   return {
     branchOf: source.branchOf,
+    ...(source.ownerLost === undefined ? {} : { ownerElsewhere: source.ownerLost }),
     ...(source.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: source.itemsWithoutRun }),
   };
 }

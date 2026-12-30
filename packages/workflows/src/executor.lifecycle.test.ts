@@ -86,6 +86,16 @@ describe('keep-awake pairing', () => {
   });
 });
 
+it('records that the executing process is there before the DAG runs, for its own run', async () => {
+  const store = makeStore();
+  mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+    expect(store.recordOwnerSeen).toHaveBeenCalledWith('run-123');
+    return undefined;
+  });
+  await startWorkflow({ store });
+  expect(store.recordOwnerSeen).toHaveBeenCalledTimes(1);
+});
+
 describe('resume', () => {
   it('runs the DAG with the prior completed nodes the caller supplies', async () => {
     const options = resumeOf(makeRun({ id: 'resumed-run' }), [

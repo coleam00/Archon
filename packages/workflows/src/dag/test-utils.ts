@@ -240,6 +240,7 @@ export function createMockStore(): MockWorkflowStore {
       updateWorkflowActivity: mock<IWorkflowStore['updateWorkflowActivity']>(
         async _id => undefined
       ),
+      recordOwnerSeen: mock<IWorkflowStore['recordOwnerSeen']>(async _id => undefined),
       getWorkflowRunStatus,
       completeWorkflowRun: mock<IWorkflowStore['completeWorkflowRun']>(
         async (_id, _completion, _metadata) => ({ startReceipts: [] })

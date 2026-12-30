@@ -447,6 +447,10 @@ export function createTransactionView(
       const run = runs.get(id);
       if (run) run.last_activity_at = new Date();
     },
+    recordOwnerSeen: async (id): ReturnType<IWorkflowStore['recordOwnerSeen']> => {
+      const run = runs.get(id);
+      if (run) run.owner_seen_at = new Date();
+    },
     recordWorkflowRunCheckoutBaseline: async (
       id,
       baseline

@@ -68,7 +68,18 @@ Check that the recorded process is gone. Then `resume` the run to go on, or `aba
 
 If the run was in the middle of a child or a list, resume the parent. Completed items are kept. Failed items run again, and items that had not started start now. An interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
 
-A `workflow:` child whose process may still run, or ran on another machine, is not started a second time. The parent pauses on it and names the `resume` command for it.
+A `workflow:` child whose process may still run, or ran on another machine, is not started a second time. The parent pauses on it and waits for it to end.
+
+### The child ran on another machine
+
+When machines share a database, only the machine that ran a child can tell whether its process is gone. The others can say when it was last seen: a process that executes a run records every minute that it is there. A child that was not seen for 5 minutes, while a paused parent waits for it, is an `owner_elsewhere` item in `archon workflow attention` on every other machine. It names both runs, the host, when the process was last seen and the last activity. The process may still run, so Archon ends nothing and starts nothing.
+
+- **On the machine that the item names**, run `archon workflow resume --run <child>`. It is refused while the process lives. The parent goes on once the child has ended.
+- **If that machine is gone for good**, run `archon workflow abandon --run <child>` here, then `archon workflow resume --run <parent>`. The parent reads the child as cancelled, and can fail because of it. Do not do this while the machine may still work on the child: Archon cannot stop a process there.
+
+`archon workflow get <parent>` lists every unfinished child by its full id, with its host if that is another machine. `archon workflow resume --run <parent>` prints each child on another machine that the parent waits for, with the same commands when it was not seen for a while. A child that is seen every minute is no item, however long it runs.
+
+A machine with an older version of Archon does not record that its process is there. Its children are judged by their last activity instead, after 30 minutes. A long command records no activity, so such a child can be listed while it is healthy. The clocks of the machines should agree to within a minute or two.
 
 When machines share a database, cancel a run on the machine that executes it. A cancel cannot see processes on another machine.
 

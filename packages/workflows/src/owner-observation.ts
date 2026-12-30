@@ -1,11 +1,22 @@
 /**
  * Whether a run that needs an owner to move has one: what the attention queue observes
- * before it lists a run as `owner_lost`. Observing never changes a run.
+ * before it lists a run as `owner_lost`, or as `owner_elsewhere` when its process ran on
+ * another host, where nothing here can prove it gone. Observing never changes a run.
  */
+import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
+import { runExecutor, type RunExecutorReadStore } from './run-attention-resolution';
 import type { AttentionRead } from './schemas/attention-degraded';
 import type { AwaitingExecution } from './schemas/start-executor';
-import type { WorkflowRun } from './schemas/workflow-run';
+import { isRunBlockedOnChild, readChildBlock } from './schemas/child-block';
+import { DEFAULT_TOOL_CALL_ATTENTION_MS } from './schemas/run-config';
+import { runStopRequest } from './schemas/run-stop-request';
+import {
+  isTerminalRunStatus,
+  runAttention,
+  type ExecutionOwnerRecord,
+  type WorkflowRun,
+} from './schemas/workflow-run';
 import type { RunOwnerObservation } from './schemas/workflow-run-listing';
 
 /**
@@ -18,6 +29,8 @@ export interface OwnerObserver {
   runs(): Promise<AttentionRead<WorkflowRun>[]>;
   observe(run: WorkflowRun): Promise<RunOwnerObservation | null>;
   awaitingExecution?(run: WorkflowRun): Promise<AwaitingExecution | null>;
+  /** `waitedOnElsewhere` for this host; without it no run is listed as `owner_elsewhere`. */
+  elsewhere?(run: WorkflowRun, now: number): Promise<WaitedOnElsewhere | null>;
 }
 
 /** What proves a run's owner gone; `start` is set for a pending start no process runs. */
@@ -116,5 +129,140 @@ async function observeEach<T>(
   await Promise.all(
     Array.from({ length: Math.min(OWNER_OBSERVATION_CONCURRENCY, runs.length) }, worker)
   );
+  return found;
+}
+
+/**
+ * How long the process executing a run may go without saying it is there (`owner_seen_at`)
+ * before the run is quiet: several missed writes, so one slow write is not enough.
+ */
+export const OWNER_QUIET_MS = 5 * 60_000;
+
+/** A running run whose process ran on another host, where this one cannot check it. */
+export interface OwnerElsewhere {
+  owner: Pick<ExecutionOwnerRecord, 'host' | 'pid'>;
+  /** When the process was last seen, by the best sign its build leaves. */
+  lastSeenAt: Date;
+  lastActivityAt: Date | null;
+  /** It was not seen for longer than a healthy process goes. It may still run. */
+  quiet: boolean;
+}
+
+/** A quiet sub-run's process on another host, and the paused run that waits for the sub-run. */
+export interface WaitedOnElsewhere extends OwnerElsewhere {
+  parentRunId: string;
+}
+
+/**
+ * When a running run's process was last seen, and whether that is too long ago. An
+ * `owner_seen_at` from before the run's latest start is of an earlier process and says nothing.
+ * Without one, as an older build leaves a run, the last activity stands in with the longer
+ * threshold: activity stops during any long command, so only a long silence means something.
+ */
+function lastSign(run: WorkflowRun, now: number): Pick<OwnerElsewhere, 'lastSeenAt' | 'quiet'> {
+  const startedAt = run.active_phase_started_at ?? run.started_at;
+  const seenAt = run.owner_seen_at ?? null;
+  const [lastSeenAt, quietAfter] =
+    seenAt !== null && seenAt >= startedAt
+      ? [seenAt, OWNER_QUIET_MS]
+      : [run.last_activity_at ?? startedAt, DEFAULT_TOOL_CALL_ATTENTION_MS];
+  return { lastSeenAt, quiet: now - lastSeenAt.getTime() > quietAfter };
+}
+
+/**
+ * The process of the running `run` when it is on another host than this one, else null, also
+ * for a run asked to stop, which its `stopping` entry covers. It says what the rows record and
+ * decides nothing: whether that process is gone only its own host can tell.
+ */
+async function ownerElsewhere(
+  store: RunExecutorReadStore,
+  run: WorkflowRun,
+  now: number
+): Promise<OwnerElsewhere | null> {
+  if (run.status !== 'running' || runStopRequest(run) !== undefined) return null;
+  const [owner] = (await runExecutor(store, run)).recordedOwners;
+  if (owner === undefined || owner.host === hostname()) return null;
+  return {
+    owner: { host: owner.host, pid: owner.pid },
+    ...lastSign(run, now),
+    lastActivityAt: run.last_activity_at,
+  };
+}
+
+/**
+ * `ownerElsewhere` when attention lists `run` for it: it is quiet and a paused parent waits
+ * for it, so work has stopped if the process is gone, and nothing else says so. A run with a
+ * stop request or a stall has an entry of its own. What the row alone answers comes first, so
+ * a healthy fan-out costs no reads.
+ */
+export async function waitedOnElsewhere(
+  store: RunExecutorReadStore,
+  run: WorkflowRun,
+  now: number
+): Promise<WaitedOnElsewhere | null> {
+  if (run.status !== 'running' || run.parent_run_id === null || !lastSign(run, now).quiet)
+    return null;
+  if (runAttention(run) !== null) return null;
+  const parent = await store.getWorkflowRun(run.parent_run_id);
+  if (parent === null || !isRunBlockedOnChild(parent, run.id)) return null;
+  const elsewhere = await ownerElsewhere(store, run, now);
+  return elsewhere && { ...elsewhere, parentRunId: parent.id };
+}
+
+/**
+ * What `observer` says of each of `runs` (`waitedOnElsewhere`), in their order. A run whose
+ * parents could not be read is logged and reads `unreadable`: it must not fail the others, and
+ * nobody may take it as no longer waited on.
+ */
+export async function observeElsewhere(
+  observer: Pick<OwnerObserver, 'elsewhere'>,
+  runs: readonly WorkflowRun[],
+  now: number
+): Promise<(WaitedOnElsewhere | 'unreadable' | null)[]> {
+  return observeEach(runs, async run => {
+    try {
+      return (await observer.elsewhere?.(run, now)) ?? null;
+    } catch (error) {
+      createLogger('workflow.attention_queue').warn(
+        { err: error as Error, runId: run.id },
+        'workflow.owner_elsewhere_read_failed'
+      );
+      return 'unreadable';
+    }
+  });
+}
+
+/** An unfinished sub-run, with its process when that is on another host. */
+export interface UnfinishedSubRun {
+  run: WorkflowRun;
+  parentRunId: string;
+  elsewhere: OwnerElsewhere | null;
+}
+
+/**
+ * The unfinished sub-runs under `run`, each followed by those it waits for itself: what a view
+ * of the parent names.
+ */
+export async function unfinishedSubRuns(
+  store: RunExecutorReadStore,
+  run: WorkflowRun,
+  now: number = Date.now()
+): Promise<UnfinishedSubRun[]> {
+  const found: UnfinishedSubRun[] = [];
+  // Stored parent links are not trusted to be acyclic.
+  const visited = new Set([run.id]);
+  const visit = async (parent: WorkflowRun): Promise<void> => {
+    for (const child of await store.findChildRuns(parent.id)) {
+      if (visited.has(child.id) || isTerminalRunStatus(child.status)) continue;
+      visited.add(child.id);
+      found.push({
+        run: child,
+        parentRunId: parent.id,
+        elsewhere: await ownerElsewhere(store, child, now),
+      });
+      if (readChildBlock(child) !== undefined) await visit(child);
+    }
+  };
+  await visit(run);
   return found;
 }

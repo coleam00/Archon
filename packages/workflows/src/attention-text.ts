@@ -74,12 +74,11 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
- * the project it is run from, and this text is read from anywhere (`get` takes a full run id
- * from any directory), so it names `--project` too: sub-runs are in their parent's project.
- * Not `--all`, which a chat with a project selected refuses, while it accepts `--project`
- * naming that project. It names no stored field: a parent an older
- * build paused keeps its children elsewhere. Spelled for the CLI
- * on every surface: `attention` is a CLI verb (and an HTTP route), with no chat command.
+ * the project it is run from, and this text is read from anywhere, so it names `--project` too:
+ * sub-runs are in their parent's project. Not `--all`, which a chat with a project selected
+ * refuses, while it accepts `--project` naming that project. It names no stored field: a parent
+ * an older build paused keeps its children elsewhere. Spelled for the CLI on every surface:
+ * `attention` is a CLI verb (and an HTTP route), with no chat command.
  */
 export function childBlockLines(block: {
   nodeId: string;
@@ -580,8 +579,9 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps are CLI-spelled on every
- * surface: `logs` exists only in the CLI, and chat reaches `end-turn` only as a tool.
+ * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps
+ * are CLI-spelled on every surface: `logs` exists only in the CLI, and chat reaches `end-turn`
+ * only as a tool. `blockedLines` says what a run blocked on sub-runs does, for a view that read them.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
  * operator paused needs only a resume: any wait beside the pause is history. An attention
@@ -590,7 +590,8 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 export function runAttentionLines(
   surface: WorkflowCommandSurface,
   run: RunAttentionInput,
-  limit?: LimitFailure
+  limit?: LimitFailure,
+  blockedLines: typeof childBlockLines = childBlockLines
 ): string[] {
   if (runStopRequest(run) !== undefined) return [];
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
@@ -627,7 +628,7 @@ export function runAttentionLines(
         `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'blocked_on_children':
-      return [...lines, ...childBlockLines(attention)];
+      return [...lines, ...blockedLines(attention)];
     case 'unreadable':
       return [...lines, ...unreadableRunLines(surface, attention)];
   }

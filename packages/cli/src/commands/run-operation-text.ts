@@ -28,6 +28,8 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { resumedOverElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
+import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
 import { describeOpenRestart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
@@ -174,6 +176,15 @@ function resumedLines(run: RunResumed): string[] {
 }
 
 /**
+ * The sub-runs on another host the resumed run waits for. The detached owner says it only in
+ * its log file. Read from the children: the resume has cleared the run's wait.
+ */
+async function resumedOverLines(run: RunResumed, store: OperationTextStore): Promise<string[]> {
+  const parent = await store.getWorkflowRun(run.runId);
+  return parent === null ? [] : resumedOverElsewhereLines(await unfinishedSubRuns(store, parent));
+}
+
+/**
  * The end of a queued start's text: what it waits for, read again in case a drain took it since,
  * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
@@ -279,7 +290,15 @@ export const RUN_OPERATION_TEXT: {
       ),
   },
   runResume: {
-    text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
+    text: async (result, store) => {
+      const runs = await Promise.all(
+        result.runs.map(async run => [
+          ...resumedLines(run),
+          ...(await resumedOverLines(run, store)),
+        ])
+      );
+      return runs.map(lines => lines.join('\n')).join('\n\n');
+    },
     refusal: refusal =>
       refusalText(
         refusal,

@@ -417,6 +417,9 @@ export interface StuckRun {
 
 type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable' }>;
 
+/** What the console calls a sub-run whose process, on another machine, was not seen for a while. */
+export const ELSEWHERE_LABEL = 'On another machine';
+
 /** What the console calls a paused run it cannot describe. */
 export const REPAIR_LABEL = 'Repair needed';
 
@@ -485,18 +488,27 @@ export function toStuckRuns(items: AttentionQueueItem[]): StuckRun[] {
 }
 
 type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
+type OwnerElsewhereItem = Extract<AttentionQueueItem, { kind: 'owner_elsewhere' }>;
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 
 /**
- * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
+ * A stalled run, a sub-run whose process on another machine was not seen for a while, or an item
+ * no run holds that is not an ask: a stopped item, a failed run that
  * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or work
  * that waits for a waker while none passes. No answer form fits it.
  */
-type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
+type EntryItem =
+  | Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }>
+  | StalledItem
+  | OwnerElsewhereItem;
 
 function isEntryItem(item: AttentionQueueItem): item is EntryItem {
-  return item.kind === 'stalled' || (item.kind !== 'ask' && !('run' in item));
+  return (
+    item.kind === 'stalled' ||
+    item.kind === 'owner_elsewhere' ||
+    (item.kind !== 'ask' && !('run' in item))
+  );
 }
 
 interface EntryFacts {
@@ -517,6 +529,8 @@ export interface TextEntry extends EntryFacts {
   kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed' | 'refused_start'>;
   /** The server's own text, next step included. */
   lines: string[];
+  /** The run it is about, for a sub-run on another machine. This host refuses to resume it. */
+  run?: Pick<OwnerElsewhereItem['run'], 'id' | 'workflow'>;
 }
 
 /**
@@ -578,7 +592,7 @@ export interface RunsAttention {
   runs: Run[];
   stuck: StuckRun[];
   asks: ItemAsk[];
-  /** Stalled runs, and everything no run holds that is not an ask. */
+  /** Stalled runs, sub-runs on another machine, and everything no run holds that is not an ask. */
   entries: AttentionEntry[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
@@ -634,6 +648,10 @@ export function toAttentionEntries(
             ? undefined
             : { runId: restartOf, workflow: workflow ?? 'its workflow' },
       };
+    }
+    if (item.kind === 'owner_elsewhere') {
+      const { id, workflow } = item.run;
+      return { ...entry, kind: item.kind, lines: text, run: { id, workflow } };
     }
     return { ...entry, kind: item.kind, lines: text };
   });

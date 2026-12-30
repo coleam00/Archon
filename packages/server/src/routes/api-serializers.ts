@@ -110,7 +110,7 @@ function toApiRunMetadataSummary(
   return projected;
 }
 
-function toApiRunFields<T extends WorkflowRun>(row: T) {
+function toApiRunFields<T extends WorkflowRun>({ owner_seen_at: _ownerSeenAt, ...row }: T) {
   return {
     ...row,
     attention: toApiRunAttention(row),

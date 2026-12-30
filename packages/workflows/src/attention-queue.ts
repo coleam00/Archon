@@ -30,7 +30,13 @@ import {
   type WorkflowRun,
 } from './schemas/workflow-run';
 import { readRootRun } from './item-of-run';
-import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
+import {
+  observeElsewhere,
+  observeLostOwners,
+  type LostOwner,
+  type OwnerObserver,
+  type WaitedOnElsewhere,
+} from './owner-observation';
 import {
   needsOwnProcess,
   resolveRunAttention,
@@ -169,7 +175,10 @@ export interface AttentionQueueSource {
     scope?: AttentionScope,
     reads?: { preparing: readonly PreparingStart[] }
   ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
-  /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
+  /**
+   * Without it the queue lists no `owner_lost` and no `owner_elsewhere` items, and an item read
+   * observes no owners.
+   */
   ownerLost?: OwnerObserver;
 }
 
@@ -420,6 +429,53 @@ async function lostOwnersOf(
   );
 }
 
+/** The `owner_elsewhere` item of `run`, whose process `elsewhere` names. */
+async function ownerElsewhereItem(
+  source: AttentionQueueSource,
+  run: WorkflowRun,
+  { owner, lastSeenAt, lastActivityAt, parentRunId }: WaitedOnElsewhere,
+  codebases: CodebaseCache
+): Promise<RunAttentionQueueItem> {
+  const sources = await itemSources(source, run, codebases);
+  return {
+    kind: 'owner_elsewhere',
+    ref: runItemRef(run.id),
+    project: projectRefForRun(run, sources.codebase),
+    ...(sources.item === null ? {} : { item: sources.item }),
+    priority: sources.priority,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    run: { ...heldRun(run, sources), parentRunId },
+    owner,
+    lastSeenAt: lastSeenAt.toISOString(),
+    lastActivityAt: lastActivityAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * The `owner_elsewhere` items of `runs`, in their order, by the one rule the list, the single
+ * read and the stream share. A run that rule could not judge is reported unreadable.
+ */
+export async function ownerElsewhereItems(
+  source: AttentionQueueSource,
+  observer: Pick<OwnerObserver, 'elsewhere'> | undefined,
+  runs: readonly WorkflowRun[],
+  now: number = Date.now()
+): Promise<AttentionRead<RunAttentionQueueItem>[]> {
+  if (observer === undefined) return [];
+  const observed = await observeElsewhere(observer, runs, now);
+  const items: AttentionRead<RunAttentionQueueItem>[] = [];
+  const codebases: CodebaseCache = new Map();
+  for (const [index, run] of runs.entries()) {
+    const found = observed[index];
+    if (found === 'unreadable')
+      items.push({ type: 'degraded', reason: 'run_unreadable', runId: run.id });
+    else if (found != null) items.push(await ownerElsewhereItem(source, run, found, codebases));
+  }
+  return items;
+}
+
 /** The items the store's queue rows hold, in the rows' order. */
 async function runAttentionQueueItems(
   source: AttentionQueueSource,
@@ -470,8 +526,8 @@ async function runAttentionQueueItems(
 /**
  * Every open item in the install: the one entry every surface lists through. The items
  * paused and stalled runs hold come first, in the store's order (most recently started run first),
- * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first, then the items no run
- * holds. A host that also needs the queue rows passes the ones it
+ * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first,
+ * then the sub-runs whose process is on another host (`owner_elsewhere`), then the items no run holds. A host that also needs the queue rows passes the ones it
  * read as `runs`, so both come from one read.
  */
 export async function listAttentionQueue(
@@ -501,6 +557,7 @@ export async function listAttentionQueue(
     ...held,
     ...unfinished.degraded.filter(report => !reported.has(report.runId)),
     ...ownerLost,
+    ...(await ownerElsewhereItems(source, source.ownerLost, unfinished.values)),
     ...((await source.itemsWithoutRun?.()) ?? []),
   ]);
 }
@@ -544,7 +601,8 @@ function blockingRunIds(run: WorkflowRun): readonly string[] {
 /**
  * The items a run stands for, none when it has no queue item. A parent blocked on sub-runs
  * stands for the first of them that is an item, by the walk `workflow wait` uses, or else for
- * the first whose owner is gone. Each run is judged as the list judges it.
+ * the first whose owner is gone or, on another host, quiet. Each run is judged as the list
+ * judges it.
  */
 async function runQueueItems(
   source: AttentionQueueSource,
@@ -554,6 +612,10 @@ async function runQueueItems(
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
   const own = await attentionQueueItemsForRun(source, run);
   if (own.length > 0) return own;
+  const [elsewhere] = splitAttentionRead(
+    await ownerElsewhereItems(source, source.ownerLost, [run])
+  ).values;
+  if (elsewhere !== undefined) return [elsewhere];
   const resolution = await resolveRunAttention(source.store, run);
   if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =

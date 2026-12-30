@@ -1,7 +1,8 @@
 /**
  * The host's attention observer. Some attention items open with no write and no deadline:
- * a run whose owner process is gone (`owner_lost`, including a start nobody executes), the
- * install's `no_waker` (work that waits for a waker while none passes), and trigger files that
+ * a run whose owner process is gone (`owner_lost`, including a start nobody executes), a
+ * sub-run whose process on another host was not seen for a while (`owner_elsewhere`), which
+ * opens because time passes, the install's `no_waker` (work that waits for a waker while none passes), and trigger files that
  * do not read. Only a probe finds them. One process per host probes them, at
  * {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what it finds
  * changes, so every waiter in every process wakes on the sequence as it does for a write, and
@@ -19,7 +20,7 @@
  * a missed observation delays an item and never loses it.
  *
  * It probes only its own host: an owner on another host or user reads as `unknown`
- * (`observeRunOwner`), and the waker and trigger files are this home's. It never changes a
+ * (`observeRunOwner`), when one on another host was last seen is read from its run's row, and the waker and trigger files are this home's. It never changes a
  * run: its only writes are its own lease row and the sequence advance.
  */
 import { createHash, randomUUID } from 'node:crypto';
@@ -27,7 +28,7 @@ import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import { observeLostOwners } from '@archon/workflows/owner-observation';
+import { observeElsewhere, observeLostOwners } from '@archon/workflows/owner-observation';
 import { executionClaim } from '@archon/workflows/store';
 import {
   recordAttentionObservation,
@@ -59,15 +60,25 @@ export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
   RecordedHostsStore;
 
 /**
- * A digest of what this host observes now: the runs whose owner is proven gone, the install's
- * `no_waker` item, the unread trigger files and what its event files need, by the probes the
+ * A digest of what this host observes now: the runs whose owner is proven gone, the sub-runs
+ * waited for whose process on another host is quiet, the install's `no_waker` item, the unread trigger files and what its event files need, by the probes the
  * attention list runs. Only the digest is stored.
  */
-export async function observeHostAttention(store: ObservedStore): Promise<string> {
+export async function observeHostAttention(
+  store: ObservedStore,
+  now: number = Date.now()
+): Promise<string> {
   const owners = hostOwnerObserver(store);
   const runs = splitAttentionRead(await owners.runs()).values;
   const lost = await observeLostOwners(owners, runs);
+  const elsewhere = await observeElsewhere(owners, runs, now);
   const observation = {
+    // Which runs, never for how long: an age would read as a change on every probe.
+    elsewhere: runs.flatMap((run, index) =>
+      elsewhere[index] == null
+        ? []
+        : [[run.id, executionClaim(run.metadata), elsewhere[index] === 'unreadable']]
+    ),
     lost: runs.flatMap((run, index) => {
       const owner = lost[index];
       return owner == null

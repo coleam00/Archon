@@ -1,6 +1,6 @@
 /**
- * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
+ * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a sub-run on
+ * another machine, a stopped item, a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
  * waits for a waker while none passes. A stall's card shows its open calls and the run page's
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
@@ -19,6 +19,7 @@ import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
 import { displayItemKey } from '../lib/item-key';
 import {
+  ELSEWHERE_LABEL,
   runDetailPath,
   type AttentionEntry,
   type RefusedStartEntry,
@@ -33,6 +34,7 @@ import { ago, callText } from './ToolCallAttentionSection';
 /** What a card calls its entry: the nouns the CLI's heading uses. */
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   stalled: STALLED_LABEL,
+  owner_elsewhere: ELSEWHERE_LABEL,
   stopped: 'Stopped',
   run_failed: 'Run failed',
   refused_start: 'Refused start',
@@ -166,6 +168,7 @@ function entryRun(entry: AttentionEntry): { id: string; workflow: string } | und
   if (entry.kind === 'stalled') return entry.stall.run;
   if (entry.kind === 'run_failed')
     return { id: entry.failedIn.runId, workflow: entry.failedIn.workflow };
+  if (entry.kind === 'owner_elsewhere') return entry.run;
   if (entry.kind !== 'stopped') return undefined;
   return { id: entry.stoppedIn.runId, workflow: entry.stoppedIn.workflow };
 }

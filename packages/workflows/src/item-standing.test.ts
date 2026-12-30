@@ -203,6 +203,21 @@ describe('where an item stands', () => {
     expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
   });
 
+  test('a sub-run whose process is on another host asks nothing of the item', () => {
+    const read = itemStanding({
+      runs: [run('r1', 'completed')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'owner_elsewhere' }],
+      merged: true,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read.state).toBe('done');
+  });
+
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
     const resumeAt = new Date(Date.now() + 60_000).toISOString();
     const schedule = {

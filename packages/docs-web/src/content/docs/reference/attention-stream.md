@@ -71,7 +71,7 @@ Save a cursor only from a `bookmark` you have handled. One event can produce two
 archon workflow attention --watch --protocol --all --json --after <cursor>
 ```
 
-You get the open entries, `ready`, and then the changes after the cursor. If the last line is an `error`, start again without `--after`. `owner_lost` is not repeated after a reconnect.
+You get the open entries, `ready`, and then the changes after the cursor. If the last line is an `error`, start again without `--after`. `owner_lost` is not repeated after a reconnect. An `owner_elsewhere` entry is: it is an `attention` line like any other entry, and is among the open entries while it is open.
 
 ### Notice when it is stuck
 
