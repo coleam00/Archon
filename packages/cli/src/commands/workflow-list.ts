@@ -1,7 +1,11 @@
 import { getPluginsPath } from '@archon/paths';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { formatFixtureReport, runFixtures } from '@archon/workflows/fixture-runner';
+import {
+  formatFixtureReport,
+  ignoredFixtureLines,
+  runFixtures,
+} from '@archon/workflows/fixture-runner';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -171,6 +175,7 @@ export async function workflowTestCommand(
   }
 
   if (options.json) {
+    for (const line of ignoredFixtureLines(report.ignored)) await writeStderr(`${line}\n`);
     await writeJsonLine({
       results: report.results.map(r => ({
         ...r,

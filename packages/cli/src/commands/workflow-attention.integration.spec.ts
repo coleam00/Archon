@@ -1594,7 +1594,9 @@ test('due continuations no waker passes are one item in every scope, with the co
   expect(text).toContain('no-waker  no waker  this install  no wake pass recorded');
   expect(text).toContain(`  ${waiting.id}  deliver  (no project)`);
   expect(text).toContain(`  ${quota.id}  review  (no project)`);
-  expect(text).toContain('archon workflow wake schedule install, or archon serve');
+  expect(text).toContain(
+    'archon workflow wake schedule install, archon serve, or archon workflow wake --watch'
+  );
   const { json } = await captured(() =>
     workflowAttentionCommand(host, root, undefined, { labels: [], json: true })
   );
@@ -1604,7 +1606,11 @@ test('due continuations no waker passes are one item in every scope, with the co
       kind: 'no_waker',
       ref: 'no-waker',
       lastPass: null,
-      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+      wakeWith: [
+        'archon workflow wake schedule install',
+        'archon serve',
+        'archon workflow wake --watch',
+      ],
     }),
   ]);
   // Exactly the runs a wake pass would take, by its own rule.

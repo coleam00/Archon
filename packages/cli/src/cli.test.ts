@@ -8,7 +8,6 @@
  * build, the default home derived from HOME, telemetry left on, or the raw exit code
  * of one representative per contract.
  */
-import { NO_DEFAULT_PROVIDER_MESSAGE } from '@archon/provider-contract';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
@@ -3126,6 +3125,10 @@ it('validate workflows --workflow-source reports the source and only its workflo
     'name: scripted\ndescription: Scripted\nnodes:\n  - id: probe\n    script: probe\n    runtime: bun\n'
   );
   writeFileSync(join(source, '.archon', 'scripts', 'probe.ts'), 'console.log("probe");\n');
+  writeFileSync(
+    join(source, '.archon', 'workflows', 'staged', 'again.yaml'),
+    'name: again\ndescription: Starts itself\nnodes:\n  - id: rerun\n    workflow: again\n'
+  );
   const cli = (args: string[]) =>
     captureCli([...args, '--workflow-source', source, '--json', '--cwd', repo], {
       ARCHON_HOME: home,
@@ -3135,10 +3138,21 @@ it('validate workflows --workflow-source reports the source and only its workflo
     expect(result.status, result.stdout + result.stderr).toBe(1);
     const report = JSON.parse(result.stdout) as {
       source: string;
-      results: { workflowName: string; valid: boolean; issues: { field: string }[] }[];
+      results: {
+        workflowName: string;
+        valid: boolean;
+        issues: { field: string; message: string }[];
+      }[];
     };
     expect(report.source).toBe(source);
-    expect(report.results.map(r => r.workflowName).sort()).toEqual(['broken', 'scripted']);
+    expect(report.results.map(r => r.workflowName).sort()).toEqual(['again', 'broken', 'scripted']);
+    const again = report.results.find(r => r.workflowName === 'again');
+    expect(again?.issues).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        message: "starts itself through workflow: 'again' -> 'again'",
+      })
+    );
     const broken = report.results.find(r => r.workflowName === 'broken');
     expect(broken?.issues.map(i => i.field)).toEqual(['validation_error']);
     expect(report.results.find(r => r.workflowName === 'scripted')?.valid).toBe(true);
@@ -3194,7 +3208,12 @@ it('validate and dry run resolve providers as a run does, and refuse what it ref
     cli('workflow', 'dry-run', name, '--message', 'hi', '--default-stubs', '--json');
   const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
     expect(status, stdout + stderr).toBe(1);
-    expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
+    // Parsed, because JSON escapes the backslashes of a Windows path. A dry run refuses in
+    // `error`, validate in the node's issue.
+    const { error, results } = JSON.parse(stdout);
+    expect(error ?? results[0].issues[0].message).toBe(
+      `No default provider: set 'defaultAssistant' in ${join(home, 'config.yaml')} or run archon setup`
+    );
   };
   try {
     expectRefused(await dryRun());

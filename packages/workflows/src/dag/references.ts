@@ -33,7 +33,12 @@ import {
   resolveInputValue,
 } from '../output-ref';
 import { readComposedMeta } from '../compiled-command';
-import { substituteWorkflowVariables, type TemplateReferences } from '../workflow-variables';
+import {
+  substituteWorkflowVariables,
+  waitQuestionTokens,
+  type TemplateReferences,
+  type WaitQuestionValues,
+} from '../workflow-variables';
 import {
   type AttentionOption,
   type AttentionRecommendation,
@@ -619,17 +624,25 @@ export function substituteNodeOutputRefs(
 }
 
 /**
- * Substitute an attention wait's message: node outputs, enclosing loop scopes and
- * `$INPUTS`, and no other workflow variable. The dry run renders the same field through
- * this function so its preview cannot drift from what the operator receives.
+ * Substitute a wait's text: node outputs, enclosing loop scopes and `$INPUTS`. An attention
+ * wait's question also passes the run's `values`, which fill `WAIT_QUESTION_VARIABLES`; every
+ * other workflow variable stays literal, and `archon validate workflows` reports it. An event
+ * name passes none, so the signal that wakes it does not change. The dry run renders the
+ * question through this function so its preview cannot drift from what the operator receives.
  */
 export function substituteWaitMessage(
   text: string,
   sources: TemplateSources,
-  inputs: Record<string, JsonValue> | undefined
+  inputs: Record<string, JsonValue> | undefined,
+  values?: WaitQuestionValues
 ): string {
   const { before, after } = nodeTemplateReferences(text, sources);
-  return substituteTemplate(text, [...before, inputRefToken(inputs), ...after]);
+  return substituteTemplate(text, [
+    ...before,
+    ...(values === undefined ? [] : waitQuestionTokens(values)),
+    inputRefToken(inputs),
+    ...after,
+  ]);
 }
 
 /**

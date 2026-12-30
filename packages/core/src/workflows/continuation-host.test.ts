@@ -343,6 +343,11 @@ describe('a refused continuation keeps the wake report kinds', () => {
     );
     expect(outcomes.map(outcome => outcome.kind)).toEqual([kind]);
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
+      id,
+      kind === 'waiting_for_capacity' ? '2026-08-24T11:00:00.000Z' : '2026-08-24T11:01:00.000Z',
+      timeCursor
+    );
   });
 });
 
@@ -467,9 +472,10 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(outcomes).toEqual([
     { runId: 'full', kind: 'waiting_for_capacity', blocker, message: 'busy' },
   ]);
+  // Now, not a minute later: the due list holds the run until the slot has room.
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
     'full',
-    '2026-08-24T11:01:00.000Z',
+    '2026-08-24T11:00:00.000Z',
     timeCursor
   );
 });

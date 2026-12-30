@@ -150,10 +150,8 @@ export function createTransactionReads(
     };
   };
   return {
-    listDueWorkflowContinuations: async (
-      now,
-      limit = 25
-    ): ReturnType<IWorkflowStore['listDueWorkflowContinuations']> =>
+    // Every one: the store leaves out those kept from their slot before it takes a page.
+    listDueWorkflowContinuations: async now =>
       structuredClone(
         [...runs.values()]
           .filter(run => {
@@ -175,7 +173,6 @@ export function createTransactionReads(
             const [x, y] = [continuationTime(a), continuationTime(b)];
             return x === y ? 0 : x < y ? -1 : 1;
           })
-          .slice(0, limit)
       ),
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>

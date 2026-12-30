@@ -48,7 +48,7 @@ nodes:
 
 **`reject` is an answer like any other.** It does not end the run. The `stop` node does that here.
 
-Write the question so that someone who has not followed the run can decide. It can hold node outputs and `$INPUTS`, but run variables such as `$WORKFLOW_ID` stay as written.
+Write the question so that someone who has not followed the run can decide. It can hold node outputs, `$INPUTS`, and the run's `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR`, so you can give a command to copy, such as `archon workflow get $WORKFLOW_ID`. Other run variables such as `$BASE_BRANCH` stay as written, and `archon validate workflows` warns about them: print the value in an earlier node and use its output.
 
 ### Forms
 

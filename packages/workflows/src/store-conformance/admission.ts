@@ -22,6 +22,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   attentionAnswer,
   pauseAtAttention,
+  questionDue,
   wait,
   schedule,
   running,
@@ -106,11 +107,14 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       expect((await store.getWorkflowRun(id))?.status).toBe('failed');
     });
     const gateCursor: PauseCursor = { kind: 'pause', nodeId: 'ask', pauseId: 'ask-1' };
-    const admitPaused = async (intent: ResourceStartIntent): Promise<string> => {
+    const admitPaused = async (
+      intent: ResourceStartIntent,
+      question?: ReturnType<typeof questionDue>
+    ): Promise<string> => {
       expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
       const id = intent.launch.run.id;
       await store.claimPendingWorkflowRun(id);
-      await pauseAtAttention(store, id);
+      await pauseAtAttention(store, id, question);
       return id;
     };
     const end = async (id: string): Promise<void> => {
@@ -444,6 +448,115 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       expect((await store.resumeWorkflowRun(first, answeredCursor)).status).toBe('running');
       expect(await rejection(store.resumeWorkflowRun(second, answeredCursor))).toMatchObject({
         blocker: { kind: 'run', id: first },
+      });
+    });
+    describe('a run refused for capacity is due once its slot has room', () => {
+      const due = async (limit = 50): Promise<string[]> =>
+        (await store.listDueWorkflowContinuations(new Date(), limit)).map(run => run.id);
+      /** An admitted run paused at its question, which gave its slot back. */
+      const released = async (question?: ReturnType<typeof questionDue>): Promise<string> => {
+        const id = await admitPaused(start(), question);
+        expect(await store.releasePausedRunSlot(id, gateCursor)).toEqual({ released: true });
+        return id;
+      };
+      /** Admit a run that fills the slot. */
+      const hold = async (): Promise<string> => {
+        const holder = start();
+        expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+        await store.claimPendingWorkflowRun(holder.launch.run.id);
+        return holder.launch.run.id;
+      };
+      /** Answer the run and refuse its continuation, as a wake pass that finds the slot full. */
+      const refuse = async (id: string): Promise<void> => {
+        expect(await rejection(claimAnswered(id))).toMatchObject({ refusal: 'waiting' });
+        await store.deferWorkflowContinuation(id, new Date().toISOString(), answeredCursor);
+        // The next refusal is recorded at a later time, so it goes behind this one.
+        await Bun.sleep(2);
+      };
+
+      test.each<[string, (holder: string) => Promise<unknown>]>([
+        ['the holder ends', holder => end(holder)],
+        [
+          'the holder pauses and gives its slot back',
+          async holder => {
+            await pauseAtAttention(store, holder);
+            await store.releasePausedRunSlot(holder, gateCursor);
+          },
+        ],
+        ['the capacity is raised', () => harness.setResourceCapacity('resource', 2)],
+      ])('%s', async (_case, free) => {
+        const waiter = await released();
+        const holder = await hold();
+        await refuse(waiter);
+        expect(await due()).toEqual([]);
+        await free(holder);
+        expect(await due()).toEqual([waiter]);
+      });
+
+      test('a full slot holds back the continuation of an overdue question, not its expiry', async () => {
+        const overdue = await released(questionDue());
+        const holder = await hold();
+        expect(await due()).toEqual([overdue]);
+        expect(await store.expireAttentionWait(overdue, 'ask-1', new Date())).toEqual({
+          expired: true,
+        });
+        expect(await rejection(store.resumeWorkflowRun(overdue, answeredCursor))).toMatchObject({
+          refusal: 'waiting',
+        });
+        expect(await due()).toEqual([]);
+        await end(holder);
+        expect(await due()).toEqual([overdue]);
+        expect((await store.resumeWorkflowRun(overdue, answeredCursor)).status).toBe('running');
+      });
+
+      test('two waiting runs are due one after the other, ahead of a queued start', async () => {
+        const first = await released();
+        const second = await released();
+        const holder = await hold();
+        const queued = start();
+        expect(await store.admitResourceStart(queued)).toMatchObject({ status: 'queued' });
+        await refuse(first);
+        await refuse(second);
+        await end(holder);
+        expect(await due()).toEqual([first]);
+        expect(await drain()).toEqual([]);
+        // Two passes that meet on the freed slot: one of them continues the run.
+        const passes = await Promise.allSettled([
+          store.resumeWorkflowRun(first, answeredCursor),
+          store.resumeWorkflowRun(first, answeredCursor),
+        ]);
+        expect(passes.map(pass => pass.status).sort()).toEqual(['fulfilled', 'rejected']);
+        expect(await due()).toEqual([]);
+        await store.completeWorkflowRun(first, { duration_ms: 1 });
+        expect(await due()).toEqual([second]);
+        expect(await drain()).toEqual([]);
+        expect((await store.resumeWorkflowRun(second, answeredCursor)).status).toBe('running');
+        await store.completeWorkflowRun(second, { duration_ms: 1 });
+        expect(await drain()).toHaveLength(1);
+      });
+
+      test('a later retry time still holds a run whose slot has room', async () => {
+        const waiter = await released();
+        const holder = await hold();
+        await refuse(waiter);
+        await end(holder);
+        const later = new Date(Date.now() + 60_000);
+        await store.deferWorkflowContinuation(waiter, later.toISOString(), answeredCursor);
+        expect(await due()).toEqual([]);
+        expect((await store.listDueWorkflowContinuations(later, 50)).map(run => run.id)).toEqual([
+          waiter,
+        ]);
+      });
+
+      test('a waiting run takes no place in the page of another due run', async () => {
+        const waiter = await released();
+        await hold();
+        await refuse(waiter);
+        // An answered pause has no time of its own, so it sorts after the waiting run.
+        const other = await running(store);
+        await pauseAtAttention(store, other.id);
+        await store.answerAttentionWait(other.id, attentionAnswer('use-main'));
+        expect(await due(1)).toEqual([other.id]);
       });
     });
     test('a failed run resumes beside a capacity waiter while a slot is free', async () => {

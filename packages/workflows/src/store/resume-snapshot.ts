@@ -52,8 +52,6 @@ export interface DagResumeSnapshot extends RunUsageFigures {
   failedNodes: Map<string, PriorFailedNode>;
   /** First durable ordered snapshot for each instance-qualified composed fan-out scope. */
   fanOutSnapshots: Map<string, readonly FanOutInstanceSnapshot[]>;
-  /** Node/instance starts with no later terminal event, in lifecycle order. */
-  unresolvedNodeStarts: Set<string>;
   /**
    * Run-budget consumption rebuilt from work-unit rows and `agent` attempt rows. Kept apart
    * from `costUsd`, which is telemetry and cannot tell unknown spend from none.

@@ -8,6 +8,7 @@ import {
   overduePause,
   continuableSourceRelease,
   pendingWorkflowWaitDeadline,
+  readCapacityWait,
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitContextSchema,
   readWorkflowWaitContext,
@@ -39,7 +40,7 @@ import {
   type WorkflowWaitPause,
 } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import { nodeFailureReader, type TransactionQuery } from './resource-slots';
+import { nodeFailureReader, runsKeptFromSlot, type TransactionQuery } from './resource-slots';
 import { readCredentialChoices } from '../credentials/selection';
 import { releasedUsageLimitRuns } from '@archon/workflows/provider-usage-limits';
 import { insertWorkflowEvent } from './workflow-events';
@@ -201,9 +202,10 @@ export function dueWorkflowContinuationsSql(): string {
  * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
  * waits, usage-limit waits a switch of credential default released before their reset, due
  * quota resumes an older binary scheduled, attention waits answered or past their deadline, and
- * runs released for an unreadable source, but none asked to stop. The deadline clause mirrors
- * `pendingWorkflowWaitDeadline` and the attention clause `continuablePause` and `overduePause`,
- * which the host re-checks when it builds the claim's cursor.
+ * runs released for an unreadable source, but none asked to stop, nor one other runs keep out of
+ * its slot (`keptFromSlot`). The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
+ * attention clause `continuablePause` and `overduePause`, which the host re-checks when it builds
+ * the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
   now: Date,
@@ -213,23 +215,16 @@ export async function listDueWorkflowContinuations(
   try {
     const due: WorkflowRun[] = [];
     let offset = 0;
+    let kept: ReadonlySet<string> | undefined;
     // SQL narrows the candidates; typed readers own the persisted cursor contract.
-    // Read past malformed candidates so they cannot consume the bounded due slots.
+    // Read past malformed and waiting candidates so they cannot consume the bounded due slots.
     while (true) {
       const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       const runs = decodeDueCandidates(result.rows);
       const released = await releasedQuotaWaits(runs, now);
-      for (const run of runs) {
-        const wait = pendingWorkflowWaitDeadline(run);
-        if (
-          run.status !== 'paused' ||
-          continuableSourceRelease(run) ||
-          (wait !== undefined && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) ||
-          answeredPauseContinuation(run) ||
-          overduePause(run, now)
-        )
-          due.push(run);
-      }
+      // Read once per call, and only when a candidate waits for its slot.
+      if (runs.some(run => readCapacityWait(run.metadata))) kept ??= await keptFromSlot();
+      due.push(...runs.filter(run => !kept?.has(run.id) && continuationDue(run, now, released)));
       if (result.rows.length < limit || due.length >= limit) return due.slice(0, limit);
       offset += result.rows.length;
     }
@@ -238,6 +233,14 @@ export async function listDueWorkflowContinuations(
     getLog().error({ err }, 'db.workflow_continuation_due_list_failed');
     throw new Error(`Failed to list due workflow continuations: ${err.message}`);
   }
+}
+
+/** Whether the typed readers find a due continuation on a candidate. */
+function continuationDue(run: WorkflowRun, now: Date, released: ReadonlySet<string>): boolean {
+  if (run.status !== 'paused' || continuableSourceRelease(run)) return true;
+  const wait = pendingWorkflowWaitDeadline(run);
+  if (wait && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) return true;
+  return (answeredPauseContinuation(run) ?? overduePause(run, now)) !== undefined;
 }
 
 /**
@@ -254,6 +257,20 @@ function decodeDueCandidates(rows: readonly WorkflowRunRow[]): WorkflowRun[] {
       return [];
     }
   });
+}
+
+/**
+ * The runs other runs keep out of their slot now (`runsKeptFromSlot`). When that cannot be read,
+ * such as over a broken `config.yaml`, none is: one bad record must not stop every continuation,
+ * so the claim decides each run, and one that fails on that record backs off as any failure does.
+ */
+async function keptFromSlot(): Promise<ReadonlySet<string>> {
+  try {
+    return await runsKeptFromSlot();
+  } catch (error) {
+    getLog().warn({ err: error as Error }, 'db.workflow_continuation_slots_unreadable');
+    return new Set();
+  }
 }
 
 /**

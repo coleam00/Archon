@@ -61,11 +61,11 @@ review__fix: { ok: true }
     await writeFile(path, content);
   }
   const observed: string[][] = [];
-  const realDryRun = dryRun.dryRunWorkflow;
-  const trace = spyOn(dryRun, 'dryRunWorkflow').mockImplementation(async options => {
-    const result = await realDryRun(options);
-    observed.push(result.trace.map(entry => entry.nodeId));
-    return result;
+  const realSimulation = dryRun.simulateWorkflow;
+  const trace = spyOn(dryRun, 'simulateWorkflow').mockImplementation(async options => {
+    const simulation = await realSimulation(options);
+    observed.push(simulation.result.trace.map(entry => entry.nodeId));
+    return simulation;
   });
   try {
     const result = await captureWorkflowCommand(join(root, 'home'), async () => {

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
 import type { MetricCoverage, UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
+import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
@@ -356,6 +357,26 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(lines[ruling]).toContain('by operator operator-agent (declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
+});
+
+test('a run kept out of its full resource prints it and its holder under what the item waits for', () => {
+  const [run] = read.runs;
+  if (!run) throw new Error('the fixture has a run');
+  const { slot, runHolds } = QUEUED_START;
+  const capacityWait = { since: '2026-11-01T09:31:00.000Z', slot, ahead: null, runHolds };
+  const waiting = { ...run, id: 'run-waiting-1', status: 'paused' as const, capacityWait };
+  const text = itemReadLines({ ...read, runs: [run, waiting] }, SERVED).join('\n');
+  expect(text).toContain(
+    [
+      'Waiting for:',
+      '  run run-wait (deliver)',
+      "    Waiting for resource 'plan-slot': 1 of 1 held by",
+      '      run holder (plan)',
+      '    The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
+      '',
+      'Open questions:',
+    ].join('\n')
+  );
 });
 
 test('an item and each of its runs print their spend beside its coverage', () => {
