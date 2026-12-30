@@ -27,6 +27,11 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import { type EventSourceEntry, eventFileIds } from '@archon/core/workflows/event-files';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
+import {
+  bindingRefusal,
+  knownUserIn,
+  refusalText,
+} from '@archon/core/workflows/binding-acceptance';
 import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import { changeTriggerFiles } from '../triggers/add-trigger-file';
@@ -138,7 +143,7 @@ export type PackApplyUnchecked = 'runAsUser' | 'runChecks';
 /** How the text plan says each check was left out. */
 const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
   runAsUser:
-    'run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
+    'run-as user not checked: a dry run opens no user store. The apply checks it before it writes bindings.',
   runChecks:
     'run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
 };
@@ -358,6 +363,7 @@ function planEdits(
 /** What `pack bindings --apply` was asked to do, beside the files it generated. */
 export interface ApplyRequest {
   generated: readonly Generated[];
+  runAsUserId: string;
   scope: ApplyScope;
   outDir: string;
   force: boolean;
@@ -495,7 +501,7 @@ async function planPackApply(
     events: { ...events, edits: edits.events },
     scheduleNew,
     unchecked: [
-      ...(assertKnownRunAsUser === undefined && installs.length > 0 ? ['runAsUser' as const] : []),
+      ...(assertKnownRunAsUser === undefined && generated.length > 0 ? ['runAsUser' as const] : []),
       ...(request.runChecksSkipped ? ['runChecks' as const] : []),
     ],
   };
@@ -569,8 +575,8 @@ async function executePackApply(
 
 /**
  * Plans the apply and, unless `dryRun`, carries it out (`executePackApply`). The user store,
- * which checks a timer's run-as user, is opened only when a timer is installed, and never in a
- * dry run: opening it can create the install's database.
+ * which checks the run-as user, is never opened in a dry run: opening it can create the
+ * install's database.
  */
 export async function applyPack(
   request: ApplyRequest,
@@ -581,6 +587,11 @@ export async function applyPack(
     assertKnownRunAsUser(await (host ??= createCliCommandHost()), config);
   const plan = await planPackApply(request, schedules, request.dryRun ? undefined : knownRunAsUser);
   if (request.dryRun) return plan;
+  if (request.generated.length > 0) {
+    const users = (await (host ??= createCliCommandHost())).records.users;
+    const refusal = await bindingRefusal({ runAsUserId: request.runAsUserId }, knownUserIn(users));
+    if (refusal !== null) throw new Error(refusalText(refusal));
+  }
   // A rewrite changes no binding, and an old-format file has no `binding.launch` to compare with.
   const changed = writes({ ...plan.out.plan, rewrite: [] });
   await checkReplacedFiles(

@@ -640,6 +640,7 @@ async function packBindings(
     ? await applyPack(
         {
           generated,
+          runAsUserId: target.runAsUserId,
           scope: { key: pack.key, repository: `${repo.host}/${repo.path}` },
           outDir: target.outDir,
           force: options.force === true,

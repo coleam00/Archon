@@ -3,6 +3,8 @@
  * scratch install: what it changes in the owned event files, and what stays the user's.
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { closeDatabase } from '@archon/core/db/connection';
+import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -25,6 +27,7 @@ const savedHome = process.env.ARCHON_HOME;
 let root: string;
 let home: string;
 let cwd: string;
+let runAs: string;
 /** What `ARCHON_WEBHOOK_SOURCES` names. */
 let oldSources: string;
 
@@ -57,6 +60,11 @@ beforeEach(async () => {
   root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-pack-events-'))));
   oldSources = '';
   [home, cwd] = [join(root, 'home'), join(root, 'checkout')];
+  process.env.ARCHON_HOME = home;
+  const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
+  if (!user) throw new Error('Expected a user');
+  runAs = user.id;
+  await closeDatabase();
   const pack = join(cwd, '.archon', 'workflows', 'fixture');
   await mkdir(join(pack, '.pack'), { recursive: true });
   await mkdir(join(pack, 'fixture-work'));
@@ -88,7 +96,7 @@ async function did(...args: string[]): Promise<Record<string, unknown>> {
 
 const applyArgs = (repo: string, flags: readonly string[]) => [
   ...['pack', 'bindings', 'fixture', '--repo', `github.com/${repo}`],
-  ...['--host', 'host-1', '--run-as', 'user-1', '--apply', ...flags],
+  ...['--host', 'host-1', '--run-as', runAs, '--apply', ...flags],
 ];
 const WIDGETS = 'acme/widgets';
 const apply = async (...flags: string[]): Promise<Applied> =>
@@ -374,15 +382,15 @@ describe('the event bindings of a pack apply', () => {
       await registersAsSaid(await apply(), ['octo']);
     });
 
-    const plain = applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
+    const plain = () => applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
 
     test('one the pack gained is new although its file was written before the apply', async () => {
       await writePack(OPENED);
       await apply();
       await writePack(OPENED, INTAKE, CLOSED);
-      expect((await archon(...plain, '--only', 'closed')).status).toBe(0);
+      expect((await archon(...plain(), '--only', 'closed')).status).toBe(0);
       expect((await apply('--dry-run')).events.new).toHaveLength(2);
-      expect((await archon(...plain, '--force')).status).toBe(0);
+      expect((await archon(...plain(), '--force')).status).toBe(0);
       const applied = await apply();
       expect(applied.events.new).toHaveLength(2);
       expect(leftOut(applied)).toEqual([]);
@@ -391,7 +399,7 @@ describe('the event bindings of a pack apply', () => {
 
     test('one whose copy was edited before the first apply stays out, until the edit is dropped', async () => {
       await writePack(OPENED, CLOSED);
-      expect((await archon(...plain)).status).toBe(0);
+      expect((await archon(...plain())).status).toBe(0);
       await edit(await generated('closed'), ({ binding, ...rest }) => ({
         ...rest,
         binding: { ...binding, resource: 'mine' },
@@ -401,7 +409,7 @@ describe('the event bindings of a pack apply', () => {
       expect(leftOut(applied)).toHaveLength(1);
       expect(await registered()).toEqual(['opened']);
       expect(applied.out.edited[0]?.drop).toContain('which can register it');
-      expect((await archon(...plain, '--only', 'closed', '--force')).status).toBe(0);
+      expect((await archon(...plain(), '--only', 'closed', '--force')).status).toBe(0);
       expect((await apply()).events.new).toHaveLength(1);
     });
 
@@ -413,7 +421,7 @@ describe('the event bindings of a pack apply', () => {
         );
       // All were written, as an apply before 0.21 left them, and four were added by hand.
       await writePack(...seven('one'));
-      expect((await archon(...plain)).status).toBe(0);
+      expect((await archon(...plain())).status).toBe(0);
       await source('production');
       for (const id of ids.slice(0, 4)) await did('event', 'add', await generated(id));
 
@@ -428,7 +436,7 @@ describe('the event bindings of a pack apply', () => {
 
     test('one added and removed by hand before the first apply stays out, and the rest are added', async () => {
       await writePack(INTAKE, OPENED);
-      expect((await archon(...plain)).status).toBe(0);
+      expect((await archon(...plain())).status).toBe(0);
       await source('production');
       await did('event', 'add', await generated('intake'));
       await did('event', 'remove', idOf(await owned('intake')));
@@ -442,12 +450,12 @@ describe('the event bindings of a pack apply', () => {
       await source('production');
       await writePack(INTAKE, OPENED, CLOSED);
       // Nothing says the pack had no others, so none of them counts as new.
-      expect((await archon(...plain, '--only', 'opened')).status).toBe(0);
+      expect((await archon(...plain(), '--only', 'opened')).status).toBe(0);
       await did('event', 'add', await generated('opened'));
       expect(leftOut(await apply())).toHaveLength(2);
 
       await did('event', 'remove', idOf(await owned('opened')));
-      expect((await archon(...plain, '--force')).status).toBe(0);
+      expect((await archon(...plain(), '--force')).status).toBe(0);
       expect(leftOut(await apply())).toHaveLength(3);
       expect(await registered()).toEqual([]);
     });
