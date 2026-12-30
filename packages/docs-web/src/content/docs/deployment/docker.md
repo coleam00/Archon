@@ -149,6 +149,7 @@ With both of these, everyone who knows the password is the operator. Webhooks, `
 docker compose exec -u appuser app bun run cli doctor
 docker compose exec -u appuser app bun run cli project add --url https://github.com/acme/widgets
 docker compose exec -u appuser -e HOME=/home/appuser app gh auth login    # in place of GH_TOKEN
+docker compose exec -u appuser -e HOME=/home/appuser app gh auth setup-git    # git uses that login
 docker compose logs -f app
 ```
 
