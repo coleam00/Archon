@@ -40,13 +40,8 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
   if (workflow.result?.other !== undefined && workflow.result.options === undefined)
     return 'Workflow returns.other says whether asks also offer an answer outside returns.options; declare returns.options too';
   const declared = declaredResultFields(workflow.result);
-  for (const key of OUTCOME_LISTS) {
-    if (workflow.result?.[key] === undefined) continue;
-    if (workflow.result.outcome === undefined)
-      return `Workflow declares returns.${key} but no returns.outcome; returns.${key} names outcomes, so it needs returns.outcome`;
-    if (observesItem(workflow))
-      return `Workflow declares both observes: true and returns.${key}; a run that observes an item is not one of its steps, so it never ends or stops the item`;
-  }
+  const lists = outcomeListsUseError(workflow);
+  if (lists !== null) return lists;
   for (const node of asksNodes(workflow.nodes)) {
     const error = asksNodeError(node, workflow.returns, declared);
     if (error !== null) return error;
@@ -86,6 +81,18 @@ function returnsNodeError(
 
 /** The keys of `returns:` that list outcomes: the ones that finish the item, and the ones meant to stop it. */
 const OUTCOME_LISTS = ['ends', 'stops'] as const;
+
+/** Why the workflow cannot list outcomes at all, or null. */
+function outcomeListsUseError(workflow: ContractWorkflow): string | null {
+  for (const key of OUTCOME_LISTS) {
+    if (workflow.result?.[key] === undefined) continue;
+    if (workflow.result.outcome === undefined)
+      return `Workflow declares returns.${key} but no returns.outcome; returns.${key} names outcomes, so it needs returns.outcome`;
+    if (observesItem(workflow))
+      return `Workflow declares both observes: true and returns.${key}; a run that observes an item is not one of its steps, so it never ends or stops the item`;
+  }
+  return null;
+}
 
 /**
  * Each listed outcome is a value the declared outcome can take, named once across the lists.
