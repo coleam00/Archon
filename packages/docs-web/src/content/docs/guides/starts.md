@@ -62,6 +62,8 @@ A fire refuses a rule that takes another run's checkout. For one of those, use `
 
 A start refused at its limit needs `--grant`, which allows one more.
 
+A [message that did not fit its event binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding) has no recorded start. If Archon kept the message, a retry maps it with the binding as it is now. With `--same-fault`, one retry starts every kept message of the attention entry, each once.
+
 ### Withdraw a start
 
 ```bash

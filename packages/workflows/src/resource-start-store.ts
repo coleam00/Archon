@@ -138,6 +138,11 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
     disposition: ResourceStartDisposition | null;
     /** Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn since. */
     refusal?: BindingRefusal;
+    /**
+     * Set while the message this refusal is of is kept, so a retry maps it again. Not stored on
+     * the binding (`keptMessage`).
+     */
+    messageKept?: true;
     /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
     retriedBy: string | null;
   };
@@ -211,7 +216,7 @@ export interface RefusedStart {
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
-  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
+  /** `archon trigger retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;
   item: WorkflowItem | null;

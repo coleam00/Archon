@@ -93,6 +93,11 @@ export const ATTENTION_SEQUENCE_EXCLUDED_TABLES: readonly UncountedTable[] = [
     table: 'remote_agent_conversations',
     reason: 'only its platform id and type are read, which never change',
   },
+  {
+    table: 'remote_agent_kept_messages',
+    reason:
+      'a message is kept, and removed once started or withdrawn, in the transaction of a counted receipt or binding write; the cleanup sweep removes only what no entry shows',
+  },
 ];
 
 /** The statement the watcher reads, per dialect: the value alone, never the list. */

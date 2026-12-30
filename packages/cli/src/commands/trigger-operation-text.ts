@@ -21,7 +21,12 @@ export const TRIGGER_OPERATION_TEXT: {
   [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name], Name>;
 } = {
   triggerRetry: {
-    text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
+    text: async result => retryText(result).join('\n'),
+    // A message that did not start needs the operator, so the command does not read as clean.
+    exitCode: result =>
+      'notStarted' in result && result.notStarted.length > 0
+        ? OPERATION_EXITS.triggerRetry.messagesLeft.code
+        : 0,
   },
   triggerWithdraw: {
     text: async result =>
@@ -60,6 +65,30 @@ function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: str
     case 'left':
       return `its source was not removed: ${result.problem}`;
   }
+}
+
+function retryText(result: TriggerRetryResult): string[] {
+  if ('ref' in result) return handOffText(result);
+  return 'notStarted' in result ? messagesText(result) : receiptText(result);
+}
+
+/** The messages of one entry: how many started and did not, each start, then each reason once. */
+function messagesText({
+  bindingId,
+  started,
+  notStarted,
+}: Extract<TriggerRetryResult, { notStarted: unknown }>): string[] {
+  const reasons = new Map<string, number>();
+  for (const { reason } of notStarted) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  return [
+    `Of the messages binding ${bindingId} refused for this fault, ${String(started.length)} started and ${String(notStarted.length)} did not.`,
+    ...started.flatMap(({ receiptId, retries, replay, start }) => [
+      `Message ${retries} ${replay ? 'had already started' : 'started'} as receipt ${receiptId}:`,
+      ...startLines(start).map(line => `  ${line}`),
+    ]),
+    ...[...reasons].map(([reason, count]) => `Not started (${String(count)}): ${reason}`),
+    ...(notStarted.length === 0 ? [] : ['See what is still refused: archon workflow attention']),
+  ];
 }
 
 /** A refused start started again: its new receipt and where its start stands. */

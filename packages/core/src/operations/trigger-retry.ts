@@ -9,6 +9,12 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { operatorStartCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowHost } from '../workflows/host-store';
+import type { BundledSourcePlugins } from '../workflows/load-source-plugin';
+import {
+  keptMessageRetry,
+  retrySameFault,
+  type RetrySameFaultResult,
+} from '../workflows/kept-message-retry';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
 import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handoff';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
@@ -23,6 +29,8 @@ export interface TriggerRetryDeps extends StartRetrierDeps {
       bindingId: string | undefined,
       grant?: ItemAct
     ): Promise<RetryRefusedStartResult>;
+    /** `retrySameFault`, followed by the surface's start of everything it wrote. */
+    retrySameFault(receiptId: string, bindingId: string | undefined): Promise<RetrySameFaultResult>;
     /** `retryHandOff`, followed by the surface's start of what it wrote. */
     retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
@@ -35,17 +43,29 @@ export interface TriggerRetryDeps extends StartRetrierDeps {
 /**
  * The deps over `host`. `started` is how the surface starts what a retry wrote, before the
  * operation reads it back; a replay wrote nothing, so it starts nothing. Without it the starts
- * wait, pending, for their host's next drain, as a server's do.
+ * wait, pending, for their host's next drain, as a server's do. `bundled` holds the plugins
+ * that map a kept message again.
  */
 export function triggerRetryDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
+  bundled: BundledSourcePlugins,
   started?: (written: readonly SourceReceiptAcceptance[]) => Promise<void>
 ): Pick<TriggerRetryDeps, 'triggerRetry'> {
   return {
     triggerRetry: {
       retry: async (receiptId, bindingId, grant) => {
-        const result = await retryRefusedStart(host, receiptId, bindingId, grant);
+        const retryKept = keptMessageRetry(host, bundled);
+        const result = await retryRefusedStart(host, retryKept, receiptId, bindingId, grant);
         if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
+        return result;
+      },
+      retrySameFault: async (receiptId, bindingId) => {
+        const retryKept = keptMessageRetry(host, bundled);
+        const result = await retrySameFault(host.deps.store, retryKept, receiptId, bindingId);
+        const written = ('messages' in result ? result.messages : []).flatMap(message =>
+          'retried' in message && !message.retried.replay ? [message.retried.acceptance] : []
+        );
+        if (written.length > 0) await started?.(written);
         return result;
       },
       retryHandOff: async runId => {

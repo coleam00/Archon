@@ -3,7 +3,7 @@ import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
-import { latestReceiptsCommand, withdrawCommand } from '../trigger-commands';
+import { latestReceiptsCommand, retryCommand, withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { OPERATOR_START_BINDING_ID } from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
@@ -97,13 +97,15 @@ export type RefusalCause = z.infer<typeof refusalCauseSchema>;
 
 /**
  * The messages one rule of `source` refused for the same `fault`, on no item, which attention
- * lists as one entry: how many are neither started since nor withdrawn, and when the first and
- * the last of them came. A message sent again counts once, at the time it first came.
+ * lists as one entry: how many are neither started since nor withdrawn, how many of those
+ * Archon kept, which `archon trigger retry --same-fault` starts, and when the first and the last
+ * of them came. A message sent again counts once, at the time it first came.
  */
 export const refusedMessagesSchema = z.object({
   /** The source instance the messages came to. */
   source: z.string(),
   count: z.number().int().positive(),
+  kept: z.number().int().nonnegative(),
   firstReceivedAt: z.string().datetime(),
   lastReceivedAt: z.string().datetime(),
 });
@@ -116,7 +118,7 @@ export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejecte
  * Whether a refusal with this reason was made after the start was recorded. Two are made
  * before: a refusal while the binding's inputs were mapped (`inputs_unmapped`), where mapping
  * the same frozen run facts again refuses again, and a source's rejection while mapping its
- * event or resolving its wake (`rejected_by_source`), whose event content nothing stores.
+ * event or resolving its wake (`rejected_by_source`), which only the event itself starts.
  * Their bindings keep only the template they would have started, to name the workflow and
  * place the refusal in its project. Read alone by a stop, which keeps no intent.
  */
@@ -125,13 +127,13 @@ export function refusalRecordsStart(reason: string): boolean {
 }
 
 /**
- * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
- * would have made (`intent`), whatever its source, and was not refused while its inputs were
- * mapped (`refusalRecordsStart`). A source's rejection, and a start a run caused that was
+ * Whether `archon trigger retry` can start a refused binding again from its recorded start: it
+ * recorded the one it would have made (`intent`), whatever its source, and was not refused while
+ * its inputs were mapped (`refusalRecordsStart`). A source's rejection, and a start a run caused that was
  * refused while mapping, keep their template as `intent` only to name and place it, so
  * `intent` alone does not mean a start was recorded: the reason check is part of the rule.
- * The one rule: every surface offers the retry by it, and the retry refuses by it; for a
- * start a run caused, the retry also checks its trigger file.
+ * For a start a run caused, the retry also checks its trigger file. A source's rejection is
+ * retried from its kept message instead: `refusalRetryable` is the rule for any refusal.
  */
 export function refusedStartRetryable<T>(
   intent: T | null | undefined,
@@ -145,8 +147,24 @@ export function refusedStartRetryable<T>(
 }
 
 /**
- * Whether a receipt's binding is offered `archon trigger retry`: it was refused, recorded its
- * start (`refusedStartRetryable`), and no retry has taken it on yet (`retriedBy`). A retried
+ * Whether `archon trigger retry` can start a refused binding again: from the start it recorded
+ * (`refusedStartRetryable`), or from the message its source refused, while that is kept. The one
+ * rule: every surface offers the retry by it, and the retry refuses by it.
+ */
+export function refusalRetryable(refused: {
+  intent: unknown;
+  refusal?: { reason: string } | null;
+  messageKept?: boolean;
+}): boolean {
+  return (
+    refusedStartRetryable(refused.intent, refused.refusal) ||
+    (refused.messageKept === true && refusalRedelivers(refused.refusal))
+  );
+}
+
+/**
+ * Whether a receipt's binding is offered `archon trigger retry`: it was refused, can be retried
+ * (`refusalRetryable`), and no retry has taken it on yet (`retriedBy`). A retried
  * refusal is offered through its retry, as the attention listing lists it; retrying it again
  * only replays that retry. Every surface that offers a retry from a receipt's bindings reads
  * this; the retry still checks for itself.
@@ -155,20 +173,17 @@ export function refusedBindingRetryable(binding: {
   status: string;
   intent: unknown;
   refusal?: { reason: string } | null;
+  messageKept?: boolean;
   retriedBy: string | null;
 }): boolean {
-  return (
-    binding.status === 'rejected' &&
-    binding.retriedBy === null &&
-    refusedStartRetryable(binding.intent, binding.refusal)
-  );
+  return binding.status === 'rejected' && binding.retriedBy === null && refusalRetryable(binding);
 }
 
 /**
  * What starts a refused binding again when `archon trigger retry` cannot
- * (`refusedStartRetryable`): the route it recorded (`RecordedRoute`); `source` for a
+ * (`refusalRetryable`): the route it recorded (`RecordedRoute`); `source` for a
  * source rejection that names none (one an older Archon recorded, or a plugin that names no
- * route), which only the source delivering the event again starts; `unkept` for a refusal
+ * route), which the source delivering the event again starts; `unkept` for a refusal
  * made after its start was recorded (`refusalRecordsStart`) whose start is not kept (no
  * intent, or a stop that recorded it not retryable); and `cause` for any other, refused while
  * its inputs were mapped. Both are started again by their cause happening again. Never a
@@ -188,9 +203,9 @@ function refusalRoute(
 const BINDING_CHANGE =
   "a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart";
 
-/** What starts one of the messages a rule refused, by the route their refusal recorded. */
+/** What starts one of the messages a rule refused without a retry, by the route their refusal recorded. */
 function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): string {
-  const starts = 'then each message starts, and leaves this entry, when';
+  const starts = 'each message starts, and leaves this entry, when';
   const route = refusalRoute(refusal);
   switch (route.kind) {
     case 'redeliver':
@@ -198,19 +213,42 @@ function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): st
     case 'resend':
       return `${starts} its sender sends it again with the same id and body`;
     case 'readd_label':
-      return `then remove label '${route.label}' and add it again; each add is its own event, so the refused one stays in this entry until it is withdrawn`;
+      return `remove label '${route.label}' and add it again; each add is its own event, so the refused one stays in this entry until it is withdrawn`;
     default:
       return `${starts} its source delivers it again`;
   }
 }
 
-/** What to fix for the messages a rule refused (`RefusedMessages`), and what then starts them. */
-export function refusedMessagesFixLines(refusal: Parameters<typeof refusalRoute>[0]): string[] {
-  return [
-    `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`,
-    messageStartsAgainText(refusal),
-    `archon trigger retry does not apply, since Archon keeps none of a message; ${latestReceiptsCommand()} prints the latest receipts of every source, each refused message among them with its id under \`refusal.route\`; an older message is not in it`,
-  ];
+/**
+ * What to fix for the messages a rule refused (`RefusedMessages`), and what then starts them: one
+ * retry for those Archon kept, up to the newest, which `start` names, and the source for the others.
+ */
+export function refusedMessagesFixLines(
+  start: { receiptId: string; bindingId: string } & NonNullable<Parameters<typeof refusalRoute>[0]>,
+  { count, kept }: Pick<RefusedMessages, 'count' | 'kept'>
+): string[] {
+  const fix = `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`;
+  const { receiptId: receipt, bindingId: binding } = start;
+  const retry = retryCommand({ receipt, binding, sameFault: true });
+  const again = messageStartsAgainText(start);
+  if (kept === count)
+    return [
+      fix,
+      `then start ${count === 1 ? 'it' : `all ${String(count)}, each once`}, from what Archon kept: ${retry}`,
+      `or without that command: ${again}`,
+    ];
+  const ids = `${latestReceiptsCommand()} prints the latest receipts of every source, each refused message among them with its id under \`refusal.route\`; an older message is not in it`;
+  return kept === 0
+    ? [
+        fix,
+        `then ${again}`,
+        `archon trigger retry does not apply, since Archon kept none of ${count === 1 ? 'this message' : 'these messages'}; ${ids}`,
+      ]
+    : [
+        fix,
+        `then start the ${String(kept)} that Archon kept, each once: ${retry}`,
+        `it did not keep the other ${String(count - kept)}, which only the source starts: ${again}; ${ids}`,
+      ];
 }
 
 /**
@@ -224,7 +262,7 @@ export function refusalRouteLine(
   refusal: { reason: string; route?: RecordedRoute } | null | undefined
 ): string {
   const route = refusalRoute(refusal);
-  const mapped = `it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where ${BINDING_CHANGE}; then`;
+  const mapped = `it was refused before a start was recorded, and Archon kept none of the event's content; fix what the refusal names, where ${BINDING_CHANGE}; then`;
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
@@ -289,8 +327,8 @@ export function itemlessRefusalClearsText({
 /**
  * Whether a refusal is one a redelivery of its event evaluates again: the event was rejected
  * before a start was recorded, by its source while mapping it or while its wake was resolved
- * (`rejected_by_source`), which nothing but that event can start again, since no content of it
- * is stored. Every other refusal of a delivery was made after the start was recorded, so a
+ * (`rejected_by_source`), which nothing but that event can start: delivered again, or as Archon
+ * kept it. Every other refusal of a delivery was made after the start was recorded, so a
  * redelivery stays a replay and `archon trigger retry` starts it.
  */
 export function refusalRedelivers(refusal: { reason: string } | null | undefined): boolean {
@@ -319,6 +357,16 @@ export function rejectedPreparationRefusal(input: {
     ...(problem === undefined ? {} : { problem }),
     ...(inputs === undefined ? {} : { inputs }),
   };
+}
+
+/**
+ * `refusal` for a reader that is not inspecting its receipt. A source that named the `fault` wrote
+ * the `problem` too, which may quote the event, so it is left out and the fault says why.
+ */
+export function withoutSourceText(refusal: BindingRefusal): BindingRefusal {
+  if (refusal.fault === undefined) return refusal;
+  const { problem: _problem, ...shown } = refusal;
+  return shown;
 }
 
 /** A refusal as its column holds it: the reason, and the detail that goes with it. */

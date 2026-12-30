@@ -81,7 +81,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
-    ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
+    ...triggerRetryDeps({ deps: createWorkflowDeps(), records }, bundledSourcePlugins),
     // A restart is recorded on the install's trigger host, whose drain prepares and admits
     // it before the operation reads it back, so the answer names the new run.
     ...runRestartDeps(

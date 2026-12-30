@@ -5,6 +5,7 @@ import type {
 } from '../schemas/resource-start';
 import { itemActFields, type ItemAct } from '../schemas/item-act';
 import type { WithdrawnItemStart } from '../schemas/item-held-start';
+import type { WebhookSourceRequest } from '../webhook-source-plugin';
 import { z } from 'zod';
 
 type RequestStatus = z.infer<typeof resourceStartRequestStatusSchema>;
@@ -55,6 +56,17 @@ export interface BindingWithdrawal {
   act: ItemAct;
 }
 
+/** A message a binding refused, as it is kept: under its first receipt, whose identity it has. */
+export interface KeptMessage {
+  /** Its first receipt, which every retry of it follows. */
+  receiptId: string;
+  sourceInstanceId: string;
+  deliveryId: string | null;
+  contentDigest: string;
+  /** What its source maps again: the sender's content, never logged or shown. */
+  request: WebhookSourceRequest;
+}
+
 /** Withdrawing a start that has not run (`archon trigger withdraw`), and reading those withdrawn. */
 export interface IStartWithdrawalStore {
   /**
@@ -78,6 +90,11 @@ export interface IStartWithdrawalStore {
    * refused no message for a fault on no item, as in a store that lists no refused starts.
    */
   refusedMessagesUpTo(message: { receiptId: string; bindingId: string }): Promise<string[] | null>;
+  /**
+   * The message receipt `receiptId` recorded, or the one it retries, while a refusal still needs
+   * it; null when it is not kept.
+   */
+  keptMessage(receiptId: string): Promise<KeptMessage | null>;
   /**
    * The starts on item `itemId` that were withdrawn, oldest first. A
    * store without items returns none.

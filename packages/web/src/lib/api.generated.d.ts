@@ -3322,7 +3322,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed */
+    /** Start a refused binding start again from the start it recorded, or start the kept messages an event binding refused for one fault, each once, or hand a stopped run's end on to the trigger files that did not read when it completed */
     post: {
       parameters: {
         query?: never;
@@ -3380,7 +3380,8 @@ export interface paths {
         };
         /**
          * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
-         *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         *     - `not_retryable`: The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         *     - `no_message_fault`: sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
@@ -13366,7 +13367,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `triggerRetry` with `sameFault` starts the `kept` ones, each once, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13396,6 +13397,7 @@ export interface components {
       messages?: {
         source: string;
         count: number;
+        kept: number;
         /** Format: date-time */
         firstReceivedAt: string;
         /** Format: date-time */
@@ -15055,6 +15057,167 @@ export interface components {
           };
         }
       | {
+          bindingId: string;
+          started: {
+            receiptId: string;
+            retries: string;
+            replay: boolean;
+            start: {
+              receiptId: string;
+              /** @enum {string} */
+              outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+              reason?: string;
+              bindings: {
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                /** @enum {string} */
+                status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+                error: string | null;
+                retryable: boolean;
+                refusal: {
+                  reason: string;
+                  limit?: {
+                    name: string;
+                    starts: number;
+                    granted: number;
+                    used: number;
+                    bindingId: string;
+                    workflow: string;
+                    receiptId?: string;
+                  };
+                  fileSetting?: {
+                    setting: string;
+                    path: string;
+                    /** @enum {string} */
+                    origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                    settingsFile?: string;
+                  };
+                  checkoutHeld?: {
+                    runId: string;
+                    /** @enum {string} */
+                    waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                    itemKey?: string;
+                    requestId?: string;
+                  };
+                  binding?: {
+                    file: string;
+                    reason: string;
+                    fix: string;
+                  };
+                  route?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'redeliver';
+                        deliveryId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'resend';
+                        messageId: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'readd_label';
+                        label: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                      };
+                  fault?:
+                    | {
+                        /** @enum {string} */
+                        kind: 'input';
+                        input: string;
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'item';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'wake';
+                        field: string;
+                        /** @enum {string} */
+                        problem: 'missing' | 'unusable';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'checkout';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unnamed';
+                      };
+                  problem?: string;
+                  inputs?: string[];
+                } | null;
+                disposition:
+                  | {
+                      /** @enum {string} */
+                      status: 'admitted';
+                      /** Format: uuid */
+                      requestId: string;
+                      /** Format: uuid */
+                      runId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'queued';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | {
+                      /** @enum {string} */
+                      status: 'skipped';
+                      /** Format: uuid */
+                      requestId: string;
+                      blocker:
+                        | {
+                            /** @enum {string} */
+                            kind: 'run';
+                            /** Format: uuid */
+                            id: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'request';
+                            /** Format: uuid */
+                            id: string;
+                          };
+                    }
+                  | unknown;
+                withdrawn: boolean;
+              }[];
+              unread?: string;
+            };
+          }[];
+          notStarted: {
+            receiptId: string;
+            reason: string;
+          }[];
+        }
+      | {
           ref: string;
           runId: string;
           files: (
@@ -15265,6 +15428,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'no_message_fault';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'refused_again';
           message: string;
           receiptId: string;
@@ -15432,6 +15600,16 @@ export interface components {
           binding?: string;
           /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
           grant?: boolean;
+        }
+      | {
+          /** @description The newest refused message to start, as the attention entry names it */
+          receipt: string;
+          binding?: string;
+          /**
+           * @description Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now
+           * @enum {boolean}
+           */
+          sameFault: true;
         }
       | {
           /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */

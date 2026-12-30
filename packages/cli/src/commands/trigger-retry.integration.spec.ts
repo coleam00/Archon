@@ -7,6 +7,7 @@
  * this process.
  */
 import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -407,5 +408,122 @@ describe('a receipt that refused several bindings', () => {
     const positional = await fixture.cli(route.retry, ['trigger', 'retry', id]);
     expect(positional.exitCode).not.toBe(0);
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
+  });
+});
+
+describe('the messages an event binding refused for one fault', () => {
+  test('--same-fault starts those that fit the corrected rule, counts the others and exits 1 for them', async () => {
+    const fixture = await makeFixture(track, 'retry-messages', `printf '{"outcome": "pass"}'`);
+    writeFileSync(
+      join(fixture.repo, '.archon', 'workflows', 'greet.yaml'),
+      `name: greet
+description: Greet.
+inputs:
+  name: { required: true }
+nodes:
+  - id: say
+    bash: printf '%s' "$INPUTS_NAME"
+`
+    );
+    fixture.git('add', '.');
+    fixture.git('commit', '-qm', 'greet');
+    fixture.git('push', '-q', 'origin', 'main');
+    const events = join(fixture.home, 'events');
+    const whoami = await fixture.cli(route.trigger, ['trigger', 'whoami']);
+    const { triggerHost, runAsUserId } = JSON.parse(whoami.stdout) as {
+      triggerHost: { hostId: string };
+      runAsUserId: string;
+    };
+    const secret = `whsec_${Buffer.from('retry-messages-secret').toString('base64')}`;
+    await fixture.outside(async () => {
+      const { writeEventFiles, loadTestSourceHost } = await import(
+        '@archon/core/workflows/event-files.test-fixture'
+      );
+      const { bundledSourcePlugins } = await import('@archon/adapters/sources/bundled');
+      const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
+      const { sourceBells } = await import('@archon/core/db/source-bells');
+      const store = createWorkflowStore();
+      const rule = (pointer: string) =>
+        writeEventFiles(
+          [
+            {
+              sourceInstanceId: 'orders',
+              module: 'archon:standard-webhooks',
+              config: { version: 1, signingSecretEnv: 'RETRY_MESSAGES_SECRET' },
+              bindings: [
+                {
+                  binding: {
+                    bindingId: 'greet',
+                    hostId: triggerHost.hostId,
+                    runAsUserId,
+                    resource: 'greet',
+                    capacity: 5,
+                    overlap: 'queue',
+                    launch: {
+                      cwd: fixture.repo,
+                      workflowName: 'greet',
+                      inputs: {},
+                      isolation: { kind: 'default' },
+                    },
+                    inputMapping: { name: pointer },
+                  },
+                },
+              ],
+            },
+          ],
+          events
+        );
+      await rule('/wrong');
+      process.env.RETRY_MESSAGES_SECRET = secret;
+      try {
+        const host = await loadTestSourceHost(
+          events,
+          {
+            acceptReceipt: (input, keep) => store.acceptStartReceipt(input, keep),
+            isKnownUser: async () => true,
+            hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
+            getReceipt: id => store.getStartReceipt(id),
+            bells: sourceBells,
+          },
+          { bundled: bundledSourcePlugins }
+        );
+        for (const body of [{ name: 'ada' }, { name: 'bo' }, { other: 'cy' }]) {
+          const sent = { id: crypto.randomUUID(), at: String(Math.floor(Date.now() / 1000)) };
+          const text = JSON.stringify(body);
+          const signature = createHmac('sha256', Buffer.from(secret.slice(6), 'base64'))
+            .update(`${sent.id}.${sent.at}.${text}`)
+            .digest('base64');
+          await host.receive('orders', {
+            body: text,
+            headers: {
+              'webhook-id': sent.id,
+              'webhook-timestamp': sent.at,
+              'webhook-signature': `v1,${signature}`,
+            },
+            receivedAt: new Date().toISOString(),
+          });
+        }
+      } finally {
+        delete process.env.RETRY_MESSAGES_SECRET;
+      }
+      await rule('/name');
+    });
+
+    // The command attention prints, as it prints it.
+    const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    const command = /archon (trigger retry --receipt \S+ --binding greet --same-fault)/.exec(
+      attention.stdout
+    )?.[1];
+    if (command === undefined) throw new Error(attention.stdout);
+    const retried = await fixture.cli(route.retry, command.split(' '));
+    expect(retried.exitCode, retried.stderr).toBe(1);
+    expect(retried.stdout).toContain('2 started and 1 did not');
+    expect(retried.stdout).toContain('reads /name, which the message does not have');
+    const greeted = await settledRuns(fixture, 2);
+    expect(greeted.map(run => [run.workflow_name, run.status])).toEqual([
+      ['greet', 'completed'],
+      ['greet', 'completed'],
+    ]);
+    expect(fixture.rows('SELECT receipt_id FROM remote_agent_kept_messages')).toHaveLength(1);
   });
 });

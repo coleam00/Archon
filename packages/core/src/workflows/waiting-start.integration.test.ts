@@ -39,6 +39,7 @@ import { drainResourceStartHost, startReceiptBindings } from './resource-start-h
 import { writeEventFiles } from './event-files.test-fixture';
 import { ResourceStartDrainError, unrecordedFaults } from './resource-start-drain-error';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
@@ -789,7 +790,9 @@ test('a pending start whose trigger file was removed is refused on its item', as
   await expectRemovedRefusal(setupped, receiptId);
   // The retry the stop offers starts it once the binding is registered again unchanged.
   await trigger(afterA({ issue: { input: 'issue' } }));
-  expect(await retryRefusedStart(setupped.host, receiptId)).toMatchObject({ kind: 'retried' });
+  expect(
+    await retryRefusedStart(setupped.host, keptMessageRetry(setupped.host, {}), receiptId)
+  ).toMatchObject({ kind: 'retried' });
 });
 
 /**

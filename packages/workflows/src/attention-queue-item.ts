@@ -312,9 +312,9 @@ export const refusedStartSchema = z
      */
     restartOf: z.string().optional(),
     /**
-     * `archon trigger retry` can start it again: it recorded the start it would have made
-     * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
-     * for one its source refused while mapping its event, `route` names what starts it.
+     * `archon trigger retry` can start it again: from the start it recorded, or from the kept
+     * message its source refused (`refusalRetryable`). False for a start refused while its
+     * inputs were mapped, and for a message Archon did not keep, whose `route` starts it.
      */
     retryable: z.boolean(),
   })
@@ -435,14 +435,14 @@ const refusedStartItemSchema = z
      * Set when the entry stands for every message one rule of an event source refused for the
      * same `fault` and that names no item. `start` is then the newest of them, and nothing the
      * source wrote about them is on it (`problem`). Only the messages themselves close it:
-     * each leaves when it is sent again and starts, or is withdrawn.
+     * each leaves when it starts, by a retry or sent again, or is withdrawn.
      */
     messages: refusedMessagesSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `triggerRetry` with `sameFault` starts the `kept` ones, each once, and `triggerWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z

@@ -9,21 +9,24 @@
  * the server.
  */
 import { randomUUID } from 'node:crypto';
-import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
 import { causeChain } from './config-problems';
 import type { EventSet, LoadedSource } from './event-set';
 import { redeliverMappingRefusals } from './retry-start';
+import {
+  admitSourceAcceptance,
+  type SourceAdmission,
+  type SourceAdmissionStore,
+} from './source-admission';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
+  type KeptSourceMessage,
   ObservationMetNoWaitError,
   type ObservedItemWait,
   type PinnedReadOf,
@@ -87,10 +90,7 @@ export interface WebhookSourcePluginHost {
   ): Promise<SourceObservationAdmitted>;
 }
 
-export interface WebhookSourceHostDependencies {
-  acceptReceipt: IWorkflowStore['acceptStartReceipt'];
-  isKnownUser: (id: string) => Promise<boolean>;
-  hasDeliveryReceipt: (sourceInstanceId: string, deliveryId: string) => Promise<boolean>;
+export interface WebhookSourceHostDependencies extends SourceAdmissionStore {
   /** A recorded receipt by id: a label read's seen marker, or a redelivered delivery's. */
   getReceipt: (id: string) => Promise<StartReceiptInspection | null>;
   /** Where a delivery rings and an observer listens, possibly in different processes. */
@@ -108,56 +108,12 @@ export function createWebhookSourceHost(
 
   const observing = (): ObservingSource[] => events.current.sources.filter(observes);
 
-  /**
-   * Record one acceptance a source produced, delivered or observed: the identity check, the
-   * run-as gate and the receipt, where the store deduplicates the delivery and resolves wakes.
-   */
-  const admit = async (
+  const admit = (
     sourceInstanceId: string,
-    acceptance: SourceReceiptAcceptance
-  ): Promise<
-    { outcome: 'conflict' } | { outcome: 'accepted'; receiptId: string; replay: boolean }
-  > => {
-    if (acceptance.receipt.sourceInstanceId !== sourceInstanceId) {
-      log.error({ sourceInstanceId, stage: 'identity' }, 'webhook_source_failed');
-      throw new Error(`Webhook source '${sourceInstanceId}' returned a receipt for another source`);
-    }
-    // A redelivery keeps the binding snapshot of its first acceptance, so today's users
-    // must not turn a recorded delivery into a failure; the store answers replay or
-    // conflict for it. This lookup is the only run-as gate before persistence. It holds
-    // because receipts are never deleted: retention would let a vanished receipt pass
-    // here as an unvalidated first acceptance.
-    const { deliveryId } = acceptance.receipt;
-    const recorded =
-      deliveryId !== null && (await dependencies.hasDeliveryReceipt(sourceInstanceId, deliveryId));
-    for (const binding of recorded ? [] : acceptance.bindings) {
-      if (!(await dependencies.isKnownUser(binding.runAsUserId))) {
-        log.error({ sourceInstanceId, stage: 'run_as' }, 'webhook_source_failed');
-        throw new Error(`Webhook source '${sourceInstanceId}' resolved an unknown run-as user`);
-      }
-    }
-    try {
-      return { outcome: 'accepted', ...(await dependencies.acceptReceipt(acceptance)) };
-    } catch (error) {
-      // No persistence failure: nothing was recorded, and the caller decides what that means.
-      if (error instanceof ObservationMetNoWaitError || error instanceof RefusedStartWithdrawnError)
-        throw error;
-      if (error instanceof SourceReceiptDigestConflictError) {
-        log.warn(
-          { sourceInstanceId, stage: 'persist', reason: 'delivery_conflict' },
-          'webhook_source_rejected'
-        );
-        return { outcome: 'conflict' };
-      }
-      log.error(
-        { err: error as Error, sourceInstanceId, stage: 'persist' },
-        'webhook_source_failed'
-      );
-      throw new Error(`Webhook source '${sourceInstanceId}' receipt persistence failed`, {
-        cause: error,
-      });
-    }
-  };
+    acceptance: SourceReceiptAcceptance,
+    keep?: KeptSourceMessage
+  ): Promise<SourceAdmission> =>
+    admitSourceAcceptance(dependencies, sourceInstanceId, acceptance, keep);
 
   return {
     events,
@@ -196,17 +152,22 @@ export function createWebhookSourceHost(
         );
         return 'unauthenticated';
       }
-      const admitted = await admit(sourceInstanceId, result.acceptance);
+      // Verified, so its source can map it again: the store keeps it when a binding refuses it.
+      const keep = plugin.kept && keptOf(request, plugin.kept.headers);
+      const admitted = await admit(sourceInstanceId, result.acceptance, keep);
       if (admitted.outcome === 'conflict') return 'conflict';
       // A replay rings too: its first ring may have failed, and a read decides anyway.
       if (result.changes?.length) await dependencies.bells.ring(sourceInstanceId, result.changes);
-      if (admitted.replay)
-        await redeliverMappingRefusals(
+      if (admitted.replay) {
+        const retried = await redeliverMappingRefusals(
           dependencies.getReceipt,
-          acceptance => admit(sourceInstanceId, acceptance),
+          acceptance => admit(sourceInstanceId, acceptance, keep),
           admitted.receiptId,
           result.acceptance
         );
+        const unread = retried.flatMap(retry => (retry.kind === 'unread' ? [retry.error] : []));
+        if (unread.length > 0) throw new Error(unread.join('; '));
+      }
       return result.acceptance.outcome === 'malformed' ? 'malformed' : 'accepted';
     },
     recentBells: () =>
@@ -350,6 +311,19 @@ export function createWebhookSourceHost(
       openedPass.settle(result.failures.length === 0);
       return result;
     },
+  };
+}
+
+/** What is kept of `request`: its body and the headers its source named, so never a signature. */
+function keptOf(
+  { body, headers }: WebhookSourceRequest,
+  named: readonly string[]
+): KeptSourceMessage {
+  return {
+    body,
+    headers: Object.fromEntries(
+      named.flatMap(name => (headers[name] === undefined ? [] : [[name, headers[name]]]))
+    ),
   };
 }
 

@@ -385,8 +385,28 @@ export type SourceObservation = z.infer<typeof sourceObservationSchema>;
 export type SourceObservationInput = Omit<SourceObservation, 'openedIssueFailures'> &
   Partial<Pick<SourceObservation, 'openedIssueFailures'>>;
 
+/** The data of `WebhookSourcePlugin.kept`; a header's name is as a request holds it, in lower case. */
+export const sourceKeptHeadersSchema = z.array(z.string().regex(/^[^A-Z]+$/, 'Use lower case'));
+
+/**
+ * What Archon keeps of a message a binding refused (`WebhookSourcePlugin.kept`): the body and
+ * the headers its source named. Both are the sender's content, so neither is ever logged or shown.
+ */
+export type KeptSourceMessage = Pick<WebhookSourceRequest, 'body' | 'headers'>;
+
 export interface WebhookSourcePlugin {
   receive(request: WebhookSourceRequest): Promise<WebhookSourceResult>;
+  /**
+   * Present when this source can map a message again that it verified on arrival, so Archon keeps
+   * the ones a binding refused until they are started or withdrawn. `headers` names the headers
+   * the mapping reads; no other is stored, so leave out every signature. `map` returns the
+   * acceptance `receive` returned, by the bindings as they are now, under the same delivery id
+   * and digest. It checks no signature and needs no receiving secret.
+   */
+  readonly kept?: {
+    readonly headers: readonly string[];
+    map(message: WebhookSourceRequest): Promise<SourceReceiptAcceptance>;
+  };
   /**
    * What each binding the host handed over starts and how it is served, or why it is refused.
    * A binding with no description still runs as the plugin runs it, and every report lists it
@@ -432,7 +452,7 @@ export type WebhookSourcePluginFactory = (input: {
   bindings: readonly ConfiguredBinding[];
   /**
    * The host takes no deliveries and never calls `receive`, so the plugin must not require
-   * its receiving secret.
+   * its receiving secret. It may still call `kept.map`.
    */
   observingOnly?: true;
 }) => WebhookSourcePlugin | Promise<WebhookSourcePlugin>;

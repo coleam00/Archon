@@ -623,6 +623,7 @@ describe('messages a rule refused for the same fault', () => {
       messages: {
         source: 'pager',
         count,
+        kept: 0,
         firstReceivedAt: '2026-12-01T10:00:00.000Z',
         lastReceivedAt: '2026-12-02T10:00:00.000Z',
       },
