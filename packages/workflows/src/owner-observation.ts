@@ -154,18 +154,27 @@ export interface WaitedOnElsewhere extends OwnerElsewhere {
 }
 
 /**
- * When a running run's process was last seen, and whether that is too long ago. An
+ * When the process now executing the run last said it is there, or null when it never did. An
  * `owner_seen_at` from before the run's latest start is of an earlier process and says nothing.
- * Without one, as an older build leaves a run, the last activity stands in with the longer
+ */
+function ownSign(run: WorkflowRun): Date | null {
+  const seenAt = run.owner_seen_at ?? null;
+  return seenAt !== null && seenAt >= latestStart(run) ? seenAt : null;
+}
+
+const latestStart = (run: WorkflowRun): Date => run.active_phase_started_at ?? run.started_at;
+
+/**
+ * When a running run's process was last seen, and whether that is too long ago. Without a sign
+ * of its own (`ownSign`), as an older build leaves a run, the last activity stands in with the longer
  * threshold: activity stops during any long command, so only a long silence means something.
  */
 function lastSign(run: WorkflowRun, now: number): Pick<OwnerElsewhere, 'lastSeenAt' | 'quiet'> {
-  const startedAt = run.active_phase_started_at ?? run.started_at;
-  const seenAt = run.owner_seen_at ?? null;
+  const seenAt = ownSign(run);
   const [lastSeenAt, quietAfter] =
-    seenAt !== null && seenAt >= startedAt
+    seenAt !== null
       ? [seenAt, OWNER_QUIET_MS]
-      : [run.last_activity_at ?? startedAt, DEFAULT_TOOL_CALL_ATTENTION_MS];
+      : [run.last_activity_at ?? latestStart(run), DEFAULT_TOOL_CALL_ATTENTION_MS];
   return { lastSeenAt, quiet: now - lastSeenAt.getTime() > quietAfter };
 }
 
@@ -191,9 +200,11 @@ async function ownerElsewhere(
 
 /**
  * `ownerElsewhere` when attention lists `run` for it: it is quiet and a paused parent waits
- * for it, so work has stopped if the process is gone, and nothing else says so. A run with a
- * stop request or a stall has an entry of its own. What the row alone answers comes first, so
- * a healthy fan-out costs no reads.
+ * for it, so work has stopped if the process is gone. A run with a stop request has an entry of
+ * its own. So has one with a stall, which this replaces (`stallsGiveWay`) only when the process
+ * itself went quiet: a live stalled call records no activity either, so without a sign of the
+ * process the stall is all that is known. What the row alone answers comes first, so a healthy
+ * fan-out costs no reads.
  */
 export async function waitedOnElsewhere(
   store: RunExecutorReadStore,
@@ -202,7 +213,9 @@ export async function waitedOnElsewhere(
 ): Promise<WaitedOnElsewhere | null> {
   if (run.status !== 'running' || run.parent_run_id === null || !lastSign(run, now).quiet)
     return null;
-  if (runAttention(run) !== null) return null;
+  const attention = runAttention(run);
+  const isStalled = attention?.kind === 'stalled_tool_calls';
+  if (attention !== null && !(isStalled && ownSign(run) !== null)) return null;
   const parent = await store.getWorkflowRun(run.parent_run_id);
   if (parent === null || !isRunBlockedOnChild(parent, run.id)) return null;
   const elsewhere = await ownerElsewhere(store, run, now);
@@ -232,6 +245,41 @@ export async function observeElsewhere(
   });
 }
 
+/** What is said of a quiet sub-run on another host, as an item and a wait's result carry it. */
+export interface ElsewhereFacts {
+  /** The sub-run, and the paused run that waits for it. */
+  run: { id: string; parentRunId: string };
+  owner: OwnerElsewhere['owner'];
+  lastSeenAt: string;
+  lastActivityAt: string | null;
+}
+
+export function elsewhereFacts(run: WorkflowRun, found: WaitedOnElsewhere): ElsewhereFacts {
+  return {
+    run: { id: run.id, parentRunId: found.parentRunId },
+    owner: found.owner,
+    lastSeenAt: found.lastSeenAt.toISOString(),
+    lastActivityAt: found.lastActivityAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * The first quiet sub-run on another host (`waitedOnElsewhere`) that `run` stands for: itself,
+ * or one below it. Null when there is none.
+ */
+export async function standsForElsewhere(
+  store: RunExecutorReadStore,
+  run: WorkflowRun,
+  now: number = Date.now()
+): Promise<ElsewhereFacts | null> {
+  const below = (await unfinishedBelow(store, run)).map(found => found.run);
+  for (const candidate of [run, ...below]) {
+    const found = await waitedOnElsewhere(store, candidate, now);
+    if (found !== null) return elsewhereFacts(candidate, found);
+  }
+  return null;
+}
+
 /** An unfinished sub-run, with its process when that is on another host. */
 export interface UnfinishedSubRun {
   run: WorkflowRun;
@@ -239,30 +287,34 @@ export interface UnfinishedSubRun {
   elsewhere: OwnerElsewhere | null;
 }
 
-/**
- * The unfinished sub-runs under `run`, each followed by those it waits for itself: what a view
- * of the parent names.
- */
-export async function unfinishedSubRuns(
+/** The unfinished sub-runs under `run`, each followed by those it waits for itself. */
+async function unfinishedBelow(
   store: RunExecutorReadStore,
-  run: WorkflowRun,
-  now: number = Date.now()
-): Promise<UnfinishedSubRun[]> {
-  const found: UnfinishedSubRun[] = [];
+  run: WorkflowRun
+): Promise<Omit<UnfinishedSubRun, 'elsewhere'>[]> {
+  const found: Omit<UnfinishedSubRun, 'elsewhere'>[] = [];
   // Stored parent links are not trusted to be acyclic.
   const visited = new Set([run.id]);
   const visit = async (parent: WorkflowRun): Promise<void> => {
     for (const child of await store.findChildRuns(parent.id)) {
       if (visited.has(child.id) || isTerminalRunStatus(child.status)) continue;
       visited.add(child.id);
-      found.push({
-        run: child,
-        parentRunId: parent.id,
-        elsewhere: await ownerElsewhere(store, child, now),
-      });
+      found.push({ run: child, parentRunId: parent.id });
       if (readChildBlock(child) !== undefined) await visit(child);
     }
   };
   await visit(run);
+  return found;
+}
+
+/** The unfinished sub-runs under `run` (`unfinishedBelow`): what a view of the parent names. */
+export async function unfinishedSubRuns(
+  store: RunExecutorReadStore,
+  run: WorkflowRun,
+  now: number = Date.now()
+): Promise<UnfinishedSubRun[]> {
+  const found: UnfinishedSubRun[] = [];
+  for (const below of await unfinishedBelow(store, run))
+    found.push({ ...below, elsewhere: await ownerElsewhere(store, below.run, now) });
   return found;
 }

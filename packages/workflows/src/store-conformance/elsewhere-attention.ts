@@ -10,7 +10,7 @@ import { splitAttentionRead } from '../schemas/attention-degraded';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { IWorkflowStore } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { blockOnChildren, running } from './fixtures';
+import { blockOnChildren, running, stalledCall } from './fixtures';
 
 /** A sub-run of `parentId` recorded as executed on another host. */
 async function onAnotherHost(store: IWorkflowStore, parentId: string): Promise<WorkflowRun> {
@@ -90,5 +90,24 @@ export function describeElsewhereAttentionConformance(
         );
       }
     );
+
+    test('replaces a stall its process left, but not while that process is seen, nor on a build that never says it is', async () => {
+      const parent = await running(store);
+      const child = await onAnotherHost(store, parent.id);
+      await blockOnChildren(store, parent.id, [child.id]);
+      await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
+      const kinds = async (minutes: number) => [
+        (await listed([child.id], minutes)).map(item => item.kind),
+        (await readAttentionQueueItem(later(minutes), parent.id))?.kind,
+        (await readAttentionQueueItem(later(minutes), child.id))?.kind,
+      ];
+      const only = (kind: string) => [[kind], kind, kind];
+
+      // No sign of its own: a live stalled call is as silent as a dead process.
+      expect<unknown>(await kinds(60)).toEqual(only('stalled'));
+      await store.recordOwnerSeen(child.id);
+      expect<unknown>(await kinds(1)).toEqual(only('stalled'));
+      expect<unknown>(await kinds(10)).toEqual(only('owner_elsewhere'));
+    });
   });
 }

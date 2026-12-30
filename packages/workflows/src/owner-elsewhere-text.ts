@@ -5,10 +5,9 @@
  * machine to run it on.
  */
 import { formatAge } from '@archon/paths/duration';
-import type { AttentionQueueItem } from './attention-queue-item';
 import { childBlockLines } from './attention-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
-import type { OwnerElsewhere, UnfinishedSubRun } from './owner-observation';
+import type { ElsewhereFacts, OwnerElsewhere, UnfinishedSubRun } from './owner-observation';
 
 const at = (time: Date): string => `${formatAge(time)} ago (${time.toISOString()})`;
 
@@ -30,11 +29,9 @@ function moveLines(host: string, runId: string, parentRunId: string): string[] {
   ];
 }
 
-type OwnerElsewhereItem = Extract<AttentionQueueItem, { kind: 'owner_elsewhere' }>;
-
 /** What an `owner_elsewhere` item says under its heading line. */
-export function ownerElsewhereLines(item: OwnerElsewhereItem): string[] {
-  const { run, owner, lastSeenAt, lastActivityAt } = item;
+export function ownerElsewhereLines(facts: ElsewhereFacts): string[] {
+  const { run, owner, lastSeenAt, lastActivityAt } = facts;
   return [
     processLine({
       owner,
@@ -45,6 +42,15 @@ export function ownerElsewhereLines(item: OwnerElsewhereItem): string[] {
     `run ${run.parentRunId} waits for it`,
     ...moveLines(owner.host, run.id, run.parentRunId),
   ];
+}
+
+/** What `workflow wait` on run `watchedId` ends with when it stands for such a sub-run. */
+export function waitedElsewhereText(watchedId: string | null, facts: ElsewhereFacts): string {
+  const { id } = facts.run;
+  return [
+    id === watchedId ? `Run ${id}:` : `Run ${String(watchedId)} waits for sub-run ${id}:`,
+    ...ownerElsewhereLines(facts).map(line => `  ${line}`),
+  ].join('\n');
 }
 
 /** One sub-run as a view of its parent names it, with what to do when its process is quiet. */

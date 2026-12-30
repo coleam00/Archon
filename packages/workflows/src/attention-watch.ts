@@ -17,6 +17,7 @@ import {
   withAttentionClaims,
   isHeldByRun,
   listAttentionQueue,
+  stallsGiveWay,
   runProject,
   type AttentionQueueItem,
   type AttentionQueueSource,
@@ -45,9 +46,9 @@ import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-s
 import { needsOwnProcess } from './run-attention-resolution';
 import { readRunItemId } from './item-of-run';
 import {
-  elsewhereChanges,
   isElsewhereItem,
-  readElsewhere,
+  reconcileElsewhere,
+  withElsewhere,
   type OwnerElsewhereObserver,
 } from './attention-watch-elsewhere';
 import { scopedRunOf, stoppedReadSchedule, type AttentionScope } from './attention-scope';
@@ -338,8 +339,8 @@ export async function watchAttentionQueue(
 
   // 1. Refill the open set on every connect, reporting rows we cannot read.
   const listed = await listAttentionQueue(source);
-  const elsewhere = await readElsewhere(source, host.ownerElsewhere, listed);
-  const { values, degraded } = splitAttentionRead([...listed, ...elsewhere]);
+  const read = await withElsewhere(source, host.ownerElsewhere, listed);
+  const { values, degraded } = splitAttentionRead(read);
   const snapshot = selectAttentionQueue(values, {
     scope,
     labels,
@@ -399,10 +400,8 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const items = await withAttentionClaims(
-      source,
-      await attentionQueueItemsForRun(source, run, cache, isOwnerLost)
-    );
+    const own = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
+    const items = await withAttentionClaims(source, stallsGiveWay(own, open.values()));
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
@@ -635,14 +634,6 @@ export async function watchAttentionQueue(
     }
   };
 
-  /** Close and send what `elsewhereChanges` finds; read when the attention signal moved. */
-  const reconcileElsewhere = async (): Promise<void> => {
-    const read = await readElsewhere(source, host.ownerElsewhere);
-    const { closed: gone, opened } = elsewhereChanges(open, read, inWatch);
-    for (const prev of gone) await resolve(prev, position(), null);
-    for (const item of opened) await emitOpen(item, position(), false);
-  };
-
   const emitUnmatched = async (
     { cursor, event }: WorkflowRunDelivery,
     view: RunView | null
@@ -773,7 +764,11 @@ export async function watchAttentionQueue(
               [...open.values()].flatMap(scopedRunOf),
               reconcileItemsWithoutRun
             );
-            await reconcileElsewhere();
+            await reconcileElsewhere(source, host.ownerElsewhere, open, inWatch, {
+              close: item => resolve(item, position(), null),
+              send: item => emitOpen(item, position(), false),
+              refresh: async runId => reconcile(runId, await projectRun(runId), position()),
+            });
             await refreshPriorities();
           }
           await closeLostRunItems();

@@ -47,7 +47,7 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
-import { blockedParentLines } from '@archon/workflows/owner-elsewhere-text';
+import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
@@ -208,9 +208,8 @@ export function waitOutcomePayload(
     runId: resolvedId,
     result: result.kind,
     ...(result.kind === 'attention' ? { attention: result.attention } : {}),
-    ...(result.kind === 'deadline' || result.kind === 'owner_lost'
-      ? { observedStatus: result.observedStatus }
-      : {}),
+    ...('observedStatus' in result ? { observedStatus: result.observedStatus } : {}),
+    ...(result.kind === 'owner_elsewhere' ? { elsewhere: result.elsewhere } : {}),
   } as const;
 }
 
@@ -240,6 +239,8 @@ export function formatWaitOutcome(
         'The run was not changed. After verifying its work has stopped, run: ' +
         spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
       );
+    case 'owner_elsewhere':
+      return waitedElsewhereText(watchedRunId, result.elsewhere);
     case 'attention':
       break;
   }

@@ -77,7 +77,9 @@ When machines share a database, only the machine that ran a child can tell wheth
 - **On the machine that the item names**, run `archon workflow resume --run <child>`. It is refused while the process lives. The parent goes on once the child has ended.
 - **If that machine is gone for good**, run `archon workflow abandon --run <child>` here, then `archon workflow resume --run <parent>`. The parent reads the child as cancelled, and can fail because of it. Do not do this while the machine may still work on the child: Archon cannot stop a process there.
 
-`archon workflow get <parent>` lists every unfinished child by its full id, with its host if that is another machine. `archon workflow resume --run <parent>` prints each child on another machine that the parent waits for, with the same commands when it was not seen for a while. A child that is seen every minute is no item, however long it runs.
+`archon workflow get <parent>` lists every unfinished child by its full id, with its host if that is another machine. `archon workflow resume --run <parent>` prints each child on another machine that the parent waits for, with the same commands when it was not seen for a while. `archon workflow wait <parent>` returns with the same text, and does not wait for ever. A child that is seen every minute is no item, however long it runs.
+
+If the agent of the child had a tool call that made no progress, the child was a `stalled` item while its process was seen. Once the process is not seen, `owner_elsewhere` replaces it: nobody may be left to end that turn.
 
 A machine with an older version of Archon does not record that its process is there. Its children are judged by their last activity instead, after 30 minutes. A long command records no activity, so such a child can be listed while it is healthy. The clocks of the machines should agree to within a minute or two.
 

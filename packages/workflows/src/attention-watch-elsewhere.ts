@@ -7,6 +7,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   ownerElsewhereItems,
+  stallsGiveWay,
   type AttentionQueueItem,
   type AttentionQueueSource,
   type RunAttentionQueueItem,
@@ -22,39 +23,64 @@ export const isElsewhereItem = (item: AttentionQueueItem): item is OwnerElsewher
   item.kind === 'owner_elsewhere';
 
 /**
- * The open `owner_elsewhere` items, and a report for each unfinished run that did not read
- * and `reported` does not hold already; nothing without an observer.
+ * The open `owner_elsewhere` items, and a report for each unfinished run that did not read;
+ * nothing without an observer.
  */
-export async function readElsewhere(
+async function readElsewhere(
   source: AttentionQueueSource,
-  observer: OwnerElsewhereObserver | undefined,
-  reported: readonly AttentionRead<AttentionQueueItem>[] = []
+  observer: OwnerElsewhereObserver | undefined
 ): Promise<AttentionRead<RunAttentionQueueItem>[]> {
   if (observer === undefined) return [];
-  const known = new Set(splitAttentionRead(reported).degraded.map(report => report.runId));
   const { values, degraded } = splitAttentionRead(await observer.runs());
-  const items = await ownerElsewhereItems(source, observer, values);
-  return [...items, ...degraded.filter(report => !known.has(report.runId))];
+  return [...(await ownerElsewhereItems(source, observer, values)), ...degraded];
+}
+
+/** `listed` with the open `owner_elsewhere` items, for a snapshot. A run is reported once. */
+export async function withElsewhere(
+  source: AttentionQueueSource,
+  observer: OwnerElsewhereObserver | undefined,
+  listed: readonly AttentionRead<AttentionQueueItem>[]
+): Promise<AttentionRead<AttentionQueueItem>[]> {
+  const { values, degraded } = splitAttentionRead(await readElsewhere(source, observer));
+  const known = new Set(splitAttentionRead(listed).degraded.map(report => report.runId));
+  return [
+    ...stallsGiveWay(listed, values),
+    ...values,
+    ...degraded.filter(report => !known.has(report.runId)),
+  ];
+}
+
+/** What a stream does with a change of these items, one line at a time. */
+interface ElsewhereMoves {
+  close(item: OwnerElsewhereItem): Promise<void>;
+  send(item: RunAttentionQueueItem): Promise<void>;
+  /** Compare the run's other items again: a stall gives way to an open item, and comes back. */
+  refresh(runId: string): Promise<void>;
 }
 
 /**
- * What changed between the items a stream holds `open` and `read`: the ones to close, then the
- * ones to send. Only items of this kind are compared: a stop request on the run shares the ref
- * and replaces the item by its own event. An item whose run did not read stays open.
+ * Read the items again and bring what a stream holds `open` in line. Only items of this kind
+ * are compared: a stop request on the run shares the ref and replaces the item by its own
+ * event. An item whose run did not read stays open.
  */
-export function elsewhereChanges(
+export async function reconcileElsewhere(
+  source: AttentionQueueSource,
+  observer: OwnerElsewhereObserver | undefined,
   open: ReadonlyMap<string, AttentionQueueItem>,
-  read: readonly AttentionRead<RunAttentionQueueItem>[],
-  inWatch: (item: AttentionQueueItem) => boolean
-): { closed: OwnerElsewhereItem[]; opened: RunAttentionQueueItem[] } {
-  const { values, degraded } = splitAttentionRead(read);
+  inWatch: (item: AttentionQueueItem) => boolean,
+  moves: ElsewhereMoves
+): Promise<void> {
+  const { values, degraded } = splitAttentionRead(await readElsewhere(source, observer));
   const listed = values.filter(inWatch);
-  const kept = new Set([
-    ...listed.map(item => item.run.id),
-    ...degraded.map(report => report.runId),
-  ]);
-  return {
-    closed: [...open.values()].filter(isElsewhereItem).filter(item => !kept.has(item.run.id)),
-    opened: listed.filter(item => !isDeepStrictEqual(open.get(item.ref), item)),
-  };
+  const kept = new Set([...listed.map(item => item.run.id), ...degraded.map(({ runId }) => runId)]);
+  for (const item of [...open.values()].filter(isElsewhereItem)) {
+    if (kept.has(item.run.id)) continue;
+    await moves.close(item);
+    await moves.refresh(item.run.id);
+  }
+  for (const item of listed) {
+    if (isDeepStrictEqual(open.get(item.ref), item)) continue;
+    await moves.send(item);
+    await moves.refresh(item.run.id);
+  }
 }

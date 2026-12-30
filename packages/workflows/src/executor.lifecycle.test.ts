@@ -88,12 +88,14 @@ describe('keep-awake pairing', () => {
 
 it('records that the executing process is there before the DAG runs, for its own run', async () => {
   const store = makeStore();
+  // Asserted after the run: a throw inside the DAG is recorded as the run's failure.
+  let seen: unknown[][] = [];
   mockExecuteDagWorkflow.mockImplementationOnce(async () => {
-    expect(store.recordOwnerSeen).toHaveBeenCalledWith('run-123');
+    seen = [...(store.recordOwnerSeen as ReturnType<typeof mock>).mock.calls];
     return undefined;
   });
   await startWorkflow({ store });
-  expect(store.recordOwnerSeen).toHaveBeenCalledTimes(1);
+  expect(seen).toEqual([['run-123']]);
 });
 
 describe('resume', () => {

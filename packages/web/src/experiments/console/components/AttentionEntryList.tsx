@@ -80,7 +80,7 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
 }
 
 /** The server's own text for an entry, its commands selectable to copy. */
-function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
+export function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   return (
     <div className="mt-3 flex flex-col gap-1 select-text">
       {lines.map((line, index) => (

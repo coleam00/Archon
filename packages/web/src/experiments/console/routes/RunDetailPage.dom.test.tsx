@@ -3,7 +3,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
-import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
+import { toRun, type AttentionEntry, type RunsAttention, type StuckRun } from '../primitives/run';
 import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
@@ -55,15 +55,19 @@ async function open(runId: string): Promise<void> {
   await settle();
 }
 
-/** The page of `raw`, while the install's attention list holds `stuck`. */
-async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+/** The page of `raw`, while the install's attention list holds `stuck` and `entries`. */
+async function page(
+  raw: Partial<RawRun>,
+  stuck: StuckRun[],
+  entries: AttentionEntry[] = []
+): Promise<HTMLElement> {
   cacheRun(raw);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
     stuck,
     asks: [],
-    entries: [],
+    entries,
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set(),
@@ -166,6 +170,41 @@ test('a parent blocked on sub-runs links each one on its page, and offers only C
   expect(root.textContent).toContain('continues by itself when its sub-runs finish');
   expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
   expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
+});
+
+/** The entry of sub-run `id`, whose process on another machine went quiet. */
+const quietSubRun = (id: string): AttentionEntry => ({
+  kind: 'owner_elsewhere',
+  ref: id,
+  project: null,
+  item: undefined,
+  pausedAt: null,
+  lines: ['its process ran on far-host', `on far-host: archon workflow resume --run ${id}`],
+  run: { id, workflow: 'item' },
+});
+
+test("a sub-run whose process on another machine went quiet says so on its page and its parent's", async () => {
+  const child = await page({ owner_observation: 'unknown' }, [], [quietSubRun('run-1')]);
+  expect(child.textContent).toContain('on far-host: archon workflow resume --run run-1');
+  expect(child.textContent).not.toContain('cannot observe');
+  await unmount();
+
+  const parent = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'fan',
+        childRunIds: ['healthy', 'far-child'],
+      },
+    },
+    [],
+    [quietSubRun('far-child')]
+  );
+  const block = parent.querySelector('[data-sub-runs]')?.textContent;
+  expect(block).toContain('may wait until someone acts');
+  expect(block).not.toContain('continues by itself');
 });
 
 test('a list that could not be read again does not hide the question the run asks now', async () => {

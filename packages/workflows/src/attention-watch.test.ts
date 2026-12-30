@@ -1366,6 +1366,54 @@ describe('watchAttentionQueue', () => {
     }
   });
 
+  test('a stall gives way to its quiet process on another host, and comes back when that is seen', async () => {
+    const store = await makeStore();
+    const parentId = await running(store);
+    const child = await store.createWorkflowRun({
+      workflow_name: 'item',
+      user_message: '',
+      parent_run_id: parentId,
+    });
+    await store.claimPendingWorkflowRun(child.id);
+    await store.updateWorkflowRun(child.id, {
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    });
+    await blockOnChildren(store, parentId, [child.id]);
+    await store.recordOwnerSeen(child.id);
+    await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
+    let passed = 0;
+    const quietHost: AttentionWatchHost = {
+      ...host,
+      ownerElsewhere: {
+        runs: () => store.listUnfinishedRuns(),
+        elsewhere: (run, now) => waitedOnElsewhere(store, run, now + passed),
+      },
+    };
+    /** The kinds a reader of `lines` holds open. */
+    const held = (lines: readonly AttentionStreamLine[]): string[] => {
+      const open = new Map<string, string>();
+      for (const line of lines)
+        if (line.type === 'attention') open.set(line.item.ref, line.item.kind);
+        else if (line.type === 'resolved') open.delete(line.ref);
+      return [...open.values()];
+    };
+    const stream = await watch(store, {}, quietHost);
+    const holds = (kind: string) =>
+      stream.next(() => isDeepStrictEqual(held(stream.lines), [kind]));
+    try {
+      await holds('stalled');
+      passed = 10 * 60_000;
+      await holds('owner_elsewhere');
+      const joined = await watch(store, {}, quietHost);
+      await joined.close();
+      expect(held(joined.lines)).toEqual(['owner_elsewhere']);
+      passed = 0;
+      await holds('stalled');
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('terminal and owner_lost reach a label-filtered stream for every run in scope', async () => {
     const store = await makeStore();
     const orphan = await running(store);

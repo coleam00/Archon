@@ -31,6 +31,7 @@ import {
 } from './schemas/workflow-run';
 import { readRootRun } from './item-of-run';
 import {
+  elsewhereFacts,
   observeElsewhere,
   observeLostOwners,
   type LostOwner,
@@ -433,10 +434,11 @@ async function lostOwnersOf(
 async function ownerElsewhereItem(
   source: AttentionQueueSource,
   run: WorkflowRun,
-  { owner, lastSeenAt, lastActivityAt, parentRunId }: WaitedOnElsewhere,
+  elsewhere: WaitedOnElsewhere,
   codebases: CodebaseCache
 ): Promise<RunAttentionQueueItem> {
   const sources = await itemSources(source, run, codebases);
+  const facts = elsewhereFacts(run, elsewhere);
   return {
     kind: 'owner_elsewhere',
     ref: runItemRef(run.id),
@@ -446,10 +448,8 @@ async function ownerElsewhereItem(
     revision: 1,
     labels: {},
     pausedAt: null,
-    run: { ...heldRun(run, sources), parentRunId },
-    owner,
-    lastSeenAt: lastSeenAt.toISOString(),
-    lastActivityAt: lastActivityAt?.toISOString() ?? null,
+    ...facts,
+    run: { ...heldRun(run, sources), ...facts.run },
   };
 }
 
@@ -474,6 +474,24 @@ export async function ownerElsewhereItems(
     else if (found != null) items.push(await ownerElsewhereItem(source, run, found, codebases));
   }
   return items;
+}
+
+/**
+ * `items` without the stalls of the runs `replacing` lists as `owner_elsewhere`: such a stall
+ * tells of a call only the quiet process could end, as one of a lost owner does (`itemsFor`).
+ * The list and the stream each pass the items they show; the single read answers with the
+ * `owner_elsewhere` item before it looks for a stall.
+ */
+export function stallsGiveWay<T extends AttentionRead<AttentionQueueItem>>(
+  items: readonly T[],
+  replacing: Iterable<AttentionRead<AttentionQueueItem>>
+): T[] {
+  const quiet = new Set<string>();
+  for (const item of replacing)
+    if (!isAttentionDegraded(item) && item.kind === 'owner_elsewhere') quiet.add(item.run.id);
+  return items.filter(
+    item => isAttentionDegraded(item) || item.kind !== 'stalled' || !quiet.has(item.run.id)
+  );
 }
 
 /** The items the store's queue rows hold, in the rows' order. */
@@ -553,11 +571,12 @@ export async function listAttentionQueue(
     const owner = lost.get(run.id);
     if (owner !== undefined) ownerLost.push(await ownerLostItem(source, run, owner, codebases));
   }
+  const elsewhere = await ownerElsewhereItems(source, source.ownerLost, unfinished.values);
   return withAttentionClaims(source, [
-    ...held,
+    ...stallsGiveWay(held, elsewhere),
     ...unfinished.degraded.filter(report => !reported.has(report.runId)),
     ...ownerLost,
-    ...(await ownerElsewhereItems(source, source.ownerLost, unfinished.values)),
+    ...elsewhere,
     ...((await source.itemsWithoutRun?.()) ?? []),
   ]);
 }
@@ -610,12 +629,12 @@ async function runQueueItems(
 ): Promise<RunAttentionQueueItem[]> {
   const lost = (await lostOwnersOf(source, [run])).get(run.id);
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
-  const own = await attentionQueueItemsForRun(source, run);
-  if (own.length > 0) return own;
   const [elsewhere] = splitAttentionRead(
     await ownerElsewhereItems(source, source.ownerLost, [run])
   ).values;
   if (elsewhere !== undefined) return [elsewhere];
+  const own = await attentionQueueItemsForRun(source, run);
+  if (own.length > 0) return own;
   const resolution = await resolveRunAttention(source.store, run);
   if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =
