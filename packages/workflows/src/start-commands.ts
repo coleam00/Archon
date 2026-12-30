@@ -7,22 +7,28 @@
  */
 import { OPERATOR_START_BINDING_ID, RESTART_BINDING_ID } from './schemas/resource-start';
 
+/** A start that its receipt names when it has no id, with the binding when that may have made several. */
+export interface ReceiptStartName {
+  /** Null only when there is none: an older binary recorded the start, or its receipt does not say. */
+  startId: string | null;
+  receiptId: string;
+  bindingId?: string;
+}
+
 /**
- * A start as a command names it: by its id, or, for one an older binary recorded without an id, by
- * its receipt, with the binding when the receipt may have made several.
+ * A start as every text and command names it, through the functions here: by its id, else by its
+ * receipt. A caller that holds only a receipt must say so with `startId: null`.
  */
-export type StartName =
-  | { startId: string }
-  | { startId?: string | null; receiptId: string; bindingId?: string };
+export type StartName = { startId: string } | ReceiptStartName;
 
 function startFlags(name: StartName): string {
-  if (!('receiptId' in name) || name.startId != null) return `--start ${name.startId}`;
+  if (!('receiptId' in name) || name.startId !== null) return `--start ${name.startId}`;
   return `--start ${name.receiptId}${name.bindingId === undefined ? '' : ` --binding ${name.bindingId}`}`;
 }
 
 /** A start as text names it: by its id, else by its receipt and binding. */
 export function startText(name: StartName): string {
-  if (!('receiptId' in name) || name.startId != null) return `start ${name.startId}`;
+  if (!('receiptId' in name) || name.startId !== null) return `start ${name.startId}`;
   return `the start of receipt ${name.receiptId}${name.bindingId === undefined ? '' : ` (binding ${name.bindingId})`}`;
 }
 
@@ -86,7 +92,7 @@ export function refusalRetryCommand(
  * operator's own start or restart has no trigger file.
  */
 export function retryLine(
-  name: { startId?: string | null; receiptId: string; bindingId?: string },
+  name: ReceiptStartName,
   refusal: { reason: string; limit?: { name: string } } | null | undefined
 ): string {
   const retry = refusalRetryCommand(name, refusal);

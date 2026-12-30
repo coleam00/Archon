@@ -134,6 +134,7 @@ export function eventConformance(host: ConformanceHost): void {
             scheduledFor: atEight,
             standing: 'before_rule',
             recordedAt: null,
+            startId: null,
             receiptId: null,
           },
         },

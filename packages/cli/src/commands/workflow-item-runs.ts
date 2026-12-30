@@ -176,7 +176,8 @@ function itemWaitResult(wait: ItemWait): { outcome: WaitOutcome; payload: object
   const { runId, receiptId, bindingId, workflow } = wait.start;
   const outcome = startOutcome(wait.start);
   const payload = waitOutcomePayload(runId, runId, outcome);
-  if (runId !== null) return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
+  if (runId !== null || receiptId === null)
+    return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
   return {
     outcome,
     // An older binary recorded it without an id, so its receipt and binding name it.

@@ -74,6 +74,8 @@ export function describeSqlClockRuleConformance(makeHarness: () => Promise<Harne
         bindings: [{ intent: { eventInputs: { scheduled_for: started[0]?.scheduledFor } } }],
       });
       expect(Date.parse(receipt?.occurredAt ?? '')).toBe(due.getTime());
+      expect(started[0]?.startId).toBeString();
+      expect(started[0]?.startId).toBe(receipt?.bindings[0]?.startId ?? '');
 
       // Another host's file of the rule names another input: the same time all the same.
       await placeClockFile(home, { runAsUserId, clock: { ...DAILY_AT_EIGHT, input: 'other' } });

@@ -20,7 +20,7 @@ import {
   readAsksCheckout,
 } from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import { inspectStartCommand, retryLine } from '@archon/workflows/start-commands';
+import { inspectStartCommand, retryLine, type StartName } from '@archon/workflows/start-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { runContinuationText } from './continuation-text';
@@ -135,10 +135,12 @@ export async function startsText(
   } catch (error) {
     // The close has committed: a failure to read what to say about its starts is reported
     // beside the recorded answer, naming the starts, and never fails the command.
-    const ids = result.starts.flatMap(({ receiptId, bindings }) =>
-      bindings.length === 0 ? [receiptId] : bindings.map(({ startId }) => startId ?? receiptId)
+    const starts = result.starts.flatMap<StartName>(({ receiptId, bindings }) =>
+      bindings.length === 0
+        ? [{ startId: null, receiptId }]
+        : bindings.map(({ startId, bindingId }) => ({ startId, receiptId, bindingId }))
     );
-    return `\n\u26a0\ufe0f The settlement recorded ${String(ids.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. ${inspectStartCommand({ startId: '<start>' })} shows each: ${ids.join(', ')}.`;
+    return `\n\u26a0\ufe0f The settlement recorded ${String(starts.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. See each: ${starts.map(start => inspectStartCommand(start)).join('; ')}.`;
   }
 }
 
@@ -168,7 +170,7 @@ async function describeStarts(
     (
       start
     ): {
-      startId?: string | null;
+      startId: string | null;
       receiptId: string;
       bindingId?: string;
       reason: string;
@@ -181,6 +183,7 @@ async function describeStarts(
           ? []
           : [
               {
+                startId: null,
                 receiptId: start.receiptId,
                 reason: start.reason ?? 'its binding was rejected',
                 retryable: false,
@@ -225,7 +228,7 @@ async function describeStarts(
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
-        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. ${inspectStartCommand({ receiptId })} shows it.`
+        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. ${inspectStartCommand({ startId: null, receiptId })} shows it.`
     ),
   ].join('');
 }

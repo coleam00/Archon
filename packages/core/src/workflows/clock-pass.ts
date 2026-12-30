@@ -3,16 +3,15 @@
  * wake's observation both run it; the receipt, unique per source and delivery id, makes one start of
  * a time whoever comes first.
  */
+import { readRecordedStart, type RecordedStart } from '@archon/workflows/recorded-starts';
 import { clockRules } from './clock-rules';
 import { fireBinding } from './fire-binding';
 import type { WorkflowHost } from './host-store';
 import { getTriggersPath, readClockBindings } from './trigger-files';
 
 /** A start a pass recorded; a drain of `hostId` starts it. */
-export interface ClockStart {
-  bindingId: string;
+export interface ClockStart extends RecordedStart {
   scheduledFor: string;
-  receiptId: string;
   hostId: string;
 }
 
@@ -49,7 +48,8 @@ export async function startOwedClockTimes(
       // A replay is another pass's start, which that pass hands on.
       if (replay) continue;
       const { bindingId, hostId } = file.binding;
-      started.push({ bindingId, scheduledFor: last.scheduledFor, receiptId, hostId });
+      const start = await readRecordedStart(host.deps.store, receiptId, bindingId);
+      started.push({ ...start, scheduledFor: last.scheduledFor, hostId });
     } catch (error) {
       failures.push({
         file: file.file,

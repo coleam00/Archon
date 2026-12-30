@@ -255,7 +255,7 @@ async function reportUnstartedStages(
     // A binding that matched nothing made no start.
     const records =
       recorded.join('') ||
-      ` Receipt ${receiptId} records it (${inspectStartCommand({ receiptId })}).`;
+      ` Receipt ${receiptId} records it (${inspectStartCommand({ startId: null, receiptId })}).`;
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,

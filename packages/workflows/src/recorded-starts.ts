@@ -27,19 +27,36 @@ export function recordedStart(
 }
 
 /**
- * The starts `accepted` recorded, refused ones included. It serves texts that must go out whatever
- * the store does, so a read that fails is logged and leaves each start named by its receipt.
+ * Receipt `id`, read only to name its starts. The text that names them must go out whatever the
+ * store does, so a read that fails is logged and leaves them named by the receipt.
  */
+async function readToName(
+  store: Pick<IWorkflowStore, 'getStartReceipt'>,
+  id: string
+): Promise<StartReceiptInspection | null> {
+  try {
+    return await store.getStartReceipt(id);
+  } catch (error) {
+    getLog().warn({ err: error as Error, receiptId: id }, 'recorded_starts_unreadable');
+    return null;
+  }
+}
+
+/** The start binding `bindingId` of receipt `receiptId` recorded (`readToName`). */
+export async function readRecordedStart(
+  store: Pick<IWorkflowStore, 'getStartReceipt'>,
+  receiptId: string,
+  bindingId: string
+): Promise<RecordedStart> {
+  return recordedStart(await readToName(store, receiptId), receiptId, bindingId);
+}
+
+/** The starts `accepted` recorded, refused ones included (`readToName`). */
 export async function readRecordedStarts(
   store: Pick<IWorkflowStore, 'getStartReceipt'>,
   { receipt: { id }, bindings, evaluatedBindings = [] }: SourceReceiptAcceptance
 ): Promise<RecordedStart[]> {
   const made = [...bindings, ...evaluatedBindings.filter(({ status }) => status === 'rejected')];
-  let receipt: StartReceiptInspection | null = null;
-  try {
-    receipt = await store.getStartReceipt(id);
-  } catch (error) {
-    getLog().warn({ err: error as Error, receiptId: id }, 'recorded_starts_unreadable');
-  }
+  const receipt = await readToName(store, id);
   return made.map(({ bindingId }) => recordedStart(receipt, id, bindingId));
 }

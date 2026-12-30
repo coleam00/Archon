@@ -15,7 +15,13 @@ import type { ResourceStartRequestInspection } from '@archon/workflows/resource-
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
+import {
+  inspectStartCommand,
+  type StartName,
+  startSubject,
+  startText,
+  withdrawCommand,
+} from '@archon/workflows/start-commands';
 import type { UnpreparedStart, WaitingStart } from './run-target';
 
 /** The store reads that find a queued start and what it waits for. */
@@ -145,7 +151,7 @@ export function describeUnpreparedStart(waiting: UnpreparedStart) {
   const name = { startId, receiptId, bindingId };
   return {
     lines: [
-      `${capitalized(startLabel(workflow, name))} waits to be prepared and has not started.`,
+      `${startSubject(name)} (${workflow ?? 'an unreadable workflow'}) waits to be prepared and has not started.`,
       ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
       preparing
         ? 'A process is preparing it now.'
@@ -166,8 +172,6 @@ export function describeUnpreparedStart(waiting: UnpreparedStart) {
   };
 }
 
-const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** A start that waits, in words and as `workflow get --json` prints it. */
 export async function describeWaitingStart(
   store: Parameters<typeof readQueuedStart>[0],
@@ -178,9 +182,6 @@ export async function describeWaitingStart(
   return { lines: queuedStartLines(queued), json: queuedStartJson(queued) };
 }
 
-/** A start as text names it: by its id, or by its receipt when an older binary recorded it. */
-export const startLabel = (
-  workflow: string | null,
-  { startId, receiptId }: { startId: string | null; receiptId: string | null }
-): string =>
-  `start ${startId ?? `of receipt ${receiptId ?? 'unknown'}`} (${workflow ?? 'an unreadable workflow'})`;
+/** A start as text names it (`startText`), with the workflow it starts. */
+export const startLabel = (workflow: string | null, start: StartName): string =>
+  `${startText(start)} (${workflow ?? 'an unreadable workflow'})`;

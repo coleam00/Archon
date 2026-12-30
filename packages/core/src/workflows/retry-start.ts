@@ -519,7 +519,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryStartCommand({ receiptId: receipt.id, bindingId: '<binding-id>' })}\`)`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryStartCommand({ startId: null, receiptId: receipt.id, bindingId: '<binding-id>' })}\`)`,
     };
   return only;
 }

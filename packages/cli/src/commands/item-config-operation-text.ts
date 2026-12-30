@@ -4,7 +4,11 @@
  * (`./operator-operations`).
  */
 import type { itemConfigOperationEntries } from '@archon/core/operations/item-config-operations';
-import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
+import {
+  inspectStartCommand,
+  startSubject,
+  withdrawCommand,
+} from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
 import { itemRunLine } from './run-operation-text';
 import { runConfigText } from './workflow-item-text';
@@ -48,7 +52,7 @@ export const ITEM_CONFIG_OPERATION_TEXT: {
         if (keeps.queued.length > 0) lines.push(queuedOnNewConfig(item.key));
         for (const start of keeps.preparing)
           lines.push(
-            `  Start ${start.startId ?? `of receipt ${start.receiptId}`} (${start.workflow ?? 'unreadable binding'}) was being prepared and may run on the config from before; \`${inspectStartCommand(start)}\` shows it.`
+            `  ${startSubject(start)} (${start.workflow ?? 'unreadable binding'}) was being prepared and may run on the config from before; \`${inspectStartCommand(start)}\` shows it.`
           );
       }
       for (const { key } of unread)

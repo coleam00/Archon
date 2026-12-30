@@ -1491,6 +1491,7 @@ test('a wake starts the clock times that came on their hosts, and fails on one i
   const start = {
     bindingId: 'report',
     scheduledFor: '2026-12-29T08:00:00+01:00',
+    startId: 'due-start',
     receiptId: 'due',
     hostId: 'build-host',
   };

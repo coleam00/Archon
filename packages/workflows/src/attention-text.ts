@@ -199,7 +199,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  * and what moves it on (`retryOrRouteLine`); a restart's stop offers the restart.
  */
 export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
-  return refused.flatMap(start => [
+  return refused.map(namedStop).flatMap(start => [
     `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
     // A stop an older binary recorded has no `retryable`: its reason is all it has.
@@ -209,6 +209,12 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
     inspectLine(start),
   ]);
 }
+
+/** A stop's start by name: an older binary recorded the stop, or the start, without an id. */
+const namedStop = <T extends { startId?: string }>(stop: T): T & { startId: string | null } => ({
+  ...stop,
+  startId: stop.startId ?? null,
+});
 
 const inspectLine = (start: StartName): string => `see the refusal: ${inspectStartCommand(start)}`;
 
@@ -364,7 +370,10 @@ export function stopCause({
 function oneMoreStartLine(limit: StoppedLimit): string {
   return limit.receiptId === undefined
     ? `one more start: an answer to an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`
-    : retryLine({ ...limit, receiptId: limit.receiptId }, { reason: 'start_limit', limit });
+    : retryLine(
+        { ...namedStop(limit), receiptId: limit.receiptId },
+        { reason: 'start_limit', limit }
+      );
 }
 
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
@@ -457,7 +466,7 @@ export function runStopRecordLines(
           limitText(limit),
           ...(limit.receiptId === undefined
             ? []
-            : [inspectLine({ startId: limit.startId, receiptId: limit.receiptId })]),
+            : [inspectLine({ ...namedStop(limit), receiptId: limit.receiptId })]),
           oneMoreStartLine(limit),
         ]),
     ...refusedStartLines(refused),

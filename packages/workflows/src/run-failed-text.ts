@@ -7,7 +7,7 @@ import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
-import { inspectStartCommand } from './start-commands';
+import { inspectStartCommand, startText } from './start-commands';
 import type { OpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
@@ -188,7 +188,7 @@ export function describeOpenRestart(restart: OpenRestart): {
   const { status, runId, startId, receiptId } = restart;
   if (runId === null)
     return {
-      standing: `recorded as ${startId === null ? `receipt ${receiptId}` : `start ${startId}`} and waits for its host to prepare it`,
+      standing: `recorded as ${startText({ startId, receiptId })} and waits for its host to prepare it`,
       inspect: inspectStartCommand(restart),
     };
   return {

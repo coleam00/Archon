@@ -8,7 +8,7 @@ import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refus
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StartStanding } from '@archon/workflows/schemas/start-acceptance';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
-import { inspectStartCommand } from '@archon/workflows/start-commands';
+import { inspectStartCommand, startSubject } from '@archon/workflows/start-commands';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
@@ -212,7 +212,7 @@ async function readBack(
       inspected,
     };
   const startId = onlyStartId(inspected);
-  const recorded = `The start is recorded as ${startId === null ? `receipt ${receiptId}` : startId}`;
+  const recorded = `${startSubject({ startId, receiptId })} is recorded`;
   const unread = unreadBindings(inspected);
   if (unread !== undefined)
     return {

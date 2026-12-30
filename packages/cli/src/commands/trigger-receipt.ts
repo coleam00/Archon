@@ -288,14 +288,14 @@ export async function drainReceipt(
   receiptId: string,
   drain: (hostId: string) => Promise<void>
 ): Promise<void> {
-  let recorded: StartName = { receiptId };
+  let recorded: StartName = { startId: null, receiptId };
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
     // A receipt whose bindings do not read has no host to drain; `awaitOthersPreparation` fails it.
     if (!retained || (retained.bindings.length === 0 && retained.damagedBindings.length === 0))
       throw new Error('The retained receipt has no binding host.');
     const [fired] = [...retained.bindings, ...retained.damagedBindings];
-    recorded = { startId: fired?.startId, receiptId };
+    recorded = { startId: fired?.startId ?? null, receiptId };
     const hostIds = retained.bindings.map(binding => {
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;

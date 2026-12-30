@@ -246,13 +246,9 @@ function queuedLines(
   return lines;
 }
 
-/** The id a start's line leads with: its own, or its receipt's when an older binary recorded none. */
-const listedId = ({ startId, receiptId }: { startId: string | null; receiptId: string }): string =>
-  startId === null ? `receipt ${receiptId}` : `start ${startId}`;
-
 /** A start not yet prepared: kept by the install hold, or waiting for its host's drain. */
 function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: boolean): string[] {
-  const head = `  ${listedId(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
+  const head = `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
   if (held) return [`${head}, waits for the holds above`];
   if (start.hostId === null)
     return [`${head}, names no host; ${inspectStartCommand(start)} shows it`];
@@ -268,7 +264,7 @@ function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: bool
  */
 function preparingLines(start: ItemPreparingStart): string[] {
   return [
-    `  ${listedId(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
+    `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
     `            If that process has stopped: ${recoverPreparationCommand(start, start.ownerId)}, then drain the host.`,
   ];
 }
@@ -321,7 +317,7 @@ function optionalSection(title: string, lines: string[]): string[] {
 
 /** A start withdrawn before it ran. */
 function withdrawnLine(start: WindowItem['withdrawn'][number]): string {
-  return `  ${listedId(start)}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
+  return `  ${startText(start)}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
 }
 
 /** One binding's start limit on the item; at 0 left its next start is refused. */

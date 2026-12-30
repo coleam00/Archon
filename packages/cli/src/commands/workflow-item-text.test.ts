@@ -669,7 +669,7 @@ test('a withdrawn start is listed on its own, not as waiting', () => {
   const lines = itemReadLines({ ...read, queued: [], withdrawn: [start] }, SERVED);
   expect(lines[lines.indexOf('Waiting to start:') + 1]).toBe('  none');
   expect(lines[lines.indexOf('Withdrawn starts:') + 1]).toBe(
-    '  receipt receipt-1  build  binding build, received 2026-11-01T09:40Z'
+    '  the start of receipt receipt-1 (binding build)  build  binding build, received 2026-11-01T09:40Z'
   );
   expect(itemReadLines(read, SERVED)).not.toContain('Withdrawn starts:');
 });

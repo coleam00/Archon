@@ -412,7 +412,7 @@ test('trigger preparation recovery requires confirmation and the recorded owner 
   const owner = { receiptId: receipt.receipt.id, bindingId: binding.bindingId, ownerId: 'owner' };
   expect(await store.claimStartBindingPreparation(owner)).toBe(true);
   const claimed = await store.getStartReceipt(owner.receiptId);
-  const printed = recoverPreparationCommand(owner, owner.ownerId);
+  const printed = recoverPreparationCommand({ startId: null, ...owner }, owner.ownerId);
   const nextOwner = { ...owner, ownerId: 'next-owner' };
 
   // Without --yes nothing is reset.

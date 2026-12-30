@@ -223,13 +223,13 @@ describe('wait --item', () => {
 
       expect(await wait(false)).toBe(3);
       expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
-        `Timed out waiting on start of receipt ${RETURNED_START.receiptId} (plan) — still pending.`
+        `Timed out waiting on the start of receipt ${RETURNED_START.receiptId} (plan) — still pending.`
       );
 
       returnStart(host, { status: 'complete', withdrawn: true });
       expect(await wait(false)).toBe(1);
       expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
-        `No run came of start of receipt ${RETURNED_START.receiptId} (plan).\nThe start was withdrawn before it ran.`
+        `No run came of the start of receipt ${RETURNED_START.receiptId} (plan).\nThe start was withdrawn before it ran.`
       );
     });
   });

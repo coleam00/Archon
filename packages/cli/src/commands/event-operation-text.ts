@@ -5,6 +5,7 @@ import type {
   ListedClockRule,
   ListedEventBinding,
 } from '@archon/core/workflows/events-read';
+import { inspectStartCommand } from '@archon/workflows/start-commands';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { OperationText } from './operator-operations';
 
@@ -48,13 +49,18 @@ function bindingLines(binding: ListedEventBinding): string[] {
   ];
 }
 
-function lastTimeText({ standing, recordedAt, receiptId }: ListedClockRule['last']): string {
+function lastTimeText({
+  standing,
+  recordedAt,
+  startId,
+  receiptId,
+}: ListedClockRule['last']): string {
   if (standing === 'before_rule')
     return 'before the rule was added or changed, so it starts nothing';
   if (standing === 'owed') return 'not started';
-  return recordedAt === null
+  return recordedAt === null || receiptId === null
     ? 'started by hand'
-    : `start recorded ${recordedAt} (archon start inspect ${receiptId})`;
+    : `start recorded ${recordedAt} (${inspectStartCommand({ startId, receiptId })})`;
 }
 
 const clockLines = ({ bindingId, workflow, timeZone, next, last, file }: ListedClockRule) => [

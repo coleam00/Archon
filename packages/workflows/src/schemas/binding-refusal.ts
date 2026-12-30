@@ -3,7 +3,12 @@ import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
-import { retryLine, retryStartCommand, withdrawCommand } from '../start-commands';
+import {
+  type ReceiptStartName,
+  retryLine,
+  retryStartCommand,
+  withdrawCommand,
+} from '../start-commands';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { OPERATOR_START_BINDING_ID } from './resource-start';
@@ -220,15 +225,12 @@ function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): st
   }
 }
 
-/** What names a refused start to its commands; `startId` is absent on a stop an older binary recorded. */
-type RefusedStartName = { startId?: string | null; receiptId: string; bindingId: string };
-
 /**
  * What to fix for the messages a rule refused (`RefusedMessages`), and what then starts them: one
  * retry for those Archon kept, up to the newest, which `start` names, and the source for the others.
  */
 export function refusedMessagesFixLines(
-  start: RefusedStartName & NonNullable<Parameters<typeof refusalRoute>[0]>,
+  start: ReceiptStartName & NonNullable<Parameters<typeof refusalRoute>[0]>,
   { count, kept }: Pick<RefusedMessages, 'count' | 'kept'>
 ): string[] {
   const fix = `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`;
@@ -291,7 +293,7 @@ export function refusalRouteLine(
  * (`retryLine`).
  */
 export function retryOrRouteLine(
-  start: RefusedStartName,
+  start: ReceiptStartName,
   refusal: Parameters<typeof refusalRouteLine>[0] & Parameters<typeof retryLine>[1],
   retryable: boolean
 ): string {

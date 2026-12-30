@@ -6,6 +6,7 @@ import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import { startText } from '@archon/workflows/start-commands';
 import { writeStdout } from '../utils/stdout';
 
 /**
@@ -81,8 +82,10 @@ async function oweClockStarts(
     if (json && started.length > 0)
       await writeStdout(`${JSON.stringify({ ok: true, action: 'observe', clock: started })}\n`);
     else
-      for (const { bindingId, scheduledFor, receiptId } of started)
-        console.log(`observe: ${bindingId} is due (${scheduledFor}), receipt ${receiptId}`);
+      for (const start of started)
+        console.log(
+          `observe: ${start.bindingId} is due (${start.scheduledFor}), recorded as ${startText(start)}`
+        );
     for (const { file, error } of news) await say(error, file);
     return failures.length === 0;
   } catch (error) {

@@ -49,6 +49,9 @@ function handOffText(result: HandOffRetryResult): string[] {
 
 /** How to read each start `start` made; the receipt when a file bound none. */
 function seeIt({ receiptId, bindings }: AttentionStart): string[] {
-  const names = bindings.length === 0 ? [{ receiptId }] : bindings.map(b => ({ ...b, receiptId }));
+  const names =
+    bindings.length === 0
+      ? [{ startId: null, receiptId }]
+      : bindings.map(b => ({ ...b, receiptId }));
   return names.map(name => `See it: ${inspectStartCommand(name)}`);
 }

@@ -10,7 +10,7 @@ import type { itemOperationEntries } from '@archon/core/operations/item-operatio
 import type { ItemListEntry, ItemWaitsOn } from '@archon/workflows/item-list';
 import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
-import { inspectStartCommand } from '@archon/workflows/start-commands';
+import { inspectStartCommand, startText } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
 import { minute, openConditionText, prioritySourceText } from './workflow-item-text';
 
@@ -27,7 +27,7 @@ const START_WAITS_FOR: Record<NonNullable<StartWait['waitsFor']>, string> = {
 type StartWait = Extract<ItemWaitsOn, { on: 'start' }>;
 
 /** A start on the item that has not begun, and what it is known to wait for. */
-function startText({ state, id, workflow, ahead, waitsFor }: StartWait): string {
+function waitingStartText({ state, id, workflow, ahead, waitsFor }: StartWait): string {
   const behind = ahead === undefined || ahead === 0 ? '' : `, ${String(ahead)} ahead`;
   const on = waitsFor === undefined ? '' : `, waits for ${START_WAITS_FOR[waitsFor]}`;
   return `${state} start of ${workflow ?? '(workflow unreadable)'} ${id}${behind}${on}`;
@@ -51,7 +51,7 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
     case 'item':
       return `item ${wait.item.key}, which is open`;
     case 'start':
-      return startText(wait);
+      return waitingStartText(wait);
     case 'hold':
       return wait.until === null
         ? `the hold on ${describeHoldScope(wait.target)} (${wait.id})`
@@ -96,12 +96,12 @@ export const ITEM_OPERATION_TEXT: {
         status === 'admitted'
           ? `Run ${runId ?? ''} is admitted; watch it with \`archon workflow get ${runId ?? ''}\`.`
           : status === 'queued'
-            ? `Its start ${runId ?? ''} is queued; see what it waits for with \`${inspectStartCommand({ receiptId, startId: runId })}\`.`
+            ? `Its start ${runId ?? ''} is queued; see what it waits for with \`${inspectStartCommand({ startId, receiptId })}\`.`
             : `Its start is not prepared yet: the next drain of host ${hostId ?? 'its binding names'} prepares it.`;
       return [
         `Ordered item ${item.key} in project ${project.name}: ${workflowName}.`,
         stands,
-        `Start: ${startId ?? receiptId}`,
+        `Recorded as ${startText({ startId, receiptId })}.`,
       ].join('\n');
     },
   },

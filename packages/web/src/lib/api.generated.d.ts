@@ -16136,6 +16136,8 @@ export interface components {
             /** @enum {string} */
             standing: 'recorded' | 'before_rule' | 'owed';
             recordedAt: string | null;
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
             receiptId: string | null;
           };
         }[];
