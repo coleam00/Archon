@@ -1842,6 +1842,29 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures
   ON remote_agent_workflow_runs(item_id)
   WHERE item_id IS NOT NULL AND status = 'failed' AND parent_run_id IS NULL
     AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
+-- The failures on no item that have not ended (`unendedNoItemFailure` in item-failures.ts), by the
+-- timer each belongs to, so attention's read and a timer's end never visit the run history.
+-- As above, the index's absence says this database has not run the UPDATE before it, which ends
+-- the failures a later run of the same workflow on no item in the project had hidden, or every old
+-- one would be listed. Never rename or drop the index: that would run the marking again.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures_no_item') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND ((r.metadata->>'run_failed') IS NOT NULL
+     OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed')
+   AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                WHERE n.workflow_name = r.workflow_name
+                  AND n.codebase_id IS NOT DISTINCT FROM r.codebase_id
+                  AND n.item_id IS NULL AND n.parent_run_id IS NULL
+                  AND (n.started_at, n.id) > (r.started_at, r.id));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
+  ON remote_agent_workflow_runs((metadata->'timer'->>'sourceInstanceId'), (metadata->'timer'->>'bindingId'))
+  WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
 -- when each ended. Expression and predicates are spelled as the read spells them.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed

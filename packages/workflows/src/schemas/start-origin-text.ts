@@ -19,6 +19,8 @@ export function startCauseText(cause: StartCause): string {
       return `restart of run ${cause.runId.slice(0, 8)}`;
     case 'operator_start':
       return 'started by an operator';
+    case 'timer':
+      return 'by its timer';
     case 'receipt':
       return `trigger ${cause.sourceInstanceId}`;
   }

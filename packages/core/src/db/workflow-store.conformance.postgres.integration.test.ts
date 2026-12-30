@@ -52,6 +52,7 @@ import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conf
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
+import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
@@ -197,12 +198,21 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         expect(newest).not.toContain(OBSERVES_ITEM_METADATA_KEY);
       }
       // Both reads of failures take each named item's open ones from the index of those alone.
-      for (const read of [stoppedItemRunsSql, runFailuresSql]) {
+      const scopedFailures: typeof stoppedItemRunsSql = (params, scope) =>
+        runFailuresSql(params, ids(), scope);
+      for (const read of [stoppedItemRunsSql, scopedFailures]) {
         const params: unknown[] = [];
         const plan = await explain(read(params, { runs: ids(), items: ids() }), params);
         const open = node(plan, 'f');
         expect(open).toContain('using idx_workflow_runs_open_failures');
         expect(open).not.toContain(RUN_FAILED_METADATA_KEY);
+      }
+      // On no item, the whole read visits open failures only, and a scoped one those of the named
+      // runs' timers.
+      for (const scope of [undefined, { runs: ids(), items: [] }]) {
+        const params: unknown[] = [];
+        const plan = (await explain(runFailuresSql(params, [], scope), params)).join('\n');
+        expect(plan).toContain('idx_workflow_runs_open_failures_no_item');
       }
       // An item's active links are read from each side's partial index, so its ended link
       // history costs nothing.
@@ -559,6 +569,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
+  describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);

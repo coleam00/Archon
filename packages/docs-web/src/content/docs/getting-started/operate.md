@@ -52,7 +52,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 |---|---|---|
 | `ask` | A question from a run | Answer it |
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
-| `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
+| `run_failed` | A failed run that no `stopped` entry covers, such as [one on no item](#when-a-failure-on-no-item-closes). The failures of one timer are one entry | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
 | `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
@@ -82,6 +82,15 @@ A failed run on an item is listed as `stopped`, or as `run_failed` when it only 
 - The item merges, or you end it with `archon item end`. The failure stays closed when work starts on the item again. A run that failed at launch usually stays listed.
 
 A question or a wait on the item does not hide the failure. While a restart or resume of the run waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw the restart, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
+
+### When a failure on no item closes
+
+A failed run on no item stays listed until the same work completes later, or you abandon it. What the same work is depends on what started the run:
+
+- **A [timer](/guides/triggers/#what-a-timer-needs):** every run of that timer. Its failures are one entry, which says how often it failed and since when, and shows the newest failure. The timer's next run that completes closes it. A run that only started closes nothing. Abandoning the run that the entry names closes every failure in it, and the next one that fails opens a new entry.
+- **Anything else,** such as a message, a command or another run: only that run. Each failure is an entry of its own, and no other run of the workflow closes it. Its resume, its restart or a run that `--supersedes` it does, once that completes. A run that `--adopt`s it does not.
+
+While a restart or resume waits or runs, the failure it repairs is not listed. If you cancel or withdraw the restart, it is listed again. Deleting old runs brings no closed failure back.
 
 ## Answer a question
 
@@ -136,7 +145,7 @@ These four commands accept the short id that `workflow runs` prints, when you ar
 
 ## Find what failed
 
-A failed run on no item leaves attention when the same workflow starts again. For work that nobody watches, run the first command every day, with `--since 1d`:
+Attention lists the failures that are still open. These commands also list the ones that a later run or a person has closed:
 
 ```bash
 archon workflow runs --all --since 7d --failed            # what failed in that time, and why

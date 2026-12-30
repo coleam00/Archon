@@ -127,8 +127,9 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
   });
 
   test('an upgrade ends the failures the earlier rule had closed for good, once', async () => {
-    // A database from before the stored end has no such index.
+    // A database from before the stored end has neither index.
     await scratch.query('DROP INDEX idx_workflow_runs_open_failures');
+    await scratch.query('DROP INDEX idx_workflow_runs_open_failures_no_item');
     await expectOpenFailuresUpgrade({
       query: async sql => (await scratch.query<Record<string, unknown>>(sql)).rows,
       upgrade: async () => {

@@ -7,7 +7,10 @@
 import {
   observesItemRecorded,
   OUTLASTED_BY_METADATA_KEY,
+  readRunTimer,
   RUN_FAILED_METADATA_KEY,
+  RUN_TIMER_METADATA_KEY,
+  type RunTimer,
 } from '@archon/workflows/schemas/item-role';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, getDialect } from './connection';
@@ -89,8 +92,17 @@ export async function recordOutlasted(query: Query, runId: string): Promise<void
  * term for term: SQLite uses a partial index only when the read states its predicate as written.
  */
 export function unendedItemFailure(alias: string): string {
+  return unendedFailure(alias, 'IS NOT NULL');
+}
+
+/** The same for a run on no item, and the predicate of `idx_workflow_runs_open_failures_no_item`. */
+export function unendedNoItemFailure(alias: string): string {
+  return unendedFailure(alias, 'IS NULL');
+}
+
+function unendedFailure(alias: string, item: 'IS NULL' | 'IS NOT NULL'): string {
   const differs = getDatabaseType() === 'sqlite' ? 'IS NOT' : 'IS DISTINCT FROM';
-  return `${alias}.item_id IS NOT NULL AND ${alias}.status = 'failed' AND ${alias}.parent_run_id IS NULL
+  return `${alias}.item_id ${item} AND ${alias}.status = 'failed' AND ${alias}.parent_run_id IS NULL
              AND ${recordedText(`${alias}.metadata`, RUN_FAILED_METADATA_KEY)} ${differs} ${endedValue()}`;
 }
 
@@ -115,7 +127,7 @@ export const noScheduledResume = (alias: string): string =>
  * has not ended, with no scheduled resume and an outcome that is not unknown. The one rule for
  * which failures on an item attention lists, as a stop or as a failed run. Nothing else on the
  * item is asked: a later step, an open ask or an open wait hides none. A repair of it that waits
- * or runs does (`failuresUnderRepair`), which `workflows/listed-stops.ts` holds back.
+ * or runs does (`runsUnderRepair`), which `workflows/listed-stops.ts` holds back.
  */
 export function openItemFailure(alias: string): string {
   return `${unendedItemFailure(alias)}
@@ -123,24 +135,20 @@ export function openItemFailure(alias: string): string {
 }
 
 /**
- * SQL true when run `later` closes the failure of run `failed` on no item: a top-level run of
- * the same workflow on no item in the same project that started after it. That covers a restart
- * and the next scheduled run alike.
+ * SQL true when run `alias` is an open failure on no item, by the same terms as `openItemFailure`.
+ * Such a failure ends with the runs it is one failure with, and with its timer's next run that
+ * completes (`endFailuresAfter`); no other run of its workflow ends it.
  */
-export function laterRunOfSameWork(later: string, failed: string, tie: string): string {
-  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
-  return `${later}.workflow_name = ${failed}.workflow_name
-             AND ${failed}.item_id IS NULL AND ${later}.item_id IS NULL
-             AND ${later}.parent_run_id IS NULL
-             AND ${later}.codebase_id ${same} ${failed}.codebase_id
-             AND ${startedAfter(later, failed, tie)}`;
+export function openNoItemFailure(alias: string): string {
+  return `${unendedNoItemFailure(alias)}
+             AND ${outcomeKnown(alias)} AND ${noScheduledResume(alias)}`;
 }
 
-/** SQL true when run `later` started after run `earlier`, in the order the stops use. */
-function startedAfter(later: string, earlier: string, tie: string): string {
-  return `${later}.started_at >= ${earlier}.started_at
-             AND (${later}.started_at > ${earlier}.started_at
-               OR (${later}.started_at = ${earlier}.started_at AND ${later}.${tie} > ${earlier}.${tie}))`;
+/** SQL for the pair that names the timer of run `alias` (`RUN_TIMER_METADATA_KEY`), each NULL for none. */
+export function timerColumns(alias: string): [sourceInstanceId: string, bindingId: string] {
+  const column = (key: keyof RunTimer): string =>
+    recordedText(`${alias}.metadata`, `${RUN_TIMER_METADATA_KEY}.${key}`);
+  return [column('sourceInstanceId'), column('bindingId')];
 }
 
 /**
@@ -164,12 +172,25 @@ async function endFailures(query: Query, which: string, params: readonly unknown
 }
 
 /**
- * Inside the write that ends run `runId`, end the failures on its item that its end answers. A
- * completed step ends every one, whichever workflow failed: the item moved on. "Later" is this
- * write's to say, as it ends the runs that are failed when it commits: no clocks are compared. A
- * completed run that observes the item is no step, and a run that failed moved nothing on: each
- * ends only the failures it is one with (`runsOfOneFailure`), so of a run and its restarts the
- * last to fail is the one entry. A failure with an unknown outcome is left to its resume or abandon.
+ * End the failures of `timer` on no item that `which` matches. They are found by the timer's two
+ * values, never by id: a timer can have thousands.
+ */
+async function endTimerFailures(query: Query, timer: RunTimer, which: string): Promise<void> {
+  const [source, binding] = timerColumns('remote_agent_workflow_runs');
+  await endFailures(query, `${which} AND ${source} = $1 AND ${binding} = $2`, [
+    timer.sourceInstanceId,
+    timer.bindingId,
+  ]);
+}
+
+/**
+ * Inside the write that ends run `runId`, end the failures its end answers. "Later" is this
+ * write's to say, as it ends the runs that are failed when it commits: no clocks are compared.
+ * Every run ends the failures it is one with (`runsOfOneFailure`), so of a run and its restarts
+ * the last to fail is the one entry. A completed step also ends every failure on its item,
+ * whichever workflow failed: the item moved on. A completed run that observes the item is no step.
+ * A completed run of a timer also ends that timer's failures on no item. A failure with an unknown
+ * outcome is left to its resume or abandon.
  */
 export async function endFailuresAfter(
   query: Query,
@@ -182,17 +203,22 @@ export async function endFailuresAfter(
       [runId]
     )
   ).rows[0];
-  if (row === undefined || row.item_id === null || row.parent_run_id !== null) return;
-  const metadata = normalizeMetadata(row.metadata, { workflowRunId: runId });
-  const params: unknown[] = [row.item_id];
+  if (row === undefined || row.parent_run_id !== null) return;
   const runs = 'remote_agent_workflow_runs';
-  const onItem = `${runs}.item_id = $1 AND ${outcomeKnown(runs)}`;
-  if (ended === 'completed' && !observesItemRecorded(metadata))
-    return endFailures(query, onItem, params);
   const same = (await runsOfOneFailure(query, [runId])).get(runId) ?? [];
   const others = [...same].filter(id => id !== runId);
-  if (others.length === 0) return;
-  await endFailures(query, `${onItem} AND ${runs}.id IN (${sqlInList(params, others)})`, params);
+  if (others.length > 0) {
+    const params: unknown[] = [];
+    const ids = sqlInList(params, others);
+    await endFailures(query, `${outcomeKnown(runs)} AND ${runs}.id IN (${ids})`, params);
+  }
+  if (ended !== 'completed') return;
+  const metadata = normalizeMetadata(row.metadata, { workflowRunId: runId });
+  if (row.item_id !== null && !observesItemRecorded(metadata))
+    await endFailures(query, `${outcomeKnown(runs)} AND ${runs}.item_id = $1`, [row.item_id]);
+  const timer = readRunTimer(metadata);
+  if (timer !== undefined)
+    await endTimerFailures(query, timer, `${unendedNoItemFailure(runs)} AND ${outcomeKnown(runs)}`);
 }
 
 interface EndedRunRow {
@@ -203,12 +229,25 @@ interface EndedRunRow {
 
 /**
  * Inside the write that abandons the failed runs `ids`, end their failures, one with an unknown
- * outcome included: a person closed them.
+ * outcome included: a person closed them. One that is an open failure of a timer closes every
+ * open failure of that timer, since they are one entry; the other runs stay failed. A run whose
+ * failure had already ended closes nothing else.
  */
 export async function endAbandonedFailures(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   const params: unknown[] = [];
-  await endFailures(query, `remote_agent_workflow_runs.id IN (${sqlInList(params, ids)})`, params);
+  const list = sqlInList(params, ids);
+  const runs = 'remote_agent_workflow_runs';
+  const [source, binding] = timerColumns('r');
+  // Read before the failures end, which is what says each was open.
+  const timers = await query<{ source: string; binding: string }>(
+    `SELECT DISTINCT ${source} AS source, ${binding} AS binding FROM ${runs} r
+      WHERE r.id IN (${list}) AND ${openNoItemFailure('r')} AND ${source} IS NOT NULL`,
+    params
+  );
+  await endFailures(query, `${runs}.id IN (${list})`, params);
+  for (const { source: sourceInstanceId, binding: bindingId } of timers.rows)
+    await endTimerFailures(query, { sourceInstanceId, bindingId }, openNoItemFailure(runs));
 }
 
 /**
@@ -223,24 +262,5 @@ export async function endFailuresOnEndedItem(query: Query, itemId: string): Prom
     query,
     `${runs}.item_id = $1 AND ${outcomeKnown(runs)} AND NOT (${failedAtLaunch(runs)})`,
     [itemId]
-  );
-}
-
-/**
- * Before deleting runs, end the failures on no item that a deleted run closed
- * (`laterRunOfSameWork`): without that run the old failure would be listed again. A failure on
- * an item needs no such write: what closes it stored its end.
- */
-export async function closeRunFailuresBefore(query: Query, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
-  const params: unknown[] = [];
-  const runs = 'remote_agent_workflow_runs';
-  await endFailures(
-    query,
-    `EXISTS (
-          SELECT 1 FROM ${runs} n
-           WHERE n.id IN (${sqlInList(params, ids)})
-             AND ${laterRunOfSameWork('n', runs, getDialect().rowOrderTieBreaker)})`,
-    params
   );
 }

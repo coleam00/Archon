@@ -7,7 +7,6 @@
 import {
   CANCELLED_REASON_METADATA_KEY,
   EXECUTION_OWNER_METADATA_KEY,
-  initialRunMetadata,
   mutableRunMetadata,
 } from '@archon/workflows/schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
@@ -86,6 +85,7 @@ import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { endFailuresAfter, recordOutlasted } from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
+import { newRunMetadata } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { closeAbandonedFailures, takeRefusedRestarts } from './withdrawn-starts';
 
@@ -102,7 +102,7 @@ export async function insertWorkflowRun(
   prepared?: { itemId: string | null }
 ): Promise<WorkflowRun> {
   validateWorkflowWaitMetadata(data.metadata);
-  const metadataJson = serializeRunMetadata(initialRunMetadata(data.metadata, data.parent_run_id));
+  const metadataJson = serializeRunMetadata(await newRunMetadata(query, data));
   const origin = workflowRunOriginSchema.parse(data.origin ?? {});
   if (origin.conversationId) assertPublicConversation(origin.conversationId);
   if (origin.parentConversationId) assertPublicConversation(origin.parentConversationId);

@@ -2,11 +2,11 @@
  * Stopped items and failures, read for the attention queue. A stop that is no failure is a
  * completed run that recorded one in the write that completed it (`item_stopped` in the run's
  * metadata, see `itemStoppedMetadata`) or whose asks or waits all closed, or a run cancelled
- * while it was live, each while its item stands at it (`standingStep`). A failure on an item is
- * listed until its stored end, which `item-failures.ts` owns.
+ * while it was live, each while its item stands at it (`standingStep`). A failure, on an item or
+ * on none, is listed until its stored end, which `item-failures.ts` owns.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import type { StoppedItemRunsScope } from '@archon/workflows/store';
+import type { RunFailure, StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   formOfSource,
   RESTART_BINDING_ID,
@@ -25,7 +25,11 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { isRecord } from '@archon/paths/record';
-import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
+import {
+  readRunTimer,
+  RUN_FAILED_METADATA_KEY,
+  runFailureListed,
+} from '@archon/workflows/schemas/item-role';
 import {
   refusedStartRetryable,
   type RefusalCause,
@@ -37,13 +41,14 @@ import { liveStepOn, recordedText, stepRun } from './item-step';
 import {
   failedAtLaunch,
   failureEnded,
-  laterRunOfSameWork,
   noScheduledResume,
   openItemFailure,
-  outcomeKnown,
+  openNoItemFailure,
   standingStep,
   stopReason,
+  timerColumns,
   unendedItemFailure,
+  unendedNoItemFailure,
 } from './item-failures';
 import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
@@ -54,6 +59,7 @@ import {
 } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
+import { toIsoTimestamp } from './timestamps';
 
 /**
  * The stops (see `IWorkflowStore.listStoppedItemRuns`), of three kinds.
@@ -117,44 +123,74 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
 }
 
 /**
- * The runs a scoped read decides on, as `FROM` text that reads them as `r`: the runs `scope`
- * names, the open failures on the items it names, and, for the stops, the step each named item
- * stands at (`standingStep`). The rule lists no other run of an item, so these are every run the scope covers; which
- * items a change can show or hide one on is the caller's to say (`itemsAffectedBy`). The read
- * costs what the named runs and items cost, not what the run history does. The candidates come
- * first in a CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's OR
- * of statuses, its planner chose the status index past a handful of ids and read the history.
+ * The runs a scoped read decides on, as `FROM` text that reads them as `r`: those `candidates`
+ * select as `scoped_id`. The read costs what the named runs and items cost, not what the run
+ * history does. The candidates come first in a CROSS JOIN, which SQLite never reorders: given
+ * `r.id IN (...)` beside the rule's OR of statuses, its planner chose the status index past a
+ * handful of ids and read the history.
  */
-function scopedRuns(
-  params: unknown[],
-  { runs, items }: StoppedItemRunsScope,
-  { standing }: { standing: boolean }
-): string {
-  const step = standingStep('t.id');
-  const candidates = [
-    ...(runs.length > 0
-      ? [
-          `SELECT id AS scoped_id FROM remote_agent_workflow_runs
-            WHERE id IN (${sqlInList(params, runs)})`,
-        ]
-      : []),
-    ...(items.length > 0
-      ? [
-          `SELECT f.id AS scoped_id
-             FROM remote_agent_items t CROSS JOIN remote_agent_workflow_runs f
-            WHERE t.id IN (${sqlInList(params, items)})
-              AND f.item_id = t.id AND ${unendedItemFailure('f')}`,
-        ]
-      : []),
-    ...(items.length > 0 && standing
-      ? [
-          `SELECT ${getDatabaseType() === 'sqlite' ? step : `CAST(${step} AS UUID)`} AS scoped_id
-             FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, items)})`,
-        ]
-      : []),
-  ];
+function scopedRuns(candidates: readonly string[]): string {
   return `(${candidates.join(' UNION ')}) c
      CROSS JOIN remote_agent_workflow_runs r`;
+}
+
+/** The runs `scope` names, when it names any. */
+function namedRuns(params: unknown[], { runs }: StoppedItemRunsScope): string[] {
+  return runs.length === 0
+    ? []
+    : [
+        `SELECT id AS scoped_id FROM remote_agent_workflow_runs
+            WHERE id IN (${sqlInList(params, runs)})`,
+      ];
+}
+
+/**
+ * The runs `scope` names and the open failures on the items it names: with the step each item
+ * stands at (`itemSteps`), every run on an item the scope covers. Which items a change can show or
+ * hide one on is the caller's to say (`itemsAffectedBy`).
+ */
+function namedRunsAndItemFailures(params: unknown[], scope: StoppedItemRunsScope): string[] {
+  const named = namedRuns(params, scope);
+  return scope.items.length === 0
+    ? named
+    : [
+        ...named,
+        `SELECT f.id AS scoped_id
+             FROM remote_agent_items t CROSS JOIN remote_agent_workflow_runs f
+            WHERE t.id IN (${sqlInList(params, scope.items)})
+              AND f.item_id = t.id AND ${unendedItemFailure('f')}`,
+      ];
+}
+
+/** The step each item `scope` names stands at (`standingStep`). */
+function itemSteps(params: unknown[], { items }: StoppedItemRunsScope): string[] {
+  const step = standingStep('t.id');
+  return items.length === 0
+    ? []
+    : [
+        `SELECT ${getDatabaseType() === 'sqlite' ? step : `CAST(${step} AS UUID)`} AS scoped_id
+             FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, items)})`,
+      ];
+}
+
+/**
+ * The runs `scope` names and the open failures of each one's timer, so a scoped read counts what
+ * the whole read does.
+ */
+function namedRunsAndTimerFailures(params: unknown[], scope: StoppedItemRunsScope): string[] {
+  const [source, binding] = timerColumns('f');
+  const [namedSource, namedBinding] = timerColumns('n');
+  const named = namedRuns(params, scope);
+  return named.length === 0
+    ? []
+    : [
+        ...named,
+        `SELECT f.id AS scoped_id
+             FROM remote_agent_workflow_runs n CROSS JOIN remote_agent_workflow_runs f
+            WHERE n.id IN (${sqlInList(params, scope.runs)})
+              AND ${source} = ${namedSource} AND ${binding} = ${namedBinding}
+              AND ${unendedNoItemFailure('f')}`,
+      ];
 }
 
 /**
@@ -172,7 +208,7 @@ export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsSco
   const from =
     scope === undefined
       ? 'remote_agent_workflow_runs r'
-      : scopedRuns(params, scope, { standing: true });
+      : scopedRuns([...namedRunsAndItemFailures(params, scope), ...itemSteps(params, scope)]);
   const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from}
@@ -220,41 +256,81 @@ function endedStepStop(alias: string): string {
 }
 
 /**
- * The failed runs attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`):
- * a run that observes its item, a top-level run on no item, or one that failed at launch
- * (`runFailureListed`). On an item each is listed by the rule every failure there is
- * (`openItemFailure`). On no item nothing later completes a step, so a later run of the same
- * work closes it (`laterRunOfSameWork`), as its resume or its abandon does. With `scope`, only
- * the runs it covers.
+ * The failures attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`): of a
+ * run that observes its item, a top-level run on no item, or one that failed at launch
+ * (`runFailureListed`). Each is listed until its stored end, by one rule on an item
+ * (`openItemFailure`) and on none (`openNoItemFailure`), and the open failures of one timer on no
+ * item are one entry: its newest run, with how many there are and when the first was. The runs
+ * `held` are left out, of the count too. With `scope`, only the entries it covers.
  */
 export async function listRunFailures(
+  held: ReadonlySet<string>,
   scope?: StoppedItemRunsScope
-): Promise<AttentionRead<WorkflowRun>[]> {
+): Promise<AttentionRead<RunFailure>[]> {
   if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
   const params: unknown[] = [];
-  const result = await pool.query<WorkflowRunRow>(runFailuresSql(params, scope), params);
-  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run));
+  const { rows } = await pool.query<RunFailureRow>(
+    runFailuresSql(params, [...held], scope),
+    params
+  );
+  return rows.flatMap(readRunFailures);
 }
 
-/** The read behind `listRunFailures`, named so a test can explain it. */
-export function runFailuresSql(params: unknown[], scope?: StoppedItemRunsScope): string {
+/** The entry a row is; none for a run its record does not list (`runFailureListed`). */
+function readRunFailures({
+  failures,
+  first_failed_at: first,
+  ...row
+}: RunFailureRow): AttentionRead<RunFailure>[] {
+  return readableRuns([row]).flatMap((run): AttentionRead<RunFailure>[] => {
+    if ('type' in run) return [run];
+    if (!runFailureListed(run)) return [];
+    const timer = run.item_id === null ? readRunTimer(run.metadata) : undefined;
+    if (timer === undefined) return [{ run }];
+    const firstFailedAt = toIsoTimestamp(first);
+    return [{ run, timer: { ...timer, count: Number(failures), firstFailedAt } }];
+  });
+}
+
+type RunFailureRow = WorkflowRunRow & { failures: number | string; first_failed_at: string | Date };
+
+/**
+ * The read behind `listRunFailures`, named so a test can explain it. The failures on items and on
+ * none are read apart, so that each is found through the index that holds only those.
+ */
+export function runFailuresSql(
+  params: unknown[],
+  held: readonly string[] = [],
+  scope?: StoppedItemRunsScope
+): string {
   const tie = getDialect().rowOrderTieBreaker;
-  const from =
-    scope === undefined
-      ? 'remote_agent_workflow_runs r'
-      : scopedRuns(params, scope, { standing: false });
-  const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
-  // A superset of what runFailureListed reads, status included; it decides each row.
+  // A superset of what runFailureListed reads, status included; it decides each row. A run with a
+  // timer records `true` when it fails, so the count of a timer's failures is exact.
   const recorded = `(${recordedText('r.metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
              OR ${failedAtLaunch('r')})`;
-  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
-       FROM ${from}
-      WHERE ${where}((${openItemFailure('r')} AND ${recorded})
-        OR (r.item_id IS NULL AND r.status = 'failed' AND r.parent_run_id IS NULL
-          AND ${outcomeKnown('r')} AND ${noScheduledResume('r')} AND ${recorded}
-          AND NOT EXISTS (
-            SELECT 1 FROM remote_agent_workflow_runs n
-             WHERE ${laterRunOfSameWork('n', 'r', tie)})))
+  const from = (candidates: readonly string[] | undefined, index: string): string =>
+    candidates === undefined
+      ? `remote_agent_workflow_runs r${getDialect().indexedBy(index)} WHERE`
+      : `${scopedRuns(candidates)} WHERE r.id = c.scoped_id AND`;
+  const unheld = (): string =>
+    held.length === 0 ? '' : `AND r.id NOT IN (${sqlInList(params, held)})`;
+  const [source, binding] = timerColumns('r');
+  const entry = `PARTITION BY ${source}, ${binding}, CASE WHEN ${source} IS NULL THEN r.id END`;
+  const onItems = `SELECT r.id AS failed_id, 1 AS failures, r.completed_at AS first_failed_at, 1 AS newest
+         FROM ${from(scope && namedRunsAndItemFailures(params, scope), 'idx_workflow_runs_open_failures')} ${openItemFailure('r')}
+          AND ${recorded} ${unheld()}`;
+  const onNone =
+    (): string => `SELECT r.id, COUNT(*) OVER (${entry}), MIN(r.completed_at) OVER (${entry}),
+              ROW_NUMBER() OVER (${entry}
+                ORDER BY r.completed_at DESC, r.started_at DESC, r.${tie} DESC)
+         FROM ${from(scope && namedRunsAndTimerFailures(params, scope), 'idx_workflow_runs_open_failures_no_item')} ${openNoItemFailure('r')}
+          AND ${recorded} ${unheld()}`;
+  // A scope that names no run covers no failure on no item.
+  const branches = scope?.runs.length === 0 ? [onItems] : [onItems, onNone()];
+  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin, e.failures, e.first_failed_at
+       FROM (${branches.join(' UNION ALL ')}) e
+       JOIN remote_agent_workflow_runs r ON r.id = e.failed_id
+      WHERE e.newest = 1
       ORDER BY r.started_at, r.${tie}`;
 }
 

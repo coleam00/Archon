@@ -18,13 +18,13 @@
  * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
  * whose hand-off source run ended before the item's recorded merge.
  */
-import { readOpenRestarts } from './schemas/start-acceptance';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
   askItemRef,
   EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
+  timerFailedRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
@@ -418,7 +418,6 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getWorkflowRunForAttention'
     | 'getWorkflowRunItemIds'
     | 'listItemLinks'
-    | 'openRestarts'
   >;
 
 /**
@@ -427,9 +426,9 @@ export type RunFailedItemStore = ItemDoneStore &
  * a top-level run on no item, and a run that failed at launch, whatever its item's state except
  * a `checkout_handoff` launch failure whose hand-off source run ended before the item's recorded
  * merge. The one rule for the list, the read by ref and the watch: `listRunFailures` decides
- * which failures ended or are held back. None of them says where its
- * item stands (`itemStanding`). An entry for a run on no item whose restart is open carries it
- * (`openRestart`) and stays listed until that restart's run closes it.
+ * which failures ended or are held back, and which are one entry: those of one timer on no item,
+ * under one ref, with the newest as the failed run. None of them says where its item stands
+ * (`itemStanding`).
  * With `scope`, only the failures it covers, as `stoppedItems` reads its stops: a restart that is
  * cancelled lists the failure it held back again.
  */
@@ -437,38 +436,40 @@ export async function runFailedItems(
   store: RunFailedItemStore,
   scope?: AttentionScope
 ): Promise<AttentionRead<RunFailedQueueItem>[]> {
-  const runs = await store.listRunFailures(await stoppedRunsScope(store, scope));
-  const ids = runs.flatMap(run => (isAttentionDegraded(run) ? [] : [run.id]));
+  const failures = await store.listRunFailures(await stoppedRunsScope(store, scope));
+  const ids = failures.flatMap(failure => (isAttentionDegraded(failure) ? [] : [failure.run.id]));
   const events =
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
-  const restarts = await readOpenRestarts(store, ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
-  for (const run of runs) {
-    if (isAttentionDegraded(run)) {
-      items.push(run);
+  for (const failure of failures) {
+    if (isAttentionDegraded(failure)) {
+      items.push(failure);
       continue;
     }
+    const { run, timer } = failure;
+    const endedAt = run.completed_at?.toISOString() ?? null;
     if (await isRunFailureHidden(store, run)) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await codebaseFor({ store }, run, codebases);
-    const openRestart = restarts.get(run.id);
     items.push({
       kind: 'run_failed',
-      ref: runFailedRef(run.id),
+      ref: timer === undefined ? runFailedRef(run.id) : timerFailedRef(timer),
       project: projectRefForRun(run, codebase),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
       labels: {},
-      pausedAt: run.completed_at?.toISOString() ?? null,
+      pausedAt: endedAt,
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: failedStop(run, events.get(run.id) ?? [], []),
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
-      ...(openRestart === undefined ? {} : { openRestart }),
+      ...(timer === undefined
+        ? {}
+        : { timer: { ...timer, lastFailedAt: endedAt ?? timer.firstFailedAt } }),
     });
   }
   return items;
