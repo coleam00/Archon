@@ -578,6 +578,8 @@ export interface NodeLoadProblem {
 
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /** The scope the error came from, which discovery sets. In-process only: the API omits it. */
+  readonly source?: WorkflowSource;
   /**
    * The per-node problems `error` reports, when the failing check knows its node: node
    * schema validation and an empty command file. Other load errors name no node.
