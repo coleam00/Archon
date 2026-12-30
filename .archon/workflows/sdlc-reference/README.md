@@ -123,7 +123,7 @@ From a clone of the repository the pack works on. If you are an agent doing this
 ```bash
 archon ai default claude      # or codex, or pi: the agent that runs the stages
 archon doctor
-archon validate workflows
+archon validate workflows --all    # --all: the pack is bundled with Archon
 ```
 
 A forge plugin serves the repository's host. For github.com:
@@ -134,7 +134,7 @@ archon plugin add coleam00/Archon/plugins/forge-github
 
 **No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so. The setting comes from the base branch, so a change cannot replace the command. It can still change what the command runs, such as a Makefile or the tests, so review looks at those.
 
-`validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
+`validate workflows --all` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 
 ### 2. Run one issue by hand
 

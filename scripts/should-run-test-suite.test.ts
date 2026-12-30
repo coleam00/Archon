@@ -110,7 +110,7 @@ describe('test-suite change decision', () => {
     'packages/docs-web/src/content/docs/deployment/docker.md',
     '.archon/architecture.md',
     'packages/providers/src/codex/protocol/README.md',
-    'packages/docs-web/src/content/docs/reference/api.md',
+    'packages/docs-web/src/content/docs/reference/commands.md',
     'packages/docs-web/src/content/docs/guides/triggers.md',
     'packages/docs-web/src/content/docs/guides/event-sources.md',
     'packages/docs-web/src/content/docs/guides/items-and-stages.md',

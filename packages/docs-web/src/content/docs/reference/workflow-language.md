@@ -210,7 +210,7 @@ An input takes these keys:
 
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
-`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, asks, options, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
+`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
 
 ## Providers and models
 

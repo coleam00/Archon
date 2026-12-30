@@ -1,4 +1,3 @@
-import { stat } from 'fs/promises';
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
 import type { CliCaller } from '../utils/cli-caller';
@@ -41,15 +40,6 @@ export async function fail(json: boolean | undefined, message: string): Promise<
     console.error(message);
   }
   return 1;
-}
-
-/** True when `path` exists and is a directory (`validate workflows --workflow-source`). */
-export async function isPathDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /**

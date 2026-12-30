@@ -46,7 +46,6 @@ import {
   classifyExistingChildren,
   fanOutItemInput,
   fanOutLiveOrphanMessage,
-  findAmbiguousChild,
   findFanOutChildRuns,
   hashFanOutItem,
   indexExistingChildren,
@@ -54,6 +53,7 @@ import {
   unclaimedIndices,
   type FanOutChildState,
 } from './fan-out-children';
+import { settleInterruptedChildren } from './interrupted-child';
 import { joinAllSuccess, joinFanOutOutcomes } from './fan-out-join';
 import { buildFanOutOutcome } from './fan-out-outcome';
 
@@ -189,9 +189,9 @@ async function suspendOnHeldChildren(
  *     paused child keeps its slot (mapWithHeldSlots);
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
  *     child is unfinished, the parent pauses on a `children` wait listing them, and
- *     re-enters here when they finish. A `running`/`pending` child found on a recovery is
- *     ambiguous → the node fails WITHOUT auto-cancel (AGENTS.md "Do not guess lifecycle
- *     ownership"), surfacing a staleness-keyed wait/abandon action;
+ *     re-enters here when they finish. On a recovery, a child whose process is gone or
+ *     that never started is re-driven like a failed one (`settleInterruptedChild`); one a
+ *     process may still run is held;
  *   - EVERY index is spawned and every child runs to its own terminal state — no child's
  *     outcome ends another's — and only then does the join reduce: `all_success` (any
  *     failed/cancelled child fails the node) / `all_done` (aggregate all terminal if a
@@ -272,7 +272,7 @@ export async function executeFanOutWorkflowNode(
   };
 
   // Notify the platform immediately of a fan-out failure or pause (S3). Every early-failure
-  // branch uses this — items resolution, the child-lookup errors, the ambiguous-child
+  // branch uses this — items resolution, the child-lookup errors, the live-orphan
   // check and the join — so a fan-out failure never reaches the user through the
   // end-of-run digest alone.
   const notify = async (text: string): Promise<void> => {
@@ -323,7 +323,14 @@ export async function executeFanOutWorkflowNode(
     return writeCompleted('[]', undefined, undefined, []);
   }
 
-  // 3. Re-entry: index this node's existing children by child_index.
+  // 3. Re-entry: index this node's existing children by child_index. The node's own latest
+  //    lifecycle record tells a CONTINUATION (this node paused on its children, and one of
+  //    them finished) from a RECOVERY: an operator resuming a failed node, a crash, or a
+  //    first run. A recovery records the children the crash interrupted as failed.
+  const prior = ctx.unfinishedInvocations?.get(
+    nodeInvocationKey(stepName, ctx.loopGroupPath)
+  )?.lifecycle;
+  const continuing = prior?.status === 'suspended' && prior.point === 'fan_out';
   let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
     indexed = await indexExistingChildren(
@@ -334,6 +341,7 @@ export async function executeFanOutWorkflowNode(
       items,
       endOrphan
     );
+    if (!continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
     // store error was the single fan-out failure that reached the user only via the
@@ -344,25 +352,14 @@ export async function executeFanOutWorkflowNode(
   if (liveOrphan !== undefined)
     return failOnChild(liveOrphan, fanOutLiveOrphanMessage(node, liveOrphan));
 
-  // 4. Classify the existing children (#4044 D3). The node's own latest lifecycle record
-  //    tells a CONTINUATION — this node paused on its children, and one of them finished —
-  //    from a RECOVERY: an operator resuming a failed node, a crash, or a first run.
-  //    A continuation threads every settled child as it is, so a sibling that failed in
-  //    the first pass gets no free re-drive because another child paused. A recovery
-  //    re-drives failed and fan-out-cancelled children, as resume-through-parent always did.
-  //    A paused child is HELD in either mode: it keeps waiting for its own answer and keeps
-  //    its `max_parallel` slot. A `running`/`pending` child is held in a continuation (the
-  //    continuation host may be driving it after an answer), but is ambiguous in a
-  //    recovery — a crash-orphan or a live run in another process. Per AGENTS.md "Do not
-  //    guess lifecycle ownership" the node then fails WITHOUT cancelling it.
-  const prior = ctx.unfinishedInvocations?.get(
-    nodeInvocationKey(stepName, ctx.loopGroupPath)
-  )?.lifecycle;
-  const continuing = prior?.status === 'suspended' && prior.point === 'fan_out';
-  const ambiguous = continuing
-    ? undefined
-    : findAmbiguousChild(existingByIndex, parentRun.id, node);
-  if (ambiguous !== undefined) return failOnChild(ambiguous.child, ambiguous.message);
+  // 4. Classify the existing children (#4044 D3). A continuation threads every settled
+  //    child as it is, so a sibling that failed in the first pass gets no free re-drive
+  //    because another child paused. A recovery re-drives failed and fan-out-cancelled
+  //    children, as resume-through-parent always did, the interrupted ones step 3 recorded
+  //    as failed included. A paused child is HELD in either mode: it keeps waiting for its
+  //    own answer and keeps its `max_parallel` slot. So does a `running`/`pending` child in
+  //    a continuation, whose host may be driving it after an answer, and in a recovery one
+  //    whose process may still be alive.
   const state = classifyExistingChildren(existingByIndex, continuing);
 
   if (ctx.priorCompletedNodes !== undefined && existingByIndex.size === 0) {
