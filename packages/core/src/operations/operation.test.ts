@@ -7,18 +7,20 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { labelAttentionItemInputSchema } from './attention-operations';
 import { useCredentialInputSchema } from './credential-operations';
+import { surfaceUnsupportedRefusals, surfaceUnsupportedRefusalSchema } from './model-surfaces';
 import { echoRefusals } from './operation.test-fixture';
 import {
   inputInvalid,
   inputInvalidRefusalSchema,
   invokeOperation,
   operationOver,
+  operationRefusals,
   parseOperationInput,
   refusalSet,
   roleAdmits,
-  surfaceUnsupportedRefusalSchema,
   type OperationPermission,
 } from './operation';
+import { operatorOperations } from './operator-operations';
 import { setBaseBranchInputSchema } from './project-operations';
 import { UserLookupFailedError, type RunActor } from './run-authorization';
 
@@ -34,6 +36,7 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     name,
     permission,
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['test', 'echo'],
       input: {
@@ -196,8 +199,7 @@ test('a declaration states who may use it, and the codes run returns fit that', 
   const withoutNotPermitted = refusalSet({
     name: 'Bare',
     schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
-    kinds: { input_invalid: 'invalid' },
-    described: { invalid: 'The input does not fit' },
+    byCode: {},
   });
   const adminBare = operation(
     declaration('admin_bare', 'admin'),
@@ -262,8 +264,7 @@ test('an entry that answers with a secret is refused on a model surface before i
       surfaceUnsupportedRefusalSchema,
       inputInvalidRefusalSchema,
     ]),
-    kinds: { surface_unsupported: 'invalid', input_invalid: 'invalid' },
-    described: { invalid: 'The input does not fit, or a model surface asked' },
+    byCode: surfaceUnsupportedRefusals,
   });
   const secret = operation(
     { ...declaration('secret'), answersWithSecret: true },
@@ -294,6 +295,47 @@ test('an entry that answers with a secret is refused on a model surface before i
       result: { value: via },
     });
   expect(ran).toEqual(['cli', 'http']);
+});
+
+test('a refusal set declares a kind and a meaning for every code', () => {
+  const schema = z.discriminatedUnion('code', [
+    z.object({ code: z.literal('echo_refused'), message: z.string() }),
+    inputInvalidRefusalSchema,
+  ]);
+  // @ts-expect-error a code with no entry does not compile.
+  const undeclared = refusalSet({ name: 'Undeclared', schema, byCode: {} });
+  const unexplained = refusalSet({
+    name: 'Unexplained',
+    schema,
+    // @ts-expect-error an entry with no meaning does not compile.
+    byCode: { echo_refused: { kind: 'conflict' } },
+  });
+  expect([undeclared.name, unexplained.name]).toEqual(['Undeclared', 'Unexplained']);
+});
+
+test('an operation lists each refusal it can return once, with its meaning', () => {
+  const { echo_refused, input_invalid, not_permitted } = echoRefusals.byCode;
+  const echo = { code: 'echo_refused', ...echo_refused };
+  const invalid = { code: 'input_invalid', ...input_invalid };
+  const codes = ['echo_refused'];
+  expect(
+    operationRefusals({ permission: 'anyone', refusals: { set: echoRefusals, codes } })
+  ).toEqual([echo, invalid]);
+  // The table refuses an admin entry's caller; `run` lists `input_invalid` when it refuses one too.
+  expect(
+    operationRefusals({
+      permission: 'admin',
+      refusals: { set: echoRefusals, codes: [...codes, 'input_invalid'] },
+    })
+  ).toEqual([echo, invalid, { code: 'not_permitted', ...not_permitted }]);
+
+  // A surface that offers the operation never gets `surface_unsupported`.
+  const { operatorTokenCreate } = operatorOperations;
+  expect(operatorTokenCreate.refusals.set.byCode).toHaveProperty('surface_unsupported');
+  expect(operationRefusals(operatorTokenCreate).map(({ code }) => code)).toEqual([
+    'input_invalid',
+    'not_permitted',
+  ]);
 });
 
 test('a refusal for missing input names each missing field once, and keeps every other issue', () => {

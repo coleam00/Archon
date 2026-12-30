@@ -35,6 +35,7 @@ describe('the wait a hold records on a pending run', () => {
     setAt: since,
     reason: null,
     setId: target.scope === 'install' ? 'set-1' : 'h1',
+    until: null,
   });
   const install = hold({ scope: 'install' });
   const project = hold({ scope: 'project', projectKey: 'acme/web', project: null });

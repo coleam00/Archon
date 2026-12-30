@@ -16,7 +16,7 @@ export const attentionDeclarations = declareOperations({
           required: true,
           value: '<ref>',
           description:
-            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused once it closed or moved',
         },
       },
       selectedBy: 'ref',
@@ -38,7 +38,7 @@ export const attentionDeclarations = declareOperations({
       modeFlag: {
         flag: 'wait',
         description:
-          'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; exit 3 when --timeout passes first',
+          'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; --timeout bounds the wait',
       },
       // Help shows one row per flag for the whole command, so `--after`, `--project`, `--all`
       // and `--label` describe the list and `--watch` modes too.
@@ -82,6 +82,8 @@ export const attentionDeclarations = declareOperations({
     action: 'answer',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      "When the answer is discard on a container run's write-back: every change the run made in its container.",
     cli: {
       takesAs: true,
       command: ['workflow', 'answer'],
@@ -121,6 +123,7 @@ export const attentionDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'withdraw'],
@@ -145,6 +148,7 @@ export const attentionDeclarations = declareOperations({
     action: 'claim',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'claim'],
@@ -175,6 +179,7 @@ export const attentionDeclarations = declareOperations({
     action: 'release',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'release'],
@@ -200,6 +205,7 @@ export const attentionDeclarations = declareOperations({
     action: 'label',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'label'],
       input: {

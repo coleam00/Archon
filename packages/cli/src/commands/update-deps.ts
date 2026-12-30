@@ -26,12 +26,14 @@ import { cliActor } from '../utils/calling-node';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
-import { githubRelease, latestReleaseTag } from '../utils/github-release';
+import { githubRelease } from '@archon/core/plugins/github-release';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';
+import { writeStderr } from '../utils/stdout';
 import { installUpdateHoldDeps, queuedStartDrainLines } from '../utils/install-hosts';
 import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
+import { releaseLookup } from './update-pages';
 import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
 import { listLiveRuns } from '@archon/core/workflows/live-runs';
@@ -194,7 +196,8 @@ export async function connectUpdateDeps(
     discoverSources,
     openForWrites,
     backupHome,
-    latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
+    ...releaseLookup,
+    announce: text => writeStderr(`${text}\n`),
     release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
     installedPlugins: () => scanReceipts(getPluginsPath()),
     archonOnPath: () => {

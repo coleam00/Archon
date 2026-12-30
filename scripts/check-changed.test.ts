@@ -40,6 +40,7 @@ const graph: WorkspaceGraph = {
 const inputs: ClassifierInputs = {
   packRunner: new Set(['scripts/repo-tests.ts']),
   workspaceTest: new Set(['scripts/package-tests.ts']),
+  testPages: new Set(),
   shipped: new Map(),
 };
 
@@ -67,7 +68,7 @@ describe('changeScope', () => {
   });
 
   test('a root script no package reads checks root scripts only', () => {
-    const scope = scoped(['scripts/lens-yield.ts']);
+    const scope = scoped(['scripts/bench/db-concurrency.ts']);
     expect(scope.packages.size).toBe(0);
     expect(scope.rootScripts).toBe(true);
   });
@@ -76,8 +77,8 @@ describe('changeScope', () => {
     expect(scoped(['scripts/package-tests.ts']).packages.size).toBe(5);
   });
 
-  test('a pack file checks the pack and the root scripts that import it', () => {
-    const scope = scoped(['.archon/scripts/x.ts']);
+  test('a pack file checks the pack and the root scripts that read it', () => {
+    const scope = scoped(['.archon/workflows/sdlc-reference/land/scripts/gate.ts']);
     expect(scope.pack).toBe(true);
     expect(scope.rootScripts).toBe(true);
     expect(scope.packages.size).toBe(0);
@@ -200,14 +201,13 @@ describe('scopedTypeChecks', () => {
     });
   });
 
-  test('adds the root scripts project for root scripts and the pack projects for the pack', () => {
+  test('adds the root scripts project for root scripts and the pack project for the pack', () => {
     expect(projects(true, false).built).toEqual([
       'packages/core/tsconfig.json',
       'scripts/tsconfig.json',
     ]);
     expect(projects(false, true).built).toEqual([
       'packages/core/tsconfig.json',
-      '.archon/scripts/tsconfig.json',
       '.archon/workflows/tsconfig.json',
     ]);
   });
@@ -259,12 +259,10 @@ describe('changedFiles', () => {
 
   test('the real CLI owns the bundled skill file it imports', () => {
     const owners = packageShippedInputs(REPO_ROOT, new Map([['@archon/cli', 'packages/cli']]), [
-      '.claude/skills/archon-cli/operate/running.md',
+      '.claude/skills/archon-cli/authoring.md',
       '.claude/commands/not-named.md',
     ]);
-    expect(owners.get('.claude/skills/archon-cli/operate/running.md')).toEqual(
-      new Set(['@archon/cli'])
-    );
+    expect(owners.get('.claude/skills/archon-cli/authoring.md')).toEqual(new Set(['@archon/cli']));
     expect(owners.has('.claude/commands/not-named.md')).toBe(false);
   });
 

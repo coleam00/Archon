@@ -10,8 +10,8 @@ import { removeTempTree, skipCompiledBinaryTests, trackTempRoots } from '@archon
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { claudeDescriptor } from '@archon/providers';
 import { pluginCommand } from './plugin';
-import { stagingName, type PluginCommandEnvironment } from './plugin-common';
-import { parsePluginRef } from './plugin-source';
+import { stagingName, type PluginCommandEnvironment } from '@archon/core/plugins/common';
+import { parsePluginRef } from '@archon/core/plugins/source';
 
 // A local stand-in for GitHub: the repository is served over git's dumb HTTP
 // protocol (so `git ls-remote` runs for real), next to the `releases/latest`
@@ -384,7 +384,9 @@ describe('archon plugin check', () => {
     try {
       const { code, out } = await check(ID);
       expect(code).toBe(1);
-      expect(out).toContain('Release v4.0.0 has no archon-forge-github-<os>-<arch> file');
+      expect(out).toContain(
+        'Release v4.0.0 of owner/repo has no archon-forge-github-<os>-<arch> file'
+      );
       expect(out).toContain("the repository's latest release");
     } finally {
       latestTag = 'v1.0.0';
@@ -452,6 +454,7 @@ describe('archon plugin check', () => {
       JSON.stringify({
         schemaVersion: 1,
         kind: 'workflow-pack',
+        owner: 'acme',
         name: 'hello-pack',
         description: 'Says hello',
         entrypoints: { hello: 'hello/hello.yaml' },
@@ -602,7 +605,7 @@ describe('archon plugin with an unreadable receipt', () => {
     expect(listed.code).toBe(0);
     expect(listed.out.split('\n')).toEqual([
       `${OTHER}  forge  v1.0.0  ${'a'.repeat(12)}  archon any  executable archon-forge-other`,
-      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. Repair it: archon plugin update ${BROKEN}, or archon plugin remove ${BROKEN}`,
+      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. To reinstall it from GitHub: archon plugin update ${BROKEN}. If it is a pack from a folder: archon plugin remove ${BROKEN}, then archon plugin add <folder>`,
     ]);
   });
 

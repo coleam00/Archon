@@ -121,7 +121,7 @@ function source(world: World = {}): ItemWindowSource {
               outcome: last?.completed_outcome ?? null,
             },
             summary: null,
-            ...(failed ? { failed: { error: null } } : {}),
+            ...(failed ? { failed: { error: null, resumeRefusal: null } } : {}),
           };
         }),
     store: {
@@ -155,6 +155,7 @@ function source(world: World = {}): ItemWindowSource {
       listEventsForRuns: async () => new Map(),
       listUsageHistories: async () => new Map(),
       getWorkflowRunsByIds: async () => [],
+      findChildRuns: async () => [],
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,
@@ -193,6 +194,7 @@ function source(world: World = {}): ItemWindowSource {
       listWithdrawnItemStarts: async () => [],
       readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
       listHolds: async () => ({ holds: [], allows: [] }),
+      listResourceSlots: async () => [],
       holdsKeeping: async () => [],
       getRunLimit: async () => null,
       listHeldItemStarts: async () => [],

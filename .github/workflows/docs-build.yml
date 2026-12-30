@@ -18,6 +18,9 @@ on:
       - 'packages/plugin-manifest/**'
       # The plugin id rule the catalog applies, re-exported by plugin-manifest.
       - 'packages/paths/src/plugin-id.ts'
+      - 'packages/paths/src/release-asset.ts'
+      # The shape of /upgrading/pages.json.
+      - 'packages/paths/src/upgrading-pages.ts'
       - 'bun.lock'
       - '.github/workflows/docs-build.yml'
 
@@ -43,8 +46,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # The Test Suite skips ordinary docs prose, but runs for test inputs listed in
-      # BUILD_INPUTS in scripts/should-run-test-suite.ts. Always test docs here too.
+      # The Test Suite skips ordinary docs prose, but runs for the pages a test
+      # names and for BUILD_INPUTS in scripts/should-run-test-suite.ts. Always test docs here too.
       - name: Docs package tests
         run: bun run --cwd packages/docs-web test
 

@@ -16,7 +16,7 @@ import {
   readBundleRecords,
 } from '../packages/workflows/src/defaults/bundle-inventory';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { bundledDataSource, type UntrackedPackFiles } from './generate-bundled-defaults';
+import { bundledDataSource } from './generate-bundled-defaults';
 
 const INDEX_REL = 'packages/workflows/src/defaults/bundle-index.json';
 
@@ -80,12 +80,9 @@ function createRepo(packs: string[] = [BASE_PACK]): string {
 
 type Rendered = { source: string; error?: undefined } | { source?: undefined; error: string };
 
-async function render(
-  repoRoot: string,
-  untracked: UntrackedPackFiles = 'refuse'
-): Promise<Rendered> {
+async function render(repoRoot: string): Promise<Rendered> {
   try {
-    return { source: await bundledDataSource(repoRoot, untracked) };
+    return { source: await bundledDataSource(repoRoot) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -178,7 +175,7 @@ describe('bundledDataSource', () => {
     }
   });
 
-  it('refuses an untracked pack file for a release and embeds it for a test binary', async () => {
+  it('refuses an untracked pack file', async () => {
     const repoRoot = createRepo([BASE_PACK, 'author-pack']);
     try {
       const packageDir = join(repoRoot, '.archon/workflows/author-pack/release-flow');
@@ -191,16 +188,10 @@ describe('bundledDataSource', () => {
       mkdirSync(shared, { recursive: true });
       writeFileSync(join(shared, 'helper.py'), 'value = 1\n');
 
-      const { error } = await render(repoRoot, 'refuse');
+      const { error } = await render(repoRoot);
       expect(error).toContain('untracked files');
       expect(error).toContain('.archon/workflows/author-pack/release-flow/release.yml');
       expect(error).toContain('author-pack/.shared/nested/helper.py');
-
-      const { source } = await render(repoRoot, 'embed');
-      const bundle = (await load<Generated>(repoRoot, source ?? '')).BUNDLED_SCRIPT_PACKS[
-        'author-pack'
-      ];
-      expect(bundle.files['.shared/nested/helper.py']).toBe('value = 1\n');
     } finally {
       await removeTempTree(repoRoot);
     }

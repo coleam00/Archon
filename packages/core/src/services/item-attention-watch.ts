@@ -73,7 +73,8 @@ export type ItemWait = ItemRunWait | { start: ItemStartWait };
  * one that has already ended. A start that ends without a run ends the wait only when nothing
  * else on the item is live or waiting.
  *
- * The first run that needs attention, ends, loses its owner or disappears stops the
+ * The first run that needs attention, ends, loses its owner, stands for a sub-run gone quiet on
+ * another host or disappears stops the
  * others. Every run's result is returned, in the order the runs were first watched, so runs
  * that settle together are all reported; then each start that ended without a run. At the
  * deadline, each watched run reports `deadline` and each start still waiting is returned too.

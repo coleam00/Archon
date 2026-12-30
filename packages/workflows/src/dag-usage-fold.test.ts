@@ -1,7 +1,12 @@
 // @archon-test-isolated
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
-import { countedUsage, foldUsageHistory } from './dag-usage-fold';
+import {
+  countedUsage,
+  foldUsageHistory,
+  uncountedChildNodes,
+  unsettledChildNodes,
+} from './dag-usage-fold';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
@@ -454,5 +459,38 @@ describe('shared usage selection', () => {
     );
     expect(snapshot.completedNodeOutputs.has('build')).toBe(true);
     expect(snapshot.costPartial).toBe(true);
+  });
+});
+
+describe('a deferred row that accounts for the children of an unsettled node', () => {
+  const start = {
+    event_type: 'node_started',
+    step_name: 'sub',
+    data: { type: 'workflow' },
+  } as const;
+  const accounted = (child_usage: { childRunId: string; costUsd?: number }[], cost_usd?: number) =>
+    ({
+      event_type: 'node_deferred_usage',
+      step_name: 'sub',
+      data: { child_usage, cost_usd },
+    }) as const;
+
+  it('counts its spend, sets the child baseline and leaves the node unsettled', () => {
+    const fold = foldUsageHistory(
+      [start, accounted([{ childRunId: 'child', costUsd: 0.02 }], 0.02)],
+      'run'
+    );
+    expect(countedUsage(fold).costUsd).toBe(0.02);
+    expect(fold.reportedChildUsage.get('child')?.costUsd).toBe(0.02);
+    expect(fold.childUsagePaths.get('child')).toEqual(new Set(['sub']));
+    expect([...unsettledChildNodes(fold)]).toEqual(['sub']);
+  });
+
+  it.each([
+    ['no such row', [start], ['sub']],
+    ['a row that names no child', [start, accounted([])], []],
+    ['a start after the row', [start, accounted([]), start], ['sub']],
+  ])('with %s, the uncounted nodes are as expected', (_label, rows, uncounted) => {
+    expect([...uncountedChildNodes(foldUsageHistory(rows, 'run'))]).toEqual(uncounted);
   });
 });

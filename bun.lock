@@ -21,7 +21,7 @@
     },
     "packages/adapters": {
       "name": "@archon/adapters",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@archon/core": "workspace:*",
@@ -41,7 +41,7 @@
     },
     "packages/chat-contract": {
       "name": "@archon/chat-contract",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/provider-contract": "workspace:*",
         "zod": "^4.4.3",
@@ -52,7 +52,7 @@
     },
     "packages/chat-slack": {
       "name": "@archon/chat-slack",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@slack/bolt": "^4.6.0",
@@ -61,7 +61,7 @@
     },
     "packages/cli": {
       "name": "@archon/cli",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "bin": {
         "archon": "./src/cli.ts",
       },
@@ -80,6 +80,7 @@
         "@clack/prompts": "^1.0.0",
         "@hono/zod-openapi": "^1.4.0",
         "dotenv": "^17.2.3",
+        "github-slugger": "^2.0.0",
         "yaml": "^2.9.0",
         "zod": "^4.4.3",
       },
@@ -89,9 +90,10 @@
     },
     "packages/core": {
       "name": "@archon/core",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
+        "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",
         "@archon/isolation": "workspace:*",
         "@archon/paths": "workspace:*",
@@ -116,8 +118,9 @@
     },
     "packages/docs-web": {
       "name": "@archon/docs-web",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
+        "@archon/paths": "workspace:*",
         "@archon/plugin-manifest": "workspace:*",
         "@astrojs/markdown-remark": "^7.3.1",
         "@astrojs/starlight": "^0.42.5",
@@ -128,7 +131,7 @@
     },
     "packages/forge": {
       "name": "@archon/forge",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
         "zod": "^4.4.3",
@@ -139,7 +142,7 @@
     },
     "packages/git": {
       "name": "@archon/git",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
       },
@@ -149,7 +152,7 @@
     },
     "packages/isolation": {
       "name": "@archon/isolation",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/git": "workspace:*",
         "@archon/paths": "workspace:*",
@@ -163,7 +166,7 @@
     },
     "packages/paths": {
       "name": "@archon/paths",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "dotenv": "^17",
         "pino": "^9",
@@ -177,12 +180,16 @@
     },
     "packages/plugin-manifest": {
       "name": "@archon/plugin-manifest",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@archon/paths": "workspace:*",
         "@archon/provider-contract": "workspace:*",
+        "semver": "^7",
         "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@types/semver": "^7",
       },
       "peerDependencies": {
         "typescript": "^5.0.0",
@@ -190,7 +197,7 @@
     },
     "packages/provider-contract": {
       "name": "@archon/provider-contract",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "zod": "^4.4.3",
       },
@@ -203,7 +210,7 @@
     },
     "packages/providers": {
       "name": "@archon/providers",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.354",
         "@archon/paths": "workspace:*",
@@ -227,7 +234,7 @@
     },
     "packages/script-api": {
       "name": "@archon/script-api",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "devDependencies": {
         "@archon/paths": "workspace:*",
       },
@@ -237,7 +244,7 @@
     },
     "packages/server": {
       "name": "@archon/server",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/adapters": "workspace:*",
         "@archon/chat-contract": "workspace:*",
@@ -268,7 +275,7 @@
     },
     "packages/web": {
       "name": "@archon/web",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@better-auth/oauth-provider": "~1.7.30",
         "@dagrejs/dagre": "^2.0.4",
@@ -310,7 +317,7 @@
     },
     "packages/workflows": {
       "name": "@archon/workflows",
-      "version": "0.21.0",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",
@@ -1083,6 +1090,8 @@
     "@types/retry": ["@types/retry@0.12.0", "", {}, "sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA=="],
 
     "@types/sax": ["@types/sax@1.2.7", "", { "dependencies": { "@types/node": "*" } }, "sha512-rO73L89PJxeYM3s3pPPjiPgVVcymqU490g0YO5n5By0k2Erzj6tay/4lr1CHAAU4JyOWd1rpQ8bCf6cZfHU96A=="],
+
+    "@types/semver": ["@types/semver@7.8.0", "", {}, "sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ=="],
 
     "@types/send": ["@types/send@1.2.1", "", { "dependencies": { "@types/node": "*" } }, "sha512-arsCikDvlU99zl1g69TcAB3mzZPpxgw0UQnaHeC1Nwb015xp8bknZv5rIfri9xTOcMuaVgvabfIRA7PSZVuZIQ=="],
 

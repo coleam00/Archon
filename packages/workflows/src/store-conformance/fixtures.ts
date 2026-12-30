@@ -1,3 +1,4 @@
+import type { ItemAct } from '../schemas/item-act';
 import { expect } from 'bun:test';
 import type { AttentionAnswerWrite, IWorkflowStore, RunOwnerLease } from '../store';
 import type { ToolCallAttention, WorkflowWaitContext, WorkflowRun } from '../schemas/workflow-run';
@@ -30,6 +31,11 @@ export const attentionWait: Extract<WorkflowWaitContext, { kind: 'attention' }> 
   form: 'select',
   options: [{ id: 'use-main' }, { id: 'use-dev' }],
 };
+/** `attentionWait` with a deadline, long past or `deadlineAt`. */
+export const questionDue = (deadlineAt = '2026-01-02T00:00:00.000Z'): typeof attentionWait => ({
+  ...attentionWait,
+  deadlineAt,
+});
 /** A call the engine raised as stalled on `streamId`. */
 export const stalledCall = (
   streamId: string,
@@ -137,3 +143,11 @@ export async function rejection(promise: Promise<unknown>): Promise<unknown> {
   }
   throw new Error('Expected the store operation to reject');
 }
+
+/** An operator's act no run made, for a write that records who did it. */
+export const OPERATOR_ACT: ItemAct = {
+  via: 'cli',
+  by: { declared: 'ana' },
+  byProof: null,
+  fromRun: null,
+};

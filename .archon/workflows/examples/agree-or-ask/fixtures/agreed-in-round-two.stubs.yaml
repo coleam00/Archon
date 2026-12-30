@@ -1,0 +1,15 @@
+# The checker objects once. Round two settles it, so nobody is asked: `decide` has no stub.
+exec-code: true
+fixture:
+  authored: agreed
+  reached: [rounds, result]
+  inputs: { request: Name the price., text: A bike shed opens in May., facts: "Opens in May. No price is known." }
+  iteration-stubs:
+    editor:
+      - { text: It opens in June., objections: [] }
+      - { text: It opens in May., objections: [] }
+    checker:
+      - { objections: [The facts say May.] }
+      - { objections: [] }
+  resolved-text-contains:
+    editor: "The checker objects:\n- The facts say May."

@@ -1,6 +1,6 @@
 {
   "name": "@archon/docs-web",
-  "version": "0.21.0",
+  "version": "0.21.2",
   "type": "module",
   "private": true,
   "scripts": {
@@ -11,6 +11,7 @@
     "test": "bun run ../../scripts/package-tests.ts"
   },
   "dependencies": {
+    "@archon/paths": "workspace:*",
     "@archon/plugin-manifest": "workspace:*",
     "@astrojs/markdown-remark": "^7.3.1",
     "astro": "^7.2.10",
@@ -21,10 +22,8 @@
   "testGroups": [
     [
       "src/data/plugins.test.ts",
-      "src/data/plugin-installs.test.ts"
-    ],
-    [
-      "src/api.test.ts"
+      "src/data/plugin-installs.test.ts",
+      "src/data/plugin-release.test.ts"
     ],
     [
       "src/links.test.ts"

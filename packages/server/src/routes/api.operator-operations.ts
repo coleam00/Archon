@@ -11,10 +11,12 @@ import {
   depsOf,
   invokeOperation,
   operationNames,
+  operationRefusals,
   type AnyOperation,
   type DepsOf,
   type OperationTable,
   type Refusal,
+  type RefusalKind,
   type RefusalSet,
   type TableDeps,
 } from '@archon/core/operations/operation';
@@ -35,7 +37,7 @@ import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
 
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
-  return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
+  return REFUSAL_KIND_STATUS[operation.refusals.set.byCode[code].kind];
 }
 
 const errorSchemas = new WeakMap<RefusalSet<Refusal>, z.ZodType>();
@@ -74,29 +76,25 @@ function registerOperation<Op extends AnyOperation>(
   // A query is a flat object of strings; an operation read by GET must take one.
   if (http.method === 'get' && !(input instanceof z.ZodObject))
     throw new Error(`Operation ${operation.name} is read by GET but takes no object`);
-  // Every operation refuses an input its schema does not match, before `run`; the table
-  // refuses an `admin` entry's caller who may not, before that.
-  const codes = [
-    ...refusals.codes,
-    'input_invalid',
-    ...(operation.permission === 'admin' ? ['not_permitted'] : []),
-  ];
-  const kinds = new Set(codes.map(code => refusals.set.kinds[code]));
+  const refusalLines = new Map<RefusalKind, string[]>();
+  for (const { code, kind, meaning } of operationRefusals(operation))
+    refusalLines.set(kind, [...(refusalLines.get(kind) ?? []), `- \`${code}\`: ${meaning}`]);
   const errorSchema = refusalErrorSchema(refusals.set);
   const refused = Object.fromEntries(
-    [...kinds].map(kind => [
+    [...refusalLines].map(([kind, lines]) => [
       REFUSAL_KIND_STATUS[kind],
       {
         content: { 'application/json': { schema: errorSchema } },
-        description: refusals.set.describe(kind),
+        description: lines.join('\n'),
       },
     ])
   );
   // A `failed` refusal and a thrown failure share 500; a client tells them apart by `refusal`.
-  const serverError = kinds.has('failed')
+  const failed = refusalLines.get('failed');
+  const serverError = failed
     ? {
         content: { 'application/json': { schema: z.union([errorSchema, errorResponseSchema]) } },
-        description: `${refusals.set.describe('failed')}; or a server error`,
+        description: `${failed.join('\n')}\n\nWithout a refusal: a server error.`,
       }
     : jsonError('Server error');
   const definition = createRoute({

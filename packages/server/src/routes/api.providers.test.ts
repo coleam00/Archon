@@ -511,7 +511,7 @@ describe('GET /api/providers/{id}/models', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: PATCH /api/config/tiers (ungated — solo-OK)
+// Tests: PATCH /api/config/tiers
 // ---------------------------------------------------------------------------
 
 describe('PATCH /api/config/tiers', () => {
@@ -586,7 +586,7 @@ describe('PATCH /api/config/tiers', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
-  test('is ungated — succeeds with no auth identity', async () => {
+  test('works with no identity on an install without login', async () => {
     // No X-Archon-User header, web auth disabled in the harness → still 200.
     const res = await patch({ medium: { provider: 'claude', model: 'sonnet' } });
     expect(res.status).toBe(200);
@@ -594,7 +594,7 @@ describe('PATCH /api/config/tiers', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: PATCH /api/config/aliases (ungated — solo-OK; mirrors /tiers)
+// Tests: PATCH /api/config/aliases
 // ---------------------------------------------------------------------------
 
 describe('PATCH /api/config/aliases', () => {
@@ -684,7 +684,7 @@ describe('PATCH /api/config/aliases', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
-  test('is ungated — succeeds with no auth identity', async () => {
+  test('works with no identity on an install without login', async () => {
     const res = await patch({ '@fast': { provider: 'claude', model: 'haiku' } });
     expect(res.status).toBe(200);
   });

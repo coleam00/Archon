@@ -1,7 +1,7 @@
 /**
  * Where a start stands, read from its receipt's binding: the one place that decides it, for the
  * follow of `archon workflow run`, the by-id reads, the run verbs (`resolveRunTarget`),
- * `trigger inspect` and `trigger withdraw`.
+ * `trigger inspect`, `trigger withdraw` and what `trigger fire` answers (`currentStart`).
  *
  * A request's own `withdrawn` does not say. An operator's withdrawal leaves it, and so does a
  * drain that sends a queued start back to preparation (`returnQueuedStartToPreparation`): that
@@ -13,13 +13,18 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import type { BindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
+  RESTART_BINDING_ID,
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
+import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
+import { readCancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
+import { pendingScheduledResume } from '@archon/workflows/schemas/run-wait';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { isPreparationStageFailure } from './preparation-refusal';
 import { isFullRunId } from './run-id';
@@ -31,8 +36,15 @@ export interface RefusedStart {
 }
 
 export type StartState =
-  /** A drain of its host still has to prepare it; `preparing` when a process does so now. */
-  | ({ status: 'pending'; preparing: boolean } & ResourceStartRunMetadata)
+  /**
+   * A drain of its host still has to prepare it; `preparing` when a process does so now.
+   * `problem` is the fault that stopped its last try, null when none did.
+   */
+  | ({
+      status: 'pending';
+      preparing: boolean;
+      problem: string | null;
+    } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
   | { status: 'withdrawn' }
@@ -42,16 +54,24 @@ export type StartState =
   /** Its record is damaged or gone, so nothing runs it and where it stood is not known. */
   | { status: 'unreadable'; error: string };
 
-/** Why `rejected`, or the hand-off of `receipt` when no binding was, was refused. */
+/**
+ * Why `rejected`, or the hand-off of `receipt` when no binding was, was refused. A source's
+ * rejection of its event reads by its fault: its own words may quote the event
+ * (`withoutSourceText`).
+ */
 export function refusedStart(
   receipt: Pick<StartReceiptInspection, 'reason'>,
   rejected: Pick<StartBindingInspection, 'refusal' | 'error'> | undefined
 ): RefusedStart {
-  const { refusal, error = null } = rejected ?? {};
+  const { refusal: recorded, error = null } = rejected ?? {};
+  const refusal = recorded && withoutSourceText(recorded);
   // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
   // refusal in preparation stores only the stage there, and the typed refusal says it with
   // what failed (`problem`).
-  const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
+  const detail =
+    error === null || refusal?.fault !== undefined || isPreparationStageFailure(error)
+      ? undefined
+      : error;
   if (refusal === undefined)
     return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
   const text = bindingRefusalText(refusal);
@@ -80,6 +100,7 @@ export function startStateOf(
       receiptId: receipt.id,
       bindingId,
       preparing: status === 'preparing',
+      problem: binding.error,
     };
   if (binding.withdrawn) return { status: 'withdrawn' };
   if (status === 'rejected') return { status: 'refused', refused: refusedStart(receipt, binding) };
@@ -98,6 +119,80 @@ export function startStateOf(
         error: 'it was prepared, but its start request does not read',
       };
   }
+}
+
+/**
+ * Whether an ended run left its start's work undone, so nothing does it until someone starts it
+ * again. A run its own `cancel:` node ended stopped on purpose, and one that failed on a usage
+ * limit resumes by itself.
+ */
+export function isDeadRun(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
+  if (run.status === 'cancelled') return readCancelledByNode(run.metadata) === undefined;
+  return run.status === 'failed' && pendingScheduledResume(run) === undefined;
+}
+
+/** Where a start stands after every retry and restart of it: see `currentStart`. */
+export interface CurrentStart extends ResourceStartRunMetadata {
+  /** The receipt `receiptId` names; null when it is gone. */
+  receipt: StartReceiptInspection | null;
+  state: StartState;
+  /** The run of an `admitted` start; null for any other, and once the run was deleted. */
+  run: WorkflowRun | null;
+}
+
+type CurrentStartStore = Pick<
+  IWorkflowStore,
+  'getStartReceipt' | 'getWorkflowRun' | 'openRestarts' | 'findAdoptingRuns'
+>;
+
+/**
+ * Where the start binding `bindingId` of `receiptId` made stands now. A refusal that was retried
+ * goes on as its retry, and a dead run (`isDeadRun`) as the start that replaced it, so this
+ * answers for the newest of them. A refused restart replaced nothing: the start stays at its
+ * dead run.
+ */
+export async function currentStart(
+  store: CurrentStartStore,
+  receiptId: string,
+  bindingId: string
+): Promise<CurrentStart> {
+  let at: ResourceStartRunMetadata = { receiptId, bindingId };
+  for (;;) {
+    const receipt = await store.getStartReceipt(at.receiptId);
+    const state = startStateOf(receipt, at.bindingId);
+    const run = state.status === 'admitted' ? await store.getWorkflowRun(state.runId) : null;
+    const next =
+      state.status === 'refused' ? retryOf(receipt, at) : await replacementOf(store, run);
+    if (next === undefined) return { ...at, receipt, state, run };
+    at = next;
+  }
+}
+
+/** The retry that took the refused start `at` on, or undefined. */
+function retryOf(
+  receipt: StartReceiptInspection | null,
+  { bindingId }: ResourceStartRunMetadata
+): ResourceStartRunMetadata | undefined {
+  const retry = receipt?.bindings.find(binding => binding.bindingId === bindingId)?.retriedBy;
+  return retry ? { receiptId: retry, bindingId } : undefined;
+}
+
+/**
+ * The start that replaced dead run `run`: its open restart, or the newest run that superseded it.
+ * A run that adopted it is another stage on its checkout, not this start again.
+ */
+async function replacementOf(
+  store: CurrentStartStore,
+  run: WorkflowRun | null
+): Promise<ResourceStartRunMetadata | undefined> {
+  if (run === null || !isDeadRun(run)) return undefined;
+  const open = (await store.openRestarts([run.id])).get(run.id);
+  if (open) return { receiptId: open.receiptId, bindingId: RESTART_BINDING_ID };
+  for (const { metadata } of await store.findAdoptingRuns(run.id)) {
+    const origin = readResourceStartOrigin(metadata);
+    if (origin && readContinuationMode(metadata) === CONTINUATION_MODES.supersede) return origin;
+  }
+  return undefined;
 }
 
 /** What became of the start a request id names, as `trigger inspect` prints it too. */

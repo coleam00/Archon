@@ -8,8 +8,6 @@ import {
   isMutationRequest,
   mutationTarget,
   mutationAttempt,
-  PR_VIEW_ANY_STATE,
-  RESOLVE_SUBJECT,
   type ForgeAccessRefusalKind,
   type ForgeError,
   type ForgeRequest,
@@ -17,6 +15,7 @@ import {
   type PluginMetadata,
 } from './operations';
 import { type RepoRef } from './identity';
+import { neededCapabilities } from './needed-capabilities';
 import {
   discoverPlugins,
   PluginDiscoveryError,
@@ -33,8 +32,10 @@ import {
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
+export { neededCapabilities } from './needed-capabilities';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
+import { withTextMasked } from './authored-text';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
@@ -185,7 +186,7 @@ interface DispatchOptions {
   onLimitWait?: (refused: ForgeOperationAudit) => Promise<void>;
 }
 
-interface Dispatched {
+interface Dispatched extends Pick<ForgeOperationAudit, 'bodyStored' | 'textMasked'> {
   response: ForgeResponse;
   retries?: number;
   plugin: ForgeDispatchResult['plugin'];
@@ -200,9 +201,8 @@ export async function dispatchForge(
   options: DispatchOptions = {}
 ): Promise<ForgeDispatchResult> {
   const request = forgeRequestSchema.parse(input);
-  return waitOutLimit(request, await dispatchOnce(request, options), options, () =>
-    dispatchOnce(request, options)
-  );
+  const send = (): Promise<ForgeDispatchResult> => dispatchOnce(request, options);
+  return waitOutLimit(request, await send(), options, send);
 }
 
 async function dispatchOnce(
@@ -211,9 +211,23 @@ async function dispatchOnce(
 ): Promise<ForgeDispatchResult> {
   const started = performance.now();
   const dispatched = await dispatch(request, options);
-  const { response, plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
+  const { plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
+  const response = named(request, dispatched.response, retries);
+  const audit = forgeOperationAuditSchema.parse({
+    operationId: request.operationId,
+    operation: request.op,
+    target: requestTarget(request, response),
+    plugin,
+    result: forgeAuditResponse(response),
+    retries,
+    durationMs: Math.max(0, performance.now() - started),
+    bodyStored: dispatched.bodyStored,
+    textMasked: dispatched.textMasked,
+  });
   return {
-    ...finish(request, plugin, named(request, response, retries), retries, started),
+    response,
+    plugin,
+    audit,
     ...(credentialSource ? { credentialSource } : {}),
     ...(nextStep ? { remedy: nextStep } : {}),
   };
@@ -256,14 +270,18 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     };
   }
   const selected = credential.kind === 'selected' ? credential : undefined;
+  // After the credential is selected, so its own token is one of the secrets masked.
+  const { sent, textMasked } = withTextMasked(request);
   const run = (operation: ForgeRequest): Promise<ForgeResponse> =>
     runOperation(operation, plugin, selected?.token, hosts, options);
   // A mutation runs once: a temporary failure can arrive after the forge applied it.
   const outcome = isMutationRequest(request)
-    ? { response: await run(request) }
+    ? { response: await run(sent) }
     : await retryRead(request, run, options.sleep ?? Bun.sleep);
   return {
     ...outcome,
+    bodyStored: storedBody(sent, outcome.response),
+    textMasked,
     plugin: identity,
     credentialSource: selected?.source,
     // A plugin that reads its own login answers `no_credential` itself.
@@ -314,33 +332,14 @@ function unclaimedHost(
 
 /** What the plugin's own metadata refuses, decided before any process runs. */
 function refuseBeforeRun(request: ForgeRequest, metadata: PluginMetadata): ForgeError | undefined {
-  if (!metadata.capabilities.includes(request.op)) {
+  const missing = neededCapabilities(request).find(
+    ({ capability }) => !metadata.capabilities.includes(capability)
+  );
+  if (missing)
     return {
       kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not support ${request.op}`,
+      message: `plugin ${metadata.name} does not ${missing.lacking}`,
     };
-  }
-  if (
-    request.op === 'resolve' &&
-    request.web === true &&
-    !metadata.capabilities.includes(RESOLVE_SUBJECT)
-  ) {
-    return {
-      kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not resolve an issue or pull request URL`,
-    };
-  }
-  if (
-    request.op === 'pr.view' &&
-    request.selector.kind === 'head' &&
-    request.selector.state === 'any' &&
-    !metadata.capabilities.includes(PR_VIEW_ANY_STATE)
-  ) {
-    return {
-      kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not support pr.view of a head in any state`,
-    };
-  }
   if (request.op !== 'pr.merge') return undefined;
   const enforced = metadata.mutationConditions?.['pr.merge'];
   if (
@@ -776,24 +775,4 @@ function pluginResponse(
     .map(issue => `${issue.path.map(String).join('.') || '(root)'} ${issue.code}`);
   if (issues.length > shown.length) shown.push(`${String(issues.length - shown.length)} more`);
   return { ok: false, problem: shown.join('; ') };
-}
-
-function finish(
-  request: ForgeRequest,
-  plugin: ForgeDispatchResult['plugin'],
-  response: ForgeResponse,
-  retries: number,
-  started: number
-): ForgeDispatchResult {
-  const audit = forgeOperationAuditSchema.parse({
-    operationId: request.operationId,
-    operation: request.op,
-    target: requestTarget(request, response),
-    plugin,
-    result: forgeAuditResponse(response),
-    retries,
-    durationMs: Math.max(0, performance.now() - started),
-    bodyStored: storedBody(request, response),
-  });
-  return { response, plugin, audit };
 }

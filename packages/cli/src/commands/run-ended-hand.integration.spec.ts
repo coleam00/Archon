@@ -133,6 +133,12 @@ bindings:
       join(fixture.projectRoot, '.archon', 'packs', 'chain.yaml'),
       'settings:\n  greeting: hello\n'
     );
+    // A worktree run's settings are read from the base branch, which needs a commit.
+    for (const args of [
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pack'],
+    ])
+      expect(Bun.spawnSync(['git', ...args], { cwd: fixture.projectRoot }).exitCode).toBe(0);
     const declared = await graph();
     expect(declared.stages.map(stage => stage.name).sort()).toEqual(['chain-build', 'chain-plan']);
     expect(
@@ -142,7 +148,8 @@ bindings:
       ['farewell', 'bye', null],
     ]);
     expect(declared.settingsFile).toEqual({
-      path: join('.archon', 'packs', 'chain.yaml'),
+      path: '.archon/packs/chain.yaml',
+      read: true,
       problems: [],
     });
     expect(declared.arrows).toEqual([

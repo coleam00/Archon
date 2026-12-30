@@ -2,6 +2,8 @@
 import { describe, test, expect } from 'bun:test';
 import { isWaitNode, dagNodeSchema, MAX_DURABLE_WAIT_MS, waitConfigSchema } from './schemas';
 import type { DagNode, WaitConfig } from './schemas';
+import { attentionAnswerProblem } from './schemas/run-wait';
+import { waitOutputFormat } from './schemas/wait-node';
 
 describe('dagNodeSchema — durable wait', () => {
   test('normalizes duration, until, bounded event, and attention waits', () => {
@@ -106,5 +108,48 @@ describe('dagNodeSchema — durable wait', () => {
         deadline_ms: MAX_DURABLE_WAIT_MS + 1,
       }).success
     ).toBe(false);
+  });
+
+  describe('a question with a deadline', () => {
+    const question = { attention: 'Ship it?', deadline_ms: 1000 };
+    const options = [{ id: 'ship' }, { id: 'hold' }];
+
+    test.each([
+      ['message', undefined],
+      ['multi_select', options],
+    ])('is refused in the %s form, with the reason', (form, declared) => {
+      const parsed = dagNodeSchema.safeParse({
+        id: 'ask',
+        wait: { ...question, form, ...(declared === undefined ? {} : { options: declared }) },
+      });
+      expect(parsed.error?.issues.map(issue => [issue.path, issue.message])).toEqual([
+        [
+          ['wait', 'deadline_ms'],
+          expect.stringContaining(`only valid for forms 'approval' and 'select', not '${form}'`),
+        ],
+      ]);
+    });
+
+    test("reserves the option id 'expired', which stays an ordinary id without a deadline", () => {
+      const select = { attention: 'Which?', form: 'select', options: [{ id: 'expired' }] };
+      expect(waitConfigSchema.safeParse(select).success).toBe(true);
+      expect(
+        waitConfigSchema.safeParse({ ...select, deadline_ms: 1000 }).error?.issues[0]?.message
+      ).toBe("option id 'expired' is reserved when 'deadline_ms' is set");
+    });
+
+    test("adds 'expired' to the decisions an approval returns, but to none it offers", () => {
+      const decisions = (config: object) =>
+        waitOutputFormat(waitConfigSchema.parse({ form: 'approval', ...config })).properties;
+      expect(decisions(question)).toMatchObject({
+        decision: { enum: ['approve', 'reject', 'expired'] },
+      });
+      expect(decisions({ attention: 'Ship it?' })).toMatchObject({
+        decision: { enum: ['approve', 'reject'] },
+      });
+      expect(
+        attentionAnswerProblem({ form: 'approval' }, { choose: ['expired'], text: '' })
+      ).toContain("does not declare option 'expired'");
+    });
   });
 });

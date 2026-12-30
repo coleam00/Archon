@@ -37,10 +37,15 @@ beforeAll(async () => {
   const started = async (written: readonly SourceReceiptAcceptance[]): Promise<void> => {
     for (const { receipt } of written) await failLaunchPreparation(receipt.id);
   };
-  deps = triggerRetryDeps(
-    { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
-    started
-  );
+  deps = {
+    ...triggerRetryDeps(
+      { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
+      {},
+      started
+    ),
+    hostWaking: 'wakes_none',
+    drainsHost: () => false,
+  };
 });
 
 afterAll(async () => {

@@ -9,9 +9,19 @@
  * undefined when the invocation is allowed.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import { DID_YOU_MEAN, commandWords, modeOf, workflowSubcommands } from './accepted-flags';
+import { kebab } from '@archon/core/operations/operation-names';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import {
+  DID_YOU_MEAN,
+  DRY_RUN_COMMANDS,
+  NO_JSON_REASONS,
+  UNADVERTISED_PATHS,
+  declaredCommand,
+  hasOwnDocument,
+  modeOf,
+} from './accepted-flags';
 import type { CliFlag } from './args';
-import { type Declarations, operationUsage } from './routes/operator-operations';
+import { type Declarations, operationFlags, operationUsage } from './routes/operator-operations';
 
 /**
  * `workflow signal` continues an existing run in this process: the run it recorded on
@@ -52,9 +62,10 @@ export function rejectRunFlagsOnContinue(
 
 /**
  * Refuses the first flag, in argv order, that the mode argv selects does not read (`modeOf`).
- * A command mode names its path and the related flags it does read; an operation shows its
- * usage, and says why the chat project scope does not apply to it. A command the declaration
- * does not know is left to the unknown-command refusal.
+ * A command mode names its path and the related flags it does read, or why it has no `--json`;
+ * an operation shows its
+ * usage, and says why the chat project scope does not apply to it. Words that name no command
+ * are left to `rejectWords`.
  */
 export function rejectUndeclaredFlag(
   positionals: readonly string[],
@@ -74,60 +85,82 @@ export function rejectUndeclaredFlag(
       return `--${stray} does not apply to ${noProjectScope ?? "this command: an operation's scope is its input."}\n${usage}`;
     return `--${stray} does not apply to this command.\n${usage}`;
   }
+  const refusal = `Error: --${stray} does not apply to archon ${mode.path}.`;
+  if (stray === 'json')
+    return `${refusal} ${NO_JSON_REASONS[mode.path] ?? 'It has no JSON output.'}`;
   const meant = (DID_YOU_MEAN[stray as CliFlag] ?? []).filter(flag => mode.flags.has(flag));
   const hint =
     meant.length === 0 ? '' : ` Did you mean ${meant.map(flag => `--${flag}`).join(' or ')}?`;
-  return `Error: --${stray} does not apply to archon ${mode.path}.${hint}`;
-}
-
-/** What `archon <command>` prints when the CLI declares no such command. */
-export function unknownCommand(command: string | undefined): string {
-  return command === undefined ? 'Missing command' : `Unknown command: ${command}`;
+  return `${refusal}${hint}${selectingFlagHint(stray, mode.path, declarations)}`;
 }
 
 /**
- * The refusal of a command the CLI does not declare, before anything opens: a mistyped word
- * is reported as unknown wherever it is typed, not as the project gate's refusal.
+ * Where an operation beside command mode `path` reads `stray`, the flag that selects it and its
+ * usage: `workflow runs --failed` without the `--since` it goes with.
  */
-function rejectUnknownCommand(
-  positionals: readonly string[],
-  declarations: Declarations | undefined
-): string | undefined {
-  const command = positionals[0];
-  if (command !== undefined && commandWords(declarations).has(command)) return undefined;
-  return unknownCommand(command);
+function selectingFlagHint(
+  stray: string,
+  path: string,
+  declarations: Declarations = operatorDeclarations
+): string {
+  const found = Object.values(declarations).find(
+    ({ cli }) =>
+      cli.selectedBy !== undefined &&
+      cli.command.join(' ') === path &&
+      operationFlags(cli).includes(stray)
+  );
+  if (found?.cli.selectedBy === undefined) return '';
+  return ` It goes with --${kebab(found.cli.selectedBy)}.\n${operationUsage(found.cli)}`;
 }
 
-/** What `archon workflow <subcommand>` prints when the CLI declares no such subcommand. */
-export function unknownWorkflowSubcommand(
-  subcommand: string | undefined,
+/** The words a refusal at `path` offers, and the help that explains them. */
+export function availableWords(path: readonly string[], declarations?: Declarations): string {
+  const words = declaredCommand(path, declarations).next.filter(
+    word => !UNADVERTISED_PATHS.includes([...path, word].join(' '))
+  );
+  return `Available: ${words.join(', ')}\nSee: ${['archon', ...path, '--help'].join(' ')}`;
+}
+
+/**
+ * The refusal of `word` after the declared words `path`, or of a missing word there: the one
+ * text every command refuses a mistyped subcommand with.
+ */
+export function wordRefusal(
+  path: readonly string[],
+  word: string | undefined,
   declarations?: Declarations
 ): string {
-  const problem =
-    subcommand === undefined
-      ? 'Missing workflow subcommand'
-      : `Unknown workflow subcommand: ${subcommand}`;
-  return `${problem}\nAvailable: ${workflowSubcommands(declarations).join(', ')}`;
+  const kind = path.length === 0 ? 'command' : `${path.join(' ')} subcommand`;
+  const problem = word === undefined ? `Missing ${kind}` : `Unknown ${kind}: ${word}`;
+  return `${problem}\n${availableWords(path, declarations)}`;
 }
 
 /**
- * The refusal of a `workflow` subcommand the CLI does not declare, before anything opens:
- * a removed or mistyped verb is reported as unknown, not as whatever reading config or the
- * project would have failed on first.
+ * Refuses words that name no declared command, at any depth and before anything opens: a
+ * mistyped word is reported as unknown wherever it is typed, not as the project gate's refusal,
+ * and with `--help` too, so asking for the help of a command never says that it exists. Words
+ * after a command that has no subcommands are its own positionals.
  */
-function rejectUnknownWorkflowSubcommand(
+export function rejectWords(
   positionals: readonly string[],
-  declarations: Declarations | undefined
+  values: Readonly<Record<string, unknown>>,
+  declarations?: Declarations
 ): string | undefined {
-  if (positionals[0] !== 'workflow') return undefined;
-  const subcommand = positionals[1];
-  if (subcommand !== undefined && workflowSubcommands(declarations).includes(subcommand))
-    return undefined;
-  return unknownWorkflowSubcommand(subcommand, declarations);
+  // `archon help <words>` is `archon <words> --help`.
+  const helpCommand = positionals[0] === 'help';
+  const words = helpCommand ? positionals.slice(1) : positionals;
+  const helpAsked = helpCommand || values.help === true;
+  // They answer an unknown word in the JSON document they always print, with the same text.
+  if (hasOwnDocument(words[0]) && !helpAsked) return undefined;
+  const { path, runs, next } = declaredCommand(words, declarations);
+  if (next.length === 0) return undefined;
+  const word = words[path.length];
+  if (word === undefined && (runs || helpAsked)) return undefined;
+  return wordRefusal(path, word, declarations);
 }
 
 /**
- * The refusal of an unknown command or `workflow` subcommand, or of a flag the command does not read. A
+ * The refusal of words that name no command, or of a flag the command does not read. A
  * continuation's run flags are refused before other flags, with what the run keeps instead.
  */
 export function rejectFlags(
@@ -137,9 +170,29 @@ export function rejectFlags(
 ): string | undefined {
   const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
-    rejectUnknownCommand(positionals, declarations) ??
-    rejectUnknownWorkflowSubcommand(positionals, declarations) ??
+    rejectWords(positionals, values, declarations) ??
     rejectRunFlagsOnContinue(continuation, values) ??
     rejectUndeclaredFlag(positionals, values, declarations)
+  );
+}
+
+/**
+ * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
+ * change the install: an operation not declared `readOnly`, or a command `DRY_RUN_COMMANDS`
+ * does not list.
+ */
+export function rejectInDryRun(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>,
+  declarations?: Declarations
+): string | undefined {
+  const mode = modeOf(positionals, values, declarations);
+  const allowed =
+    mode?.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode?.path ?? '');
+  if (allowed) return undefined;
+  return (
+    `Error: archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
+    'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
+    'To test the steps after it, stub the node that calls it.'
   );
 }

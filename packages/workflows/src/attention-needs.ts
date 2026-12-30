@@ -30,11 +30,12 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  *
  * `needs` says only what someone must do:
  * - `answer`: an item that takes an answer.
- * - `look`: an item nothing can describe; a usage-limit wait, which the operator may end
+ * - `look`: an item nothing can describe; a sub-run whose process is on another host and was not
+ *   seen for a while; a usage-limit wait, which the operator may end
  *   sooner by changing the credential or the limit; a stalled stream, whose turn only the
  *   operator ends; a run that failed, completed with a
- *   failed outcome, or lost its owner; due continuations no waker resumes; and a stream
- *   that lost coverage or ended.
+ *   failed outcome, or lost its owner; work that waits for a waker while none passes; and a
+ *   stream that lost coverage or ended.
  * - `nothing`: everything else, a run its executor is stopping among them, and the close of an item (`resolved`, `unmatched`),
  *   which leaves nothing to do.
  *
@@ -70,14 +71,17 @@ export function attentionWatchReader(
           case 'preparation_lost':
           case 'unreadable_start':
           case 'undrained_start':
+          case 'unmet_hold':
           case 'drain_failed':
           case 'usage_limited_start':
           case 'no_waker':
           case 'unread_trigger_files':
+          case 'overdue_clock':
           case 'event_sources':
           case 'container_leaked':
           case 'usage_limit':
           case 'stalled':
+          case 'owner_elsewhere':
             shown.add(line.item.ref);
             return { needs: 'look' };
           case 'stopping':
@@ -91,7 +95,9 @@ export function attentionWatchReader(
           closesShown: shown.delete(line.ref) || options.resumed === true,
         };
       case 'terminal':
-        // A run that ran to the end and judged its work unsuccessful needs a look too.
+        // A run that ran to the end and judged its work unsuccessful needs a look too. A prompt
+        // to read the run, not a verdict on it: a named outcome spelled `failed` gets one too,
+        // though it does not make the run a failed one (`runSaysFailed`).
         return {
           needs: line.status === 'failed' || line.outcome === 'failed' ? 'look' : 'nothing',
         };

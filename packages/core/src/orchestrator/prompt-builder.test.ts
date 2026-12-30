@@ -127,11 +127,12 @@ describe('formatWorkflowSection', () => {
           base_branch: { required: true, description: 'Branch to release from' },
           dry_run: { default: false },
           note: {},
+          task: { required: true, from: 'message', description: 'The bug' },
         },
       },
     ]);
     expect(section).toContain(
-      '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n  Type:'
+      '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n    - task (required; the message you send fills it, so do not pass it as an input too): The bug\n  Type:'
     );
   });
 

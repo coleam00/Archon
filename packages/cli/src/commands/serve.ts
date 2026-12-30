@@ -20,9 +20,10 @@ import {
   serverLaunchArgv,
   serverReleaseAsset,
 } from '@archon/paths/server-launch';
-import { checksumFor } from '../utils/github-release';
+import { checksumFor } from '@archon/plugin-manifest/release';
 
 import { extractWebArchive } from './serve-web-archive';
+import { childExit, type CliExit } from '../utils/exit-codes';
 
 const log = createLogger('cli.serve');
 
@@ -58,7 +59,7 @@ type SpawnServer = (
 export async function serveCommand(
   opts: ServeOptions,
   spawn: SpawnServer = (argv, options) => Bun.spawn(argv, { ...options, windowsHide: true })
-): Promise<number> {
+): Promise<CliExit> {
   if (
     opts.port !== undefined &&
     (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535)
@@ -120,7 +121,7 @@ async function launchServer(
   command: string[],
   launch: Omit<ServerLaunchOptions, 'cliVersion'>,
   spawn: SpawnServer
-): Promise<number> {
+): Promise<CliExit> {
   const ignoreInterrupt = (): void => undefined;
   let forwardTerminate: (() => void) | undefined;
   try {
@@ -141,7 +142,7 @@ async function launchServer(
     };
     process.once('SIGTERM', forwardTerminate);
     log.info({ serverPid: child.pid }, 'server.spawned');
-    return await child.exited;
+    return childExit(await child.exited);
   } catch (err) {
     log.error(
       { err: toError(err), webDistDir: launch.webDistPath, port: launch.port },
@@ -271,7 +272,7 @@ function cleanupAndThrow(tmpDir: string, message: string): never {
   throw new Error(message);
 }
 
-function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<number> | number {
+function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<CliExit> | CliExit {
   const webDistDir = getSourceWebDistDir();
 
   if (opts.downloadOnly) {

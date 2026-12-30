@@ -7,6 +7,7 @@ export const nodeSessionDeclarations = declareOperations({
     action: 'reset',
     permission: 'conversationAccess',
     readOnly: false,
+    deletes: 'The saved sessions: those nodes start without their earlier context.',
     cli: {
       command: ['workflow', 'reset-sessions'],
       input: {

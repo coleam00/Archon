@@ -2,13 +2,10 @@ import { describe, it, expect, mock, spyOn } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { MergedConfig } from '@archon/core';
-import {
-  NO_DEFAULT_PROVIDER_MESSAGE,
-  NoDefaultProviderError,
-  type CredentialStatus,
-} from '@archon/provider-contract';
+import { NoDefaultProviderError, type CredentialStatus } from '@archon/provider-contract';
 import {
   checkAssistantLogin,
   loadAssistantLoginDeps,
@@ -81,7 +78,7 @@ describe('checkAssistantLogin', () => {
     attentionNotices: [],
     concurrency: { maxConversations: 1 },
     workflows: { autoResumeOnQuotaReset: false },
-    commands: { autoLoad: false },
+    commands: {},
     defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
   };
 
@@ -359,7 +356,7 @@ describe('checkAssistantLogin', () => {
         {
           label: 'Assistant login',
           status: 'warn',
-          message: `could not check assistant login: ${NO_DEFAULT_PROVIDER_MESSAGE}`,
+          message: `could not check assistant login: ${new NoDefaultProviderError(getArchonConfigPath()).message}`,
         },
       ]);
     } finally {

@@ -113,8 +113,8 @@ test("a body the forge stored differently is said on the envelope and in the run
   const observed: unknown[] = [];
   const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
   const code = await forgeCommand(
-    'pr.edit-body',
-    { data: JSON.stringify({ ref, body: 'text  ' }) },
+    'pr.edit',
+    { data: JSON.stringify({ ref, headRevision: 'headsha', body: 'text  ' }) },
     {
       readConfig: async () => ({}),
       env: { WORKFLOW_ID: 'run-7' },
@@ -123,7 +123,7 @@ test("a body the forge stored differently is said on the envelope and in the run
           operationId: request.operationId,
           ok: true,
           result: {
-            op: 'pr.edit-body',
+            op: 'pr.edit',
             value: {
               target: ref,
               outcome: 'applied',
@@ -137,10 +137,11 @@ test("a body the forge stored differently is said on the envelope and in the run
                 is_draft: false,
                 state: 'open',
                 head_repo: ref.repo,
-                head_revision: null,
+                head_revision: 'headsha',
                 base_revision: null,
                 maintainer_can_modify: null,
               },
+              titleDigest: contentDigest('the stored title'),
               bodyDigest: contentDigest('the stored body'),
             },
           },
@@ -158,8 +159,62 @@ test("a body the forge stored differently is said on the envelope and in the run
   expect(code).toBe(0);
   expect(observed).toMatchObject([
     { bodyStored: 'differently' },
-    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit-body' } },
+    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit' } },
   ]);
+});
+
+test.each([
+  { answer: 'applied', ok: true },
+  { answer: 'failed', ok: false },
+])('a write whose text was masked says so on the $answer answer', async ({ ok }) => {
+  const output: unknown[] = [];
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const comment = {
+    ref,
+    id: '1',
+    url: 'https://forge.example/c/1',
+    bodyDigest: contentDigest('x'),
+  };
+  await forgeCommand(
+    'pr.thread.reply',
+    { data: JSON.stringify({ ref, thread: 't', body: 'text' }) },
+    {
+      readConfig: async () => ({}),
+      env: {},
+      dispatch: async request => {
+        const { operationId } = request;
+        const target = ref;
+        const result = dispatched(
+          request,
+          ok
+            ? {
+                operationId,
+                ok,
+                result: {
+                  op: 'pr.thread.reply',
+                  value: { target, outcome: 'applied', changed: true, thread: 't', comment },
+                },
+              }
+            : {
+                operationId,
+                ok,
+                error: { kind: 'forge_error', message: 'read back differently' },
+                mutation: {
+                  op: 'pr.thread.reply',
+                  target,
+                  outcome: 'verification_failed',
+                  leaveBehind: 'a reply',
+                },
+              }
+        );
+        return { ...result, audit: { ...result.audit, textMasked: true } };
+      },
+      write: async value => {
+        output.push(value);
+      },
+    }
+  );
+  expect(output).toMatchObject([{ ok, textMasked: true }]);
 });
 
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
@@ -248,11 +303,11 @@ test('reads an authored request from a file so no body reaches argv', async () =
   const path = join(directory, 'request.json');
   const body = 'A pull request body\nwith authored prose';
   const repo = { host: 'forge.example', path: 'a/b' };
-  writeFileSync(path, JSON.stringify({ ref: { repo, number: 4 }, body }));
+  writeFileSync(path, JSON.stringify({ ref: { repo, number: 4 }, headRevision: 'headsha', body }));
   let received: ForgeRequest | undefined;
   const output: unknown[] = [];
   const code = await forgeCommand(
-    'pr.edit-body',
+    'pr.edit',
     { dataFile: path },
     {
       readConfig: async () => ({}),
@@ -262,7 +317,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
           operationId: request.operationId,
           ok: true,
           result: {
-            op: 'pr.edit-body',
+            op: 'pr.edit',
             value: {
               target: { repo, number: 4 },
               outcome: 'applied',
@@ -281,6 +336,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
                 base_revision: 'basesha',
                 maintainer_can_modify: null,
               },
+              titleDigest: contentDigest('the stored title'),
               bodyDigest: contentDigest('the stored body'),
             },
           },
@@ -293,8 +349,8 @@ test('reads an authored request from a file so no body reaches argv', async () =
     }
   );
   expect(code).toBe(0);
-  expect(received).toMatchObject({ op: 'pr.edit-body', body });
-  expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit-body' } });
+  expect(received).toMatchObject({ op: 'pr.edit', body });
+  expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit' } });
 });
 
 /** A help template with only its target filled: every other value is a bare placeholder. */

@@ -19,8 +19,8 @@ import { UserLookupFailedError } from '@archon/core/operations/run-authorization
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
-import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
+import { asProxyUser } from '../test-support/proxy-identity';
 import { getLog } from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
 
@@ -35,6 +35,7 @@ const REFUSAL_STATUS = {
   not_withdrawable: 409,
   unknown_start: 404,
   not_queued: 409,
+  stops_item: 409,
   preparing: 409,
   owner_changed: 409,
   not_event_wait: 400,
@@ -47,9 +48,11 @@ const REFUSAL_STATUS = {
   unknown_receipt: 404,
   not_refused: 409,
   binding_required: 400,
+  no_message_fault: 400,
   not_retryable: 409,
   refused_again: 409,
   start_unreadable: 409,
+  start_not_prepared: 409,
   not_grantable: 409,
   unknown_run: 404,
   unknown_scope: 404,
@@ -97,7 +100,6 @@ const REFUSAL_STATUS = {
   run_files_retired: 409,
   checkout_released: 409,
   checkout_missing: 409,
-  outcome_unknown: 409,
   source_unavailable: 409,
   not_continuable_here: 409,
   not_terminal: 409,
@@ -146,6 +148,8 @@ const REFUSAL_STATUS = {
   allowed: 409,
   held: 409,
   not_held: 409,
+  conditional: 409,
+  waits_on_itself: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
   unknown_vendor: 404,
@@ -167,20 +171,19 @@ const REFUSAL_STATUS = {
 };
 
 /**
- * The operations as the web user `name`, identified by the trusted-proxy header, with the
+ * The operations as the web user `name`, identified by the configured proxy header, with the
  * role `role` on their user record: the caller the CLI can never be.
  */
 async function asUser(
   host: ConformanceHost,
   name: string,
   role: 'member' | 'admin'
-): Promise<OperationSurface<OperatorOperationName>> {
+): Promise<Pick<OperationSurface<OperatorOperationName>, 'call'>> {
   const { findOrCreateUserByPlatformIdentity, setUserRole } = await import('@archon/core/db/users');
   const user = await findOrCreateUserByPlatformIdentity('web', name, name);
   await setUserRole(user.id, role);
-  return httpSurface(operatorOperations, operatorApp(host.deps), REFUSAL_STATUS, {
-    [webAuthHeaderName()]: name,
-  });
+  const surface = httpSurface(operatorOperations, operatorApp(host.deps), REFUSAL_STATUS);
+  return { call: (operation, input) => surface.callAs(name, operation, input) };
 }
 
 /**
@@ -288,11 +291,13 @@ function callerOnTheRequest(host: ConformanceHost): void {
     caller: string,
     body: object
   ) {
-    return operatorApp(host.deps).request(`/api/run/${verb}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
-      body: JSON.stringify(body),
-    });
+    return asProxyUser(caller, async identity =>
+      operatorApp(host.deps).request(`/api/run/${verb}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...identity },
+        body: JSON.stringify(body),
+      })
+    );
   }
   const cancelAs = (caller: string, body: object) => postAs('cancel', caller, body);
   const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;

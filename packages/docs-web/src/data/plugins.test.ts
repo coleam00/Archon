@@ -18,7 +18,10 @@ function fixture() {
       token: 'fixture-token',
       fetch: async (url: string, init?: RequestInit) => {
         requests.push(url);
-        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
+        // A release file is not asked of the API, so the token does not go with it.
+        expect(new Headers(init?.headers).get('Authorization')).toBe(
+          url.startsWith('https://api.github.com/') ? 'Bearer fixture-token' : null
+        );
         return fixtureFetchResponse(url);
       },
       log: (message: string) => {
@@ -44,6 +47,7 @@ test('topic search includes tagged forks and lists root and nested plugins at a 
     pushedAt: '2024-02-01T00:00:00Z',
     latestTag: 'v1.0.0',
     manifest: { kind: 'forge' },
+    published: { problems: [], platforms: ['linux-x64'] },
   });
   expect(plugins.find(plugin => plugin.id === 'test-author/untagged-pack')).toMatchObject({
     latestTag: null,
@@ -251,7 +255,7 @@ test('catalog accepts a chat manifest and supplies its install command', async (
           })).toString('base64'),
         });
       }
-      return Response.json(fixtureResponse(url));
+      return fixtureFetchResponse(url);
     },
     log: () => {},
   });
@@ -285,6 +289,48 @@ test('official plugins are marked, and listed from a repository without the topi
   expect(messages).toContain(
     '[plugins] Official plugin test-author/gone is not listed: no public repository holds a valid manifest at that id'
   );
+});
+
+test('a failed read of a release file fails the build, and is not the plugin\'s fault', async () => {
+  const { options } = fixture();
+  await expect(
+    discoverPlugins({
+      ...options,
+      fetch: async (url, init) =>
+        url.startsWith('https://raw.githubusercontent.com/')
+          ? new Response('', { status: 503 })
+          : options.fetch(url, init),
+    })
+  ).rejects.toThrow('HTTP 503');
+});
+
+for (const [missing, reason] of [
+  ['https://raw.githubusercontent.com/', 'has no archon-plugin.json'],
+  ['https://github.com/', 'has no checksums.txt'],
+] as const) {
+  test(`a 404 below ${missing} marks the plugin: ${reason}`, async () => {
+    const { options } = fixture();
+    const plugins = await discoverPlugins({
+      ...options,
+      fetch: async (url, init) =>
+        url.startsWith(missing) ? new Response('', { status: 404 }) : options.fetch(url, init),
+    });
+    const forge = plugins.find(plugin => plugin.manifest.kind === 'forge');
+    expect(forge?.published.problems.join()).toContain(reason);
+  });
+}
+
+test('a repository without a release lists its plugin as not installable', async () => {
+  const { options } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    fetch: async (url, init) =>
+      url.endsWith('/releases/latest')
+        ? new Response('{}', { status: 404 })
+        : options.fetch(url, init),
+  });
+  const forge = plugins.find(plugin => plugin.manifest.kind === 'forge');
+  expect(forge?.published.problems).toEqual(['test-author/archived-forge has no release']);
 });
 
 test('a README is the one in the plugin folder, not in a folder that differs by case', async () => {

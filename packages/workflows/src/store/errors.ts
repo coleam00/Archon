@@ -343,33 +343,49 @@ export class ResumeCheckoutMissingError extends Error {
   }
 }
 
+/** What {@link missingResumeCheckout} reads of a run. */
+type CheckoutRun = Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>;
+
 /**
- * Refuse to resume `run` when its recorded working path is gone, before anything claims it.
- * Only absence refuses; any other stat failure (a permission error, a symlink loop) is the
- * operator's to fix and is thrown as it is.
+ * The refusal of a resume of `run` when its recorded working path is gone from this host, or
+ * undefined. Only absence refuses; any other stat failure (a permission error, a symlink loop)
+ * is the operator's to fix and is thrown as it is.
  */
-export function assertResumeCheckoutExists(
-  run: Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>
-): void {
-  if (!run.working_path || existsSync(run.working_path)) return;
+export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingError | undefined {
+  if (!run.working_path || existsSync(run.working_path)) return undefined;
   // `existsSync` is false for any failure; only a stat tells absence from a denied read.
   try {
     statSync(run.working_path);
+    return undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    throw new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
+    return new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
   }
+}
+
+/** Refuse to resume `run` when {@link missingResumeCheckout} does, before anything claims it. */
+export function assertResumeCheckoutExists(run: CheckoutRun): void {
+  const missing = missingResumeCheckout(run);
+  if (missing) throw missing;
 }
 
 /**
  * A hold or allow write refused before anything was written, with the code a caller acts on:
  * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
- * or `not_held` (an allow on a scope no broader hold keeps).
+ * `not_held` (an allow on a scope no broader hold keeps), `conditional` (an allow past a condition,
+ * which no allow excepts), `unknown_item` (a condition on an awaited item that does not exist) or
+ * `waits_on_itself` (a condition that would make items wait on each other).
  */
 export class HoldRefusedError extends Error {
   constructor(
-    readonly code: 'allowed' | 'held' | 'not_held',
+    readonly code:
+      | 'allowed'
+      | 'held'
+      | 'not_held'
+      | 'conditional'
+      | 'unknown_item'
+      | 'waits_on_itself',
     message: string
   ) {
     super(message);

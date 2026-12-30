@@ -261,7 +261,7 @@ test('a running run offers Pause, which asks for the pause of that run and says 
   expect(posted?.init?.method?.toUpperCase()).toBe('POST');
   expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    'Pause requested; the run pauses when its running nodes finish.'
+    'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.'
   );
 });
 
@@ -304,6 +304,41 @@ test('a running run whose pause is already requested offers no Pause', async () 
   unmount = mounted.unmount;
   expect(buttonsOf(mounted.container)).toContain('Cancel');
   expect(buttonsOf(mounted.container)).not.toContain('Pause');
+});
+
+test('a running sub-run offers no Pause and links the parent run, until it is stopping', async () => {
+  const subRun = {
+    id: 'sub-run',
+    workflow_name: 'deliver',
+    codebase_id: 'project-1',
+    status: 'running',
+    started_at: '2026-12-07T10:00:00.000Z',
+    parent_run_id: '4f035b1e-1111-4111-8111-111111111111',
+  } as const;
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={toRun(subRun)} />
+    </MemoryRouter>
+  );
+  expect(buttonsOf(mounted.container)).toEqual(['Cancel']);
+  expect(mounted.container.textContent).toContain('Only the root run can be paused.');
+  const link = mounted.container.querySelector('a');
+  expect(link?.textContent).toBe('Open parent run 4f035b1e');
+  expect(link?.getAttribute('href')).toBe(
+    '/console/p/project-1/r/4f035b1e-1111-4111-8111-111111111111'
+  );
+  await mounted.unmount();
+
+  const stopping = await mount(
+    <MemoryRouter>
+      <RunActionBar
+        run={toRun({ ...subRun, stop_request: { at: '2026-12-07T10:05:00.000Z', by: null } })}
+      />
+    </MemoryRouter>
+  );
+  unmount = stopping.unmount;
+  expect(buttonsOf(stopping.container)).toEqual([]);
+  expect(stopping.container.textContent).toBe('');
 });
 
 test('a cancel says the run is stopping and which sub-runs it could not reach', async () => {

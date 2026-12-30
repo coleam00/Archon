@@ -6,6 +6,7 @@
  */
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
+import { NOT_A_PULL_REQUEST, type PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import type { HoldScope, HoldTarget } from '@archon/workflows/schemas/hold';
 import type { HoldRefusal } from './hold-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -17,6 +18,18 @@ function targetOf(scope: HoldScope): HoldTarget {
   return scope;
 }
 
+/** The forge every surface's fixtures read: a pull request stands as the end of its URL says. */
+export function conformancePullRequest(url: string): PullRequestAnswer {
+  const [, kind, state] = /^https:\/\/git\.example\.test\/acme\/app\/(\w+)\/(\w+)$/.exec(url) ?? [];
+  if (kind !== 'pull')
+    return { failure: { kind: NOT_A_PULL_REQUEST, message: 'the URL names no pull request' } };
+  if (state === 'unreadable') return { failure: { kind: 'no_credential', message: 'no token' } };
+  if (state === 'closed') return { state, url };
+  if (state !== 'merged') return { state: 'open', url };
+  const at = '2026-01-01T00:00:00.000Z';
+  return { state, url, merge: { change: url, commit: '0'.repeat(40), at, branch: 'main' } };
+}
+
 /** The hold operations' fixtures, over the install `host` opens. */
 export function holdConformance(host: ConformanceHost): void {
   describe('hold operations', () => {
@@ -26,7 +39,9 @@ export function holdConformance(host: ConformanceHost): void {
     afterEach(async () => {
       const { holds, allows } = await host.store.listHolds();
       for (const allow of allows) await host.store.withdrawHold(targetOf(allow.target));
-      for (const hold of holds) await host.store.withdrawHold(targetOf(hold.target));
+      // A condition goes only by its set id; every hold this suite sets has one.
+      for (const { target, setId } of holds)
+        await host.store.withdrawHold(targetOf(target), { setId: String(setId) });
     });
 
     // The message is prose for whoever reads it, so only its presence is compared.
@@ -43,6 +58,7 @@ export function holdConformance(host: ConformanceHost): void {
       setAt: expect.any(String),
       reason,
       setId: expect.any(String),
+      until: null,
     });
 
     /** The conformance project's key, as a hold on it names it. */
@@ -463,6 +479,146 @@ export function holdConformance(host: ConformanceHost): void {
         })
       );
       expect((await host.store.listHolds()).holds).toEqual([]);
+    });
+
+    test('an item is held until a pull request merges', async () => {
+      const key = await projectKey();
+      const wait = { project: 'conformance', item: 'waiting' };
+      const until = (state: string) => `https://git.example.test/acme/app/pull/${state}`;
+      const set = (url: string) => call('holdSet', { ...wait, untilPullRequest: url });
+      const read = (answer: string) => ({
+        kind: 'pull_request_merged',
+        read: { answer, why: expect.any(String), at: expect.any(String) },
+      });
+      expect(await set(until('open'))).toMatchObject({
+        ok: true,
+        result: {
+          hold: { until: { ...read('not_yet'), pullRequest: until('open') } },
+          alreadySet: false,
+        },
+      });
+      expect(await set(until('open'))).toMatchObject({ ok: true, result: { alreadySet: true } });
+      expect(await set(until('closed'))).toMatchObject({
+        ok: true,
+        result: { hold: { until: read('cannot') } },
+      });
+      // A forge that cannot be read is not yet, and says why; a merged one keeps nothing.
+      expect(await set(until('unreadable'))).toMatchObject({
+        ok: true,
+        result: {
+          hold: {
+            until: { read: { answer: 'not_yet', why: expect.stringContaining('no token') } },
+          },
+        },
+      });
+      expect(await set(until('merged'))).toMatchObject({
+        ok: true,
+        result: { hold: { until: read('met') } },
+      });
+      expect(
+        (await host.store.listHolds()).holds.map(hold =>
+          hold.until?.kind === 'pull_request_merged' ? hold.until.pullRequest : hold
+        )
+      ).toEqual(expect.arrayContaining(['open', 'closed', 'unreadable'].map(until)));
+      expect((await host.store.listHolds()).holds).toHaveLength(3);
+
+      for (const url of [
+        'https://git.example.test/acme/app/issues/7',
+        'https://user:secret@git.example.test/acme/app/pull/open',
+        'file:///etc/passwd',
+        'pull/7',
+      ])
+        expect(await set(url)).toEqual(refused('input_invalid'));
+      expect(await call('holdSet', { install: true, untilPullRequest: until('open') })).toEqual(
+        refused('input_invalid')
+      );
+
+      await host.store.recordItemChange({
+        projectKey: key,
+        key: 'waiting',
+        change: until('9'),
+        fromRun: null,
+      });
+      expect(await set(until('9'))).toEqual(refused('waits_on_itself'));
+    });
+
+    test('an item is held until another one lands, and the condition is withdrawn by its set id', async () => {
+      const key = await projectKey();
+      await host.store.recordItemTitle({ projectKey: key, key: 'awaited', title: 'Awaited' });
+      const wait = { project: 'conformance', item: 'waiting', untilItem: 'awaited' };
+      const read = (answer: string, why: string) => ({
+        kind: 'item_landed',
+        item: { id: expect.any(String), projectKey: key, key: 'awaited', title: 'Awaited' },
+        read: { answer, why, at: expect.any(String) },
+      });
+      const set = await call('holdSet', { ...wait, reason: 'needs it' });
+      expect(set).toMatchObject({
+        ok: true,
+        result: {
+          hold: { reason: 'needs it', until: read('not_yet', 'awaited is open') },
+          alreadySet: false,
+        },
+      });
+      expect(await call('holdSet', wait)).toMatchObject({ ok: true, result: { alreadySet: true } });
+      const { hold } = (set as { result: { hold: { id: string; setId: string } } }).result;
+      expect(await call('holdList', {})).toMatchObject({
+        ok: true,
+        result: { holds: [{ id: hold.id, until: read('not_yet', 'awaited is open') }] },
+      });
+
+      const scope = { project: 'conformance', item: 'waiting' };
+      expect(await call('holdWithdraw', scope)).toEqual({
+        ok: false,
+        refusal: {
+          code: 'nothing_to_withdraw',
+          message: expect.stringContaining(`--set-id ${hold.setId}`),
+        },
+      });
+      expect(await call('holdWithdraw', { ...scope, setId: hold.setId })).toMatchObject({
+        ok: true,
+        result: { withdrawn: 'hold', hold: { id: hold.id } },
+      });
+
+      expect(await call('holdSet', { ...wait, untilItem: 'no-such-item' })).toEqual(
+        refused('unknown_item')
+      );
+      expect(await call('holdSet', { ...wait, untilItem: 'waiting' })).toEqual(
+        refused('waits_on_itself')
+      );
+      expect(await call('holdSet', { install: true, untilItem: 'awaited' })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('holdSet', { ...wait, untilItem: '' })).toEqual(refused('input_invalid'));
+
+      await host.store.recordItemLink({
+        projectKey: key,
+        fromKey: 'member',
+        toKey: 'waiting',
+        kind: 'part_of',
+        by: null,
+        byProof: null,
+        via: 'cli',
+        fromRun: null,
+      });
+      await call('holdSet', wait);
+      expect(await call('holdAllow', { project: 'conformance', item: 'member' })).toEqual(
+        refused('conditional')
+      );
+
+      await host.store.recordItemMerge({
+        projectKey: key,
+        key: 'awaited',
+        change: 'https://example.com/pull/1',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      expect(await call('holdSet', { ...wait, item: 'late' })).toMatchObject({
+        ok: true,
+        result: { hold: { until: read('met', 'awaited has landed') }, alreadySet: false },
+      });
+      expect((await host.store.listHolds()).holds).toHaveLength(1);
     });
 
     test('a set or withdrawal names a project or the install, never both and never neither', async () => {

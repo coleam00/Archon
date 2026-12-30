@@ -18,6 +18,7 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { type CliFlag, declaredFlags, inputFlagName } from '../args';
 import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
+import type { CliExit } from '../utils/exit-codes';
 
 type Flags = Record<string, unknown>;
 
@@ -32,7 +33,7 @@ export type Declarations = Readonly<Record<string, OperationDeclaration>>;
  */
 export interface CliOperations<T extends Declarations = Declarations> {
   declarations: T;
-  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<number>;
+  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<CliExit>;
 }
 
 /** The operator operations, each run over a workflow host the operation builds. */
@@ -178,28 +179,6 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * The longest command prefix `positionals` begin with that declared operations extend, and the
- * words they take next, for the usage of words only operations serve (`archon hold` or
- * `archon operator token` with no or an unknown next word). Undefined when no operation's
- * command begins with the first positional.
- */
-export function operationSubcommands(
-  declarations: Declarations,
-  positionals: readonly string[]
-): { prefix: readonly string[]; next: string[] } | undefined {
-  const commands = Object.values(declarations).map(({ cli }) => cli.command);
-  for (let length = positionals.length; length >= 1; length -= 1) {
-    const prefix = positionals.slice(0, length);
-    const below = commands.filter(
-      command => command.length > length && prefix.every((word, index) => command[index] === word)
-    );
-    if (below.length > 0)
-      return { prefix, next: [...new Set(below.map(command => command[length] ?? ''))] };
-  }
-  return undefined;
-}
-
-/**
  * Why `cli`'s command refuses these positionals, if it does: an operation reads none past its
  * command, and one would be dropped. Its flags were checked before dispatch (`modeOf`).
  */
@@ -218,7 +197,7 @@ export async function runOperation<T extends Declarations>(
   route: WorkflowCommandRoute,
   operations: CliOperations<T>,
   name: keyof T & string
-): Promise<number> {
+): Promise<CliExit> {
   const { positionals, json } = route;
   const refusal = operationPositionalRefusal(operations.declarations[name].cli, positionals);
   if (refusal !== undefined) return await fail(json, refusal);

@@ -21,14 +21,18 @@ import {
   type RawSubprocessRejection,
 } from '../../subprocess';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
-import { buildExecNodeEnvironment, hostCliEnvironment } from '../../exec-environment';
+import {
+  buildExecNodeEnvironment,
+  hostCliEnvironment,
+  SCRIPT_NODE_ENVIRONMENT,
+} from '../../exec-environment';
 import { deliverNodeEnvironment } from '../../env-delivery';
 import type { ExecInputSource } from '../../exec-input-validation';
 import type { NodeInputEnvironment } from '../../dag/references';
 import { currentNodeScratchDir } from '../../workflow-variables';
 import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import type { ExecNode } from '../../schemas';
-import type { DryRunContext } from '../context';
+import { DRY_RUN_ID, type DryRunContext } from '../context';
 import type { InvocationListings } from '../../invocation-listings';
 
 /**
@@ -45,12 +49,13 @@ export async function prepareCodeExecution(
 ): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
   await mkdir(ctx.artifactsDir, { recursive: true });
   await mkdir(ctx.stateDir, { recursive: true });
+  await ctx.store.open();
   const nodeScratchDir = currentNodeScratchDir();
   if (nodeScratchDir !== undefined) await mkdir(nodeScratchDir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...ctx.envVars,
-    PYTHONDONTWRITEBYTECODE: '1',
+    ...SCRIPT_NODE_ENVIRONMENT,
     PWD: ctx.execWorkspace,
     OLDPWD: ctx.execWorkspace,
     ...(await deliverNodeEnvironment(
@@ -60,14 +65,17 @@ export async function prepareCodeExecution(
           artifactsDir: ctx.artifactsDir,
           stateDir: ctx.stateDir,
           logDir: ctx.logDir,
-          workflowId: 'dry-run',
+          workflowId: DRY_RUN_ID,
           baseBranch: 'dry-run-base',
           userMessage: ctx.userMessage,
           loopPrevOutput: probe?.loopPrevOutput ?? '',
           issueContext: '',
           typedArtifactsFile: probe?.typedArtifactsFile ?? '',
           nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
-          nodeExecution: execution ?? null,
+          nodeExecution:
+            execution === undefined
+              ? null
+              : { ...execution, simulation: { storeRoot: ctx.store.root } },
           inputEnvKeys: Object.keys(inputs.env),
         }),
       },

@@ -1,6 +1,6 @@
 /**
- * The event operation: list the install's event sources and bindings by project, the fire-only
- * bindings with their command, and the watchers that run them (`readEvents`). It is the
+ * The event operation: list the install's event sources, bindings and clock rules by project, the
+ * fire-only bindings with their command, and the watchers that run them (`readEvents`). It is the
  * implementation of its declaration in `./operator-declarations`; the operator table holds it.
  *
  * There is no operation that changes them: a source names a module that is run, so an edit is
@@ -17,7 +17,7 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -30,10 +30,8 @@ export const eventListRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    unknown: 'No project matches the target',
-    invalid: 'The project name is shared by several projects, or the input does not fit',
+  byCode: {
+    ...projectTargetRefusals,
   },
 });
 
@@ -48,7 +46,9 @@ const ofProject = (projects: EventsRead['projects'], id: string): EventsRead['pr
   projects.flatMap(entry => {
     if (entry.project !== null) return entry.project.id === id ? [entry] : [];
     const unplaced = entry.events.filter(({ cwd }) => cwd === null);
-    return unplaced.length === 0 ? [] : [{ project: null, events: unplaced, fires: [] }];
+    return unplaced.length === 0
+      ? []
+      : [{ project: null, events: unplaced, clocks: [], fires: [] }];
   });
 
 /** Anyone may read what the install watches; with `project`, what is or may be that project's. */

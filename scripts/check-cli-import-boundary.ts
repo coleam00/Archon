@@ -115,6 +115,7 @@ const GITHUB_SOURCE_PLUGIN_FILES = new Set(
     'binding-reads',
     'normalize-event',
     'observed-events',
+    'event-wake',
     'actor',
     'api',
     'webhook-signature',
@@ -130,7 +131,8 @@ function forbiddenBundleInput(input: string): boolean {
     // process runs before it exits, the forge reader `workflow wake` hands a source that
     // observes waits, the forge host, through which `item order` reads the URL it is given,
     // the project forge access `doctor` reads where a project's repository is now through,
-    // and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
+    // the pull request reader `workflow wake` and `hold set` read an awaited pull request
+    // through, and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
     // which `workflow wake` loads. None of them is server or chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
@@ -138,6 +140,7 @@ function forbiddenBundleInput(input: string): boolean {
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
       internal !== 'packages/adapters/src/forge-host.ts' &&
       internal !== 'packages/adapters/src/project-forge-access.ts' &&
+      internal !== 'packages/adapters/src/pull-request-reader.ts' &&
       !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')
@@ -244,13 +247,19 @@ const DEFINITION_FREE_ENTRIES = [
 ];
 
 /**
- * Invocations that select no operation: the help forms, an option error, and an unrelated
- * two-word command. Routing them reads declarations only, so none loads an implementation.
+ * Invocations that select no operation: the help of the index, of a group and of a command
+ * outside the operator table, an option error, a usage error on an operator command, and an
+ * unrelated two-word command. Routing them reads declarations only, so none loads an
+ * implementation. The help of one operator command is the one help form that does: it prints
+ * what the table says of the operation.
  */
 const NO_OPERATION_INVOCATIONS = [
   ['--help'],
   ['help', 'workflow'],
   ['workflow', '--help'],
+  ['isolation', '--help'],
+  ['workflow', 'get', '--help'],
+  ['workflow', 'abandon', '--days', '3'],
   ['version', '--json=oops'],
   ['trigger', 'list'],
 ];

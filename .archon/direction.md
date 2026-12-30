@@ -16,9 +16,9 @@ This file is **committed and shared by all maintainers**. Edit deliberately — 
 - **Type-safe.** Strict TypeScript everywhere. No `any` without justification.
 - **Composable.** Scripts in `.archon/scripts/`, commands in `.archon/commands/`, workflows compose them.
 - **Bundled defaults are reference implementations — composition is how we author them, not a stability contract we offer.** "Reference patterns" is the user-facing posture; "composable" is the authoring technique. The set demonstrates capabilities and authoring best practice, stack-agnostic so it runs on any project (rewrite: #2123). `include:` blocks stay internally consistent within a bundle release, never guaranteed across releases (declare `returns:` — #2470). User copies are expected to diverge; building on a bundled block is allowed but neither mandatory nor the recommendation — the best workflows are project-specific. Repo-override by name is the pinning mechanism. Cite as `direction.md §defaults-reference-implementations`.
-- **Plugins install straight from GitHub.** `archon plugin add owner/repo[/path][@tag]` installs a workflow pack or forge plugin at one commit; GitHub is the registry and archon.diy will list what is published (§community-plugins).
+- **Plugins install straight from GitHub.** `archon plugin add owner/repo[/path][@tag]` installs a workflow pack or forge plugin at one commit; GitHub is the registry of published plugins and archon.diy lists them (§community-plugins). A workflow pack also installs from a folder on the machine (`archon plugin add <folder>`), so an author sees it as others will get it and a private pack needs no repository.
 - **Self-hostable.** Bun + TypeScript runtime. SQLite by default; PostgreSQL optional. Zero external service dependencies for core operation.
-- **Forge-agnostic.** GitHub is the only supported forge. Other forges ship as external plugins through `@archon/forge`; see the [forge plugin publishing guide](../packages/docs-web/src/content/docs/guides/publishing-plugins.md#tags-and-executable-release-assets).
+- **Forge-agnostic.** GitHub is the only supported forge. Other forges ship as external plugins through `@archon/forge`; see [Write a forge plugin](../packages/docs-web/src/content/docs/contributing/writing-a-forge-plugin.md#publish-it).
 
 ## What Archon is NOT
 
@@ -94,7 +94,7 @@ A software factory takes work items in and lands changes, and asks an operator o
 - **Policy is a project document.** Pack policy lives in markdown documents the project can reword, found the same way as its architecture, engineering and direction documents. The pack ships defaults, and a project's own document adds to one, winning where they conflict; a policy document may just point at docs the project already has. Each judging node reads only the policy its decision needs, and agents interpret it; nothing parses it. Values that must be exact, such as label names, user allow-lists and numeric caps, stay typed configuration.
 - **The factory asks nothing pack-specific of the engine.** When it needs a capability the engine lacks, the engine gains a general primitive any workflow can use, never behavior that knows the pack's stages, labels or outcomes.
 
-The bundled SDLC pack predates this shape: its stages are queues joined by forge labels, its work item is a state document, and a stop it cannot answer pauses the run. It stays the working reference until a pack built on the primitives above replaces it.
+The bundled SDLC pack is built on this shape: each stage is a workflow on the issue's item, ends with an outcome or asks, and its declared bindings start the next stage. It keeps no record of its own and is the reference for operators building their own pack.
 
 Triage clause: cite this direction as `direction.md §software-factory`.
 

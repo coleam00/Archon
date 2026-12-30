@@ -5,21 +5,34 @@
  */
 import type { holdOperationEntries } from '@archon/core/operations/hold-operations';
 import {
+  describeAwaited,
   describeHold,
+  describeHoldRead,
   describeHolds,
   describeHoldScope,
-  holdScopeFlags,
+  withdrawHoldCommand,
   type HeldStart,
   type Hold,
   type HoldAllow,
+  type HoldUntil,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
 
-/** The command that withdraws this set of a hold, and not one set again since. */
-export function withdrawHoldCommand(hold: Hold): string {
-  return `archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+/** What setting a condition did, by what its first read found. */
+function conditionSetText(hold: Hold, until: HoldUntil, alreadySet: boolean): string {
+  const scope = describeHoldScope(hold.target);
+  const { answer, why } = until.read;
+  if (answer === 'met')
+    return `Nothing holds ${scope} for this: ${why}, so the wait for ${describeAwaited(until)} is over.`;
+  const withdraw = `Withdraw only this condition with: ${withdrawHoldCommand(hold)}`;
+  const held = alreadySet
+    ? `New runs on ${scope} already waited: ${describeHold(hold)}.`
+    : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue.`;
+  return answer === 'cannot'
+    ? `${held} As things stand that cannot happen, so attention asks what to do. ${withdraw}`
+    : `${held} They start by themselves once that has happened. ${withdraw}`;
 }
 
 function allowLine(allow: HoldAllow): string {
@@ -68,6 +81,7 @@ export const HOLD_OPERATION_TEXT: {
 } = {
   holdSet: {
     text: async ({ hold, alreadySet }) => {
+      if (hold.until !== null) return conditionSetText(hold, hold.until, alreadySet);
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
@@ -110,7 +124,8 @@ export const HOLD_OPERATION_TEXT: {
         ...(holds.length === 0 ? ['No hold is set.'] : []),
         // The set id is what `hold withdraw --set-id` takes to withdraw only this set.
         ...holds.map(
-          hold => `Held: ${describeHold(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
+          hold =>
+            `Held: ${describeHoldRead(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
         ),
         ...allows.map(allow => `Allowed: ${allowLine(allow)}`),
       ].join('\n'),

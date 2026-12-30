@@ -1,6 +1,7 @@
 import { loadConfig } from '@archon/core/config/config-loader';
 import { generateOutputTypes } from '@archon/workflows/output-types';
-import { writeJsonLine, writeStdout } from '../utils/stdout';
+import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * `workflow types`: generate, or with `--check` compare, the TypeScript of a pack's or
@@ -10,7 +11,7 @@ export async function workflowTypesCommand(
   invokingCwd: string,
   target: string,
   options: { json?: boolean; check?: boolean; out?: string } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
   const cwd = await resolveDiscoveryCwd(invokingCwd);
   const config = await loadConfig(cwd);
@@ -22,9 +23,12 @@ export async function workflowTypesCommand(
     envVarNames: Object.keys(config.envVars ?? {}),
     ...(options.out !== undefined ? { out: options.out } : {}),
   });
+  // Beside the result, never in it: the JSON document has no field for it.
+  const { notice, ...document } = result;
+  if (notice !== undefined) await writeStderr(`${notice}\n`);
   const stale = result.status === 'stale';
   if (options.json) {
-    await writeJsonLine({ ok: !stale, ...result });
+    await writeJsonLine({ ok: !stale, ...document });
   } else if (stale) {
     const out = options.out === undefined ? '' : ` --out ${options.out}`;
     console.error(

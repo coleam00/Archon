@@ -356,11 +356,10 @@ describe('checkRatchet', () => {
   });
 
   describe('docs pages', () => {
-    const DOCS_CEILING = { page: 100, total: 150 };
     const words = (count: number): string => `${'word '.repeat(count).trim()}\n`;
     const doc = (path: string): string => `${DOCS_DIR}/${path}`;
-    const check = (repo: string): ReturnType<typeof checkRatchet> =>
-      checkRatchet(repo, 'main', NO_CEILING, DOCS_CEILING);
+    const check = (repo: string, total = 150): ReturnType<typeof checkRatchet> =>
+      checkRatchet(repo, 'main', NO_CEILING, { page: 100, total });
 
     /** Operator pages of 120 and 80 words: one page and the total are above their ceilings. */
     function docsRepo(): string {
@@ -403,13 +402,17 @@ describe('checkRatchet', () => {
       ]);
     });
 
-    test('holds a new page to the page ceiling and compares a renamed one with its old self', () => {
+    test('holds a new page to the page ceiling, a renamed one to its old self and a release page to nothing', () => {
       const repo = docsRepo();
       renameSync(join(repo, doc('reference/tool.md')), join(repo, doc('reference/renamed.md')));
-      write(repo, doc('upgrading/at.md'), words(100));
-      write(repo, doc('upgrading/over.md'), 'other '.repeat(101));
+      write(repo, doc('topics/at.md'), words(100));
+      write(repo, doc('topics/over.md'), 'other '.repeat(101));
+      write(repo, doc('upgrading/release.md'), words(500));
       commitAll(repo, 'rename and add');
-      expect(check(repo).failures).toEqual([`${doc('upgrading/over.md')}: 0 -> 101 words (+101)`]);
+      // 401 words together: the release page counts for neither rule.
+      expect(check(repo, 401).failures).toEqual([
+        `${doc('topics/over.md')}: 0 -> 101 words (+101)`,
+      ]);
     });
   });
 

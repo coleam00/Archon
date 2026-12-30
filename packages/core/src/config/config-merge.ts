@@ -8,6 +8,7 @@ import {
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
 import { DEFAULT_BOT_NAME } from '../utils/github-mention';
+import type { ConfigWarning } from './config-file';
 import { concurrencyConfigSchema } from './config-schema';
 import { InvalidConfigError } from './config-validation';
 import type {
@@ -131,7 +132,6 @@ export function getDefaults(): MergedConfig {
     },
     commands: {
       folder: undefined,
-      autoLoad: true,
     },
     defaults: {
       loadDefaultCommands: true,
@@ -231,6 +231,27 @@ function applyEnvAssistant(
 }
 
 /**
+ * The platforms in `global.streaming` that declare no streaming setting. A platform that is
+ * not registered is left alone: its plugin may be added later, or run from `chat.plugins`,
+ * which only the server starts.
+ */
+function platformsWithoutStreaming(global: GlobalConfig): string[] {
+  const configured = global.streaming;
+  if (!configured) return [];
+  return getRegisteredPlatformPolicies()
+    .filter(policy => !policy.streaming && Object.hasOwn(configured, policy.id))
+    .map(policy => policy.id);
+}
+
+/** A warning for each `streaming` entry that `mergeGlobalConfig` leaves out. */
+export function unusedStreamingWarnings(global: GlobalConfig): ConfigWarning[] {
+  return platformsWithoutStreaming(global).map(id => ({
+    key: `streaming.${id}`,
+    kind: 'no-streaming',
+  }));
+}
+
+/**
  * Merge global config into defaults
  */
 export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig): MergedConfig {
@@ -264,6 +285,7 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
 
   if (global.streaming) {
     result.streaming = { ...result.streaming, ...global.streaming };
+    for (const id of platformsWithoutStreaming(global)) delete result.streaming[id];
   }
 
   if (global.attentionNotices) result.attentionNotices = global.attentionNotices;
@@ -303,8 +325,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
       throw new InvalidConfigError(
         'Invalid assistant',
         '.archon/config.yaml',
-        unregisteredProviderDetail('assistant', repo.assistant),
-        { scope: 'repo' }
+        unregisteredProviderDetail('assistant', repo.assistant)
       );
     }
   }
@@ -335,14 +356,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
 
 /** Commands, default-loading and per-project env vars from repo config. */
 function mergeRepoProjectSettings(result: MergedConfig, repo: RepoConfig): void {
-  // Commands config
-  if (repo.commands) {
-    result.commands = {
-      ...result.commands,
-      folder: repo.commands.folder ?? result.commands.folder,
-      autoLoad: repo.commands.autoLoad ?? result.commands.autoLoad,
-    };
-  }
+  if (repo.commands?.folder !== undefined) result.commands = { folder: repo.commands.folder };
 
   // Defaults config
   if (repo.defaults) {

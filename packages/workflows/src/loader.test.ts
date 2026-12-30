@@ -962,7 +962,7 @@ nodes:
     [
       'compose_fan_out with binding to a non-upstream producer',
       '  - id: seed\n    bash: "echo hi"\n  - id: work\n    include: cfo-block\n    with:\n      seed: "$seed.output"\n    fan_out:\n      items: "[1]"\n      as: item\n',
-      ["binding 'with.seed'", 'not an upstream dependency'],
+      ["field 'with.seed'", 'not an upstream dependency'],
     ],
     [
       "'fan_out' on a non-workflow node",
@@ -1465,7 +1465,7 @@ nodes:
       'bind-not-upstream.yaml'
     );
     expect(result.error?.error).toContain(
-      "add 'producer' to 'consume'.depends_on so its value is produced first"
+      "add 'producer' to 'consume'.depends_on so its output is produced first"
     );
   });
 

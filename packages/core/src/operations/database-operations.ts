@@ -12,7 +12,7 @@ import type { IDatabase, LostTableRepair } from '../db/adapters/types';
 import { getDatabase, getDatabaseType } from '../db/connection';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 const log = (): ReturnType<typeof createLogger> =>
@@ -25,15 +25,12 @@ const databaseRefusals = refusalSet({
     notPermittedRefusalSchema,
     z.object({ code: z.literal('store_not_postgresql'), message: z.string() }),
   ]),
-  kinds: {
-    input_invalid: 'invalid',
-    not_permitted: 'forbidden',
-    store_not_postgresql: 'conflict',
-  },
-  described: {
-    invalid: 'The input does not fit: it takes nothing',
-    forbidden: 'Only the operator or an admin may recreate tables',
-    conflict: 'The install does not use PostgreSQL',
+  byCode: {
+    ...notPermittedRefusals,
+    store_not_postgresql: {
+      kind: 'conflict',
+      meaning: 'The install does not use PostgreSQL, the only store this operation repairs.',
+    },
   },
 });
 

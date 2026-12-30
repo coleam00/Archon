@@ -250,6 +250,13 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
       installed: false,
     });
 
+    // A clock binding needs no timer either, and a fire by hand would be a start of its own.
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    await writeFile(configPath, JSON.stringify({ ...fireOnly, clock }));
+    await expect(
+      triggerCommand(host, 'schedule', ['install'], { binding: configPath })
+    ).rejects.toThrow("Binding 'fired' has a clock, so it needs no timer");
+
     // A schedule that is present but incomplete is a broken timer, not a fire-only binding.
     await writeFile(configPath, JSON.stringify({ ...fireOnly, schedule: {} }));
     await expect(fireAndExecute(host, { binding: configPath })).rejects.toThrow(

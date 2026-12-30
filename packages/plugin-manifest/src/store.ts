@@ -4,7 +4,10 @@
  * reads it, so both go through these functions.
  *
  *   installed/<owner>/<repo>[/<path>]/receipt.json   one per plugin
- *   packs/<owner>/<repo>[/<path>]/<commit>/          a workflow pack's tree
+ *   packs/<owner>/<repo>[/<path>]/<revision>/        a workflow pack's tree
+ *
+ * A pack installed from a folder has the id `<owner>/<name>`, from its manifest. The
+ * revision is `packRevision`: a commit, or the digest of a folder's files.
  *
  * Pack trees sit outside `installed/` on purpose: a pack may contain a file
  * named `receipt.json`, and the receipt walk must never read one as a receipt.
@@ -44,9 +47,9 @@ export function receiptPath(pluginsDir: string, id: string): string {
   return join(installedPluginsPath(pluginsDir), ...id.split('/'), RECEIPT_FILE);
 }
 
-/** The installed tree of a workflow pack at one commit. */
-export function packTreePath(pluginsDir: string, id: string, commit: string): string {
-  return join(pluginsDir, 'packs', ...id.split('/'), commit);
+/** The installed tree of a workflow pack at one revision (`packRevision` of its receipt). */
+export function packTreePath(pluginsDir: string, id: string, revision: string): string {
+  return join(pluginsDir, 'packs', ...id.split('/'), revision);
 }
 
 /** A receipt file that could not be read, parsed or validated. */

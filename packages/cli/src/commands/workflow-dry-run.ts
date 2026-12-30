@@ -24,6 +24,7 @@ import {
 } from '@archon/workflows/workflow-inputs';
 import { resolveTopLevelInputs } from '@archon/workflows/utils/workflow-requirements';
 import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
 import {
   dryRunWorkflow,
   formatDryRunTrace,
@@ -33,6 +34,7 @@ import {
 import { readCliUserAiPrefs } from '../utils/cli-user-ai-prefs';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
 import type { WorkflowRunOptions } from './workflow-shared';
+import type { PlainExit } from '../utils/exit-codes';
 
 export async function resolveDryRunEnvironment(
   host: CliReaders,
@@ -104,6 +106,13 @@ export async function readSuppliedInputs(
   return Object.keys(supplied).length > 0 ? supplied : undefined;
 }
 
+/** Where a dry run reads its definitions, and its pack settings when they are a copy. */
+interface DryRunDefinitions {
+  root: string;
+  packSettings?: PackSettingsSource;
+  settingFiles?: SettingFiles;
+}
+
 /**
  * `workflow dry-run`: trace the workflow through the simulator. No run is created.
  * Resolves to the exit code once the trace is written; throws for a failure before it.
@@ -114,9 +123,10 @@ export async function runDryRun(
   cwd: string,
   userMessage: string,
   options: WorkflowRunOptions,
-  /** The composed base-plus-local definitions a real run would capture, when there are any. */
-  definitionsRoot?: string
-): Promise<number> {
+  /** Where a real run would read its definitions and settings: the checkout, or composed. */
+  definitions: DryRunDefinitions = { root: cwd }
+): Promise<PlainExit> {
+  const { root: definitionsRoot, ...settings } = definitions;
   assertDryRunFlags(options);
   const modelOverrides = options.modelAssignments
     ? parseRunModelAssignments(options.modelAssignments)
@@ -131,7 +141,11 @@ export async function runDryRun(
   // with the same errors (undeclared key, missing required) before any trace output.
   // Only the supplied entries travel; the simulator layers pack settings and declared
   // defaults under them through `resolveRunStartInputs`, the merge a real run starts with.
-  const dryRunInputs = resolveTopLevelInputs(workflow, await readSuppliedInputs(options));
+  const dryRunInputs = resolveTopLevelInputs(
+    workflow,
+    await readSuppliedInputs(options),
+    userMessage
+  );
 
   // Relative stub paths resolve from `--cwd`, as the CLI reference states.
   const stubsPath = resolveStubPath(cwd, options.stubsPath);
@@ -158,17 +172,14 @@ export async function runDryRun(
   // defaults would hand the user a clean-looking trace of a run that cannot happen —
   // the same fail-fast reasoning the folder project's container-policy load spells out.
   // Read where a real run reads it: its definitions when they are base plus local.
-  const dryRunFileConfig = await host.deps.loadConfig(definitionsRoot ?? cwd);
+  const dryRunFileConfig = await host.deps.loadConfig(definitionsRoot);
   const dryRunConfig = options.execCode
     ? await resolveDryRunEnvironment(host, cwd, dryRunFileConfig, runConfig?.layer)
     : applyWorkflowRunConfigLayer(dryRunFileConfig, runConfig?.layer);
   // Source text (commands, named scripts, `$PACK_DIR`) and the source's own settings
   // (`commands.folder`, `defaults.loadDefaultCommands`) come from where the workflow was
   // discovered, as a real run's capture reads them (`prepareWorkflowSource`).
-  const sourceRoots = liveSourceRoots(
-    definitionsRoot ?? cwd,
-    workflowSourceConfigFrom(dryRunFileConfig)
-  );
+  const sourceRoots = liveSourceRoots(definitionsRoot, workflowSourceConfigFrom(dryRunFileConfig));
   const aiProfile = await buildDryRunAiProfile(
     host,
     workflow,
@@ -181,6 +192,7 @@ export async function runDryRun(
     userMessage,
     cwd,
     sourceRoots,
+    ...settings,
     stubs,
     ...(dryRunInputs ? { inputs: dryRunInputs } : {}),
     execCode: options.execCode,

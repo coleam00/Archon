@@ -29,6 +29,7 @@ import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
 import { resolveProjectRun } from '../workflows/run-id';
 import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
+import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -36,6 +37,7 @@ import {
   conversationVisibilityOf,
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   requireStartActor,
   RunActionForbiddenError,
   type NotPermittedRefusal,
@@ -43,13 +45,20 @@ import {
 } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusal,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import {
+  answerStart,
+  startStandingOf,
+  notBegunRefusalSchemas,
+  startRefusedRefusals,
+  notBegunRefusals,
+} from './start-read-back';
+import type { StartRetrierDeps } from './start-retrier';
 import type { RefusedStart } from '../workflows/start-state';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
@@ -63,7 +72,7 @@ import type { WorkflowOperations } from './workflow-operations';
 type OperatorActor = Extract<RunActor, { kind: 'operator' }>;
 
 /** What `runStart` reads and writes, beside the project lookup. */
-export interface RunStartDeps extends RunTargetDeps {
+export interface RunStartDeps extends RunTargetDeps, StartRetrierDeps {
   /** The engine's rule for who may act on a run, asked of the run a start continues. */
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   runStart: {
@@ -76,7 +85,8 @@ export interface RunStartDeps extends RunTargetDeps {
       | 'findWorkflowRunsByIdPrefix'
       | 'getItem'
       | 'getProjectByKey'
-    >;
+    > &
+      RecordedHostsStore;
     codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
     isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
     /** The conversation a start names, read to check the caller may reach it. */
@@ -235,23 +245,15 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
   notPermittedRefusalSchema,
-  /** The project has no such workflow, or its definition does not load. */
   z.object({ code: z.literal('unknown_workflow'), message: z.string(), receiptId: z.string() }),
-  /** Required inputs had no value; `inputs` names them. */
   z.object({
     code: z.literal('missing_inputs'),
     message: z.string(),
     receiptId: z.string(),
     inputs: z.array(z.string()),
   }),
-  /** `configFromRun` names no run in the project, or several. */
   z.object({ code: z.literal('unknown_run'), message: z.string() }),
-  /** The run `adopt` or `supersedes` names cannot be continued, with why. */
   z.object({ code: z.literal('continuation_refused'), message: z.string() }),
-  /**
-   * The start was written and its preparation or admission refused it, with why. Start it
-   * again once the cause is fixed; `receiptId` is the refused start's.
-   */
   z.object({
     code: z.literal('refused'),
     message: z.string(),
@@ -259,7 +261,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
-  startUnreadableRefusalSchema,
+  ...notBegunRefusalSchemas,
   inputInvalidRefusalSchema,
 ]);
 export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
@@ -267,22 +269,30 @@ export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
 export const runStartRefusals = refusalSet({
   name: 'RunStartRefusal',
   schema: runStartRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    unknown_workflow: 'unknown',
-    missing_inputs: 'invalid',
-    unknown_run: 'unknown',
-    continuation_refused: 'conflict',
-    refused: 'conflict',
-    start_unreadable: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No project, workflow or run matches the one named',
-    forbidden: 'The caller may not start the run, or act on the run it continues',
-    conflict: 'The run it continues cannot be continued, or its start was refused or does not read',
-    invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...notPermittedRefusals,
+    unknown_workflow: {
+      kind: 'unknown',
+      meaning:
+        'The start found no workflow of this name, or its definition does not load. The message says where the start looked.',
+    },
+    missing_inputs: {
+      kind: 'invalid',
+      meaning:
+        'The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.',
+    },
+    unknown_run: {
+      kind: 'unknown',
+      meaning: "configFromRun names no run in the project, or several. Give the run's full id.",
+    },
+    continuation_refused: {
+      kind: 'conflict',
+      meaning:
+        'The run that adopt or supersedes names cannot be continued by this start. The message says why.',
+    },
+    ...startRefusedRefusals,
+    ...notBegunRefusals,
   },
 });
 
@@ -558,6 +568,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       'continuation_refused',
       'refused',
       'start_unreadable',
+      'start_not_prepared',
     ],
   },
   run: async (deps, input, actor) => {
@@ -568,8 +579,8 @@ const runStart = operation(operatorDeclarations.runStart, {
     const receiptId = acceptance.receipt.id;
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
-    const read = await answerStart(deps.runStart.store, receiptId, acceptance);
-    if ('unreadable' in read) return refuse(read.unreadable);
+    const read = await answerStart(deps, deps.runStart.store, receiptId, acceptance);
+    if ('notBegun' in read) return refuse(read.notBegun);
     if (read.refused !== undefined)
       return refuse(
         refusalOfStart(

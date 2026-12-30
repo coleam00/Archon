@@ -8,10 +8,9 @@ import {
   DOCS_CEILINGS,
   DOCS_DIR,
   type DocsCeilings,
-  type DocsChange,
   docsGrowth,
   type Growth,
-  isDocsPage,
+  isOperatorPage,
 } from './docs-size';
 
 /**
@@ -55,10 +54,10 @@ import {
  * one a change just added with `--write`. Here every entry it gains against the merge base is
  * refused, waived for the whole file by `Ratchet-Allow: scripts/mock-module-baseline.json`.
  *
- * Docs pages are held by words (`docs-size.ts` says which pages and words count). A page may not
+ * Operator docs are held by words (`docs-size.ts` says which pages and words count). A page may not
  * end above `DOCS_CEILINGS.page` with more words than at the merge base, waived by
- * `Ratchet-Allow: <path>`. The pages an operator gets may not end above `DOCS_CEILINGS.total`
- * together with more words than at the merge base, waived by
+ * `Ratchet-Allow: <path>`. The pages together may not end above `DOCS_CEILINGS.total` with
+ * more words than at the merge base, waived by
  * `Ratchet-Allow: packages/docs-web/src/content/docs`. One change can need both trailers.
  *
  * The command also fails on a broken internal link anywhere in the docs site, touched or not
@@ -352,7 +351,7 @@ export interface RatchetResult {
 }
 
 const CODE_ADVICE = `Above the ceiling (complexity ${COMPLEXITY_CEILING}, ${LINE_CEILING} lines), bring each back to its base value or to the ceiling.`;
-const DOCS_ADVICE = `Docs may not grow while a page is over ${DOCS_CEILINGS.page} words or the operator pages together are over ${DOCS_CEILINGS.total}. Edit the page that owns the fact, remove what is told twice, or leave out what \`--help\` already says.`;
+const DOCS_ADVICE = `A docs page may not grow above ${DOCS_CEILINGS.page} words, nor the operator pages together above ${DOCS_CEILINGS.total}. Edit the page that owns the fact, remove what is told twice, or leave out what \`--help\` already says.`;
 
 /** The ceilings below which code may grow; a test passes its own to exercise the comparison. */
 export interface Ceilings {
@@ -439,32 +438,29 @@ function complexityGrowth(
   return findings;
 }
 
-/** Growth of the docs pages this change touches, and of the total they are part of. */
+/** Growth of the operator pages this change touches, and of the total they are part of. */
 function docsFindings(
   mergeBase: string,
   touched: ReadonlyMap<string, string | null>,
   repo: string,
   ceilings: DocsCeilings
 ): Growth[] {
-  const headWords = (path: string): number => countedWords(headContent(path, repo) ?? '');
-  const changes: DocsChange[] = [];
-  for (const [path, basePath] of touched) {
-    const wasPage = basePath !== null && isDocsPage(basePath);
-    if (!wasPage && !isDocsPage(path)) continue;
-    changes.push({
-      path,
-      basePath,
-      before: wasPage ? countedWords(git(['show', `${mergeBase}:${basePath}`], repo)) : 0,
-      after: isDocsPage(path) ? headWords(path) : 0,
-    });
-  }
-  if (changes.length === 0) return [];
-  const pages = git(
-    ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', DOCS_DIR],
-    repo
+  const headWords = (path: string): number =>
+    isOperatorPage(path) ? countedWords(headContent(path, repo) ?? '') : 0;
+  const baseWords = (path: string | null): number =>
+    path !== null && isOperatorPage(path)
+      ? countedWords(git(['show', `${mergeBase}:${path}`], repo))
+      : 0;
+  const changes = [...touched].map(([path, basePath]) => ({
+    path,
+    before: baseWords(basePath),
+    after: headWords(path),
+  }));
+  const pages = nulList(
+    git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', DOCS_DIR], repo)
   );
-  const words = new Map(nulList(pages).map(path => [path, headWords(path)]));
-  return docsGrowth(changes, words, ceilings);
+  const total = pages.reduce((sum, path) => sum + headWords(path), 0);
+  return docsGrowth(changes, total, ceilings);
 }
 
 export function checkRatchet(

@@ -1,7 +1,8 @@
 /**
  * `operatorWhoami`: who the caller acts as, which is who every claim, answer and other write
- * it makes records, and the role it acts in, which decides the operations it may use.
- * `answererOf` owns the first rule and `actorRole` the second; this operation only reads them.
+ * it makes records, the role it acts in, which decides the operations it may use, and whether it
+ * may administer. `answererOf`, `actorRole` and `adminMay` own those rules; this operation only
+ * reads them.
  *
  * A signed-in person is recorded by user id, which a model cannot repeat to them, so the answer
  * also carries `person`: the caller's own name and email from their user row, never anyone
@@ -23,13 +24,18 @@ import {
   type PermissionDeps,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { actorRole, actorRoleSchema, answererOf, requireStartActor } from './run-authorization';
+import {
+  actorRole,
+  actorRoleSchema,
+  adminMay,
+  answererOf,
+  requireStartActor,
+} from './run-authorization';
 
 const whoamiRefusals = refusalSet({
   name: 'OperatorWhoamiRefusal',
   schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
-  kinds: { input_invalid: 'invalid' },
-  described: { invalid: 'The input does not fit: it takes nothing' },
+  byCode: {},
 });
 
 const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.operatorWhoami, {
@@ -41,6 +47,11 @@ const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.oper
     byProof: attentionAnswererProofSchema.nullable(),
     /** The role the caller acts in; null when the request identifies nobody or its user has none. */
     role: actorRoleSchema.nullable(),
+    /**
+     * Whether the caller may use what is for the operator or an admin only, so a client shows
+     * those controls without deciding it from `role`.
+     */
+    mayAdmin: z.boolean(),
     /**
      * The signed-in person the caller acts as, in words to repeat to them: their own name and
      * email from their user row. Absent for an operator and for nobody.
@@ -56,7 +67,8 @@ const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.oper
       ok: true,
       result: {
         ...(answererOf(known) ?? { by: null, byProof: null }),
-        role: (await actorRole(known, deps.userOf)) ?? null,
+        role: (await actorRole(known, async () => row)) ?? null,
+        mayAdmin: await adminMay(known, async () => row),
         ...(row && { person: { name: row.display_name, email: row.email } }),
       },
     };

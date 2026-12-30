@@ -34,8 +34,11 @@ export { ConfigParseError, InvalidConfigError };
 export interface ConfigWarning {
   /** Dotted key path, such as `concurrency.maxConversationz`. */
   key: string;
-  /** `unknown`: no reader knows it. `other-scope`: only the other config file reads it. */
-  kind: 'unknown' | 'other-scope';
+  /**
+   * `unknown`: no reader knows it. `other-scope`: only the other config file reads it.
+   * `no-streaming`: a `streaming` entry for a platform that declares no streaming setting.
+   */
+  kind: 'unknown' | 'other-scope' | 'no-streaming';
 }
 
 export interface ConfigFileRead<C> {
@@ -143,8 +146,7 @@ export function validateConfigMapping(
   const shape = objectShape(configFileSchemas[scope]) ?? {};
   const input = withoutEmptyBlocks(raw, shape);
   const retired = retiredQuotaPolicyError(input.workflows);
-  if (retired)
-    throw new InvalidConfigError('Invalid workflows config', configPath, retired, { scope });
+  if (retired) throw new InvalidConfigError('Invalid workflows config', configPath, retired);
   const result = configFileSchemas[scope].safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0]?.path[0];
@@ -153,13 +155,13 @@ export function validateConfigMapping(
       .filter(issue => issue.path[0] === first)
       .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
       .join('; ');
-    throw new InvalidConfigError(blockLabel(top), configPath, detail, { scope });
+    throw new InvalidConfigError(blockLabel(top), configPath, detail);
   }
   const config = result.data;
 
   if (scope === 'global') {
     checkPiCap(config, configPath);
-    validateAssistantDefaults(config, configPath, scope);
+    validateAssistantDefaults(config, configPath);
   } else validateRepositoryAssistantDefaults(config, configPath);
   // The schema types each worktree field; this adds the repository's checks across fields.
   if (scope === 'repo') checkWorktree(config.worktree, configPath);
@@ -193,10 +195,7 @@ function checkWorktree(worktree: RepoConfig['worktree'], configPath: string): vo
     validateWorktreeConfig(worktree);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new InvalidConfigError('Invalid worktree config', configPath, detail, {
-      cause: error,
-      scope: 'repo',
-    });
+    throw new InvalidConfigError('Invalid worktree config', configPath, detail, { cause: error });
   }
 }
 
@@ -384,10 +383,16 @@ export async function readStoreSetting(configPath: string): Promise<GlobalConfig
 
 /** Describe a warning for an operator: the key path and why it does nothing. */
 export function describeConfigWarning(warning: ConfigWarning, scope: ConfigFileScope): string {
-  if (warning.kind === 'unknown') return `unknown key '${warning.key}' is ignored`;
-  return scope === 'global'
-    ? `'${warning.key}' is read only from a repository's .archon/config.yaml, not here`
-    : `'${warning.key}' is read only from ~/.archon/config.yaml, not here`;
+  switch (warning.kind) {
+    case 'unknown':
+      return `unknown key '${warning.key}' is ignored`;
+    case 'other-scope':
+      return scope === 'global'
+        ? `'${warning.key}' is read only from a repository's .archon/config.yaml, not here`
+        : `'${warning.key}' is read only from ~/.archon/config.yaml, not here`;
+    case 'no-streaming':
+      return `'${warning.key}' has no effect: this platform has no streaming setting`;
+  }
 }
 
 const loggedWarnings = new Set<string>();
@@ -395,7 +400,7 @@ const loggedWarnings = new Set<string>();
 /**
  * Log a file's warnings once per process for each file and key: the loaders run per run
  * and per discovery, and the same file would otherwise repeat them. `archon doctor`
- * reports every warning on every run through `readConfigFileAt`.
+ * reports every warning on every run through `inspectConfig`.
  */
 export function logConfigWarnings(
   configPath: string,

@@ -8,6 +8,7 @@ export const triggerDeclarations = declareOperations({
     // A refused start has no starter.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         receipt: {
@@ -25,6 +26,11 @@ export const triggerDeclarations = declareOperations({
           description:
             'Allow the start one more time past the start limit that refused it; records you as the granter',
         },
+        sameFault: {
+          kind: 'boolean',
+          description:
+            'Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now',
+        },
         ref: {
           kind: 'string',
           value: '<stopped-ref>',
@@ -36,7 +42,7 @@ export const triggerDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        "Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed",
+        "Start a refused binding start again from the start it recorded, or start the kept messages an event binding refused for one fault, each once, or hand a stopped run's end on to the trigger files that did not read when it completed",
       failure: 'Failed to retry',
     },
   },
@@ -46,14 +52,16 @@ export const triggerDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: 'The workflow source that a queued start captured.',
     cli: {
+      takesAs: true,
       input: {
         request: {
           kind: 'string',
           value: '<request-id>',
           required: true,
           description:
-            'The start to withdraw: the receipt `workflow run` prints, or the queued request `trigger inspect` or attention names',
+            'The start to withdraw: the receipt `workflow run` prints or attention names, or the queued request `trigger inspect` names',
         },
         binding: {
           kind: 'string',
@@ -61,12 +69,17 @@ export const triggerDeclarations = declareOperations({
           description:
             'The binding whose start to withdraw; required when a receipt has several that can be',
         },
+        sameFault: {
+          kind: 'boolean',
+          description:
+            'Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry',
+        },
       },
     },
     http: {
       method: 'post',
       summary:
-        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue, whose captured source is removed',
+        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention',
       failure: 'Failed to withdraw the start',
     },
   },
@@ -75,6 +88,7 @@ export const triggerDeclarations = declareOperations({
     action: 'recoverPreparation',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         receipt: {

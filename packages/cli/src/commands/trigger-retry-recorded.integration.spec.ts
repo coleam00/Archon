@@ -281,6 +281,35 @@ describe('a fire that names no item, refused before launch', () => {
   });
 });
 
+describe('a trigger whose workflow is gone, removed as its refusal says', () => {
+  test('leaves attention by the withdrawal its entry still prints, and its next refusal is listed', async () => {
+    const fixture = await makeFixture(track, 'fire-removed');
+    const install = () => fixture.fireConfig('nightly', 'gone', 'gone', undefined, undefined, true);
+    const fire = (file: string) =>
+      fixture.attempt(route.trigger, ['trigger', 'fire', '--binding', file]);
+    const attention = () => fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    const receipts = () =>
+      fixture.rows<{ id: string }>('SELECT id FROM remote_agent_start_receipts ORDER BY rowid');
+    await fire(install());
+    const [refused] = receipts();
+    expect(await attention()).toContain('fix: archon trigger remove nightly');
+
+    await fixture.cli(route.trigger, ['trigger', 'remove', 'nightly']);
+    const printed = `archon trigger withdraw --request ${refused?.id ?? ''} --binding nightly`;
+    expect(await attention()).toContain(printed);
+    await fixture.cli(route.withdraw, printed.split(' ').slice(1));
+    expect(await attention()).not.toContain(refused?.id ?? '');
+    expect(receipts()).toEqual([refused ?? { id: '' }]);
+    expect(fixture.rows<RunRow>(RUNS_SQL)).toEqual([]);
+
+    // Installed and refused again, that refusal is news.
+    await fire(install());
+    const text = await attention();
+    expect(text).toContain(receipts()[1]?.id ?? 'no second receipt');
+    expect(text).not.toContain(refused?.id ?? '');
+  });
+});
+
 describe("a start a run's failure caused, refused before launch, retried", () => {
   test('starts once its cause is fixed, with the inputs its binding mapped', async () => {
     const { fixture, cli, attempt } = await noProviderFixture(track, 'failed-retry');

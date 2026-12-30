@@ -48,7 +48,7 @@ import {
   noticeText,
 } from './workflow-attention-text';
 import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
-import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -150,7 +150,7 @@ export async function workflowAttentionWatch(
   cwd: string,
   opts: WorkflowAttentionOptions,
   labels: AttentionQueueRequest['labels']
-): Promise<number> {
+): Promise<CommandExit<'workflow attention'>> {
   const scope = await attentionScope(host, cwd, opts);
   let stop!: () => void;
   const stopped = new Promise<void>(resolve => {
@@ -176,10 +176,10 @@ export async function workflowAttentionWatch(
     const text = attentionStreamText(line, scope);
     return text.length === 0 ? Promise.resolve() : writeStdout(`${text.join('\n')}\n`);
   };
-  let exitCode = 0;
+  let exitCode: CommandExit<'workflow attention'> = 0;
   const listener = async (line: AttentionStreamLine): Promise<void> => {
     if (line.type === 'error') {
-      exitCode = 4;
+      exitCode = COMMAND_EXITS['workflow attention'].unreadableCursor.code;
       stop();
     }
     try {
@@ -263,7 +263,7 @@ export async function workflowAttentionCommand(
   cwd: string,
   runId: string | undefined,
   opts: WorkflowAttentionOptions
-): Promise<number> {
+): Promise<CommandExit<'workflow attention'>> {
   let plan: AttentionPlan;
   try {
     plan = planAttentionOptions(runId, opts);
@@ -343,7 +343,7 @@ async function noticesCommand(
   countBy: ReturnType<typeof parseAttentionQueueRequest>['countBy'],
   since: Date,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const source = { store: host.deps.store };
   if (countBy !== undefined) {
     return await renderAttentionCounts(
@@ -395,7 +395,7 @@ async function attentionRunCommand(
   source: AttentionQueueSource,
   runId: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedId = await resolveAttentionRunId(host, runId, cwd);
   const item = await readAttentionQueueItem(source, resolvedId);
   if (item === undefined) {
@@ -423,7 +423,7 @@ async function renderAttentionCounts(
   json: boolean | undefined,
   degraded: AttentionDegraded[],
   none = 'Nothing needs attention.'
-): Promise<number> {
+): Promise<PlainExit> {
   if (json) {
     await writeJsonLine({
       ok: true,
@@ -499,7 +499,7 @@ async function renderAttentionItems(
   json: boolean | undefined,
   degraded: AttentionDegraded[],
   holds: Holds
-): Promise<number> {
+): Promise<PlainExit> {
   if (json) {
     await writeJsonLine({
       ok: true,
@@ -539,7 +539,7 @@ async function renderAttentionItems(
 async function writeAttentionFailureJson(
   runId: string | undefined,
   message: string
-): Promise<number> {
+): Promise<PlainExit> {
   await writeJsonLine({
     ok: false,
     ...(runId ? { runId } : {}),
@@ -553,7 +553,7 @@ async function attentionOptionFailure(
   error: unknown,
   runId: string | undefined,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   if (!json) throw error;
   return writeAttentionFailureJson(runId, (error as Error).message);
 }
@@ -562,13 +562,13 @@ async function attentionCommandFailure(
   error: unknown,
   runId: string | undefined,
   json: boolean | undefined
-): Promise<number> {
+): Promise<CommandExit<'workflow attention'>> {
   if (error instanceof AttentionProjectRefused) {
     const { refusal } = error;
     if (json)
       await writeJsonLine({ ok: false, action: 'attention', error: refusal.message, refusal });
     else console.error(`Error: ${refusal.message}`);
-    return OPERATION_REFUSAL_EXIT;
+    return COMMAND_EXITS['workflow attention'].refused.code;
   }
   const err = error as Error;
   getLog().error({ err, runId }, 'cli.workflow_attention_failed');

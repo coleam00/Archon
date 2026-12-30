@@ -10,7 +10,12 @@
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
-import { modelMayCall, readsIntoModel } from './model-surfaces';
+import {
+  modelMayCall,
+  readsIntoModel,
+  surfaceUnsupportedRefusal,
+  type SurfaceUnsupportedRefusal,
+} from './model-surfaces';
 import {
   ADMIN_GRANT,
   adminMay,
@@ -37,17 +42,7 @@ export const inputInvalidRefusalSchema = z.object({
 export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
 
 /**
- * The operation answers with a secret and the caller came through a surface a model reads
- * (`answersWithSecret`); `invokeOperation` refuses it before the input is read.
- */
-export const surfaceUnsupportedRefusalSchema = z.object({
-  code: z.literal('surface_unsupported'),
-  message: z.string(),
-});
-export type SurfaceUnsupportedRefusal = z.infer<typeof surfaceUnsupportedRefusalSchema>;
-
-/**
- * What a refusal means, with no transport in it: nothing has what the input names
+ * What sort of refusal a code is, with no transport in it: nothing has what the input names
  * (`unknown`), the caller may not act (`forbidden`), the state refuses the request
  * (`conflict`), the request does not fit (`invalid`), or part of the work was done or could
  * not be done and the operator must act (`failed`), in which case the refusal says what was
@@ -56,16 +51,31 @@ export type SurfaceUnsupportedRefusal = z.infer<typeof surfaceUnsupportedRefusal
 export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid' | 'failed';
 
 /**
- * The refusals a family of operations can return: their schema, under one OpenAPI component
- * name, the kind of each code, and what each kind used means for this family.
+ * What a refusal set says of one of its codes. `meaning` is plain text for every surface: what
+ * is true when an operation answers with the code and, where that is not obvious, what to do next.
  */
-export interface RefusalSet<R extends Refusal, K extends RefusalKind = RefusalKind> {
+export interface DeclaredRefusal {
+  readonly kind: RefusalKind;
+  readonly meaning: string;
+}
+
+/** Every set has it, so {@link refusalSet} adds it. */
+const inputInvalidRefusals = {
+  input_invalid: {
+    kind: 'invalid',
+    meaning: 'The input does not fit the operation. The message says what is missing or wrong.',
+  },
+} as const satisfies Record<InputInvalidRefusal['code'], DeclaredRefusal>;
+
+/**
+ * The refusals a family of operations can return: their schema, under one OpenAPI component
+ * name, and the kind and meaning of each code.
+ */
+export interface RefusalSet<R extends Refusal> {
   /** The OpenAPI component id of the refusal schema. */
   name: string;
   schema: z.ZodType<R>;
-  kinds: { readonly [C in R['code']]: K };
-  /** The API reference text for a kind the set uses. */
-  describe(kind: K): string;
+  byCode: { readonly [C in R['code']]: DeclaredRefusal };
   /** A refusal of this set, checked against its code's variant. */
   refuse<C extends R['code']>(
     refusal: Extract<R, { code: C }>
@@ -74,20 +84,20 @@ export interface RefusalSet<R extends Refusal, K extends RefusalKind = RefusalKi
 
 /**
  * Build a refusal set. Its schema must carry `input_invalid`, since every operation can
- * refuse its input, and `kinds` must name a kind for every code.
+ * refuse its input, and `byCode` must declare every other code: a code without a meaning does
+ * not compile.
  */
-export function refusalSet<
-  R extends Refusal,
-  const Kinds extends { readonly [C in R['code']]: RefusalKind },
->(definition: {
+export function refusalSet<R extends Refusal>(definition: {
   name: string;
   schema: z.ZodType<R> &
     (InputInvalidRefusal extends R ? unknown : 'the schema must include inputInvalidRefusalSchema');
-  kinds: Kinds;
-  described: { readonly [Kind in Kinds[keyof Kinds]]: string };
-}): RefusalSet<R, Kinds[keyof Kinds]> {
-  const { described, ...set } = definition;
-  return { ...set, describe: kind => described[kind], refuse: refusal => ({ ok: false, refusal }) };
+  byCode: {
+    readonly [C in Exclude<NoInfer<R>['code'], InputInvalidRefusal['code']>]: DeclaredRefusal;
+  };
+}): RefusalSet<R> {
+  // The parameter type requires every code of `R` but `input_invalid`, which is added here.
+  const byCode = { ...definition.byCode, ...inputInvalidRefusals } as RefusalSet<R>['byCode'];
+  return { ...definition, byCode, refuse: refusal => ({ ok: false, refusal }) };
 }
 
 export interface RefusedOutcome<R> {
@@ -275,6 +285,15 @@ export type OperationPermission =
   | 'conversationAccess'
   | 'admin';
 
+/** Each permission as people read it: the CLI help and the security page's table. */
+export const PERMISSION_PHRASES: Readonly<Record<OperationPermission, string>> = {
+  anyone: 'Anyone who reaches the install',
+  runStarter: "The run's starter or an admin",
+  identified: 'Anyone identified; continuing a run needs its starter or an admin',
+  conversationAccess: 'Whoever may reach the conversation',
+  admin: 'Admin only',
+};
+
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
   userOf: UserOf;
@@ -303,6 +322,8 @@ export interface OperationDeclaration {
    * Independent of the HTTP method: a read may need POST for its body, as `attentionFeed` does.
    */
   readOnly: boolean;
+  /** What the operation deletes, `null` for nothing; a read has none. See `DeclaredOperation`. */
+  deletes?: string | null;
   cli: CliAddress;
   http: OperationHttp;
 }
@@ -519,6 +540,20 @@ export type RefusalOf<Op extends AnyOperation> =
   | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never)
   | (Op extends { answersWithSecret: true } ? SurfaceUnsupportedRefusal : never);
 
+/**
+ * The refusals {@link RefusalOf} types, as data a surface can print: each code the operation can
+ * return, once, with its kind and meaning. `surface_unsupported` is left out: only a surface a
+ * model reads refuses with it, and such a surface does not offer the operation.
+ */
+export function operationRefusals({
+  permission,
+  refusals,
+}: Pick<AnyOperation, 'permission' | 'refusals'>): readonly ({ code: string } & DeclaredRefusal)[] {
+  const codes = new Set([...refusals.codes, 'input_invalid']);
+  if (permission === 'admin') codes.add('not_permitted');
+  return [...codes].map(code => ({ code, ...refusals.set.byCode[code] }));
+}
+
 /** A table of operations, each under its own name. */
 export type OperationTable = Readonly<Record<string, AnyOperation>>;
 
@@ -712,19 +747,6 @@ export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermitte
   return {
     code: 'not_permitted',
     message: `Only the operator or an admin can use ${declaration.name} (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`). ${ADMIN_GRANT}`,
-  };
-}
-
-/**
- * The refusal of an entry that answers with a secret, called through a surface a model reads,
- * worded from its declaration as `adminOnlyRefusal` is.
- */
-export function surfaceUnsupportedRefusal(
-  declaration: OperationDeclaration
-): SurfaceUnsupportedRefusal {
-  return {
-    code: 'surface_unsupported',
-    message: `${declaration.name} answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`).`,
   };
 }
 

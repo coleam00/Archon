@@ -1,0 +1,75 @@
+---
+title: Capacity
+description: Read this when too much or too little runs at once, or a start waits for room.
+category: reference
+area: workflows
+audience: [user, operator]
+sidebar:
+  order: 10
+---
+
+Three limits decide how much runs at once: one on whole runs, one on a named resource, and one on requests to an agent. By default there is no limit on runs or agents, and a resource takes one run at a time.
+
+```yaml
+# ~/.archon/config.yaml: only this file sets them
+concurrency:
+  runs: 6                 # run trees on the whole install
+  resources: { build: 3 } # runs that hold the resource "build"
+  providers: { pi: 1 }    # requests to one agent at the same time
+```
+
+A change applies to the next start. Lowering a number never stops anything that runs. A value that is not a positive whole number refuses new work and names the key.
+
+| Limit | Use it for | Counts | When it is full |
+|---|---|---|---|
+| `runs` | what the machine can carry | A run together with its child runs, as one | New starts queue |
+| `resources.<name>` | one stage or shared thing, such as a merge queue | Runs of workflows and rules that name the resource | New starts queue, or are skipped if their rule says so |
+| `providers.<id>` | a local model on one GPU, or an account with a hard limit | One request of a node, or one chat turn | The node waits inside its run |
+
+A workflow names its resource with `resource:`, and a rule can name one too. A number in the config wins over the capacity they ask for.
+
+## See what holds it
+
+```bash
+archon capacity list          # each resource: its limit, who holds it, which paused runs go next, the queue
+archon ai capacity            # who holds a provider slot
+archon workflow status --all  # live runs, and nodes that wait for a slot
+```
+
+## Too little runs
+
+- **A paused run keeps its place in `runs`** until it ends, also overnight. Answer it, or end it with `archon workflow cancel` or `archon workflow abandon`.
+- **It does not keep its place on a resource.** A run that waits for an answer, a time or an event gives its resource slot back, and takes one again when it continues, ahead of queued starts. If the resource is full when it is ready, it continues within seconds once there is room. The two limits differ on purpose: `runs` protects the machine from runs that all wake together.
+- **A run whose process died still counts.** Archon cannot tell it from a slow one. Check that the process is gone, then `archon workflow abandon --run <id>`. That deletes uncommitted files in its worktree.
+- **A hold, not a limit, keeps the starts back.** See `archon hold list` and [starts](/guides/starts/).
+- **Nothing drains the queue.** Queued starts begin when a run ends, a server or wake job passes, or you raise the number with a command.
+- **A resource has capacity 1** because nobody set another number.
+
+Raise a resource:
+
+```bash
+archon capacity set --resource build --limit 5
+```
+
+After an edit to the file by hand, queued starts wait for the next pass.
+
+A start by hand queues too, unless you pass `--no-queue`. An item with priority goes to the front of the queue, but never takes a slot that is held.
+
+## Too much runs
+
+Set `runs`. Without it, a rule on a busy repository can start as many runs as it has events. Then set `resources` for the stage that must not run twice at once.
+
+Chat has its own limit, `concurrency.maxConversations` or `MAX_CONCURRENT_CONVERSATIONS`, default 10.
+
+## Several machines on one database
+
+Machines that share a PostgreSQL database share every limit. Each needs its own host name; in Compose, set `hostname:` on the service, or a recreated container counts as a new machine.
+
+A provider slot is freed when its process on the same machine is gone. Archon cannot check another machine. Make sure that process is gone, then:
+
+```bash
+archon ai capacity                                  # shows the attempt id
+archon capacity release --attempt <attempt-id>
+```
+
+`runs` and `providers` need `store: database`. With `store: files` they stop Archon at startup.

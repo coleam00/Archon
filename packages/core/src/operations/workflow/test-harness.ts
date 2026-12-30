@@ -49,6 +49,7 @@ export const mockSetRunHold = mock<IWorkflowStore['setRunHold']>(async (runId, r
   setAt: '2026-12-22T00:00:00.000Z',
   reason,
   setId: 'hold-set',
+  until: null,
 }));
 export const mockCancelResumableRunsForConversation = mock<
   IWorkflowStore['cancelResumableRunsForConversation']
@@ -162,6 +163,8 @@ export const store: WorkflowOperationsDeps['store'] = {
   }),
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   listResumableRunsForConversation: mockListResumableRunsForConversation,
+  getWorkflowRunsByIds: async () => [],
+  listUsageHistories: async () => new Map(),
   findChildRuns: mockFindChildRuns,
   getRunAncestry: mockGetRunAncestry,
   answerAttentionWait: async () => {

@@ -3,7 +3,7 @@
  * The resume executor and `workflow wait`, in this process against real SQLite.
  *
  * #3312: with no `archon serve`, the resume executor that owns a run enforces its own
- * durable wait deadline, and an attention wait (no deadline) releases the run to the
+ * durable wait deadline, and an attention wait releases the run to the
  * operator instead of sleeping. Each run starts through `workflow run --no-follow`, run by
  * the in-process executor, and pauses on an attention gate; `continueResumedRun` then owns
  * it. What only a detached owner and a waiter in another process can prove lives in
@@ -217,7 +217,7 @@ describe('a durable wait deadline is enforced by the resume executor that owns t
         GATE +
         '  - id: await-operator\n    depends_on: [gate]\n    wait:\n      attention: "Do the outside action, then resume."\n'
     );
-    // An attention wait has no deadline, so the resume executor returns rather than
+    // An attention wait needs an answer, so the resume executor returns rather than
     // sleeping, and nothing is left that could advance the run: that keeps a human
     // decision out of the continuation loop.
     const runId = await resumeOwned(fixture, 'wait-attention');

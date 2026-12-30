@@ -1,30 +1,53 @@
 /**
  * The trigger operations: `archon trigger retry`, which starts a refused binding start again
- * (by its receipt) or finishes a hand-off trigger files that did not read left incomplete (by
+ * (by its receipt), or every message of an attention entry, or finishes a hand-off trigger files that did not read left incomplete (by
  * the stopped item's ref); and the repairs of a stuck start, `trigger withdraw` (a start that
- * has not run is dropped, unprepared or queued, its captured source with it) and `trigger
+ * has not run is dropped: unprepared, queued with its captured source, or refused on no item) and `trigger
  * recover-preparation` (a binding whose preparation owner stopped is pending again). Each is
  * the implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
- * Core records the retry (`retryRefusedStart`, `retryHandOff`); starting what it wrote is the
+ * Core records the retry (`retryRefusedStart`, `retrySameFault`, `retryHandOff`); starting what it wrote is the
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
-import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
+import {
+  latestReceiptsCommand,
+  refusalRetryCommand,
+  retryCommand,
+} from '@archon/workflows/trigger-commands';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
+import type { MessageRetry } from '../workflows/kept-message-retry';
 import type { HandOffFile } from '../workflows/retry-handoff';
-import { withdrawStart, type WithdrawStartStore } from '../workflows/withdraw-start';
+import { startStateOf } from '../workflows/start-state';
+import {
+  withdrawSameFault,
+  withdrawStart,
+  type WithdrawStartStore,
+} from '../workflows/withdraw-start';
 import { attentionStartSchema } from './attention-operations';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
-import { answerStart, startsOf, startUnreadableRefusalSchema } from './start-read-back';
-import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
+import {
+  answerStart,
+  startsOf,
+  notBegunRefusalSchemas,
+  startUnreadableRefusalSchema,
+  notBegunRefusals,
+  startUnreadableRefusals,
+} from './start-read-back';
+import { startRetrierText } from './start-retrier';
+import {
+  messageRetryNote,
+  messageStartRoute,
+  snapshotNote,
+  type TriggerRetryDeps,
+} from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
 const notHandedOnFileSchema = z.discriminatedUnion('status', [
@@ -38,27 +61,16 @@ const notHandedOnFileSchema = z.discriminatedUnion('status', [
 ]);
 
 export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
-  /** No receipt has this id. */
   z.object({ code: z.literal('unknown_receipt'), message: z.string() }),
-  /** The receipt has no refused start, or the binding named was not refused. */
   z.object({ code: z.literal('not_refused'), message: z.string() }),
-  /** The receipt refused several starts; `refused` lists them, and the input must name one. */
   z.object({
     code: z.literal('binding_required'),
     message: z.string(),
     refused: z.array(z.string()),
   }),
-  /**
-   * The start cannot be started again: it recorded none (refused while its inputs were
-   * mapped), it keeps none (refused after it was recorded, with no intent kept), or for a
-   * start a run caused, its trigger file was removed or changed since.
-   */
   z.object({ code: z.literal('not_retryable'), message: z.string() }),
-  /**
-   * The retry was written and refused again, with the current reason. `receiptId` is the
-   * retry's receipt, linked to the refused one; retry that one once the cause is fixed.
-   * `snapshot` and `bindingRevision` as in the result.
-   */
+  z.object({ code: z.literal('no_message_fault'), message: z.string() }),
+  /** `receiptId` is the retry's receipt; `snapshot` and `bindingRevision` as in the result. */
   z.object({
     code: z.literal('refused_again'),
     message: z.string(),
@@ -71,27 +83,15 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
-  startUnreadableRefusalSchema,
-  /**
-   * `grant` was asked on a start that cannot be granted one more start: it was not refused at
-   * a start limit, it no longer stops its item (the message says what answered or holds it), it
-   * was already retried, or a grant of it was already used. Nothing was written.
-   */
+  ...notBegunRefusalSchemas,
   z.object({ code: z.literal('not_grantable'), message: z.string() }),
-  /** The ref names no stopped item: it is not a `stopped:<run-id>` ref, or no run has the id. */
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
-  /** The stopped run's stop lists no trigger file that did not read: its hand-off is complete. */
   z.object({ code: z.literal('not_incomplete'), message: z.string() }),
-  /**
-   * No listed file could be handed on, and nothing was written: each still does not read
-   * (with why and its fix), or binds the run's asks, which are still open.
-   */
   z.object({
     code: z.literal('not_handed_on'),
     message: z.string(),
     files: z.array(notHandedOnFileSchema),
   }),
-  /** The run's recorded workflow cannot be read, so its end cannot be handed on again. */
   z.object({ code: z.literal('end_unreadable'), message: z.string() }),
   /** Only the operator side or an admin may retry a start: a refused start has no starter. */
   notPermittedRefusalSchema,
@@ -102,46 +102,94 @@ export type TriggerRetryRefusal = z.infer<typeof triggerRetryRefusalSchema>;
 export const triggerRetryRefusals = refusalSet({
   name: 'TriggerRetryRefusal',
   schema: triggerRetryRefusalSchema,
-  kinds: {
-    unknown_receipt: 'unknown',
-    not_refused: 'conflict',
-    binding_required: 'invalid',
-    not_retryable: 'conflict',
-    refused_again: 'conflict',
-    start_unreadable: 'conflict',
-    not_grantable: 'conflict',
-    unknown_ref: 'unknown',
-    not_incomplete: 'conflict',
-    not_handed_on: 'conflict',
-    end_unreadable: 'conflict',
-    not_permitted: 'forbidden',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No receipt has this id, or the ref names no stopped item',
-    forbidden: 'Only the operator side or an admin may retry a refused start',
-    conflict:
-      'The binding was not refused, cannot be retried or granted, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
-    invalid: 'The request does not name one refused start or one stopped item',
+  byCode: {
+    unknown_receipt: {
+      kind: 'unknown',
+      meaning: 'No receipt has this id.',
+    },
+    not_refused: {
+      kind: 'conflict',
+      meaning:
+        'The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.',
+    },
+    binding_required: {
+      kind: 'invalid',
+      meaning:
+        'The receipt refused several starts. refused lists their bindings; name the one to retry as binding.',
+    },
+    not_retryable: {
+      kind: 'conflict',
+      meaning:
+        'The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.',
+    },
+    no_message_fault: {
+      kind: 'invalid',
+      meaning:
+        'sameFault was asked, but the binding refused no message for a fault attention groups messages by, so there are no others. Retry the receipt alone.',
+    },
+    refused_again: {
+      kind: 'conflict',
+      meaning:
+        'The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.',
+    },
+    ...notBegunRefusals,
+    not_grantable: {
+      kind: 'conflict',
+      meaning:
+        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.',
+    },
+    unknown_ref: {
+      kind: 'unknown',
+      meaning: 'The ref is not the ref of a stopped item, or no run has the id in it.',
+    },
+    not_incomplete: {
+      kind: 'conflict',
+      meaning:
+        "The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.",
+    },
+    not_handed_on: {
+      kind: 'conflict',
+      meaning:
+        "No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.",
+    },
+    end_unreadable: {
+      kind: 'conflict',
+      meaning:
+        "The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.",
+    },
+    ...notPermittedRefusals,
   },
 });
 
 const { refuse } = triggerRetryRefusals;
 
+/** The refused start a retry names, alone or as the newest of its entry's messages. */
+const refusedTarget = {
+  receipt: z
+    .string()
+    .min(1)
+    .describe('The refused receipt, as the attention queue or the trigger list names it'),
+  /** The refused binding to retry; needed only when the receipt refused several. */
+  binding: z.string().min(1).optional(),
+};
+
 export const triggerRetryInputSchema = z.union(
   [
     z.strictObject({
-      receipt: z
-        .string()
-        .min(1)
-        .describe('The refused receipt, as the attention queue or the trigger list names it'),
-      /** The refused binding to retry; needed only when the receipt refused several. */
-      binding: z.string().min(1).optional(),
+      ...refusedTarget,
       grant: z
         .boolean()
         .optional()
         .describe(
           'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal'
+        ),
+    }),
+    z.strictObject({
+      ...refusedTarget,
+      sameFault: z
+        .literal(true)
+        .describe(
+          'Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now'
         ),
     }),
     z.strictObject({
@@ -155,7 +203,7 @@ export const triggerRetryInputSchema = z.union(
   ],
   {
     error:
-      'Name one refused start with receipt (and binding when it refused several), or one stopped item whose hand-off is incomplete with ref.',
+      'Name one refused start with receipt (and binding when it refused several), with grant or sameFault but not both, or one stopped item whose hand-off is incomplete with ref.',
   }
 );
 
@@ -164,8 +212,7 @@ export const triggerRetryInputSchema = z.union(
  * where its start stands. `replay` when this start was already started again, by an earlier retry
  * or, for a restart, by a later restart of its run that is still open: `receiptId` is that one's. `snapshot` when the
  * start ran as recorded at binding revision `bindingRevision` (a fire, a schedule, a webhook
- * or a label): a fix to the binding since then is not in it, so fire the binding to run its
- * current definition. A start a run caused is checked against its unchanged trigger file.
+ * or a label): a fix to the binding since then is not in it (`snapshotNote` says how to run it). A message its source refused is mapped by the binding as it is now. A start a run caused is checked against its unchanged trigger file.
  */
 const receiptRetryResultSchema = z.object({
   receiptId: z.string(),
@@ -178,6 +225,35 @@ const receiptRetryResultSchema = z.object({
   snapshot: z.boolean(),
   start: attentionStartSchema,
 });
+
+/**
+ * What a `sameFault` retry did with each message of the entry, oldest first. `started`: `retries`
+ * is the message's refused receipt, `receiptId` the retry's, and `replay` says that a resend or
+ * another retry had started it meanwhile. `notStarted`: the message's refused receipt, and why
+ * its start does not run, never in words that may quote the message. Its `start` is set when one
+ * was recorded, which attention may not list: the receipt that holds it now, and the CLI command
+ * to go on with, which retries a refused one, prepares one that did not begin, and shows the
+ * inputs of one skipped for good.
+ */
+const messagesRetryResultSchema = z.object({
+  bindingId: z.string(),
+  started: z.array(
+    z.object({
+      receiptId: z.string(),
+      retries: z.string(),
+      replay: z.boolean(),
+      start: attentionStartSchema,
+    })
+  ),
+  notStarted: z.array(
+    z.object({
+      receiptId: z.string(),
+      reason: z.string(),
+      start: z.object({ receiptId: z.string(), command: z.string() }).optional(),
+    })
+  ),
+});
+type MessagesRetryResult = z.infer<typeof messagesRetryResultSchema>;
 
 /**
  * What a hand-off retry did with each file the stop listed: `handed_on` with the starts it
@@ -203,6 +279,7 @@ const handOffRetryResultSchema = z.object({
 
 export const triggerRetryResultSchema = z.union([
   receiptRetryResultSchema,
+  messagesRetryResultSchema,
   handOffRetryResultSchema,
 ]);
 export type TriggerRetryResult = z.infer<typeof triggerRetryResultSchema>;
@@ -211,7 +288,8 @@ type HandOffRetryResult = z.infer<typeof handOffRetryResultSchema>;
 const operation = operationOver<TriggerRetryDeps>();
 
 /**
- * Start a refused binding start again, from the start it recorded; or hand a stopped run's end
+ * Start a refused binding start again, from the start it recorded or the message Archon kept, or
+ * every kept message of one attention entry; or hand a stopped run's end
  * on to the trigger files that did not read when it completed.
  */
 const triggerRetry = operation(operatorDeclarations.triggerRetry, {
@@ -224,8 +302,10 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'not_refused',
       'binding_required',
       'not_retryable',
+      'no_message_fault',
       'refused_again',
       'start_unreadable',
+      'start_not_prepared',
       'not_grantable',
       'unknown_ref',
       'not_incomplete',
@@ -235,6 +315,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
   },
   run: async (deps, input, actor, via) => {
     if ('ref' in input) return retryHandOffOf(deps, input.ref);
+    if ('sameFault' in input) return retryMessagesOf(deps, input);
     const result = await deps.triggerRetry.retry(
       input.receipt,
       input.binding,
@@ -250,14 +331,19 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const read = await answerStart(deps.triggerRetry, result.receiptId, result.acceptance);
-        if ('unreadable' in read) return refuse(read.unreadable);
+        const read = await answerStart(
+          deps,
+          deps.triggerRetry,
+          result.receiptId,
+          result.acceptance
+        );
+        if ('notBegun' in read) return refuse(read.notBegun);
         const { start, refused: refusedAgain } = read;
         if (refusedAgain !== undefined)
           return refuse({
             code: 'refused_again',
             // The cause comes last, so nothing is appended to text that may end in its own period.
-            message: `The retry was refused again. Fix the cause, then retry it with ${refusalRetryCommand({ receipt: result.receiptId }, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
+            message: `The retry was refused again. Fix the cause, then retry it with ${refusalRetryCommand({ receipt: result.receiptId }, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result)}` : ''} The cause: ${refusedAgain.reason}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,
@@ -281,6 +367,95 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
     }
   },
 });
+
+/** The retry of every kept message in the entry `receipt` names, each start read back once started. */
+async function retryMessagesOf(
+  deps: TriggerRetryDeps,
+  { receipt, binding }: { receipt: string; binding?: string }
+) {
+  const result = await deps.triggerRetry.retrySameFault(receipt, binding);
+  if ('code' in result)
+    switch (result.code) {
+      case 'unknown_receipt':
+        return refuse({ code: result.code, message: result.message });
+      case 'unknown_binding':
+        return refuse({ code: 'not_refused', message: result.message });
+      case 'binding_required':
+        return refuse({ code: result.code, message: result.message, refused: result.bindings });
+      case 'no_message_fault':
+        return refuse({
+          code: result.code,
+          message: `${result.message}, so it has no others to start. Retry it alone (on the CLI: ${retryCommand({ receipt, binding: result.bindingId })}).`,
+        });
+    }
+  const { bindingId, messages } = result;
+  if (messages.length === 0)
+    return refuse({
+      code: 'not_refused',
+      message: `No message that binding ${bindingId} refused for this fault up to receipt ${receipt} is left to start: each was started, refused again or withdrawn. A message that still does not fit is in attention, which names its command (on the CLI: archon workflow attention). A message that fitted is a start of its own, and attention may not list it when that was refused: ${latestReceiptsCommand()} does, with the command that retries it.`,
+    });
+  const answer: MessagesRetryResult = { bindingId, started: [], notStarted: [] };
+  for (const message of messages) {
+    const read = await messageRead(deps, message, bindingId);
+    if ('reason' in read) answer.notStarted.push(read);
+    else answer.started.push(read);
+  }
+  return { ok: true as const, result: answer };
+}
+
+/** Where one retried message stands: its start, or why none runs, judged as the single retry's is. */
+async function messageRead(
+  deps: TriggerRetryDeps,
+  message: MessageRetry,
+  bindingId: string
+): Promise<MessagesRetryResult['started'][number] | MessagesRetryResult['notStarted'][number]> {
+  const { receiptId: retries } = message;
+  if ('notStarted' in message) return { receiptId: retries, reason: message.notStarted };
+  const { receiptId, replay, acceptance } = message.retried;
+  const none = (reason: string, command?: string) => ({
+    receiptId: retries,
+    reason,
+    ...(command === undefined ? {} : { start: { receiptId, command } }),
+  });
+  const read = await answerStart(deps, deps.triggerRetry, receiptId, acceptance);
+  if ('notBegun' in read) {
+    const { notBegun } = read;
+    return notBegun.code === 'start_not_prepared'
+      ? none(
+          `its start is recorded but did not begin. ${startRetrierText(notBegun.retry)} The cause: ${notBegun.reason}`,
+          notBegun.retry.command
+        )
+      : none(notBegun.message);
+  }
+  const state = startStateOf(read.inspected, bindingId);
+  switch (state.status) {
+    case 'refused': {
+      const { reason, refusal } = state.refused;
+      // One that still does not fit is in attention, whose entry names one command for them all.
+      return refusal?.fault === undefined
+        ? none(
+            `its start was refused. ${messageRetryNote()} The cause: ${reason}`,
+            refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal)
+          )
+        : none(reason);
+    }
+    case 'unmatched':
+      return none(state.reason ?? 'its binding matched nothing to start');
+    case 'withdrawn':
+      return none('its start was withdrawn');
+    case 'skipped':
+      return none(
+        `its resource was full and its binding says \`overlap: skip\`, so its start is gone for good: neither attention nor the same message sent again brings it back. To run it, ${messageStartRoute()}`,
+        `archon trigger inspect ${receiptId}`
+      );
+    case 'unreadable':
+      return none(state.error);
+    case 'pending':
+    case 'queued':
+    case 'admitted':
+      return { receiptId, retries, replay, start: read.start };
+  }
+}
 
 /** The hand-off retry of the stopped item `ref` names, each start read back once started. */
 async function retryHandOffOf(deps: TriggerRetryDeps, ref: string) {
@@ -325,20 +500,19 @@ async function handOffFileOf(
 /** What the repairs of a stuck start write. */
 export interface TriggerRepairDeps {
   triggerRepairs: {
-    store: WithdrawStartStore & Pick<IWorkflowStore, 'resetStartBindingPreparation'>;
+    store: WithdrawStartStore &
+      Pick<IWorkflowStore, 'resetStartBindingPreparation' | 'getWorkflowRun'>;
   };
 }
 
 const repair = operationOver<TriggerRepairDeps>();
 
 const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
-  /** No start receipt and no start request has this id, or the receipt has no such binding. */
   z.object({ code: z.literal('unknown_start'), message: z.string() }),
-  /** The start is past withdrawal; the message says where it stands: admitted, skipped, refused or already withdrawn. */
   z.object({ code: z.literal('not_queued'), message: z.string() }),
-  /** A process is preparing the start, which is left to it; the message names its owner. */
+  z.object({ code: z.literal('stops_item'), message: z.string() }),
   z.object({ code: z.literal('preparing'), message: z.string() }),
-  /** The receipt has several starts to withdraw; `bindings` lists them, and the input must name one. */
+  z.object({ code: z.literal('no_message_fault'), message: z.string() }),
   z.object({
     code: z.literal('binding_required'),
     message: z.string(),
@@ -353,28 +527,46 @@ const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
 const triggerWithdrawRefusals = refusalSet({
   name: 'TriggerWithdrawRefusal',
   schema: triggerWithdrawRefusalSchema,
-  kinds: {
-    unknown_start: 'unknown',
-    not_queued: 'conflict',
-    preparing: 'conflict',
-    binding_required: 'invalid',
-    start_unreadable: 'conflict',
-    not_permitted: 'forbidden',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown:
-      'No start receipt and no start request has this id, or the receipt has no such binding',
-    conflict:
-      'The start was admitted, skipped, refused or already withdrawn, is being prepared, or does not read',
-    forbidden: 'Only the operator side or an admin may withdraw a start',
-    invalid: 'The request does not name one start',
+  byCode: {
+    unknown_start: {
+      kind: 'unknown',
+      meaning:
+        'No start receipt and no start request has this id, or the receipt has no such binding.',
+    },
+    not_queued: {
+      kind: 'conflict',
+      meaning:
+        'Nothing is left to withdraw under this id. The message says where the start stands.',
+    },
+    stops_item: {
+      kind: 'conflict',
+      meaning:
+        'The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
+    },
+    preparing: {
+      kind: 'conflict',
+      meaning:
+        'A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.',
+    },
+    binding_required: {
+      kind: 'invalid',
+      meaning:
+        'The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.',
+    },
+    no_message_fault: {
+      kind: 'invalid',
+      meaning:
+        'sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.',
+    },
+    ...startUnreadableRefusals,
+    ...notPermittedRefusals,
   },
 });
 
 /**
- * A start withdrawn before it was prepared, which had captured no source (`not_captured`); or a
- * withdrawn request, and what became of the source its launch captured: `released` (or it
+ * A start withdrawn before it was prepared or once it was refused (`from`), which had captured no
+ * source (`not_captured`), with how many `messages` were withdrawn when `sameFault` asked for all
+ * that share its fault; or a withdrawn request, and what became of the source its launch captured: `released` (or it
  * captured none), `unreadable_launch` when its stored launch did not read so no source could be
  * found, or `left` with why its removal failed, so storage needs inspecting.
  */
@@ -382,11 +574,17 @@ const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
   z.object({ requestId: z.string(), source: z.literal('released') }),
   z.object({ requestId: z.string(), source: z.literal('unreadable_launch') }),
   z.object({ requestId: z.string(), source: z.literal('left'), problem: z.string() }),
-  z.object({ receiptId: z.string(), bindingId: z.string(), source: z.literal('not_captured') }),
+  z.object({
+    receiptId: z.string(),
+    bindingId: z.string(),
+    source: z.literal('not_captured'),
+    from: z.enum(['unprepared', 'refused']),
+    messages: z.number().int().positive().optional(),
+  }),
 ]);
 export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
 
-/** Withdraw a start that has not run, unprepared or queued (`withdrawStart`). */
+/** Withdraw a start that has not run: unprepared, queued, or refused on no item (`withdrawStart`). */
 const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
   input: z.strictObject({
     request: z
@@ -402,14 +600,35 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
       .describe(
         'The binding whose start to withdraw; needed only when a receipt has several that can be'
       ),
+    sameFault: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry'
+      ),
   }),
   result: triggerWithdrawResultSchema,
   refusals: {
     set: triggerWithdrawRefusals,
-    codes: ['unknown_start', 'not_queued', 'preparing', 'binding_required', 'start_unreadable'],
+    codes: [
+      'unknown_start',
+      'not_queued',
+      'stops_item',
+      'preparing',
+      'binding_required',
+      'start_unreadable',
+      'no_message_fault',
+    ],
   },
-  run: async (deps, input) => {
-    const withdrawn = await withdrawStart(deps.triggerRepairs.store, input.request, input.binding);
+  run: async (deps, input, actor, via) => {
+    const { store } = deps.triggerRepairs;
+    const act = await itemAct(store, actor, via);
+    const withdrawn = await (input.sameFault ? withdrawSameFault : withdrawStart)(
+      store,
+      act,
+      input.request,
+      input.binding
+    );
     return 'code' in withdrawn
       ? triggerWithdrawRefusals.refuse(withdrawn)
       : { ok: true, result: withdrawn };
@@ -417,10 +636,6 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
 });
 
 const triggerRecoverPreparationRefusalSchema = z.discriminatedUnion('code', [
-  /**
-   * The binding is not preparing under the owner named: another process claimed it since,
-   * its preparation ended, or the receipt has no such binding. Nothing was reset.
-   */
   z.object({ code: z.literal('owner_changed'), message: z.string() }),
   /** Only the operator side or an admin may recover a preparation: a stuck start has no starter. */
   notPermittedRefusalSchema,
@@ -430,11 +645,13 @@ const triggerRecoverPreparationRefusalSchema = z.discriminatedUnion('code', [
 const triggerRecoverPreparationRefusals = refusalSet({
   name: 'TriggerRecoverPreparationRefusal',
   schema: triggerRecoverPreparationRefusalSchema,
-  kinds: { owner_changed: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
-  described: {
-    conflict: 'The binding is not preparing under the owner named',
-    forbidden: 'Only the operator side or an admin may recover a preparation',
-    invalid: 'The request does not name one binding and its owner, or does not confirm with yes',
+  byCode: {
+    owner_changed: {
+      kind: 'conflict',
+      meaning:
+        'The binding is not being prepared under the owner named, so nothing was reset. Read the receipt again for who prepares it now.',
+    },
+    ...notPermittedRefusals,
   },
 });
 

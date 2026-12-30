@@ -12,29 +12,49 @@ import type {
 import { snapshotNote } from '@archon/core/operations/trigger-retry';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText } from './operator-operations';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 
 type TriggerEntries = typeof triggerOperationEntries;
 
 /** What each trigger operation prints. */
 export const TRIGGER_OPERATION_TEXT: {
-  [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name]>;
+  [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name], Name>;
 } = {
   triggerRetry: {
-    text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
+    text: async result => retryText(result).join('\n'),
+    // A message that did not start needs the operator, so the command does not read as clean.
+    exitCode: result =>
+      'notStarted' in result && result.notStarted.length > 0
+        ? OPERATION_EXITS.triggerRetry.messagesLeft.code
+        : 0,
   },
   triggerWithdraw: {
     text: async result =>
-      'receiptId' in result
-        ? `Withdrew the start of receipt ${result.receiptId} (binding ${result.bindingId}) before it was prepared; it had captured no source.`
+      result.source === 'not_captured'
+        ? withdrawnBinding(result)
         : `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
     // A source left on disk needs the operator, so the command does not read as clean.
-    exitCode: result => (result.source === 'left' ? 1 : 0),
+    exitCode: result =>
+      result.source === 'left' ? OPERATION_EXITS.triggerWithdraw.sourceLeft.code : 0,
   },
   triggerRecoverPreparation: {
     text: async result =>
       `Binding ${result.bindingId} of receipt ${result.receiptId} is pending again; its host's next drain prepares it (archon trigger drain --host <host-id>).`,
   },
 };
+
+function withdrawnBinding({
+  receiptId,
+  bindingId,
+  from,
+  messages,
+}: Extract<TriggerWithdrawResult, { receiptId: string }>): string {
+  if (messages !== undefined)
+    return `Withdrew ${messages === 1 ? '1 message' : `${String(messages)} messages`} that binding ${bindingId} refused for the same fault, up to receipt ${receiptId}: none of them starts, also when sent again. Any message that came later stays in attention.`;
+  return from === 'refused'
+    ? `Withdrew the refused start of receipt ${receiptId} (binding ${bindingId}): it will not run and is out of attention. Its refusal stays readable: archon trigger inspect ${receiptId}`
+    : `Withdrew the start of receipt ${receiptId} (binding ${bindingId}) before it was prepared; it had captured no source.`;
+}
 
 function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: string }>): string {
   switch (result.source) {
@@ -47,6 +67,44 @@ function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: str
   }
 }
 
+function retryText(result: TriggerRetryResult): string[] {
+  if ('ref' in result) return handOffText(result);
+  return 'notStarted' in result ? messagesText(result) : receiptText(result);
+}
+
+/** The messages of one entry: how many started and did not, each start, then each reason once. */
+function messagesText({
+  bindingId,
+  started,
+  notStarted,
+}: Extract<TriggerRetryResult, { notStarted: unknown }>): string[] {
+  const recorded = notStarted.flatMap(({ start }) => start ?? []).length;
+  return [
+    `Of the messages binding ${bindingId} refused for this fault, ${String(started.length)} started and ${String(notStarted.length)} did not.`,
+    ...started.flatMap(({ receiptId, retries, replay, start }) => [
+      `Message ${retries} ${replay ? 'had already started' : 'started'} as receipt ${receiptId}:`,
+      ...startLines(start).map(line => `  ${line}`),
+    ]),
+    ...[...new Set(notStarted.map(({ reason }) => reason))].flatMap(reason => {
+      const same = notStarted.filter(message => message.reason === reason);
+      return [
+        `Not started (${String(same.length)}): ${reason}`,
+        ...same.flatMap(({ receiptId, start }) =>
+          start === undefined
+            ? []
+            : [`  message ${receiptId}, its start now receipt ${start.receiptId}: ${start.command}`]
+        ),
+      ];
+    }),
+    ...(recorded === 0 ? [] : ['Attention may not list a start named above, so keep its command.']),
+    ...(recorded === notStarted.length
+      ? []
+      : [
+          'A message with no command above stays in attention while it is refused: archon workflow attention',
+        ]),
+  ];
+}
+
 /** A refused start started again: its new receipt and where its start stands. */
 function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {
   return [
@@ -54,7 +112,7 @@ function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>)
       ? `Receipt ${result.retries} was already started again as ${result.receiptId}; nothing was started again.`
       : `Retried receipt ${result.retries} as ${result.receiptId}${result.granted ? ', granted one more start past its start limit' : ''}.`,
     ...startLines(result.start),
-    ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),
+    ...(result.snapshot ? [snapshotNote(result)] : []),
     `See it: archon trigger inspect ${result.receiptId}`,
   ];
 }
@@ -109,16 +167,17 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
   switch (binding.status) {
     case 'complete':
       return binding.withdrawn
-        ? `${subject} was withdrawn before it ran.`
+        ? `${subject} was ${binding.refusal === null ? '' : 'refused, then '}withdrawn before it ran.`
         : admissionLine(subject, receiptId, binding.disposition);
     case 'pending':
+    case 'failed':
+      if (binding.error !== null)
+        return `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`;
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
         : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
     case 'preparing':
       return `${subject} is being prepared.`;
-    case 'failed':
-      return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
     case 'rejected':
       return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)}` : ''}.`;
     case 'unmatched':
@@ -143,6 +202,6 @@ function admissionLine(
     case 'queued':
       return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
     case 'skipped':
-      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Once the resource is free, start its workflow by hand with the inputs archon trigger inspect ${receiptId} shows, or, if a trigger file made the start, fire that file again.`;
   }
 }

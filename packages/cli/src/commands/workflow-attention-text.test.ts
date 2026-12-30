@@ -531,9 +531,8 @@ test('a failed observing run names its reason and each way to clear it', () => {
       ref: 'run-failed:run-9',
       item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
       failedIn: { runId: 'run-9', workflow: 'inspect' },
-      failed: { error: 'the provider refused the request' },
+      failed: { error: 'the provider refused the request', resumeRefusal: null },
       restart: 'record',
-      resumable: true,
     },
     'brief'
   ).join('\n');
@@ -552,16 +551,15 @@ test("a launch failure on a pull request's head offers only what the engine acce
       ref: 'run-failed:run-11',
       item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
       failedIn: { runId: 'run-11', workflow: 'review' },
-      failed: { error: 'launch failed before the first node' },
+      failed: { error: 'launch failed before the first node', resumeRefusal: 'no_checkout' },
       restart: 'binding',
-      resumable: false,
     },
     'brief'
   ).join('\n');
   expect(block).not.toContain('restart --run');
   expect(block).toContain('a new event its binding matches');
   // It failed before its checkout was prepared, so resume is refused too.
-  expect(block).not.toContain('resume run-11');
+  expect(block).not.toContain('workflow resume');
   expect(block).toContain('archon workflow abandon --run run-11');
 });
 
@@ -572,9 +570,8 @@ test('a failed run on no item says so and names no item to read', () => {
       kind: 'run_failed',
       ref: 'run-failed:run-10',
       failedIn: { runId: 'run-10', workflow: 'nightly' },
-      failed: { error: 'exit 1' },
+      failed: { error: 'exit 1', resumeRefusal: null },
       restart: 'record',
-      resumable: true,
     },
     'brief'
   ).join('\n');
@@ -633,13 +630,13 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(cancelled).toContain('build was cancelled; no step followed it');
   expect(cancelled).toContain(`archon item end --project acme/web --item ${release}`);
 
-  // A failed run: its error, the restart from its record that closes it, and the item's end.
+  // A failed run: its error, its resume, the restart from its record, and the item's end.
   const failed = attentionItemLines(
     {
       ...stopped,
       stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
       summary: null,
-      failed: { error: '(exec_failed) no pr input given' },
+      failed: { error: '(exec_failed) no pr input given', resumeRefusal: null },
     },
     'brief'
   ).join('\n');
@@ -659,7 +656,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
       ...withoutItem,
       stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
       summary: null,
-      failed: { error: null, outcomeUnknown: ['fan__b__write'] },
+      failed: { error: null, outcomeUnknown: ['fan__b__write'], resumeRefusal: null },
     },
     'brief'
   ).join('\n');
@@ -714,7 +711,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
 });
 
 test('a missing file setting points the fix at whoever owns the value', () => {
-  const refused = (origin: 'supplied' | 'project') =>
+  const refused = (origin: 'supplied' | 'project', settingsFile?: string) =>
     refusedStartLines([
       {
         receiptId: 'r-1',
@@ -722,12 +719,17 @@ test('a missing file setting points the fix at whoever owns the value', () => {
         workflow: 'chain-build',
         reason: 'file_setting_missing',
         refusedAt: '2026-11-25T00:00:00.000Z',
-        fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin },
+        fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin, settingsFile },
       },
     ]).join('\n');
   // A supplied value beats the project file, so editing that file would not clear it.
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
+  expect(refused('project')).not.toContain('base branch');
+  // Read from the base: an edit committed only in the checkout would not reach the start.
+  const fromBase = refused('project', '.archon/packs/chain.yaml (on origin/dev at abc)');
+  expect(fromBase).toContain('(value from .archon/packs/chain.yaml (on origin/dev at abc))');
+  expect(fromBase).toContain('on the base branch, add the file');
 });
 
 test('a stall names its node, how long it was quiet, each open call and how to end it', () => {

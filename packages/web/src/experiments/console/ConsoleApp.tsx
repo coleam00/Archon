@@ -15,6 +15,7 @@ import { PackSettingsPage } from './routes/PackSettingsPage';
 import { PackSetupPage } from './routes/PackSetupPage';
 import { MetricsPage } from './routes/metrics/MetricsPage';
 import { ForgePage } from './routes/ForgePage';
+import { PluginsPage } from './routes/PluginsPage';
 import { ChatPage } from './routes/ChatPage';
 import { SettingsPage } from './routes/SettingsPage';
 import { FactoryHome, HowItWorksPage } from './factory/how-it-works/HowItWorksPage';
@@ -122,6 +123,7 @@ export function ConsoleApp(): ReactElement {
             <Route path="needs-you" element={<NeedsYouPage />} />
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="metrics/details" element={<MetricsPage view="details" />} />
+            <Route path="plugins" element={<PluginsPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="r/:runId" element={<RunDetailPage />} />
             <Route path="factory" element={<FactoryHome />} />

@@ -1,5 +1,6 @@
 /** Fakes for `@archon/core`'s config, registration and provider seams. */
 import { mock } from 'bun:test';
+import type { ComposedDefinitions } from '@archon/core/workflows/definition-source';
 
 mock.module('@archon/core/services/provider-admission', () => ({
   getAgentProvider: () => ({
@@ -24,13 +25,6 @@ mock.module('@archon/core/config/run-config', () => ({
   },
 }));
 mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
-mock.module('@archon/core/workflows/branch-launch-source', () => ({
-  withBranchLaunchSource: async (
-    _repo: string,
-    _branch: string,
-    prepare: (path: string) => Promise<unknown>
-  ) => prepare('/adopted/snapshot'),
-}));
 
 /**
  * The base-branch composition, faked: the checkout is passed through as the composed root.
@@ -42,8 +36,22 @@ mock.module('@archon/core/workflows/definition-source', () => ({
   DefinitionSourceError: class DefinitionSourceError extends Error {},
   withLayeredDefinitions: async (
     input: { checkout: string },
-    use: (composed: { root: string; definitions: unknown }) => Promise<unknown>
-  ) => use({ root: input.checkout, definitions: mockLayeredDefinitions.definitions }),
+    use: (composed: ComposedDefinitions) => Promise<unknown>
+  ) =>
+    use({
+      root: input.checkout,
+      definitions: mockLayeredDefinitions.definitions as ComposedDefinitions['definitions'],
+      packSettings: {
+        root: input.checkout,
+        record: { branch: 'main', commit: 'c0', checkout: input.checkout, local_files: [] },
+      },
+    }),
+  withBasePackSettings: async () => {
+    throw new Error('withBasePackSettings is not mocked here');
+  },
+  insideGit: async () => {
+    throw new Error('insideGit is not mocked here');
+  },
   discoverBindingWorkflows: async () => {
     throw new Error('discoverBindingWorkflows is not mocked here');
   },
@@ -57,8 +65,6 @@ mock.module('@archon/core/workflows/definition-source', () => ({
     throw new Error('readBindingDefinitions is not mocked here');
   },
   withOneDefinitionsRead: <T>(deps: T): T => deps,
-  baseRefName: (base: { remote?: string; branch: string }) =>
-    base.remote === undefined ? base.branch : `${base.remote}/${base.branch}`,
   resolveDefinitionsBase: async () => {
     throw new Error('resolveDefinitionsBase is not mocked here');
   },

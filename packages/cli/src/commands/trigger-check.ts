@@ -2,7 +2,11 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
-import { bindingFix, readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
+import {
+  bindingFix,
+  readClockBindings,
+  readUnknownTriggerKeys,
+} from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
@@ -21,6 +25,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { type EventsRead, readEvents } from '@archon/core/workflows/events-read';
 import { WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * List every trigger binding this install can start, reading only, and check that its
@@ -32,8 +37,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * removes or reconciles it, or, when its base's remote could not be read, what restores
  * the read. It also reports a missing `launch.cwd`, a run-ended binding that starts the
  * workflow that ended, and two files that
- * start the same stage. Each file with `on` that does not read (or that shares its source
- * with another) is listed under `unread`, with why and the command that fixes it, and fails
+ * start the same stage. Each file with `on` or `clock` that does not read (or that shares its
+ * source with another of its form) is listed under `unread`, with why and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
  * wherever they live, is listed under `bindings` (`checkFireBindings`). `events` is what
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
@@ -55,11 +60,16 @@ export async function checkTriggers(
   schedules: NativeScheduleOptions,
   /** `settleMs` is how long a running watcher gets to read a file just changed. */
   options: { requireBindings: boolean; settleMs?: number }
-): Promise<number> {
+): Promise<PlainExit> {
   const triggersPath = getTriggersPath();
   const directory = await readOnBindings(triggersPath);
   const { bindings } = directory;
-  const unread = directory.unread.map(({ file, reason, fix }) => ({ file, reason, fix }));
+  const clock = await readClockBindings(triggersPath);
+  const unread = [...directory.unread, ...clock.unread].map(({ file, reason, fix }) => ({
+    file,
+    reason,
+    fix,
+  }));
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
@@ -95,13 +105,20 @@ export async function checkTriggers(
     // unless the check says the binding is not what is broken.
     ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
   });
-  const fire = await checkFireBindings(deps, schedules);
+  const fire = await checkFireBindings(deps, schedules, {
+    unread: new Set(unread.map(({ file }) => file)),
+    users: host.records.users,
+  });
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
   const events = await settledEvents(
     async () =>
       readEvents(
-        { bundled: bundledSourcePlugins, codebases: host.records.codebases },
+        {
+          bundled: bundledSourcePlugins,
+          codebases: host.records.codebases,
+          store: host.deps.store,
+        },
         await observation.wakeJobSourcesUses(schedules)
       ),
     options.settleMs ?? 2 * WAKE_PASS_INTERVAL_MS

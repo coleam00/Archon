@@ -1,4 +1,4 @@
-/** GitHub pull request reads and the create, body edit, draft-state and close mutations. */
+/** GitHub pull request reads and the create, edit, draft-state and close mutations. */
 
 import { z } from 'zod';
 import {
@@ -194,45 +194,86 @@ export async function createPullRequest(
   return applied(request, { changed: true, pr });
 }
 
-export async function editPullRequestBody(
-  request: Extract<ForgeMutationRequest, { op: 'pr.edit-body' }>,
+/** The receipt of an edit: the texts GitHub stores now, whichever of them the request named. */
+function editReceipt(repo: RepoRef, pull: Pull) {
+  return {
+    pr: prRecord(repo, pull),
+    titleDigest: contentDigest(pull.title),
+    bodyDigest: contentDigest(pull.body ?? ''),
+  };
+}
+
+export async function editPullRequest(
+  request: Extract<ForgeMutationRequest, { op: 'pr.edit' }>,
   fetchImpl: Fetch,
   token: string,
-  submit: Submit
+  submit: Submit,
+  sleep: Sleep
 ): Promise<ForgeResponse> {
-  const before = await readPull(fetchImpl, token, request.ref);
-  if ((before.body ?? '') === request.body) {
-    return applied(request, {
-      changed: false,
-      pr: prRecord(request.ref.repo, before),
-      bodyDigest: contentDigest(before.body ?? ''),
-    });
+  const { ref, headRevision, title, body } = request;
+  // GitHub can report the previous head for a while after a push, and an edit often follows
+  // one. A pull request that really is at another head looks the same until the wait ends.
+  const before = await readUntil(
+    () => readPull(fetchImpl, token, ref),
+    pull => pull.head.sha === headRevision,
+    sleep
+  );
+  // Checked before the texts are compared: a text for another head is stale even when it
+  // equals the stored one. GitHub has no conditional edit, so the read-back checks again.
+  if (before.head.sha !== headRevision) {
+    return refused(
+      request,
+      {
+        kind: 'conflict',
+        message: `The pull request is at ${before.head.sha}, not at ${headRevision}, the head this edit was written for`,
+      },
+      prRecord(ref.repo, before)
+    );
   }
-  const { root, path } = location(request.ref.repo);
+  if (
+    (title === undefined || before.title === title) &&
+    (body === undefined || (before.body ?? '') === body)
+  ) {
+    return applied(request, { changed: false, ...editReceipt(ref.repo, before) });
+  }
+  const { root, path } = location(ref.repo);
   submit('submitted');
   await githubRequest(
     fetchImpl,
     token,
-    `${root}/repos/${path}/pulls/${String(request.ref.number)}`,
-    { method: 'PATCH', body: JSON.stringify({ body: request.body }) },
+    `${root}/repos/${path}/pulls/${String(ref.number)}`,
+    // JSON leaves out a text the request did not name, and GitHub keeps what is left out.
+    { method: 'PATCH', body: JSON.stringify({ title, body }) },
     () => {
       submit('acknowledged');
     }
   );
-  const leaveBehind = 'the pull request body may have changed';
+  const leaveBehind = 'the pull request title or body may have changed';
   let after: Pull;
   try {
-    after = await readPull(fetchImpl, token, request.ref);
+    after = await readPull(fetchImpl, token, ref);
   } catch (cause) {
     return unreadable(request, 'Updated pull request could not be read back', cause, leaveBehind);
   }
-  // The receipt is the body GitHub stored, whatever it is; the host says whether it is the
-  // requested one.
-  return applied(request, {
-    changed: true,
-    pr: prRecord(request.ref.repo, after),
-    bodyDigest: contentDigest(after.body ?? ''),
-  });
+  const receipt = editReceipt(ref.repo, after);
+  if (after.head.sha !== headRevision) {
+    return unverified(
+      request,
+      `The pull request moved to ${after.head.sha} while it was edited for ${headRevision}`,
+      leaveBehind,
+      { pr: receipt.pr }
+    );
+  }
+  if (title !== undefined && after.title !== title) {
+    return unverified(
+      request,
+      'Updated pull request does not have the requested title',
+      leaveBehind,
+      { pr: receipt.pr }
+    );
+  }
+  // A body may be stored other than as sent; the host says whether it is the requested one.
+  return applied(request, { changed: true, ...receipt });
 }
 
 export async function setDraftState(

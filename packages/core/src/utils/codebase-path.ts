@@ -5,7 +5,6 @@ import { z } from 'zod';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { quoteCommandArg } from '../utils/command-args';
-import { PublicMessageError } from './public-message';
 
 /**
  * How an operator is told to move a project to another checkout path: the `projectMove`
@@ -25,14 +24,15 @@ export function moveProjectRemedy(project = '<id|name>', path?: string): string 
   );
 }
 
-export class InvalidCodebaseDefaultCwdError extends PublicMessageError {
+export class InvalidCodebaseDefaultCwdError extends Error {
   constructor(
     public project: string,
     public defaultCwd: string
   ) {
-    const problem = `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute`;
-    const repair = `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`;
-    super(`${problem}: ${defaultCwd}. ${repair}`, { publicMessage: `${problem}. ${repair}` });
+    super(
+      `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute: ${defaultCwd}. ` +
+        `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`
+    );
     this.name = 'InvalidCodebaseDefaultCwdError';
   }
 }

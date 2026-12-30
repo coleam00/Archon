@@ -139,7 +139,7 @@ export function fakeGitHub(
     }
     return json(state);
   };
-  // The REST update carries either a new body or a new state.
+  // The REST update carries a new title, a new body or both, or a new state.
   const updatePull = (init?: RequestInit) => {
     const update = JSON.parse(String(init?.body)) as Partial<PullState>;
     if (update.body != null && options.store) update.body = options.store(update.body);

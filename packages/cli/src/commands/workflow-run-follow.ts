@@ -41,9 +41,11 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
+import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
-import { capacityWaitLines, readCapacityWaitNow } from './capacity-wait-text';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { endedStartText } from './run-target';
@@ -62,9 +64,7 @@ import {
   pendingDurableWait,
   WAIT_CONTINUATION_POLL_MS,
 } from './workflow-wait-continuation';
-
-/** The exit code of a follow Ctrl-C stopped, as a shell reports a SIGINT. */
-const INTERRUPTED_EXIT = 130;
+import { OPERATION_EXITS, type OperationExit, type PlainExit } from '../utils/exit-codes';
 
 type Follow = WorkflowHost;
 
@@ -102,6 +102,21 @@ function sayReturns(queuedAs: string | null): (state: StartState) => void {
 }
 
 /**
+ * Says, once for each reason, that a fault stopped the start's preparation while this command
+ * follows it: a drain tries it again, so the follow goes on. On stderr, as `sayReturns`.
+ */
+function sayProblems(): (state: StartState) => void {
+  let said: string | null = null;
+  return state => {
+    if (state.status !== 'pending' || state.problem === null || state.problem === said) return;
+    said = state.problem;
+    console.error(
+      `The start did not begin; still following it until a drain of its host prepares it again. The cause: ${state.problem}`
+    );
+  };
+}
+
+/**
  * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
  * for a slot, and a drain can send it back from the queue to be prepared again under a new id.
  * Each poll reads its receipt, which knows it whatever its id. When `signal` stops the wait, where
@@ -113,11 +128,13 @@ async function awaitStart(
   signal: AbortSignal
 ): Promise<StartState> {
   const say = sayReturns(start.status === 'queued' ? start.runId : null);
+  const sayProblem = sayProblems();
   for (;;) {
     const receipt = await host.deps.store.getStartReceipt(start.receiptId);
     const state = startStateOf(receipt, OPERATOR_START_BINDING_ID);
     if (state.status !== 'queued' && state.status !== 'pending') return state;
     say(state);
+    sayProblem(state);
     if (!signal.aborted) await pause(signal);
     if (signal.aborted) return state;
   }
@@ -209,7 +226,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     await spawnDetachedCli(
       [...archonCliInvocation(), 'workflow', 'wake'],
       cwd,
-      detachedChildEnv(false),
+      { ...detachedChildEnv(false), ...followWakeEnv },
       join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
     );
     return false;
@@ -221,7 +238,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
  * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
  * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
  */
-function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
+function endOf(run: WorkflowRun): { line: string | undefined; code: PlainExit } {
   if (run.status === 'completed') return { line: undefined, code: 0 };
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
@@ -269,7 +286,7 @@ async function followRun(
   runId: string,
   cwd: string,
   signal: AbortSignal
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
   const transcriptPath = started && (await resolveRunTranscriptPath(host, started));
   if (!transcriptPath) {
@@ -300,7 +317,7 @@ async function followRun(
   await finishTranscriptDecode(state);
   if (signal.aborted) {
     printStoppedFollowing(run);
-    return INTERRUPTED_EXIT;
+    return OPERATION_EXITS.runStart.interrupted.code;
   }
   if (lost !== undefined) {
     console.error(ownerLostText(run, lost));
@@ -325,7 +342,7 @@ export async function followStartedRun(
   start: RunStarted,
   cwd: string,
   onAdmitted?: (runId: string) => Promise<void>
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
   process.on('SIGINT', stop);
@@ -336,12 +353,12 @@ export async function followStartedRun(
         console.error(
           `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'queued':
         console.error(
           `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':
         await onAdmitted?.(state.runId);
         return await followRun(host, state.runId, cwd, controller.signal);

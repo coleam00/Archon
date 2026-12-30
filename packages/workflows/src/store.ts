@@ -29,6 +29,12 @@ import type {
 import type { IStateDocumentStore } from './state-document-store';
 import type { ItemAct } from './schemas/item-act';
 import type {
+  ItemMerge,
+  ItemMergeDegraded,
+  ItemMergeRecorded,
+  ItemMergeReport,
+} from './schemas/item-merge';
+import type {
   ItemAsk,
   ItemAskActInput,
   ItemAskCloseResult,
@@ -40,6 +46,7 @@ import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attentio
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
+import type { IEndedRunStore } from './run-ended-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
@@ -51,7 +58,7 @@ import type { IRunResumeStore } from './store/resume-store';
 import type { IConversationResetStore } from './store/conversation-reset-store';
 import type { IProjectStore } from './store/projects';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
-import type { StoppedItemRunsScope } from './store/stopped-items';
+import type { RunFailure, StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
@@ -185,6 +192,7 @@ export interface IWorkflowStore
     IStateDocumentStore,
     IUsageHistoryStore,
     IWorkflowEventFeed,
+    IEndedRunStore,
     IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
@@ -273,21 +281,13 @@ export interface IWorkflowStore
     limit: number;
   }): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
   /** The merge recorded on an item; null when none is. An unreadable row is reported, not thrown. */
-  getItemMerge(
-    itemId: string
-  ): Promise<
-    | import('./schemas/item-merge').ItemMerge
-    | import('./schemas/item-merge').ItemMergeDegraded
-    | null
-  >;
+  getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegraded | null>;
   /**
    * Record that the item `key` names merged, as the forge reported it. Recorded once: a
    * second report keeps the first and returns it with `recorded: false`. Null when the
    * project has no item under the key; a merge never creates an item.
    */
-  recordItemMerge(
-    input: import('./schemas/item-merge').ItemMergeReport
-  ): Promise<import('./schemas/item-merge').ItemMergeRecorded | null>;
+  recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null>;
   /** The landing branch recorded on an item; null when none is. An unreadable row is reported, not thrown. */
   getItemLanding(
     itemId: string
@@ -440,19 +440,19 @@ export interface IWorkflowStore
    */
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
-   * Steps (not `observes: true` runs) that stopped their item while its last step, and every
-   * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
-   * `scope`, only those the whole read would return that it covers, in the whole read's
-   * order; a scope that covers nothing returns none without reading.
+   * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
+   * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
+   * while the item stands at it and nothing moves the item. And every run that failed with stop reason
+   * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs whose failure no stop shows (`runFailureListed`),
-   * oldest first, while no later run of the same work exists and no resume is scheduled. An
-   * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
-   * those among them. A store without items has none.
+   * The failed top-level runs whose failure no stop shows (`runFailureListed`), oldest first, while
+   * no resume is scheduled: one on an item by the rule for a failed step above, one on no item until
+   * the same work completes or a person closes it, a timer's as one entry (`RunFailure`). An unknown
+   * outcome is a stop, not listed here. With `scope`, only those it covers. A store without items has none.
    */
-  listRunFailures(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  listRunFailures(scope?: StoppedItemRunsScope): Promise<AttentionRead<RunFailure>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
@@ -564,8 +564,11 @@ export interface IWorkflowStore
   /**
    * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
    * their deadline, usage limits a credential switch released, signaled event waits with a pause
-   * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
-   * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
+   * id, due quota resumes, attention waits answered (`answeredPauseContinuation`) or past their
+   * deadline (`overduePause`), and runs with an unreadable source (`readSourceRelease`). Timed
+   * ones earliest first, answered pauses after.
+   * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
+   * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */
@@ -585,6 +588,13 @@ export interface IWorkflowStore
     id: string,
     write: AttentionAnswerWrite
   ): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }>;
+  /**
+   * Atomically record that the question at `pauseId` passed its deadline
+   * (`expiredAttentionWait`), with the audit row an answer writes. Writes nothing, and returns
+   * `expired: false`, when the run is no longer paused at that unanswered wait or its deadline
+   * is still ahead. Unlike an answer it reads no claim: a claim does not stop the clock.
+   */
+  expireAttentionWait(id: string, pauseId: string, now: Date): Promise<{ expired: boolean }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes
@@ -662,6 +672,8 @@ export interface IWorkflowStore
     conversations: { conversationId: string; parentConversationId: string }
   ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
+  /** Set `owner_seen_at` to now. Only `beginRunExecution` calls it, for the run it executes. */
+  recordOwnerSeen(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;
   /**
    * Atomically complete the run and persist its matching lifecycle event.
@@ -803,20 +815,20 @@ export interface IWorkflowStore
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
-   * Atomically cancel the run and persist its matching lifecycle event. A won `halt_node` cancel on
-   * a run that has not failed writes `cancelled_by_node`, commits `options.nodeEvent` before the
-   * event and returns it. Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * Atomically cancel the run with its lifecycle event. A won `halt_node` cancel on a run that has
+   * not failed writes `cancelled_by_node`, commits `options.nodeEvent` before the event and returns it.
    */
   cancelWorkflowRun(
     id: string,
     event?: WorkflowCancellationEventDetails,
     options?: WorkflowCancellationOptions
   ): Promise<{ cancelled: boolean; nodeEvent?: NodeStateEventInput }>;
-  /**
-   * Atomically identify and cancel a fan-out child owned by the engine.
-   * Reports terminal telemetry after a won commit (see completeWorkflowRun).
-   */
-  cancelFanOutRun(id: string, reason: FanOutCancelReason): Promise<{ cancelled: boolean }>;
+  /** {@link cancelWorkflowRun} for a fan-out child the engine ends: a later resume may drive it again. */
+  cancelFanOutRun(
+    id: string,
+    reason: FanOutCancelReason,
+    options?: Pick<WorkflowCancellationOptions, 'usage'>
+  ): Promise<{ cancelled: boolean }>;
 
   /**
    * Create a workflow event. Implementations MUST NOT throw — catch all errors

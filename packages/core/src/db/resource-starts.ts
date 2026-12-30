@@ -90,10 +90,10 @@ import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
-  openRestarts,
   listPendingStartBindings,
   listStartReceipts,
 } from './start-receipt-reads';
+export { openRestarts } from './run-repairs';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 export { listQueuedStartsOffHosts } from './undrained-queue';
 export { recordHostDrain, listFailedHostDrains } from './host-drains';
@@ -620,6 +620,7 @@ export async function completeStartBindingPreparation(
       itemKey: await namedItemKey(query, input, row.item_key),
     });
     if (holds.length > 0) {
+      // Without a `problem`: this try got past any earlier fault, and the hold is now why it waits.
       await resetStartBindingPreparation(input, query);
       return { status: 'held', holds };
     }
@@ -779,14 +780,15 @@ async function returnToPreparation(
   return launch;
 }
 
+/** See `IResourceStartStore.resetStartBindingPreparation`. */
 export async function resetStartBindingPreparation(
-  input: { receiptId: string; bindingId: string; ownerId: string },
+  input: { receiptId: string; bindingId: string; ownerId: string; problem?: string },
   query: Query = (sql, params) => getDatabase().query(sql, params)
 ): Promise<boolean> {
   const result = await query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, preparation_error = $4, updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
-    [input.receiptId, input.bindingId, input.ownerId]
+    [input.receiptId, input.bindingId, input.ownerId, input.problem ?? null]
   );
   return result.rowCount === 1;
 }

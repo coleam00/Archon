@@ -21,6 +21,7 @@ function render(element: React.ReactElement): Document {
 test("a setting shows the project's value, or the pack's default when the project sets none", () => {
   const page = render(
     <PackSettings
+      known
       settings={[setting('command', 'make test', 'true'), setting('policy', null, 'policy.md')]}
     />
   );
@@ -31,9 +32,20 @@ test("a setting shows the project's value, or the pack's default when the projec
   expect(row('policy')?.hasAttribute('data-set')).toBe(false);
 });
 
+test('a value that could not be read is not shown as the pack default', () => {
+  const page = render(
+    <PackSettings known={false} settings={[setting('merge_lane', null, 'auto')]} />
+  );
+  const row = page.querySelector('[data-setting="merge_lane"]');
+  expect(row?.textContent).toContain('value could not be read');
+  expect(row?.textContent).not.toContain('pack default');
+  expect(row?.querySelector('[data-setting-value]')).toBeNull();
+});
+
 test('settings sit under the sections the pack declares, and the rest follow', () => {
   const page = render(
     <PackSettings
+      known
       settings={[setting('a', null), setting('b', null), setting('c', null)]}
       sections={[{ name: 'Policies', settings: ['c', 'a'] }]}
     />

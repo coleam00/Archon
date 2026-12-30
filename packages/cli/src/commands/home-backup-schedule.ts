@@ -47,6 +47,7 @@ import {
   runScheduleCommand,
   type ScheduleOutcome,
 } from './schedule-command';
+import { commandExit, type CliExit } from '../utils/exit-codes';
 
 /** One day. */
 export const HOME_BACKUP_INTERVAL_SECONDS = 86400;
@@ -291,9 +292,9 @@ export async function homeBackupScheduleCommand(
   args: string[],
   values: Values,
   scheduler: NativeScheduleOptions = {}
-): Promise<number> {
+): Promise<CliExit> {
   if (args[0] === 'run' && args.length === 1) return runHomeBackupSchedule(values);
-  return runScheduleCommand(
+  const code = await runScheduleCommand(
     `home backup-schedule ${args[0] ?? ''}`.trim(),
     values.json === true,
     async () => {
@@ -303,4 +304,5 @@ export async function homeBackupScheduleCommand(
       return homeBackupScheduleStatus(scheduler);
     }
   );
+  return commandExit('home backup-schedule', code);
 }

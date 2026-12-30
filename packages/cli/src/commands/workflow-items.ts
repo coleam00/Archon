@@ -18,8 +18,9 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { itemReadLines } from './workflow-item-text';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import { inheritedWorkflowCodebase } from './workflow-shared';
+import type { PlainExit } from '../utils/exit-codes';
 
-async function refuse(json: boolean | undefined, message: string): Promise<number> {
+async function refuse(json: boolean | undefined, message: string): Promise<PlainExit> {
   if (json) await writeJsonLine({ ok: false, error: message });
   else await writeStderr(`Error: ${message}\n`);
   return 1;
@@ -30,7 +31,7 @@ export async function workflowItemsCommand(
   cwd: string,
   query: ItemWindowQuery,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   // The project is found as `workflow runs --item` finds it: the selected one, else the checkout's.
   const codebase =
     (await inheritedWorkflowCodebase(host)) ??

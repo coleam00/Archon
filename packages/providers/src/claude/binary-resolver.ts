@@ -76,7 +76,7 @@ const INSTALL_INSTRUCTIONS =
   '    assistants:\n' +
   '      claude:\n' +
   '        claudeBinaryPath: /absolute/path/to/claude\n\n' +
-  'See: https://archon.diy/docs/reference/configuration#claude';
+  'See: https://archon.diy/getting-started/agents/#where-archon-looks-for-it';
 
 /** Which resolution tier produced the Claude binary path. */
 export type ClaudeBinarySource = BinaryPinSource | 'autodetect' | 'path';

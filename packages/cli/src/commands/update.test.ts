@@ -19,7 +19,9 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { NETWORK_GUARD_ENV } from '@archon/paths/network-guard';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { UPGRADING_URL } from '@archon/paths/upgrading-pages';
 import {
   forgeReceiptSchema,
   maintainedProviderPluginId,
@@ -53,6 +55,7 @@ import {
 import { showOperation } from './update-move';
 import {
   refusal,
+  renderResult,
   type Command,
   type InstallHold,
   type UpdateReport,
@@ -83,6 +86,10 @@ function printedBlock(message: string, lead: string): string {
   return end < 0 ? text : text.slice(0, end);
 }
 
+/** The list archon.diy publishes in these tests, newest first as the site lists it. */
+const page = (version: string) => ({ version, url: `${UPGRADING_URL}${version}/` });
+const PAGES = ['0.21.0', '0.20.0', '0.19.0'].map(page);
+
 const FROM = 'a'.repeat(40);
 const UPSTREAM = 'b'.repeat(40);
 const CHOSEN = 'c'.repeat(40);
@@ -101,6 +108,9 @@ const inCheckout = (...args: string[]): Command => ({
 /** What a stop that left the code as it was tells the operator to run. */
 const withdrawAndRerun = showOperation([inCheckout(...WITHDRAW_OWN), inCheckout('update')]);
 
+/** A root `package.json` of that version. */
+const versioned = (version: string) => JSON.stringify({ name: 'archon', version });
+
 interface Install {
   dirty: string;
   upstream: boolean;
@@ -111,6 +121,8 @@ interface Install {
   failing: Set<string>;
   backupVerdict: string;
   wake: WakeJob;
+  /** What the root `package.json` of a commit holds; a commit not named reads as git fails. */
+  manifests: Record<string, string>;
 }
 
 /** The installation the fake update runs, and the launch key of its wake job's definition. */
@@ -187,12 +199,14 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     failing: new Set(),
     backupVerdict: 'ok',
     wake: wakeJobOf(),
+    manifests: Object.fromEntries([FROM, UPSTREAM, CHOSEN].map(sha => [sha, versioned('0.21.0')])),
     ...overrides,
   };
   const ran: string[] = [];
   const cwds: Record<string, string> = {};
   const envs: Record<string, Record<string, string> | undefined> = {};
   const calls: string[] = [];
+  const announced: string[] = [];
   const setIds = new WeakMap<InstallHold, string>();
   let sets = 0;
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
@@ -208,7 +222,8 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     '--no-optional-locks status --porcelain': () => ok(install.dirty),
     'rev-parse --path-format=absolute --git-common-dir': () => ok(GIT_DIR),
     'symbolic-ref --quiet HEAD': () => (install.upstream ? ok('refs/heads/dev') : no()),
-    'rev-parse --verify @{upstream}^{commit}': () => ok(UPSTREAM),
+    // The last fetch saw nothing new; only the remote knows UPSTREAM.
+    'rev-parse --verify @{upstream}^{commit}': () => ok(FROM),
     'rev-parse --verify --quiet main^{commit}': () => ok(CHOSEN),
   };
   const gitPrefixed: [string, () => CommandResult][] = [
@@ -219,6 +234,11 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   ];
   const answerGit = (args: string[]): CommandResult => {
     const command = args.join(' ');
+    if (command.startsWith('cat-file blob ')) {
+      const manifest =
+        install.manifests[command.slice('cat-file blob '.length).split(':')[0] ?? ''];
+      return manifest === undefined ? no('fatal: Not a valid object name') : ok(manifest);
+    }
     if (command.startsWith('merge --ff-only')) head = args.at(-1) ?? head;
     const answer =
       gitExact[command] ?? gitPrefixed.find(([prefix]) => command.startsWith(prefix))?.[1];
@@ -309,6 +329,14 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     release: () => {
       throw new Error('a source install reads no release');
     },
+    upgradingPages: async () => {
+      calls.push('upgradingPages');
+      return PAGES;
+    },
+    announce: async text => {
+      calls.push('announce');
+      announced.push(text);
+    },
     installedPlugins: async () => ({ receipts: [], broken: [] }),
     archonOnPath: () => null,
     sleep: async ms => {
@@ -320,7 +348,7 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     },
     now: () => new Date(clock),
   };
-  return { install, ran, cwds, envs, calls, deps, code };
+  return { install, ran, cwds, envs, calls, announced, deps, code };
 }
 
 function flags(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
@@ -439,7 +467,7 @@ describe('archon update on a source install', () => {
     expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
     expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
     // The checkout is validated in itself, each pack source in its binding's project.
-    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --all --json']).toBe(CHECKOUT);
     expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
       '/projects/site'
     );
@@ -459,6 +487,30 @@ describe('archon update on a source install', () => {
     expect(report.target).toBe(CHOSEN);
     expect(ran).toContain(`git merge --ff-only --quiet ${CHOSEN}`);
     expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+  });
+
+  it('compares the releases the two commits state, and reads the target in the scratch objects', async () => {
+    const { envs, announced, deps } = fakeInstall({
+      manifests: { [FROM]: versioned('0.19.2'), [UPSTREAM]: versioned('0.20.0') },
+    });
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(report.upgrading).toEqual({ status: 'read', pages: [page('0.20.0')] });
+    expect(announced).toHaveLength(1);
+    // A real run has the upstream's objects only while preflight's scratch directory exists.
+    expect(envs[`git cat-file blob ${UPSTREAM}:package.json`]).toMatchObject({
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: join(GIT_DIR, 'objects'),
+    });
+  });
+
+  it('updates and says it could not look when a commit states no version', async () => {
+    const { deps } = fakeInstall({ manifests: { [FROM]: versioned('0.19.2') } });
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(report.upgrading).toEqual({
+      status: 'unavailable',
+      reason: expect.stringContaining(`package.json at ${UPSTREAM.slice(0, 12)}`),
+    });
   });
 
   it('refuses a --ref the checkout does not know before holding anything', async () => {
@@ -576,7 +628,7 @@ describe('archon update on a source install', () => {
       { argv: [process.execPath, 'install', '--frozen-lockfile'], cwd: CHECKOUT },
       cli('doctor'),
       cli('trigger', 'check', '--json'),
-      cli('validate', 'workflows', '--json'),
+      cli('validate', 'workflows', '--all', '--json'),
       {
         argv: [
           'bun',
@@ -832,8 +884,10 @@ describe('archon update on a source install', () => {
     expect(report.message).not.toContain('still set');
   });
 
-  it('plans every step in a dry run and writes nothing, not even a fetch', async () => {
-    const { ran, calls, deps } = fakeInstall();
+  it('plans every step in a dry run to the remote upstream, names its pages and writes nothing', async () => {
+    const { ran, calls, deps } = fakeInstall({
+      manifests: { [FROM]: versioned('0.19.2'), [UPSTREAM]: versioned('0.21.0') },
+    });
     const report = await update(deps, { dryRun: true });
     expect(report.ok).toBe(true);
     expect(steps(report)).toEqual([
@@ -851,10 +905,23 @@ describe('archon update on a source install', () => {
       ['withdraw', 'planned'],
     ]);
     expect(report.target).toBe(UPSTREAM);
-    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(report.upgrading).toEqual({ status: 'read', pages: [page('0.20.0'), page('0.21.0')] });
     expect(writes(ran)).toEqual([]);
     expect(calls).not.toContain('openForWrites');
     expect(calls).not.toContain('backupHome');
+  });
+
+  it('says it could not look when a dry run cannot read the remote, and plans offline with --ref', async () => {
+    const { deps } = fakeInstall();
+    const exec = deps.exec;
+    deps.exec = async (argv, cwd, env) =>
+      argv[1] === 'ls-remote'
+        ? { code: 128, stdout: '', stderr: 'fatal: unable to access' }
+        : exec(argv, cwd, env);
+    const report = await update(deps, { dryRun: true });
+    expect(report).toMatchObject({ ok: false, target: null, upgrading: null });
+    expect(report.message).toContain('the upgrading pages up to it, are unknown');
+    expect(await update(deps, { dryRun: true, ref: 'main' })).toMatchObject({ ok: true });
   });
 });
 
@@ -992,12 +1059,13 @@ describe('archon update on a quick-installer install', () => {
     deps: UpdateDeps,
     executable: string,
     overrides: Partial<UpdateFlags> = {},
-    invokedFrom = '/projects/site'
+    invokedFrom = '/projects/site',
+    version = '0.19.0'
   ) {
     const result = await updateInstall(flags(overrides), {
       installKind: 'quick-installer',
       executable,
-      version: '0.19.0',
+      version,
       invokedFrom,
       connect: async () => deps,
     });
@@ -1072,6 +1140,59 @@ describe('archon update on a quick-installer install', () => {
     );
   });
 
+  it('names the upgrading page of every release it crosses, oldest first, before anything changes', async () => {
+    const { calls, announced, fetched, executable, deps } = fakeRelease({ latest: 'v0.21.0' });
+    const crossed = { status: 'read' as const, pages: [page('0.20.0'), page('0.21.0')] };
+    const planned = await update(deps, executable, { dryRun: true });
+    expect(planned.upgrading).toEqual(crossed);
+    const named = `oldest first:\n  0.20.0  ${page('0.20.0').url}\n  0.21.0  ${page('0.21.0').url}`;
+    expect(renderResult(planned)).toContain(named);
+    // A dry run's report comes before anything changes, so only a real run announces.
+    expect(announced).toEqual([]);
+
+    const announce = deps.announce;
+    let fetchedBefore: string[] | undefined;
+    deps.announce = async text => {
+      fetchedBefore = [...fetched];
+      await announce(text);
+    };
+    const report = await update(deps, executable);
+    expect(report).toMatchObject({ ok: true, upgrading: crossed });
+    expect(announced).toEqual([expect.stringContaining(named)]);
+    expect(fetchedBefore).toEqual([]);
+    expect(calls.indexOf('announce')).toBeLessThan(calls.indexOf('setHold'));
+  });
+
+  it('says nothing about upgrading pages when it crosses none', async () => {
+    const { calls, announced, executable, deps } = fakeRelease({
+      latest: 'v0.21.1',
+      releases: { 'v0.21.1': releaseFiles(NEWER) },
+    });
+    const report = await update(deps, executable, {}, '/projects/site', '0.21.0');
+    expect(report).toMatchObject({ ok: true, upgrading: { status: 'read', pages: [] } });
+    expect(announced).toEqual([]);
+    expect(renderResult(report)).not.toContain('upgrading page');
+    // Already there: nothing is crossed, so the list is not read.
+    calls.length = 0;
+    await update(deps, executable, {}, '/projects/site', '0.21.1');
+    expect(calls).not.toContain('upgradingPages');
+  });
+
+  it('updates when the upgrading pages cannot be read, and says it could not look', async () => {
+    const { announced, executable, deps } = fakeRelease();
+    deps.upgradingPages = async () => {
+      throw new Error('HTTP 503');
+    };
+    const report = await update(deps, executable);
+    expect(report).toMatchObject({
+      ok: true,
+      upgrading: { status: 'unavailable', reason: 'HTTP 503' },
+    });
+    expect(announced).toEqual([
+      `Could not look up the upgrading pages this update crosses (HTTP 503). ${UPGRADING_URL} lists them.`,
+    ]);
+  });
+
   it('changes nothing when a checksum does not match', async () => {
     const { calls, dir, executable, probed, deps } = fakeRelease({
       releases: { 'v0.20.0': releaseFiles(NEW, 'another build') },
@@ -1121,6 +1242,30 @@ describe('archon update on a quick-installer install', () => {
     expect(calls).not.toContain('setHold');
     untouched(dir, executable);
   });
+
+  // On Windows removing a directory is refused as a held file is, and would wait the real bound.
+  it.skipIf(process.platform === 'win32')(
+    'still reports why it stopped when the staged file cannot be removed',
+    async () => {
+      const { dir, executable, deps } = fakeRelease({ probe: 132 });
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const [program = ''] = argv;
+        if (program.startsWith(join(dir, '.archon-update-'))) {
+          rmSync(program);
+          mkdirSync(program);
+        }
+        return result;
+      };
+      const report = await update(deps, executable);
+      expect(steps(report).slice(-2)).toEqual([
+        ['download', 'failed'],
+        ['discard', 'failed'],
+      ]);
+      expect(report.message).toContain(stepOf(report, 'download')?.summary ?? 'no download step');
+    }
+  );
 
   it('says it is already at the release before asking for anything a move needs', async () => {
     const { calls, dir, executable, fetched, deps } = fakeRelease({ latest: 'v0.19.0' });
@@ -1210,6 +1355,8 @@ describe('archon update on a quick-installer install', () => {
             summary: expect.stringContaining(`this user cannot write ${dir}`),
           }),
         ]);
+        // The installer is handed over with the pages to read before running it.
+        expect(report.upgrading).toEqual({ status: 'read', pages: [page('0.20.0')] });
         // The installer at the release, into this directory, with this install's providers,
         // then the plugin update the installer does not make. archon update never elevates.
         expect(report.steps[0]?.summary).toContain(
@@ -1441,6 +1588,7 @@ describe('archon update on a quick-installer install', () => {
         executable,
         targetRef: 'v0.20.0',
         target: '0.20.0',
+        upgrading: { status: 'read', pages: [page('0.20.0')] },
         previous: null,
       });
       expect(fetched).toEqual([]);
@@ -1788,6 +1936,15 @@ describe('archon update on a Homebrew install', () => {
     const report = await update(deps);
     expect(report).toMatchObject({ ok: true, from: '0.19.0', target: '0.19.0_1' });
     expect(calls).toContain(UPGRADE);
+  });
+
+  it('names the upgrading pages by the formula version, not by the keg', async () => {
+    const { deps } = fakeBrew({ publishedRevision: 1 });
+    const report = await update(deps, { dryRun: true });
+    expect(report).toMatchObject({
+      target: '0.20.0_1',
+      upgrading: { status: 'read', pages: [page('0.20.0')] },
+    });
   });
 
   it('refuses a pinned formula before refreshing the tap or holding anything', async () => {
@@ -2188,15 +2345,18 @@ describe('archon update on another install kind', () => {
   });
 
   it('names the commands that update each kind', () => {
-    const docker = refusal('docker').instead;
+    const { instead: docker, message } = refusal('docker', { status: 'read', pages: [] });
     expect(docker[0]).toStartWith('docker compose pull && docker compose up -d');
     expect(docker[1]).toStartWith('docker pull ghcr.io/coleam00/archon:latest');
-    expect(refusal('docker').message).toContain('recreate the container');
+    expect(message).toContain('recreate the container');
   });
 
-  it('refuses docker', async () => {
-    const result: UpdateResult = await updateInstall(flags(), { installKind: 'docker' });
-    expect(result).toEqual(refusal('docker'));
+  it('refuses docker with the upgrading pages up to the latest release', async () => {
+    const lookup = { latestRelease: async () => 'v0.20.1', upgradingPages: async () => PAGES };
+    const entry = { installKind: 'docker', version: '0.19.0', lookup } as const;
+    const result: UpdateResult = await updateInstall(flags(), entry);
+    expect(result).toEqual(refusal('docker', { status: 'read', pages: [page('0.20.0')] }));
+    expect(renderResult(result)).toContain(`  0.20.0  ${page('0.20.0').url}\nRun instead:\n`);
   });
 });
 
@@ -2306,6 +2466,9 @@ describe('the update command line', () => {
           TMPDIR: process.env.TMPDIR ?? '',
           ARCHON_HOME: home,
           ARCHON_USER_ID: 'operator',
+          // Keeps the test network guard on in the child.
+          BUN_OPTIONS: process.env.BUN_OPTIONS ?? '',
+          [NETWORK_GUARD_ENV]: process.env[NETWORK_GUARD_ENV] ?? '',
           ...env,
         },
       }
@@ -2341,11 +2504,13 @@ describe('the update command line', () => {
 
   it('plans, refuses a diverged upstream, a run from elsewhere and Docker, and changes nothing', () => {
     const { root, checkout } = scratchInstall();
-    // The upstream is one commit ahead.
-    git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'next');
-    git(checkout, 'push', '--quiet', 'origin', 'work');
-    const next = git(checkout, 'rev-parse', 'HEAD');
-    git(checkout, 'reset', '--quiet', '--hard', 'HEAD~1');
+    // The upstream is one commit ahead, one this checkout never fetched.
+    const other = join(root, 'other');
+    git(root, 'clone', '--quiet', '--shared', join(root, 'remote.git'), other);
+    git(other, 'checkout', '--quiet', '-B', 'work', 'origin/work');
+    git(other, 'commit', '--quiet', '--allow-empty', '-m', 'next');
+    git(other, 'push', '--quiet', 'origin', 'work');
+    const next = git(other, 'rev-parse', 'HEAD');
     // New stat data on a tracked file: a status that refreshes the index would rewrite it.
     const touched = new Date(Date.now() + 60_000);
     utimesSync(join(checkout, 'package.json'), touched, touched);
@@ -2359,6 +2524,8 @@ describe('the update command line', () => {
       dryRun: true,
       target: next,
       targetRef: 'origin/work',
+      // Both commits' versions were read, the unfetched one's too, and they are the same.
+      upgrading: { status: 'read', pages: [] },
     });
     expect(planned.report.steps.find(step => step.name === 'fast-forward')).toMatchObject({
       status: 'planned',
@@ -2368,8 +2535,6 @@ describe('the update command line', () => {
     expect(state(checkout)).toEqual(before);
 
     // Someone rewrites the upstream: its commit is one this checkout does not have.
-    const other = join(root, 'other');
-    git(root, 'clone', '--quiet', '--shared', join(root, 'remote.git'), other);
     // Off the checkout's parent, so the checkout's HEAD is not its ancestor.
     git(other, 'checkout', '--quiet', '-B', 'work', 'origin/work~2');
     git(other, 'commit', '--quiet', '--allow-empty', '-m', 'diverged');
@@ -2394,7 +2559,13 @@ describe('the update command line', () => {
       DATABASE_URL: `postgresql://nobody@localhost/none?host=${join(root, 'no-socket')}`,
     });
     expect(docker.status).toBe(1);
-    expect(docker.report).toEqual(refusal('docker'));
+    // The network is refused here: the lookup fails and the commands still come.
+    expect(docker.report).toEqual(
+      refusal('docker', {
+        status: 'unavailable',
+        reason: expect.stringContaining('Test network guard'),
+      })
+    );
     expect(docker.home).toEqual([]);
     expect(state(checkout)).toEqual(before);
   }, 60_000);
@@ -2408,6 +2579,7 @@ describe('live runs', () => {
     setAt: '2026-12-09T10:00:00.000Z',
     reason: null,
     setId: 'set-1',
+    until: null,
   };
   const queued: HeldStart = {
     kind: 'queued',

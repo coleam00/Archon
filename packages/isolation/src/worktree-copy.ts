@@ -6,7 +6,7 @@
  */
 
 import { copyFile, cp, stat, mkdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { join, dirname, isAbsolute } from 'path';
 import { createLogger, isPathInside } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -21,36 +21,43 @@ export interface CopyFileEntry {
   destination: string;
 }
 
+type CopyFailure = { kind: 'outside_root' } | { kind: 'copy_failed'; code?: string };
+
+/** `missing`: the source does not exist, which is expected of an optional entry. */
+type CopyOutcome = { kind: 'copied' } | { kind: 'missing' } | CopyFailure;
+
+/** `entry` is spelled as configured. */
+export type CopyProblem = { entry: string } & CopyFailure;
+
 /**
  * Copy a single file or directory from source repo to worktree
  *
  * @param sourceRoot - Canonical repo path
  * @param destRoot - Worktree path
  * @param entry - Parsed copy file entry
- * @returns true if copied successfully, false if:
- *   - Source doesn't exist (ENOENT) - expected, silently skipped
- *   - Path outside its root, or the root itself - logged as error
- *   - Other errors (permissions, disk full, etc.) - logged as error
+ * @returns What became of the entry. A path outside its root, or the root itself,
+ *   is `outside_root`; a filesystem error is `copy_failed`. Both are logged as errors.
  */
 export async function copyWorktreeFile(
   sourceRoot: string,
   destRoot: string,
   entry: CopyFileEntry
-): Promise<boolean> {
+): Promise<CopyOutcome> {
   const sourcePath = join(sourceRoot, entry.source);
   const destPath = join(destRoot, entry.destination);
 
   // Security: each path must lie strictly inside its root. The root itself is
   // refused too: it would copy the whole repository, `.env` included.
-  if (!isPathInside(sourceRoot, sourcePath)) {
+  // `join` puts an absolute entry below the root, which is not the path it names.
+  if (isAbsolute(entry.source) || !isPathInside(sourceRoot, sourcePath)) {
     getLog().error(
       { source: entry.source, sourceRoot, reason: 'Source path is not inside the repository root' },
       'path_traversal_blocked'
     );
-    return false;
+    return { kind: 'outside_root' };
   }
 
-  if (!isPathInside(destRoot, destPath)) {
+  if (isAbsolute(entry.destination) || !isPathInside(destRoot, destPath)) {
     getLog().error(
       {
         destination: entry.destination,
@@ -59,11 +66,19 @@ export async function copyWorktreeFile(
       },
       'path_traversal_blocked'
     );
-    return false;
+    return { kind: 'outside_root' };
   }
 
   try {
-    const stats = await stat(sourcePath);
+    // Only a missing source is expected; an ENOENT from the copy itself is a failure.
+    const stats = await stat(sourcePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!stats) {
+      getLog().debug({ source: entry.source }, 'file_skipped_not_found');
+      return { kind: 'missing' };
+    }
 
     // Ensure destination directory exists
     await mkdir(dirname(destPath), { recursive: true });
@@ -77,18 +92,10 @@ export async function copyWorktreeFile(
     }
 
     getLog().debug({ source: entry.source, destination: entry.destination }, 'file_copied');
-    return true;
+    return { kind: 'copied' };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-
-    if (err.code === 'ENOENT') {
-      // Source doesn't exist - expected case, skip silently
-      // This matches worktree-manager skill behavior
-      getLog().debug({ source: entry.source }, 'file_skipped_not_found');
-      return false;
-    }
-
-    // Unexpected error - log with full context for debugging
+    // The caller gets only the code, so log the full error.
     getLog().error(
       {
         source: entry.source,
@@ -100,7 +107,7 @@ export async function copyWorktreeFile(
       },
       'copy_failed'
     );
-    return false;
+    return { kind: 'copy_failed', code: err.code };
   }
 }
 
@@ -110,19 +117,23 @@ export async function copyWorktreeFile(
  * @param canonicalRepoPath - Path to the main repository
  * @param worktreePath - Path to the new worktree
  * @param copyFiles - Array of file paths from config
- * @returns Array of successfully copied entries
+ * @returns The entries copied, and those that failed or were refused. A missing
+ *   source is in neither: operators list optional files.
  */
 export async function copyWorktreeFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   copyFiles: string[]
-): Promise<CopyFileEntry[]> {
+): Promise<{ copied: CopyFileEntry[]; problems: CopyProblem[] }> {
   const copied: CopyFileEntry[] = [];
+  const problems: CopyProblem[] = [];
 
   for (const path of copyFiles) {
     const entry = { source: path, destination: path };
-    if (await copyWorktreeFile(canonicalRepoPath, worktreePath, entry)) copied.push(entry);
+    const outcome = await copyWorktreeFile(canonicalRepoPath, worktreePath, entry);
+    if (outcome.kind === 'copied') copied.push(entry);
+    else if (outcome.kind !== 'missing') problems.push({ entry: path, ...outcome });
   }
 
-  return copied;
+  return { copied, problems };
 }

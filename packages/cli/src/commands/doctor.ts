@@ -21,6 +21,7 @@ import {
 } from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
+import { checkHolds } from './doctor-holds';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkMovedRepositories } from './doctor-moved-repositories';
 import { checkConnectedProviders } from './doctor-connected-providers';
@@ -35,90 +36,131 @@ import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkPublicUrl } from './doctor-public-url';
 import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 import { checkModelEfforts } from './doctor-model-efforts';
+import type { PlainExit } from '../utils/exit-codes';
+import { writeJsonLine } from '../utils/stdout';
 
-type CheckOutcome = Promise<CheckResult | CheckResult[]>;
+type CheckOutcome = CheckResult | CheckResult[];
 
-async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]> {
-  const workflows = await checkWorkflows();
-  return [
-    checkConfigFiles(),
-    checkForgeConfig(env),
-    checkChatConfig(env),
-    Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
-    Promise.resolve(workflows.files),
-    Promise.resolve(workflows.providers),
-    Promise.resolve(workflows.scriptRuntimes),
-    checkModelEfforts(workflows.ai),
-    checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
+/** Each check by its id, which `--json` prints and which names a check that throws. */
+export type DoctorChecks = Readonly<Record<string, () => CheckOutcome | Promise<CheckOutcome>>>;
+
+/** One result of a check; a check that reports several things has several rows. */
+interface DoctorRow extends CheckResult {
+  check: string;
+}
+
+/** The document `archon doctor --json` prints. */
+export interface DoctorReport {
+  /** False exactly when doctor exits 1. */
+  ok: boolean;
+  /** The directory that was checked, where a command a message suggests is meant to be run. */
+  directory: string;
+  checks: DoctorRow[];
+}
+
+async function defaultChecks(env: NodeJS.ProcessEnv, json: boolean): Promise<DoctorChecks> {
+  const discovery = checkWorkflows();
+  // Discovery settles before any other check starts. If it throws, the text report stops with
+  // its error; with --json each check that reads it below reports the throw as its own.
+  await (json ? discovery.catch(() => undefined) : discovery);
+  return {
+    'config-files': () => checkConfigFiles(),
+    'forge-config': () => checkForgeConfig(env),
+    'chat-config': () => checkChatConfig(env),
+    'target-repo-env': () => checkCwdEnvIsolation(cwdEnvStrip),
+    'workflow-files': async () => (await discovery).files,
+    'workflow-providers': async () => (await discovery).providers,
+    'script-runtimes': async () => (await discovery).scriptRuntimes,
+    'model-efforts': async () => checkModelEfforts((await discovery).ai),
+    'installed-providers': async () =>
+      checkInstalledProviders(undefined, undefined, (await discovery).allowEmptyProviderInventory),
     // When doctor cannot tell everything that is selected, every provider is diagnosed;
     // diagnosisFor says with which models.
-    ...providerRegistry
-      .list()
-      .map(({ id }) =>
-        workflows.selection.unresolved.length > 0 || workflows.selection.models.has(id)
-          ? checkProviderDiagnostics(id, diagnosisFor(workflows.selection, id))
-          : Promise.resolve(unusedProviderDiagnostics(id))
-      ),
-    checkGitHubApp(env),
-    checkAssistantLogin(env, workflows.selection),
-    checkDatabase(),
-    checkFolderProject(),
-    checkMovedRepositories(),
-    checkConnectedProviders(),
-    checkInstallKind(),
-    checkWorkspaceWritable(),
-    checkBundledDefaults(),
-    checkArchonSkill(),
-    checkTelemetry(),
-    checkSlack(env),
-    checkPublicUrl(env),
-  ];
+    ...Object.fromEntries(
+      providerRegistry.list().map(({ id }) => [
+        `provider-${id}`,
+        async () => {
+          const { selection } = await discovery;
+          return selection.unresolved.length > 0 || selection.models.has(id)
+            ? checkProviderDiagnostics(id, diagnosisFor(selection, id))
+            : unusedProviderDiagnostics(id);
+        },
+      ])
+    ),
+    'github-app': () => checkGitHubApp(env),
+    'assistant-login': async () => checkAssistantLogin(env, (await discovery).selection),
+    database: () => checkDatabase(),
+    holds: () => checkHolds(),
+    'folder-project': () => checkFolderProject(),
+    'project-repositories': () => checkMovedRepositories(),
+    'ai-credentials': () => checkConnectedProviders(),
+    install: () => checkInstallKind(),
+    workspace: () => checkWorkspaceWritable(),
+    'bundled-defaults': () => checkBundledDefaults(),
+    'archon-skill': () => checkArchonSkill(),
+    telemetry: () => checkTelemetry(),
+    slack: () => checkSlack(env),
+    'public-url': () => checkPublicUrl(env),
+  };
 }
 
-function renderResult(r: CheckResult): string {
-  const icon =
-    r.status === 'pass' ? '✓' : r.status === 'fail' ? '✗' : r.status === 'warn' ? '!' : '○';
-  return `${icon} ${r.label}: ${r.message}`;
+/** Runs every check at once; one that throws is a failed row and does not stop the others. */
+async function runChecks(checks: DoctorChecks): Promise<DoctorRow[]> {
+  const rows = await Promise.all(
+    Object.entries(checks).map(async ([check, run]): Promise<DoctorRow[]> => {
+      try {
+        return [await run()].flat().map(({ label, status, message }) => ({
+          check,
+          label,
+          status,
+          message,
+        }));
+      } catch (error) {
+        doctorLog().error({ check, reason: error }, 'doctor.check_threw_unexpectedly');
+        const reason = error instanceof Error ? error.message : String(error);
+        return [{ check, label: 'unknown', status: 'fail', message: `check threw: ${reason}` }];
+      }
+    })
+  );
+  return rows.flat();
 }
 
-/** Print one settled check and return the statuses it reported; a rejected check is a failure. */
-function reportSettled(
-  settled: PromiseSettledResult<CheckResult | CheckResult[]>
-): CheckResult['status'][] {
-  if (settled.status === 'rejected') {
-    const msg = settled.reason instanceof Error ? settled.reason.message : String(settled.reason);
-    console.log(`✗ unknown: check threw: ${msg}`);
-    doctorLog().error({ reason: settled.reason }, 'doctor.check_threw_unexpectedly');
-    return ['fail'];
+const ICONS: Record<CheckResult['status'], string> = { pass: '✓', warn: '!', fail: '✗', skip: '○' };
+
+function printText(rows: readonly DoctorRow[], failures: number): void {
+  for (const { label, status, message } of rows)
+    console.log(`${ICONS[status]} ${label}: ${message}`);
+  console.log('');
+  if (failures > 0) {
+    console.log(`${failures} check(s) failed. Run \`archon setup\` to reconfigure.`);
+    return;
   }
-  const results = Array.isArray(settled.value) ? settled.value : [settled.value];
-  for (const result of results) console.log(renderResult(result));
-  return results.map(result => result.status);
+  const warnings = rows.filter(({ status }) => status === 'warn').length;
+  console.log(
+    warnings === 0 ? 'All checks passed.' : `No check failed; ${warnings} warning(s) above.`
+  );
 }
 
-export async function doctorCommand(
-  // Injected so tests can drive the exit-code contract and the
-  // Promise.allSettled rejection branch with synthetic checks.
-  checks?: (() => CheckOutcome)[]
-): Promise<number> {
-  console.log('archon doctor — verifying your setup\n');
+export async function doctorCommand({
+  json = false,
+  // Injected so tests can drive the exit-code contract with synthetic checks.
+  checks,
+}: {
+  json?: boolean;
+  checks?: DoctorChecks;
+} = {}): Promise<PlainExit> {
+  if (!json) console.log('archon doctor — verifying your setup\n');
   doctorLog().info('doctor.run_started');
 
-  const promises = checks ? checks.map(fn => fn()) : await runDefaultChecks(process.env);
-  // Promise.allSettled so one unexpected rejection doesn't skip remaining checks.
-  const statuses = (await Promise.allSettled(promises)).flatMap(reportSettled);
-  const failures = statuses.filter(status => status === 'fail').length;
-  const warnings = statuses.filter(status => status === 'warn').length;
+  const rows = await runChecks(checks ?? (await defaultChecks(process.env, json)));
+  const failures = rows.filter(({ status }) => status === 'fail').length;
+  const ok = failures === 0;
+  if (json) {
+    const report: DoctorReport = { ok, directory: process.cwd(), checks: rows };
+    await writeJsonLine(report);
+  } else printText(rows, failures);
 
-  console.log('');
-  if (failures === 0) {
-    console.log(
-      warnings === 0 ? 'All checks passed.' : `No check failed; ${warnings} warning(s) above.`
-    );
-    doctorLog().info('doctor.run_completed');
-    return 0;
-  }
-  console.log(`${failures} check(s) failed. Run \`archon setup\` to reconfigure.`);
-  doctorLog().warn({ failures }, 'doctor.run_failed');
-  return 1;
+  if (ok) doctorLog().info('doctor.run_completed');
+  else doctorLog().warn({ failures }, 'doctor.run_failed');
+  return ok ? 0 : 1;
 }

@@ -7,18 +7,40 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fetchWithRetry } from '@archon/git';
+import { z } from 'zod';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
-import { tail } from './update-move';
+import { errorText, tail } from './update-move';
+import type { VersionRange } from './update-pages';
 import type { Command, SourceReport } from './update-report';
 
 /** The dependency install, with the Bun that runs this update, in the checkout. */
 const INSTALL = [process.execPath, 'install', '--frozen-lockfile'];
 
 /** The commit to move to, and for the upstream, where `fast-forward` fetches it from. */
-interface Target {
+interface TargetCommit {
   sha: string;
   upstream?: { remote: string; remoteRef: string };
+}
+
+interface Target extends TargetCommit {
+  /** What git answered for the root `package.json` of the checkout's commit and the target's. */
+  manifests: { from: CommandResult; to: CommandResult };
+}
+
+const manifestSchema = z.object({ version: z.string() });
+
+/** The release version a commit's root `package.json` states. */
+function versionIn(sha: string, manifest: CommandResult): string {
+  if (manifest.code !== 0)
+    throw new Error(`git could not read package.json at ${sha.slice(0, 12)}: ${tail(manifest)}`);
+  try {
+    return manifestSchema.parse(JSON.parse(manifest.stdout)).version;
+  } catch (error) {
+    throw new Error(`package.json at ${sha.slice(0, 12)} states no version: ${errorText(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export class CheckoutMove implements Move {
@@ -28,7 +50,7 @@ export class CheckoutMove implements Move {
 
   constructor(
     private readonly checkout: string,
-    private readonly flags: Pick<UpdateFlags, 'ref' | 'dryRun'>,
+    private readonly flags: Pick<UpdateFlags, 'ref'>,
     private readonly deps: UpdateDeps,
     private readonly steps: Steps,
     private readonly report: SourceReport
@@ -98,12 +120,22 @@ export class CheckoutMove implements Move {
     this.report.target = this.target.sha;
   }
 
+  async versions(): Promise<VersionRange> {
+    const { target, report } = this;
+    if (!target) throw new Error('versions before the target resolved');
+    return {
+      from: versionIn(report.from, target.manifests.from),
+      to: versionIn(target.sha, target.manifests.to),
+    };
+  }
+
   /**
    * The target, checked to be a fast-forward of the checkout. `--ref` names a commit this
-   * checkout knows; a dry run reads the upstream's local ref. Otherwise the upstream is read
-   * from its remote: `ls-remote` names its commit, and its objects are fetched into a scratch
-   * object directory that borrows the checkout's (`inQuarantine`), so a refusal leaves no
-   * object, ref or `FETCH_HEAD` behind. `fast-forward` fetches it into the checkout.
+   * checkout knows. Otherwise the upstream is read from its remote, in a dry run too, so its
+   * plan is the one a run makes: `ls-remote` names its commit, and its objects are fetched into
+   * a scratch object directory that borrows the checkout's (`inQuarantine`), so a refusal or a
+   * dry run leaves no object, ref or `FETCH_HEAD` behind. `fast-forward` fetches it into the
+   * checkout.
    */
   private async resolveTarget(): Promise<Target> {
     const { flags, report, steps } = this;
@@ -130,13 +162,14 @@ export class CheckoutMove implements Move {
     const [remote, remoteRef] = upstream.split('\0');
     if (!remote || !remoteRef) return steps.fail('preflight', noUpstream);
     report.targetRef = `${remote}/${remoteRef.replace(/^refs\/heads\//, '')}`;
-    if (flags.dryRun)
-      return this.fastForwardOf({
-        sha: await this.gitOut('preflight', 'rev-parse', '--verify', '@{upstream}^{commit}'),
-        upstream: { remote, remoteRef },
-      });
-    const listed = await this.gitOut('preflight', 'ls-remote', '--exit-code', remote, remoteRef);
-    const sha = listed
+    const listed = await this.git('ls-remote', '--exit-code', remote, remoteRef);
+    if (listed.code !== 0)
+      steps.fail(
+        'preflight',
+        `git ls-remote ${remote} ${remoteRef} exited ${listed.code}, so the newest commit, and the upgrading pages up to it, are unknown; nothing was changed. Name a commit the checkout knows with --ref to go without the remote`,
+        tail(listed)
+      );
+    const sha = listed.stdout
       .split('\n')
       .map(line => line.split('\t'))
       .find(([, ref]) => ref === remoteRef)?.[0];
@@ -148,8 +181,12 @@ export class CheckoutMove implements Move {
     });
   }
 
-  /** `target`, refused unless the checkout's HEAD is its ancestor. */
-  private async fastForwardOf(target: Target, env?: Record<string, string>): Promise<Target> {
+  /**
+   * `target`, refused unless the checkout's HEAD is its ancestor. The manifests are read here,
+   * while a quarantined target's objects exist; `versions` judges them, so one that does not
+   * read refuses nothing.
+   */
+  private async fastForwardOf(target: TargetCommit, env?: Record<string, string>): Promise<Target> {
     const { report } = this;
     const args = ['merge-base', '--is-ancestor', report.from, target.sha];
     if ((await this.deps.exec(['git', ...args], this.checkout, env)).code !== 0)
@@ -157,7 +194,12 @@ export class CheckoutMove implements Move {
         'preflight',
         `${report.targetRef} is not a fast-forward of the checkout's ${report.from}`
       );
-    return target;
+    const manifestAt = (sha: string) =>
+      this.deps.exec(['git', 'cat-file', 'blob', `${sha}:package.json`], this.checkout, env);
+    return {
+      ...target,
+      manifests: { from: await manifestAt(report.from), to: await manifestAt(target.sha) },
+    };
   }
 
   /**
@@ -193,11 +235,7 @@ export class CheckoutMove implements Move {
       report.from === target
         ? `already at ${report.targetRef} (${from})`
         : `${from} -> ${report.targetRef} (${target.slice(0, 12)})`,
-      flags.ref !== undefined
-        ? 'target read from local refs'
-        : flags.dryRun
-          ? 'dry run: no fetch, target read from local refs'
-          : 'upstream read from the remote',
+      flags.ref !== undefined ? 'target read from local refs' : 'upstream read from the remote',
       path,
     ];
   }
@@ -252,8 +290,8 @@ export class CheckoutMove implements Move {
     return [
       {
         name: 'validate',
-        summary: 'archon validate workflows, in the checkout',
-        args: ['validate', 'workflows', '--json'],
+        summary: 'archon validate workflows --all, in the checkout',
+        args: ['validate', 'workflows', '--all', '--json'],
         cwd: this.checkout,
       },
     ];

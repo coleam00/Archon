@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { hostname } from 'node:os';
+import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
@@ -246,6 +249,7 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
     setAt: '2026-12-22T10:00:00.000Z',
     reason: 'maintenance',
     setId: 'set-1',
+    until: null,
   };
   const request = { ...QUEUED_START.request, blockerRunStatus: 'completed' as const };
   const free = { ...QUEUED_START.slot, holders: [] };
@@ -288,6 +292,7 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     setAt: '2026-12-22T10:00:00.000Z',
     reason: 'pid 7 was left running',
     setId: 'set-1',
+    until: null,
   };
   const other = { ...runHold, id: 'other', target: { scope: 'run' as const, runId: 'elsewhere' } };
   const queued = {
@@ -303,4 +308,41 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     expect(text).not.toContain('elsewhere');
   }
   expect(queuedStartJson({ ...queued, runHolds: [runHold] }).run_holds).toEqual([runHold]);
+});
+
+test('a resume names each sub-run on another host it waits for, and what to do about a quiet one', async () => {
+  const old = new Date(Date.now() - 60 * 60_000);
+  const subRun = (id: string, host: string, seen: Date): WorkflowRun => ({
+    ...mockWorkflowRun,
+    id,
+    status: 'running',
+    parent_run_id: 'parent',
+    started_at: old,
+    last_activity_at: old,
+    owner_seen_at: seen,
+    metadata: { execution_owner: { host, pid: 7 } },
+  });
+  const children = [
+    subRun('quiet', 'other-host', old),
+    subRun('healthy', 'third-host', new Date()),
+    subRun('here', hostname(), old),
+  ];
+  const text = await RUN_OPERATION_TEXT.runResume.text(
+    { runs: [{ runId: 'parent', workflowName: 'list', from: 'paused' }] },
+    operationTextStore({
+      // The resume cleared the wait the parent was paused on.
+      getWorkflowRun: async id =>
+        id === 'parent' ? { ...mockWorkflowRun, id, parent_run_id: null, status: 'running' } : null,
+      findChildRuns: async id => (id === 'parent' ? children : []),
+    })
+  );
+  expect(text).toContain('Resuming workflow run: parent');
+  expect(text).toContain('on other-host: archon workflow resume --run quiet');
+  expect(text).toContain(
+    'archon workflow abandon --run quiet, then archon workflow resume --run parent'
+  );
+  // A healthy one is a fact with its host, and one of this machine is not said at all.
+  expect(text).toContain('third-host');
+  expect(text).not.toContain('--run healthy');
+  expect(text).not.toContain('here  ');
 });

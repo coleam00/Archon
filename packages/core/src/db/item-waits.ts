@@ -45,6 +45,7 @@ interface WaitRow {
   about: string;
   /** See `waitAboutOf`: `commit` on rows written before the column existed. */
   about_kind: string;
+  since_commit: string | null;
   subject_kind: string | null;
   subject_number: number | string | null;
   created_at: string | Date;
@@ -101,6 +102,7 @@ function readWait(row: WaitRow): StoredItemWait {
     event: row.event,
     about: waitAboutOf(row.about_kind, row.about),
     subject: subjectOf(row),
+    sinceCommit: row.since_commit,
     openedAt: toIsoTimestamp(row.created_at),
     deadlineAt: toIsoTimestamp(row.deadline_at),
     closed: closure(row),
@@ -147,8 +149,8 @@ export async function openItemWaitsForCompletedRun(
     await query(
       `INSERT INTO remote_agent_item_waits
        (item_id, run_id, workflow_name, position, event, about, about_kind, subject_kind,
-        subject_number, created_at, deadline_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        subject_number, since_commit, created_at, deadline_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         run.item_id,
         runId,
@@ -159,6 +161,7 @@ export async function openItemWaitsForCompletedRun(
         about.aboutKind,
         storedSubjectKind(wait.about, wait.subject),
         wait.subject?.number ?? null,
+        wait.since_commit,
         now,
         new Date(opened.getTime() + wait.within_minutes * 60_000).toISOString(),
       ]

@@ -344,6 +344,7 @@ async function observingFixture(
     prChecks?: boolean;
     /** Read this branch's head instead of a commit or pull request. */
     branch?: string;
+    sinceCommit?: string;
     /** Read at this URL instead of the wait's registered remote, without asking the engine. */
     remote?: string;
     /** Ask the engine where to read for a binding that pins this repository. */
@@ -373,7 +374,7 @@ async function observingFixture(
       if (asked && asked.kind !== 'read') throw new Error(asked.reason ?? asked.kind);
       const remote = config.remote ?? asked?.remote ?? waits[0].remote;
       const pr = { remote, number: config.prNumber };
-      if (config.branch) await forge.branchChecks({ remote, branch: config.branch });
+      if (config.branch) await forge.branchChecks({ remote, branch: config.branch, sinceCommit: config.sinceCommit });
       else if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
       else if (config.prNumber) await forge.prReviews(pr);
       else await forge.commitChecks({ remote, revision: config.revision ?? waits[0].about });
@@ -421,6 +422,7 @@ function waitStore(
         event: 'checks',
         about: REVISION,
         subject: null,
+        sinceCommit: null,
         openedAt: '2026-01-01T00:00:00.000Z',
         deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
         closed: null,
@@ -435,7 +437,7 @@ function waitStore(
 function forgeReader() {
   const reads: (
     | { remote: string; revision: string }
-    | { remote: string; branch: string }
+    | { remote: string; branch: string; sinceCommit?: string }
     | { remote: string; number: number }
   )[] = [];
   return {
@@ -624,14 +626,22 @@ describe('observing open item waits', () => {
   );
 
   test("a branch's head is read only when an open wait is about that branch", async () => {
-    const observeBranch = async (branch: string, about: StoredItemWait['about']) => {
-      const directory = await observingFixture({ acceptances: [], branch });
+    const observeBranch = async (
+      branch: string,
+      about: StoredItemWait['about'],
+      since: { asked?: string; waited?: string } = {}
+    ) => {
+      const directory = await observingFixture({
+        acceptances: [],
+        branch,
+        sinceCommit: since.asked,
+      });
       const sources = await loadTestSourceHost(directory, deps());
       const forge = forgeReader();
       const observer = createItemWaitObserver({
         record: unrecorded,
         sources,
-        store: waitStore([{ about }]),
+        store: waitStore([{ about, sinceCommit: since.waited ?? null }]),
         forge,
       });
       const [report] = await observer.pass(new Date());
@@ -646,6 +656,14 @@ describe('observing open item waits', () => {
     expect(other.report?.error).toContain("No open wait is about branch 'main'");
     // A wait whose text is `dev` is about that value, not the branch.
     expect((await observeBranch('dev', 'dev')).reads).toEqual([]);
+    // A read may count only from the commit the wait on that branch counts from.
+    const dev = { branch: 'dev' };
+    expect((await observeBranch('dev', dev, { asked: REVISION, waited: REVISION })).reads).toEqual([
+      { remote: REMOTE, branch: 'dev', sinceCommit: REVISION },
+    ]);
+    const unnamed = await observeBranch('dev', dev, { asked: REVISION });
+    expect(unnamed.reads).toEqual([]);
+    expect(unnamed.report?.error).toContain(`is about branch 'dev' since '${REVISION}'`);
   });
 
   test("a pull request is read in a repository the wait's checkout has a remote at, and no other", async () => {

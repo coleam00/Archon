@@ -179,7 +179,7 @@ nodes:
 ${body}
 `,
       'configured-input-prefix.yaml',
-      new Set(['INPUTS_PROJECT_SETTING'])
+      { configuredEnvNames: new Set(['INPUTS_PROJECT_SETTING']) }
     );
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
@@ -213,6 +213,30 @@ nodes:
     expect(warnings[0]).toContain('script line 2');
     expect(warnings[0]).toContain("Available bindings/inputs: 'alpha', 'middle', 'zeta'.");
     expect(warnings[0]).toContain('might come from');
+  });
+
+  test.each([
+    ['bun', (name: string) => `console.log(process.env.${name})`],
+    ['uv', (name: string) => `import os; print(os.environ["${name}"])`],
+  ])('knows the engine command and not an invented engine name in a %s script', (runtime, read) => {
+    const warningsFor = (name: string): readonly string[] => {
+      const result = parseWorkflow(
+        `name: engine-name
+description: Read one name from the environment
+nodes:
+  - id: verify
+    script: |
+      ${read(name)}
+    runtime: ${runtime}
+`,
+        'engine-name.yaml'
+      );
+      expect(result.workflow).not.toBeNull();
+      return result.warnings ?? [];
+    };
+
+    expect(warningsFor('ARCHON_CLI_COMMAND')).toEqual([]);
+    expect(warningsFor('ARCHON_RUN_ID')).toEqual([expect.stringContaining("'ARCHON_RUN_ID'")]);
   });
 
   test('does not claim dynamic, aliased, or unsupported accessors', () => {

@@ -56,6 +56,8 @@ export interface DagUsageObservation {
   measurement?: DagUsageMeasurement;
   accounting?: NodeExecutionMetadata['accounting'];
   skipReason?: ReadNodeRecordEvent['data']['reason'];
+  /** A deferred-usage row that named the node's children, none included, with what each spent. */
+  accountsForChildren?: true;
 }
 
 export interface DagUsageFold {
@@ -359,6 +361,8 @@ function foldDeferredUsage(
   if (!usage || nodeCostScope(usage.data) === 'total') return;
   const evidence = projectDeferredUsageObservation(fold, usage);
   recordObservation(fold, evidence);
+  if (usage.data.child_usage !== undefined)
+    foldReportedChildUsage(fold, usage.data.child_usage, usage.path);
   foldDeferredLoopBaseline(fold, usage, evidence);
   addUsage(
     fold,
@@ -387,6 +391,7 @@ function projectDeferredUsageObservation(
     ...(usage.data.spend === undefined
       ? {}
       : { measurement: projectUsageMeasurement(usage.data.spend) }),
+    ...(usage.data.child_usage === undefined ? {} : { accountsForChildren: true }),
   };
 }
 
@@ -511,9 +516,11 @@ function addNodeUsage(
 
 function foldReportedChildUsage(
   fold: DagUsageFold,
-  usages: NonNullable<ReadNodeRecordEvent['data']['child_usage']>
+  usages: NonNullable<ReadNodeRecordEvent['data']['child_usage']>,
+  path: string
 ): void {
   for (const usage of usages) {
+    recordChildUsagePath(fold, usage.childRunId, path);
     const prior = fold.reportedChildUsage.get(usage.childRunId);
     const hasTokenMeasurement = usage.tokens !== undefined || usage.tokensUnknown === true;
     fold.reportedChildUsage.set(usage.childRunId, {
@@ -534,8 +541,7 @@ function foldReportedChildUsage(
 function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   const { data, path } = record;
   if (data.child_usage !== undefined) {
-    foldReportedChildUsage(fold, data.child_usage);
-    for (const usage of data.child_usage) recordChildUsagePath(fold, usage.childRunId, path);
+    foldReportedChildUsage(fold, data.child_usage, path);
     return;
   }
   if (data.type !== 'workflow') return;
@@ -568,6 +574,41 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
       tokensUnknown: contributions.some(value => value.tokensUnknown),
     });
   }
+}
+
+/**
+ * Paths of `workflow` nodes that started or suspended and have not settled, so what their
+ * children spent since is not in this run's rows yet. A deferred-usage row is accounting only
+ * and leaves the node where its last lifecycle row put it.
+ */
+export function unsettledChildNodes(fold: DagUsageFold): Set<string> {
+  return openChildNodes(fold.observations.filter(row => !isDeferredUsage(row)));
+}
+
+/**
+ * The unsettled `workflow` nodes with no row that says what their children spent: the run ended
+ * without counting them. A deferred-usage row that names a node's children accounts for it until
+ * the node starts again.
+ */
+export function uncountedChildNodes(fold: DagUsageFold): Set<string> {
+  return openChildNodes(
+    fold.observations.filter(row => !isDeferredUsage(row) || row.accountsForChildren)
+  );
+}
+
+function isDeferredUsage({ eventType }: DagUsageObservation): boolean {
+  return eventType === DEFERRED_NODE_USAGE_EVENT_TYPE;
+}
+
+/** Paths of `workflow` nodes whose last of these rows is a start or a suspension. */
+function openChildNodes(observations: readonly DagUsageObservation[]): Set<string> {
+  const paths = new Set<string>();
+  for (const { path, eventType, nodeKind } of observations) {
+    if (nodeKind === 'workflow' && (eventType === 'node_started' || eventType === 'node_suspended'))
+      paths.add(path);
+    else paths.delete(path);
+  }
+  return paths;
 }
 
 export function countedUsage(

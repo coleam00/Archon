@@ -11,8 +11,10 @@
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
-import type { ProjectForgeAccess } from '@archon/adapters/project-forge-access';
+import type { ReadPullRequest } from '@archon/workflows/pull-request-read';
+import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
+import { readCallingSimulation } from './calling-node';
 
 /** The deps only the engine's own run ends call: each writes. */
 type EngineCallback =
@@ -43,6 +45,17 @@ export async function createCliCommandHost(): Promise<CliCommandHost> {
   // Loaded here, as every route loads it: the CLI's startup imports no core module.
   const { createCliWorkflowHost } = await import('./workflow-host');
   return commandHostOf(await createCliWorkflowHost());
+}
+
+/**
+ * The host of a command a workflow node calls to act on its own run: the simulation's store when
+ * a dry run executes the node, else the install's. No other place decides which store that is.
+ */
+export async function createNodeCommandHost(env: NodeJS.ProcessEnv): Promise<CliCommandHost> {
+  const simulation = readCallingSimulation(env);
+  if (simulation === undefined) return await createCliCommandHost();
+  const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
+  return commandHostOf(await createFileWorkflowHost(simulation.storeRoot));
 }
 
 /**
@@ -78,12 +91,26 @@ export async function createCliGithubDeps(): Promise<WorkflowGithubDeps> {
  * What a command's own forge read of a project takes its credential from: the same one the
  * server gives the project's page.
  */
-export async function createProjectCredentialEnv(): Promise<ProjectForgeAccess['credentialEnv']> {
+export async function createProjectCredentialEnv(): Promise<ProjectCredentialEnv> {
   const [deps, { projectCredentialEnv }] = await Promise.all([
     createCliGithubDeps(),
     import('@archon/adapters/project-forge-access'),
   ]);
   return projectCredentialEnv(() => deps);
+}
+
+/**
+ * Reads the pull request a condition waits for, as the project (`hostPullRequestReads`). Loaded
+ * and given its GitHub App only when it is read, so no other operation pays for either.
+ */
+export function cliPullRequestReader(forgeTrustedEnv: NodeJS.ProcessEnv): ReadPullRequest {
+  return async (url, codebaseId) => {
+    const { hostPullRequestReads } = await import('@archon/adapters/pull-request-reader');
+    return hostPullRequestReads(createCliGithubDeps, forgeTrustedEnv, process.env)()(
+      url,
+      codebaseId
+    );
+  };
 }
 
 /** `host` as a command holds it: an engine flow that hands a command its own host. */

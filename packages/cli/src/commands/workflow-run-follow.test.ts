@@ -14,6 +14,7 @@ import { removeCredential, saveCredential, setDefault } from '@archon/core/db/na
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createCodebase } from '@archon/core/db/codebases';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { wakerStanding } from '@archon/core/workflows/wake-last-pass';
 import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
@@ -25,19 +26,31 @@ import { WorkflowCredentialPreflightError } from '@archon/workflows/run-prefligh
 import { RunModelPresetValidationError } from '@archon/workflows/model-validation';
 import { failureStopReason } from '@archon/workflows/workflow-run-failure';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
+import { followWakeEnv } from '../utils/follow-wake';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 // The launch is recorded instead of made: no test here starts a process.
 const launches: string[][] = [];
+/** The environment each launch was given. */
+const launchEnvs: Readonly<Record<string, string | undefined>>[] = [];
 const realRunJobEscape = await import('../utils/run-job-escape');
 mock.module('../utils/run-job-escape', () => ({
   ...realRunJobEscape,
-  spawnDetachedCli: async (command: readonly string[]) => launches.push([...command]),
+  spawnDetachedCli: async (
+    command: readonly string[],
+    _cwd: string,
+    env: Readonly<Record<string, string | undefined>>
+  ) => {
+    launchEnvs.push(env);
+    return launches.push([...command]);
+  },
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
+const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { followOwner } = await import('./workflow-follow-owner');
-const { capacityWaitLines, readCapacityWaitNow } = await import('./capacity-wait-text');
+const { readCapacityWaitNow } = await import('@archon/workflows/capacity-wait');
+const { capacityWaitLines } = await import('./capacity-wait-text');
 const { pendingDurableWait } = await import('./workflow-wait-continuation');
 
 const track = trackTempRoots();
@@ -50,6 +63,7 @@ beforeEach(() => {
   process.env.ARCHON_HOME = home;
   stderr = spyOn(console, 'error').mockImplementation(() => undefined);
   launches.length = 0;
+  launchEnvs.length = 0;
 });
 
 afterEach(() => {
@@ -74,7 +88,7 @@ const admittedAs = (runId: string) =>
   receiptWith({ disposition: { status: 'admitted', requestId: runId, runId } });
 const queuedAs = (requestId: string) =>
   receiptWith({ disposition: { status: 'queued', requestId } });
-const NOT_PREPARED = receiptWith({ status: 'pending' });
+const NOT_PREPARED = receiptWith({ status: 'pending', error: null });
 
 /** Follow `run` on `store`: the exit code and the lines it printed. */
 async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
@@ -786,6 +800,23 @@ test('a switch to another credential starts one wake pass before the reset', asy
   expect(dueReads).toBe(2);
 });
 
+test("a follower's own wake pass leaves no sign that another waker comes, as a wake run by hand does", async () => {
+  await followLimitedRun(() => useDefault('personal'));
+  expect(launchEnvs).toEqual([expect.objectContaining(followWakeEnv)]);
+  // Another home, with no run due, so the pass has nothing to resume.
+  process.env.ARCHON_HOME = track(mkdtempSync(join(tmpdir(), 'archon-follow-wake-')));
+  const pass = () =>
+    onScratchStore(async store => {
+      const host = { deps: { store } } as unknown as WorkflowHost;
+      expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+      return (await wakerStanding(new Date())).standing === 'absent';
+    });
+  Object.assign(process.env, followWakeEnv);
+  expect(await pass()).toBe(true);
+  // The mark was for that pass alone: the next one here is as if run by hand.
+  expect(await pass()).toBe(false);
+});
+
 test.each<[string, () => Promise<unknown>]>([
   ['no switch', async () => undefined],
   [
@@ -944,22 +975,23 @@ async function followRefusedTwice(slots: IWorkflowStore['listResourceSlots']) {
   return lines;
 }
 
-const waitingUntil = (retryAt: string): string[] => [
+const WAITING = [
   "Waiting for resource 'plan-slot': 1 of 1 held by",
   '  run holder (plan)',
-  `The run is ready to continue and needs no answer. The first wake pass after ${retryAt} tries it again.`,
+  'The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
 ];
 
 test('says once which full resource a refused run waits for, and reads it once', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(FIRST_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
   expect(slots).toHaveBeenCalledTimes(1);
 });
 
 test('says it after the next refusal when the first read of the resource failed', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
   slots.mockRejectedValueOnce(new Error('database is locked'));
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(SECOND_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
+  expect(slots).toHaveBeenCalledTimes(2);
 });
 
 test('keeps following in silence when the resource cannot be read, once per refusal', async () => {
@@ -1004,15 +1036,12 @@ test('a run the store refused for capacity waits for the holder, then for the ru
     const holder = await admit();
     expect(await waitNow(waiter)).toBeNull();
 
-    const retryAt = new Date(Date.now() + 60_000).toISOString();
     for (const id of [waiter, later]) {
       await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow();
-      await store.deferWorkflowContinuation(id, retryAt, cursor);
       await Bun.sleep(2);
     }
     const wait = await waitNow(waiter);
     expect(wait).toMatchObject({
-      retryAt,
       slot: {
         resource: 'resource',
         limit: 1,

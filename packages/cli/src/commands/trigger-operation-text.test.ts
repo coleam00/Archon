@@ -65,13 +65,13 @@ test('a receipt retry words each binding where its receipt says it stands, a pre
   expect(lines).toEqual([
     'The start of stage-b (binding admitted) was admitted as run run-2, which has not necessarily started yet; archon workflow get run-2 shows it.',
     'The start of stage-b (binding queued) is queued as request req-3 behind run run-1; archon trigger inspect req-3 shows it.',
-    'The start of stage-b (binding skipped) was skipped: its resource was full, behind run run-1, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.',
+    'The start of stage-b (binding skipped) was skipped: its resource was full, behind run run-1, and its binding skips rather than queues, so it will not run. Once the resource is free, start its workflow by hand with the inputs archon trigger inspect r2 shows, or, if a trigger file made the start, fire that file again.',
     'The start of stage-b (binding withdrawn) was withdrawn before it ran.',
     'The start of stage-b (binding unread) was prepared, but its start request does not read; archon trigger inspect r2 shows it.',
     "The start of stage-b (binding waits) waits for host 'install' to prepare it on its next drain.",
     'The start of stage-b (binding hostless) waits to be prepared, but its binding names no host.',
     'The start of stage-b (binding busy) is being prepared.',
-    "The start of stage-b (binding broke) failed in preparation: the checkout is gone. Its host's next drain prepares it again.",
+    "The start of stage-b (binding broke) did not begin: the checkout is gone. Its host's next drain prepares it again.",
     'The start of stage-b (binding refused) was refused: the resource is held; once its cause is fixed: archon trigger retry --receipt r2 --binding refused.',
     'The start of stage-b (binding final) was refused: the inputs do not match.',
     'The start of its workflow (binding nothing) was not started: no binding matched.',
@@ -114,11 +114,13 @@ test('a hand-off retry words a prepared start the same way, under its file', asy
   expect(text).not.toContain('is complete');
 });
 
-test('a withdrawn start says whether it was queued or not yet prepared', async () => {
+test('a withdrawn start says whether it was queued, not yet prepared or refused', async () => {
   const { text } = TRIGGER_OPERATION_TEXT.triggerWithdraw;
-  expect(await text({ receiptId: 'r1', bindingId: 'build', source: 'not_captured' }, store)).toBe(
+  const start = { receiptId: 'r1', bindingId: 'build', source: 'not_captured' } as const;
+  expect(await text({ ...start, from: 'unprepared' }, store)).toBe(
     'Withdrew the start of receipt r1 (binding build) before it was prepared; it had captured no source.'
   );
+  expect(await text({ ...start, from: 'refused' }, store)).toContain('out of attention');
   expect(await text({ requestId: 'req-1', source: 'released' }, store)).toBe(
     'Withdrew queued request req-1; its captured source was released.'
   );

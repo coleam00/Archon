@@ -44,6 +44,7 @@ function standing(
     refused?: boolean;
     /** The queue lists a start of the item queued on a host this install does not drain. */
     undrained?: boolean;
+    unmetHold?: boolean;
   } = {}
 ) {
   return itemStanding({
@@ -57,7 +58,7 @@ function standing(
         ? [
             {
               kind: 'stopped' as const,
-              failed: { error: null },
+              failed: { error: null, resumeRefusal: null },
               // The stop names the newest failed run, as the stop rule lists it.
               stoppedIn: {
                 runId: runs.filter(entry => entry.status === 'failed').at(-1)?.id ?? 'none',
@@ -69,6 +70,7 @@ function standing(
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
       ...(facts.undrained === true ? [{ kind: 'undrained_start' as const }] : []),
+      ...(facts.unmetHold === true ? [{ kind: 'unmet_hold' as const }] : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -135,7 +137,7 @@ describe('where an item stands', () => {
       questions: [
         {
           kind: 'stopped',
-          failed: { error: null },
+          failed: { error: null, resumeRefusal: null },
           stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
         },
       ],
@@ -199,6 +201,21 @@ describe('where an item stands', () => {
       dependsOn: [],
     });
     expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
+  test('a sub-run whose process is on another host asks nothing of the item', () => {
+    const read = itemStanding({
+      runs: [run('r1', 'completed')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'owner_elsewhere' }],
+      merged: true,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read.state).toBe('done');
   });
 
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
@@ -275,6 +292,11 @@ describe('where an item stands', () => {
     expect(
       standing([run('r1', 'cancelled')], { queued: ['observer'], undrained: true }).state
     ).toBe('stopped');
+  });
+
+  test('a wait on another item that can no longer end needs a decision, not an answer', () => {
+    expect(standing([run('r1', 'completed')], { unmetHold: true }).state).toBe('stopped');
+    expect(standing([], { queued: ['step'], unmetHold: true }).state).toBe('queued');
   });
 
   test('an operator ended item rests unless attention lists a stop for it', () => {

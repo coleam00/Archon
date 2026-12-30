@@ -8,10 +8,11 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { drainFailedItems } from '@archon/workflows/drain-failed-items';
@@ -31,12 +32,14 @@ import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-co
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
+import { installNoWakerItems } from '../operations/attention-queue';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
-import { drainResourceStartHost } from './resource-start-host';
+import { drainResourceStartHost, startReceiptBindings } from './resource-start-host';
 import { writeEventFiles } from './event-files.test-fixture';
-import { ResourceStartDrainError } from './resource-start-drain-error';
+import { ResourceStartDrainError, unrecordedFaults } from './resource-start-drain-error';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
@@ -367,7 +370,15 @@ for (const damage of ['malformed', 'retyped'] as const) {
             `Unreadable start binding 'stage-b' of receipt '${damaged}'`
           ),
         }),
-        starts: [{ kind: 'trigger', receiptId: damaged, bindingId: 'stage-b', workflow: null }],
+        starts: [
+          {
+            kind: 'trigger',
+            receiptId: damaged,
+            bindingId: 'stage-b',
+            workflow: null,
+            reason: null,
+          },
+        ],
       }),
     ]);
   });
@@ -779,7 +790,9 @@ test('a pending start whose trigger file was removed is refused on its item', as
   await expectRemovedRefusal(setupped, receiptId);
   // The retry the stop offers starts it once the binding is registered again unchanged.
   await trigger(afterA({ issue: { input: 'issue' } }));
-  expect(await retryRefusedStart(setupped.host, receiptId)).toMatchObject({ kind: 'retried' });
+  expect(
+    await retryRefusedStart(setupped.host, keptMessageRetry(setupped.host, {}), receiptId)
+  ).toMatchObject({ kind: 'retried' });
 });
 
 /**
@@ -1092,4 +1105,185 @@ test('a returned start whose source cannot be removed is reported, and the start
   const reported = await pass().catch((error: unknown) => error);
   expect(started).toEqual([next.run.id]);
   expect(reported).toBeInstanceOf(ResourceStartDrainError);
+});
+
+/** The triggers directory cannot be listed while `call` runs: a file is in its place. */
+async function withBusyTriggers<T>(call: () => Promise<T>): Promise<T> {
+  const away = `${getTriggersPath()}-away`;
+  await rename(getTriggersPath(), away);
+  await writeFile(getTriggersPath(), '');
+  try {
+    return await call();
+  } finally {
+    await rm(getTriggersPath());
+    await rename(away, getTriggersPath());
+  }
+}
+
+/** What attention lists of hosts that could not start waiting work. */
+const listedHosts = async ({ store }: Setup) =>
+  drainFailedItems(store, await store.listFailedHostDrains(), []);
+
+/** Two pending starts of stage-b, oldest first. */
+async function twoPending(setupped: Setup): Promise<[string, string]> {
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  return [await endA(setupped, 'one'), await endA(setupped, 'two')];
+}
+
+const bindingIn = async ({ store }: Setup, receiptId: string) =>
+  (await store.getStartReceipt(receiptId))?.bindings[0];
+
+test('a start a fault stopped keeps the reason and is listed, until a later drain starts it', async () => {
+  const setupped = await setup();
+  const receipts = await twoPending(setupped);
+  const { host, store } = setupped;
+  const reason = expect.stringContaining('ENOTDIR');
+
+  // As the command that wrote it prepares it: no drain of the host is recorded.
+  await withBusyTriggers(() =>
+    startReceiptBindings(
+      { ...host, hostId: 'host', startAdmitted: async () => null },
+      new Set([receipts[0]])
+    ).catch(() => undefined)
+  );
+  expect(await bindingIn(setupped, receipts[0])).toMatchObject({
+    status: 'pending',
+    error: reason,
+  });
+  const start = { kind: 'trigger', bindingId: 'stage-b', workflow: 'stage-b' };
+  const [item, ...others] = await listedHosts(setupped);
+  expect(others).toEqual([]);
+  expect(item).toMatchObject({
+    host: { hostId: 'host', cause: null, failedAt: null },
+    pausedAt: (await store.getStartReceipt(receipts[0]))?.receivedAt,
+    starts: [{ ...start, receiptId: receipts[0], reason }],
+    drainWith: 'archon trigger drain --host host',
+  });
+  // With no waker running, `no_waker` lists only the other one: each start is listed once.
+  expect(await installNoWakerItems(store, 'wakes_none')).toMatchObject([
+    { starts: [{ ...start, receiptId: receipts[1], reason: null }] },
+  ]);
+
+  // A failed drain of the host lists its starts in the same one item.
+  await withBusyTriggers(() => setupped.pass().catch(() => undefined));
+  expect(await listedHosts(setupped)).toMatchObject([
+    {
+      host: { hostId: 'host', cause: reason },
+      starts: receipts.map(receiptId => ({ ...start, receiptId, reason })),
+    },
+  ]);
+
+  await setupped.pass();
+  // Both starts are on one item, so the second waits its turn there.
+  expect(setupped.started).toHaveLength(1);
+  for (const [index, status] of ['admitted', 'queued'].entries())
+    expect(await bindingIn(setupped, receipts[index]!)).toMatchObject({
+      error: null,
+      disposition: { status },
+    });
+  expect(await listedHosts(setupped)).toEqual([]);
+  const { rows } = await getDatabase().query('SELECT id FROM remote_agent_start_receipts');
+  expect(rows).toHaveLength(2);
+});
+
+test('a fault before the claim is stored on each start, once, and does not end the pass', async () => {
+  const setupped = await setup();
+  const receipts = await twoPending(setupped);
+  const { host, store } = setupped;
+  let faults = 0;
+  let written = 0;
+  const pass = () =>
+    drainResourceStartHost({
+      ...host,
+      deps: {
+        ...host.deps,
+        store: {
+          ...store,
+          holdsKeeping: async () => {
+            faults += 1;
+            throw new Error('the store is busy');
+          },
+          resetStartBindingPreparation: async input => {
+            written += 1;
+            return store.resetStartBindingPreparation(input);
+          },
+        },
+      },
+      hostId: 'host',
+      startAdmitted: async () => null,
+    }).catch((error: unknown) => error);
+  // Any hold makes a pass ask, of each start, what keeps it.
+  await store.setHold({
+    target: {
+      scope: 'project',
+      projectKey: 'elsewhere',
+      project: { id: 'elsewhere', name: 'elsewhere' },
+    } as never,
+    setBy: 'operator',
+    reason: null,
+  });
+  await pass();
+  await pass();
+  expect(faults).toBe(4);
+  expect(written).toBe(2);
+  for (const receiptId of receipts)
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: 'the store is busy',
+    });
+});
+
+test('while the holds cannot be read nothing starts, and each waiting start stores that, its secrets masked', async () => {
+  registerSecret('hold-store-secret-1234');
+  const setupped = await setup();
+  const [receiptId] = await twoPending(setupped);
+  const { host, store } = setupped;
+  const pass = (listHolds: typeof store.listHolds) =>
+    drainResourceStartHost({
+      ...host,
+      deps: { ...host.deps, store: { ...store, listHolds } },
+      hostId: 'host',
+      startAdmitted: async () => null,
+    });
+  await expect(
+    pass(async () => {
+      throw new Error('the holds are busy at hold-store-secret-1234');
+    })
+  ).rejects.toThrow();
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({
+    status: 'pending',
+    error: 'the holds are busy at [REDACTED]',
+  });
+  await pass(store.listHolds);
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({
+    error: null,
+    disposition: { status: 'admitted' },
+  });
+});
+
+test('a reason the store does not take is reported as unrecorded, without the fault', async () => {
+  const setupped = await setup();
+  const [receiptId] = await twoPending(setupped);
+  const { host, store } = setupped;
+  const error = await withBusyTriggers(() =>
+    startReceiptBindings(
+      {
+        ...host,
+        deps: {
+          ...host.deps,
+          store: {
+            ...store,
+            resetStartBindingPreparation: async () => {
+              throw new Error('disk full');
+            },
+          },
+        },
+        hostId: 'host',
+        startAdmitted: async () => null,
+      },
+      new Set([receiptId])
+    ).catch((caught: unknown) => caught)
+  );
+  expect(unrecordedFaults([error])).toEqual([new Error('disk full')]);
 });

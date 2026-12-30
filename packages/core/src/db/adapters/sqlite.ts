@@ -622,7 +622,8 @@ export class SqliteAdapter implements IDatabase {
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
         completed_outcome TEXT,
-        files_retired_at TEXT
+        files_retired_at TEXT,
+        owner_seen_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.
@@ -804,7 +805,8 @@ export class SqliteAdapter implements IDatabase {
         replaced_by_run_id TEXT,
         subject_kind TEXT,
         subject_number INTEGER,
-        about_kind TEXT NOT NULL DEFAULT 'commit'
+        about_kind TEXT NOT NULL DEFAULT 'commit',
+        since_commit TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
@@ -910,6 +912,14 @@ export class SqliteAdapter implements IDatabase {
           REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
+      -- The content of a refused message; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+        receipt_id TEXT PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        headers TEXT NOT NULL,
+        kept_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
         resource_key TEXT PRIMARY KEY,
         capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
@@ -939,6 +949,32 @@ export class SqliteAdapter implements IDatabase {
         ON remote_agent_holds(project_key) WHERE scope = 'project';
       CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
         ON remote_agent_holds(item_id) WHERE scope = 'item';
+      -- A condition on an item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        kind TEXT NOT NULL,
+        awaited_item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        pull_request TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+        ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
+      -- What the forge last said of an awaited pull request; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
+        pull_request TEXT PRIMARY KEY,
+        url TEXT,
+        state TEXT,
+        failure_kind TEXT,
+        failure TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        asks_since TEXT,
+        read_at TEXT,
+        next_read_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_item_changes_change ON remote_agent_item_changes(change);
       CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
         id TEXT PRIMARY KEY,
         scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),

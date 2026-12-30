@@ -55,6 +55,7 @@ export const PACKAGE_LAYERING: Layering = {
   core: {
     runtime: [
       'chat-contract',
+      'forge',
       'git',
       'isolation',
       'paths',
@@ -106,7 +107,7 @@ export const PACKAGE_LAYERING: Layering = {
     ],
   },
   web: { runtime: [] },
-  'docs-web': { runtime: ['plugin-manifest'] },
+  'docs-web': { runtime: ['paths', 'plugin-manifest'] },
 };
 
 function normalizePath(path: string): string {

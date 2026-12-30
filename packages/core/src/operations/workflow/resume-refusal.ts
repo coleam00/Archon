@@ -1,4 +1,4 @@
-import { holdScopeFlags, type Hold } from '@archon/workflows/schemas/hold';
+import { withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   StartHeldError,
@@ -45,7 +45,7 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
- *   only a resume by hand continues the run.
+ *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
@@ -140,7 +140,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
-      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`archon hold withdraw ${holdScopeFlags(hold.target)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
+      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`${withdrawHoldCommand(hold)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
       holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)

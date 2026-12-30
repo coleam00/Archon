@@ -22,7 +22,7 @@ import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { takeFollowWake } from '../utils/follow-wake';
 import { writeStdout } from '../utils/stdout';
 import {
   drainFailureReasons,
@@ -31,6 +31,7 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
+import { loadedEngine, movedEngine, reportEngineChanged } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
@@ -40,10 +41,10 @@ import {
   inputChange,
   watchedInputs,
   type WatchedInput,
-  type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
-import { eventSetReporter, type WakeObservation } from './wake-event-set';
+import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 function writeJsonLine(value: unknown): Promise<void> {
   return writeStdout(`${JSON.stringify(value)}\n`);
@@ -165,10 +166,11 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
   return { runId, kind: outcome.kind, ...deferral };
 }
 
-/** What a pass's drain and its run ends started, and each failure of the drain, as text. */
+/** What a pass reports beside its continuations. */
 interface PassDrain {
-  /** Read when the pass is reported: a run that ends inside the pass still adds what it starts. */
+  /** Every run a drain or a run end started that no earlier result listed. */
   startedRuns: readonly StartedRun[];
+  /** Each failure of the pass's drain, as text. */
   errors: readonly string[];
 }
 
@@ -242,7 +244,7 @@ export async function cliWorkflowContinuationCommand(
   values: Values,
   forgeTrustedEnv: NodeJS.ProcessEnv,
   onFailure?: (reason: string) => void
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const started: StartedRun[] = [];
   const onRunEndStarts = (runs: readonly StartedRun[]): void => void started.push(...runs);
@@ -276,9 +278,9 @@ export async function workflowContinuationCommand(
   observation?: () => Promise<WakeObservation>,
   /** Told the error that fails the command, so a watch's exit record can name it. */
   onFailure?: (reason: string) => void,
-  /** The runs started and not yet reported, which `host`'s run ends add to; each pass empties it. */
+  /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   const json = values.json === true;
   try {
     return await wake(host, args, values, json, started, await observation?.());
@@ -289,51 +291,6 @@ export async function workflowContinuationCommand(
     else console.error(errorMessage(error));
     return 1;
   }
-}
-
-/**
- * `wake --watch` exits with this when the installed engine changed under it,
- * so its supervisor restarts it on current code (EX_TEMPFAIL). The installed wake
- * job starts it again on its interval after any exit; the code is nonzero for a
- * supervisor built by hand that restarts only on a failure.
- */
-export const WAKE_ENGINE_CHANGED_EXIT = 75;
-
-/**
- * A resident watcher runs every resume, and each run's terminal trigger read,
- * on the engine it loaded; record which one so it can stop once the install
- * moves on. An unreadable engine turns the check off, and says so.
- */
-async function loadedEngine(watch: boolean, json: boolean): Promise<string | undefined> {
-  if (!watch) return undefined;
-  const loaded = engineFingerprint();
-  if (loaded !== undefined) return loaded;
-  if (json) await writeJsonLine({ ok: true, action: 'wake', engine: 'unknown' });
-  else console.error('wake: engine unknown; restart the watcher after updating Archon');
-  return undefined;
-}
-
-/** The installed engine, when it is no longer the one this watch loaded. */
-function movedEngine(loaded: string | undefined): { current: string | undefined } | undefined {
-  if (loaded === undefined) return undefined;
-  const current = engineFingerprint();
-  return current === loaded ? undefined : { current };
-}
-
-async function reportEngineChanged(
-  loaded: string,
-  current: string | undefined,
-  json: boolean
-): Promise<void> {
-  if (json) {
-    await writeJsonLine({
-      ok: true,
-      action: 'wake',
-      restart: 'engine_changed' satisfies WakeWatchStop,
-      loaded,
-      current: current ?? null,
-    });
-  } else console.log(`wake: engine changed (${loaded} -> ${current}), exiting to restart`);
 }
 
 /**
@@ -363,8 +320,8 @@ async function owedStarts(
 }
 
 /**
- * One observation pass: report what changed in the set and each source, then hand on the
- * starts it owes.
+ * One observation pass: owe the starts that need no source, report what changed in the
+ * set and each source, then hand on the starts it owes.
  */
 async function observePass(
   host: WorkflowHost,
@@ -374,8 +331,10 @@ async function observePass(
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
+  // First and apart from the sources: a failure here does not stop them.
+  let ok = await oweOwnStarts(host.deps.store, observation, owed, json, errors);
   const reports = await observation.observer.pass(new Date());
-  let ok = await reportSet(errors);
+  ok = (await reportSet(errors)) && ok;
   for (const observed of reports) {
     const { started, unread } = await owedStarts(host, observed, owed);
     const error = [observed.error ?? [], unread].flat().join('; ') || undefined;
@@ -442,10 +401,9 @@ async function reportObserved(
  * reported too, whatever else the drain did.
  *
  * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
- * run end on this install drains it, also after a restart. But a wake pass awaits the runs it
- * resumed, so the next one may be long in coming, and this loop does not wait for them. For the
- * same reason each pass also owes the hosts of the label starts it observes again: a start
- * queued at capacity is then admitted on the pass after its slot frees.
+ * run end on this install drains it, also after a restart. Each pass also owes the hosts of the
+ * label starts it observes again: a start queued at capacity is then admitted on the pass after
+ * its slot frees.
  */
 async function drainOwed(
   host: WorkflowHost,
@@ -549,7 +507,7 @@ function wakeControl(
         if (loaded === undefined || change === undefined) return false;
         moved = true;
         stop();
-        await reportEngineChanged(loaded, change.current, json);
+        await reportEngineChanged(loaded, change.current, job, json);
         return true;
       },
       moved: () => moved,
@@ -611,10 +569,9 @@ async function untilNextPass(observer: ItemWaitObserver, control: WakeControl): 
 }
 
 /**
- * Observation's own loop. It runs beside the continuation loop, not inside it, because a
- * continuation pass awaits every resumed run to its end: a run that takes twenty minutes
- * must not hold the waits it is not part of for twenty minutes. A one-shot wake observes
- * once.
+ * Observation's own loop. It runs beside the continuation loop, not inside it, so a slow read of
+ * a source holds up no continuation and a slow admission holds up no observed wait, and a
+ * delivery that rang starts a pass early. A one-shot wake observes once.
  */
 async function observeLoop(
   host: WorkflowHost,
@@ -651,9 +608,9 @@ async function observeLoop(
 
 /**
  * Drain every host this install serves (`drainInstallHosts`), adding each run it started to
- * `started` and returning each failure as redacted text for the pass's one result.
+ * `started` and returning each failure as redacted text for the pass's one result. Never rejects.
  */
-async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<PassDrain> {
+async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<string[]> {
   const { startedRuns, failures } = await drainInstallHosts(host, {
     // Loaded only when a start is admitted, so a pass that admits nothing pays nothing.
     dispatch: async (requestId, hostId) =>
@@ -661,13 +618,10 @@ async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<Pas
     // It rejects only before it drains the first host, so nothing started.
   }).catch((error: unknown) => ({ startedRuns: [], failures: [{ hostId: undefined, error }] }));
   started.push(...startedRuns);
-  return {
-    startedRuns: started,
-    errors: failures.map(
-      ({ hostId, error }) =>
-        `${hostId === undefined ? '' : `draining host ${hostId}: `}${drainFailureReasons([error])}`
-    ),
-  };
+  return failures.map(
+    ({ hostId, error }) =>
+      `${hostId === undefined ? '' : `draining host ${hostId}: `}${drainFailureReasons([error])}`
+  );
 }
 
 /** A pass that threw: one failed result, with the runs it started and the drain's errors. */
@@ -685,51 +639,79 @@ async function reportPassError(error: unknown, drain: PassDrain, json: boolean):
   }
 }
 
+/** A pass that has admitted and drained, and has yet to be settled and reported. */
+interface AdmittedPass {
+  /** The continuations it tried, or the error that ended the scan. */
+  scan: { outcomes: ContinuationWakeOutcome[] } | { error: unknown };
+  drainErrors: readonly string[];
+  /** Deferred cleanup runs only after the pass is reported, as `admit` requires. */
+  cleanups: readonly (() => Promise<void>)[];
+}
+
 /**
- * One wake pass, reported as one result: try to admit the due continuations, then drain
- * this install's hosts, then await the continuations' settlement. Admission goes first so a
- * paused run that is due takes a freed slot before a queued new start does, as admission
- * orders them everywhere else; the drain does not wait for those runs to finish. The drain
- * still runs when the continuation scan throws, so a start whose admitter died waits one
- * pass at most. A report that throws becomes the pass's failed result, as before.
+ * The first part of a wake pass: try to admit the due continuations, then drain this install's
+ * hosts. It waits for no run to finish. Admission goes first so a paused run that is due takes a
+ * freed slot before a queued new start does, as admission orders them everywhere else. The drain
+ * still runs when the continuation scan throws, so a start whose admitter died waits one pass at
+ * most.
  */
-async function wakePass(
-  host: WorkflowHost,
-  json: boolean,
-  started: StartedRun[],
-  errors: string[]
-): Promise<boolean> {
-  // Deferred cleanup runs only after the pass is reported, as `admit` requires.
+async function admitPass(host: WorkflowHost, started: StartedRun[]): Promise<AdmittedPass> {
   const cleanups: (() => Promise<void>)[] = [];
-  let drain: PassDrain | undefined;
+  const scan = await wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
+    admit(host, run, cursor, cleanup => cleanups.push(cleanup))
+  ).then(
+    outcomes => ({ outcomes }),
+    (error: unknown) => ({ error })
+  );
+  return { scan, drainErrors: await drainPass(host, started), cleanups };
+}
+
+/**
+ * The second part: await the settlement of the continuations the pass resumed, report the pass
+ * as one result and record it. It takes every run in `started`, which overlapping passes share,
+ * so each is in exactly one result. A report that throws becomes the pass's failed result.
+ */
+async function finishPass(
+  { scan, drainErrors, cleanups }: AdmittedPass,
+  started: StartedRun[],
+  json: boolean,
+  record: (ok: boolean, errors: readonly string[]) => Promise<void>
+): Promise<boolean> {
+  const errors = [...drainErrors];
+  let ok = false;
   try {
-    const outcomes = await wakeDueWorkflowContinuations(
-      host.deps.store,
-      new Date(),
-      (run, cursor) => admit(host, run, cursor, cleanup => cleanups.push(cleanup))
-    );
-    // Drained once admission was attempted, before settlement is awaited: a resumed run
-    // may take half an hour, and a queued start must not wait for it to finish.
-    drain = await drainPass(host, started);
-    errors.push(...drain.errors);
-    const settled = await Promise.all(outcomes.map(settle));
-    const ok = await report(settled, drain, json);
-    if (!ok && errors.length === 0)
-      errors.push('a continuation failed; archon workflow runs shows which');
-    return ok;
-  } catch (error) {
-    // A scan that threw has not drained yet; a settlement or report that threw already has.
-    if (drain === undefined) {
-      drain = await drainPass(host, started);
-      errors.push(...drain.errors);
+    const settled = 'outcomes' in scan ? await Promise.all(scan.outcomes.map(settle)) : [];
+    const drain: PassDrain = { startedRuns: started.splice(0), errors: drainErrors };
+    try {
+      if ('error' in scan) throw scan.error;
+      ok = await report(settled, drain, json);
+      if (!ok && errors.length === 0)
+        errors.push('a continuation failed; archon workflow runs shows which');
+    } catch (error) {
+      errors.push(errorMessage(error));
+      await reportPassError(error, drain, json);
     }
-    errors.push(errorMessage(error));
-    await reportPassError(error, drain, json);
-    return false;
   } finally {
-    started.length = 0;
     await Promise.all(cleanups.map(cleanup => cleanup()));
   }
+  await record(ok, errors);
+  return ok;
+}
+
+/**
+ * Records the passes of a wake no job started, apart from the job's, so attention can tell one
+ * passes. A follower's own pass records nothing: it is no sign that another comes
+ * (`follow-wake.ts`).
+ */
+function handPassRecorder(
+  job: FollowedWakeJob | undefined,
+  watch: boolean
+): (ok: boolean, errors: readonly string[]) => Promise<void> {
+  if (takeFollowWake() || job !== undefined) return async () => undefined;
+  return (ok, errors) =>
+    recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
+      createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+    });
 }
 
 async function wake(
@@ -739,10 +721,11 @@ async function wake(
   json: boolean,
   started: StartedRun[],
   observation?: WakeObservation
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
+  const recordHandPass = handPassRecorder(job, values.watch === true);
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
@@ -753,44 +736,61 @@ async function wake(
   const retaining =
     values.watch === true ? (await startRetentionLoop(host, json, control, record)).done : true;
   const observing = observeLoop(host, observation, values.watch === true, json, control, record);
+  // The passes whose resumed runs have not all settled. The next pass does not wait for them: a
+  // run that takes twenty minutes must not hold up one that waits for another resource.
+  const unfinished = new Set<Promise<void>>();
+  // Why a pass could not be reported, such as a closed stdout: it ends the watch.
+  let failure: { error: unknown } | undefined;
+  const finish = async (pass: AdmittedPass): Promise<void> => {
+    try {
+      const passOk = await finishPass(pass, started, json, async (recordOk, errors) => {
+        await record('wake', recordOk, errors);
+        await recordHandPass(recordOk, errors);
+      });
+      ok = passOk && ok;
+    } catch (error) {
+      failure ??= { error };
+    }
+  };
   try {
     do {
       // Checked before every pass, so an update during the sleep never gets
       // another pass on the old engine.
       if ((await control.engineMoved()) || (await control.watchedChanged())) break;
-      const errors: string[] = [];
-      const passOk = await wakePass(host, json, started, errors);
-      await record('wake', passOk, errors);
-      // A wake no job started records its passes apart, so attention can tell one passes.
-      if (job === undefined)
-        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
-          (error: unknown) => {
-            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
-          }
-        );
-      ok = passOk && ok;
+      const finishing = finish(await admitPass(host, started));
+      unfinished.add(finishing);
+      void finishing.then(() => unfinished.delete(finishing));
       if (!values.watch || control.stopped()) break;
       await control.sleep(WAKE_PASS_INTERVAL_MS);
-    } while (!control.stopped());
+    } while (!control.stopped() && failure === undefined);
   } finally {
     // The observation loop ends with this one, after the pass it is in.
     stop();
+    await Promise.all(unfinished);
     observedOk = await observing;
     retainedOk = await retaining;
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
+  if (failure !== undefined) throw failure.error;
   return wakeExitCode(values.watch === true, control.moved(), [ok, observedOk, retainedOk]);
 }
 
 /**
- * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
+ * 75 (EX_TEMPFAIL) when the engine changed under the watch, so a supervisor restarts it on
+ * current code. The installed wake job starts its watch again on its interval after any exit; the
+ * code is nonzero for a supervisor built by hand that restarts only on a failure. Nothing restarts
+ * a watch started in a terminal, which says so (`reportEngineChanged`). A watch ends
  * only when it is told to stop (a signal, or for the installed job's watch its job removed or
  * replaced, or its env file or a plugin changed), which is not a failure: its failed passes are in its record.
  * A one-shot wake exits 1 when its pass failed.
  */
-function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {
-  if (engineMoved) return WAKE_ENGINE_CHANGED_EXIT;
+function wakeExitCode(
+  watch: boolean,
+  engineMoved: boolean,
+  passes: readonly boolean[]
+): CommandExit<'workflow wake'> {
+  if (engineMoved) return COMMAND_EXITS['workflow wake'].engineChanged.code;
   if (watch) return 0;
   return passes.every(Boolean) ? 0 : 1;
 }

@@ -3,9 +3,8 @@ import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import {
-  NO_DEFAULT_PROVIDER_MESSAGE,
+  NO_PROVIDER_INSTALLED_MESSAGE,
   NoDefaultProviderError,
-  noDefaultProviderMessage,
   type ProviderRegistry,
 } from '@archon/provider-contract';
 import type { WebAdapter } from '../adapters/web';
@@ -262,26 +261,30 @@ describe('POST /api/conversations', () => {
   );
 
   test('answers 400 with the missing-provider guidance when no default provider is configured', async () => {
-    mockGetOrCreateConversation.mockRejectedValueOnce(new NoDefaultProviderError());
+    mockGetOrCreateConversation.mockRejectedValueOnce(
+      new NoDefaultProviderError('/home/config.yaml')
+    );
 
     const response = await create(JSON.stringify({}));
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: NO_DEFAULT_PROVIDER_MESSAGE,
+      error: expect.stringContaining('/home/config.yaml'),
       refusal: { code: 'no_default_provider' },
     });
   });
 
   test('answers 400 with the install guidance when no provider is installed at all', async () => {
     const none: ProviderRegistry = { get: () => undefined, list: () => [] };
-    mockGetOrCreateConversation.mockRejectedValueOnce(new NoDefaultProviderError(none));
+    mockGetOrCreateConversation.mockRejectedValueOnce(
+      new NoDefaultProviderError('/home/config.yaml', none)
+    );
 
     const response = await create(JSON.stringify({}));
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: noDefaultProviderMessage(none),
+      error: NO_PROVIDER_INSTALLED_MESSAGE,
       refusal: { code: 'no_provider_installed' },
     });
   });

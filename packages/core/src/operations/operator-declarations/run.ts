@@ -14,6 +14,7 @@ export const runDeclarations = declareOperations({
     action: 'start',
     permission: 'identified',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'run'],
       input: {
@@ -58,7 +59,7 @@ export const runDeclarations = declareOperations({
         },
         model: {
           kind: 'pairs',
-          value: '<tier|@alias=model>',
+          value: '<tier|@alias>=<provider>/<model>',
           description: 'Rebind a tier or @alias for this run; repeatable',
         },
         configFromRun: {
@@ -79,7 +80,8 @@ export const runDeclarations = declareOperations({
         base: {
           kind: 'string',
           value: '<branch>',
-          description: "Cut the run's worktree from, and read its workflows on, this base branch",
+          description:
+            "Cut the run's worktree from, and read its workflows and pack settings on, this base branch",
         },
         noWorktree: {
           kind: 'boolean',
@@ -124,6 +126,8 @@ export const runDeclarations = declareOperations({
     action: 'cancel',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      'The container of a container run, with every change not yet written back to the project.\nThe scratch files of the run. Its worktrees stay.',
     cli: {
       command: ['workflow', 'cancel'],
       input: {
@@ -160,6 +164,8 @@ export const runDeclarations = declareOperations({
     action: 'abandon',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      'Uncommitted files, git-ignored ones included, in the worktrees that the run and its unfinished or cancelled sub-runs created.\nCommits stay on their branch; a branch Archon made that has none of its own is deleted.\nThe container of a container run, with every change not yet written back to the project.\nThe scratch files of the run.',
     cli: {
       command: ['workflow', 'abandon'],
       input: {
@@ -199,6 +205,7 @@ export const runDeclarations = declareOperations({
     action: 'pause',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'pause'],
@@ -227,7 +234,8 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
+      summary:
+        'Request a pause of a running run before its next node, loop round or list item, by run id or by item',
       failure: 'Failed to pause the run',
     },
   },
@@ -236,6 +244,7 @@ export const runDeclarations = declareOperations({
     action: 'resume',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'resume'],
       input: {
@@ -269,11 +278,64 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runListEnded: {
+    resource: 'run',
+    action: 'listEnded',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'runs'],
+      selectedBy: 'since',
+      // Help shows one row per flag for the whole command, so `--all` and `--limit` describe
+      // the list without `--since` too.
+      input: {
+        since: {
+          kind: 'string',
+          value: '<40m|24h|7d|2w|ISO>',
+          description:
+            'List the runs that ended at or after this time, whenever they started; with\n--failed or --outcome. A failed run that was resumed leaves the list until it ends again',
+          required: true,
+        },
+        failed: {
+          kind: 'boolean',
+          description:
+            'With --since: the runs that failed, each with why: status failed, or completed\nwith the boolean outcome failed. Named outcomes are counted, not judged',
+        },
+        outcome: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            'With --since: the runs that completed with this named outcome, one their workflow\ndeclares; never the boolean succeeded or failed',
+        },
+        project: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: "With --since: another project than the working directory's",
+        },
+        all: { kind: 'boolean', description: 'All projects, not only the current one' },
+        limit: {
+          kind: 'integer',
+          value: '<n>',
+          description: 'Max rows (default 20); with --since it says how many more match',
+        },
+      },
+      noProjectScope:
+        "this command: its scope is --project, --all, or the working directory's project.",
+    },
+    // A read despite the POST: a query string carries no number or boolean.
+    http: {
+      method: 'post',
+      summary:
+        'List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome',
+      failure: 'Failed to list the ended runs',
+    },
+  },
   runEndTurn: {
     resource: 'run',
     action: 'endTurn',
     permission: 'runStarter',
     readOnly: false,
+    deletes: 'The unfinished work of the stalled turns.',
     cli: {
       command: ['workflow', 'end-turn'],
       input: {
@@ -308,6 +370,7 @@ export const runDeclarations = declareOperations({
     action: 'restart',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'restart'],
       input: {
@@ -343,6 +406,7 @@ export const runDeclarations = declareOperations({
     action: 'releaseContainer',
     permission: 'runStarter',
     readOnly: false,
+    deletes: 'The container, with every change not yet written back to the project.',
     cli: {
       command: ['workflow', 'release-container'],
       input: {
@@ -371,6 +435,8 @@ export const runDeclarations = declareOperations({
     action: 'deleteOld',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'With yes: the records, artifacts, logs and frozen workflow sources of the runs, and every state revision older than the same number of days except the latest of each document.',
     cli: {
       command: ['workflow', 'cleanup'],
       input: {
@@ -396,6 +462,7 @@ export const runDeclarations = declareOperations({
     action: 'removeOrphanFiles',
     permission: 'admin',
     readOnly: false,
+    deletes: 'With yes: the artifacts, logs and frozen workflow sources that are listed.',
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {
@@ -418,6 +485,8 @@ export const runDeclarations = declareOperations({
     action: 'retireFiles',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'With yes: the artifacts, logs, frozen workflow sources and streamed provider events of the runs. Their records stay, but the runs can no longer be resumed or adopted.',
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {

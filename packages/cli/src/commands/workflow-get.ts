@@ -1,5 +1,7 @@
 import type { CliReaders } from '../utils/command-host';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
+import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
+import { readChildBlock } from '@archon/workflows/schemas/child-block';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import {
@@ -24,13 +26,15 @@ import {
   type RunTarget,
 } from './run-target';
 import { describeWaitingStart } from './queued-start-text';
-import { capacityWaitJson, readCapacityWaitNow } from './capacity-wait-text';
+import { capacityWaitJson } from './capacity-wait-text';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import {
   buildLeaveBehind,
   type LeaveBehind,
   printRunDetail,
   readParseWarningEvents,
 } from './workflow-inspect';
+import type { PlainExit } from '../utils/exit-codes';
 
 type WaitingStart = { kind: 'waiting' } & Awaited<ReturnType<typeof describeWaitingStart>>;
 
@@ -39,7 +43,7 @@ async function printRunless(
   target: WaitingStart | MissingTarget,
   runId: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   if (target.kind === 'waiting') {
     if (json) await writeJsonLine(target.json);
     else console.log(target.lines.join('\n'));
@@ -73,7 +77,7 @@ export async function workflowGetCommand(
   cwd?: string,
   rawEvents?: boolean,
   throughput?: boolean
-): Promise<number> {
+): Promise<PlainExit> {
   let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | WaitingStart;
   try {
     const read = await readRunTarget(host, runId, cwd);
@@ -140,12 +144,16 @@ export async function workflowGetCommand(
   }
 
   const limit = await readRunLimit(host.deps.store, run);
+  // Read from the children, not from the wait, so a sub-run's own sub-runs are named too.
+  const subRuns =
+    readChildBlock(run) === undefined ? [] : await unfinishedSubRuns(host.deps.store, run);
   const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
   printRunDetail(run, {
     ...detail,
     requestedBy: origin,
     throughput: throughputReport,
     capacityWait: capacityWait ?? undefined,
+    subRuns,
   });
   return 0;
 }
@@ -166,7 +174,7 @@ async function writeWorkflowGetJson(
   verbose?: boolean,
   rawEvents?: boolean,
   throughput?: RunThroughput
-): Promise<number> {
+): Promise<PlainExit> {
   // Unlike attention streams, this individual read may include the recorded error.
   const reason = terminalReason(terminalRecord);
   const why = reason.length > 0 ? { reason } : {};

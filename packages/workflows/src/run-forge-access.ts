@@ -29,7 +29,7 @@ import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env'
 import { readArchonCliCommand } from '@archon/paths/cli-command';
 import type { WorkflowEnvironment } from './deps';
 import type { JsonValue } from './output-ref';
-import { resolveRunStartValues } from './pack-settings';
+import { resolveRunStartValues, type PackSettingsSource } from './pack-settings';
 import { resolveWorkflowGithubEnvironment, type WorkflowGithubDeps } from './run-credential-env';
 import type { ForgeRefusalFailure } from './schemas/resource-start';
 import type { RunRepositorySource } from './schemas/run-repository';
@@ -111,11 +111,11 @@ export interface RunForgeAccessSite<
   /** The project checkout the run is cut from; a worktree of it has the same remotes. */
   readonly cwd: string;
   /**
-   * The checkout whose `.archon/packs/` settings the run starts with: the one its other
-   * start preflights read configuration from, such as an adopted worktree. It may hold
-   * settings that name a different repository than the project checkout's.
+   * Where the run reads its pack settings when it starts: its capture, or the checkout it
+   * reads its other configuration from. They may name another repository than the project
+   * checkout's remotes.
    */
-  readonly settingsCwd: string;
+  readonly settings: PackSettingsSource;
   readonly codebaseId: string | undefined;
   readonly inContainer?: boolean;
   /**
@@ -135,9 +135,9 @@ export interface RunForgeAccessSite<
  * whose pack declares nothing returns at once.
  *
  * @returns the inputs the run starts with: `supplied`, plus the inputs that name the
- *   repository the check judged. A run that executes in a worktree cut after this check
- *   reads its settings again from that worktree, which can name another repository, so
- *   the judged values must reach the run as supplied inputs.
+ *   repository the check judged. A run whose capture holds no settings reads them again at
+ *   start, from a checkout that can have changed since, so the judged values must reach the
+ *   run as supplied inputs.
  * @throws ForgeRequirementError naming each typed reason and its remedy.
  */
 export async function assertRunForgeAccess<
@@ -235,7 +235,7 @@ async function forgeTarget(
   const inputs =
     names === undefined
       ? undefined
-      : (await resolveRunStartValues(site.settingsCwd, workflow, site.supplied)).inputs;
+      : (await resolveRunStartValues(site.settings, workflow, site.supplied)).inputs;
   const named = namedRepository(names, inputs);
   if (named !== undefined && 'missing' in named) {
     return {

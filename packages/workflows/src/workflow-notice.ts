@@ -92,7 +92,7 @@ export class WorkflowNoticeRefusedError extends Error {
   }
 }
 
-export function assertWorkflowNoticeLimit(runId: string, emittedCount: number): void {
+function assertWorkflowNoticeLimit(runId: string, emittedCount: number): void {
   const limit = WORKFLOW_NOTICE_LIMITS.perRun;
   if (emittedCount >= limit)
     throw new WorkflowNoticeRefusedError(

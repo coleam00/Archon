@@ -12,6 +12,7 @@ import { resumeRun } from './run-resume';
 import { createLogger } from '@archon/paths';
 import {
   createTransactionReads,
+  endedAt,
   isConversationResetTarget,
   listRunEvents,
   newestFirst,
@@ -44,11 +45,13 @@ import {
   waitAnsweredEvent,
   labeledAttentionWait,
   answeredAttentionWait,
+  expiredAttentionWait,
   attentionLabeledEvent,
   waitContinuedEvent,
   waitStartedEvent,
   sourceReleaseMetadata,
   cancellationMetadata,
+  runEndUsageWrite,
   executionClaim,
   currentExecutionOwner,
   sourceReleasedEvent,
@@ -159,21 +162,6 @@ function ancestorsOfLiveRuns(runs: ReadonlyMap<string, WorkflowRun>): Set<string
   }
   return ancestors;
 }
-
-/** A run's latest start: when it began or was last resumed. */
-const lastStart = (run: WorkflowRun): number =>
-  Math.max(run.started_at.getTime(), run.active_phase_started_at?.getTime() ?? -Infinity);
-
-/**
- * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
- * it ended, however long ago it started. Every terminal write records `completed_at` and a
- * resume clears it, so an ended run's `completed_at` is never before its latest start; a run
- * with none (one that has not ended, or an older writer's) is measured from its latest start.
- * The database store states the same rule in SQL (`RUN_ENDED_AT` in `@archon/core`); the store
- * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
- * start' holds the two together.
- */
-const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? lastStart(run);
 
 /**
  * What keeps a run from an old-run sweep (`deleteOldWorkflowRuns` and run-file retention),
@@ -347,6 +335,7 @@ export function createTransactionView(
       output_root: null,
       checkout_baseline: null,
       files_retired_at: null,
+      owner_seen_at: null,
       parent_run_id: input.parent_run_id ?? null,
       adopted_from_run_id: input.adopted_from_run_id ?? null,
       item_id: null,
@@ -370,6 +359,14 @@ export function createTransactionView(
       run.metadata.wait = stored;
       record(waitAnsweredEvent(id, answered, write.fromRun));
       return { answered: true };
+    },
+    expireAttentionWait: async (id, pauseId, now) => {
+      const run = runs.get(id);
+      const expired = run && expiredAttentionWait(run, pauseId, now);
+      if (!run || !expired) return { expired: false };
+      run.metadata.wait = workflowWaitContextSchema.parse(expired);
+      record(waitAnsweredEvent(id, expired, undefined));
+      return { expired: true };
     },
     labelAttentionWait: async (id, write) => {
       const run = runs.get(id);
@@ -451,6 +448,10 @@ export function createTransactionView(
     updateWorkflowActivity: async (id): ReturnType<IWorkflowStore['updateWorkflowActivity']> => {
       const run = runs.get(id);
       if (run) run.last_activity_at = new Date();
+    },
+    recordOwnerSeen: async (id): ReturnType<IWorkflowStore['recordOwnerSeen']> => {
+      const run = runs.get(id);
+      if (run) run.owner_seen_at = new Date();
     },
     recordWorkflowRunCheckoutBaseline: async (
       id,
@@ -592,19 +593,27 @@ export function createTransactionView(
       return { runIds };
     },
     listResumableRunsForConversation: async id => structuredClone(resetTargets(id)),
-    cancelResumableRunsForConversation: async (id, assertMayCancel) => {
+    cancelResumableRunsForConversation: async (id, assertMayCancel, usage) => {
       const targets = resetTargets(id);
       const prior = structuredClone(targets);
       assertMayCancel?.(structuredClone(prior));
       terminalBatch(
-        targets.map(target => ({
-          run: { ...structuredClone(target), status: 'cancelled' },
-          event: {
-            workflow_run_id: target.id,
-            event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
-            data: { cancel_reason: 'conversation_reset' },
-          },
-        }))
+        targets.map(target => {
+          const spent = runEndUsageWrite(target, usage?.get(target.id));
+          return {
+            run: {
+              ...structuredClone(target),
+              status: 'cancelled',
+              metadata: mergeRunMetadata(target.metadata, spent?.metadata),
+            },
+            event: {
+              workflow_run_id: target.id,
+              event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
+              data: { cancel_reason: 'conversation_reset' },
+            },
+            precedingEvents: [...(spent?.rows ?? [])],
+          };
+        })
       );
       return prior;
     },
@@ -617,7 +626,8 @@ export function createTransactionView(
       )
         return { cancelled: false };
       const recorded = run.status !== 'failed' ? cancellationMetadata(details) : undefined;
-      run.metadata = mergeRunMetadata(run.metadata, recorded);
+      const spent = runEndUsageWrite(run, options?.usage);
+      run.metadata = mergeRunMetadata(run.metadata, { ...spent?.metadata, ...recorded });
       run.status = 'cancelled';
       const nodeEvent = recorded ? options?.nodeEvent : undefined;
       const { step_name, ...data } = details ?? {};
@@ -629,21 +639,29 @@ export function createTransactionView(
           step_name,
           data,
         },
-        nodeEvent ? [nodeEvent] : []
+        [...(spent?.rows ?? []), ...(nodeEvent ? [nodeEvent] : [])]
       );
       return { cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) };
     },
-    cancelFanOutRun: async (id, reason) => {
+    cancelFanOutRun: async (id, reason, options) => {
       const run = structuredClone(runs.get(id));
       if (!run || CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(run.status))
         return { cancelled: false };
+      const spent = runEndUsageWrite(run, options?.usage);
       run.status = 'cancelled';
-      run.metadata[CANCELLED_REASON_METADATA_KEY] = reason;
-      terminal(run, {
-        workflow_run_id: id,
-        event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
-        data: { reason, cancel_reason: 'fan_out' },
+      run.metadata = mergeRunMetadata(run.metadata, {
+        ...spent?.metadata,
+        [CANCELLED_REASON_METADATA_KEY]: reason,
       });
+      terminal(
+        run,
+        {
+          workflow_run_id: id,
+          event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
+          data: { reason, cancel_reason: 'fan_out' },
+        },
+        [...(spent?.rows ?? [])]
+      );
       return { cancelled: true };
     },
     recoverCancelledFanOutRun: async id => {

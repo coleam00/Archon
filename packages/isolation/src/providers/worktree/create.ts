@@ -9,6 +9,7 @@ import { access, stat, writeFile } from 'fs/promises';
 import { join } from 'path';
 
 import {
+  CheckoutNotMovedError,
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
   chooseRemote,
@@ -47,6 +48,7 @@ import {
 } from './branches';
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
+import { copyWarning, linkWarning, localWorkWarnings } from './setup-warnings';
 import {
   CREATION_MARKER,
   getForkReviewBranch,
@@ -216,15 +218,25 @@ async function createWorktree(
   // isolation-environment row tracking it, and the next run on the same branch
   // adopts it as ready (#3448).
   const existingBranch = request.workflowType === 'task' && request.taskBranch?.kind === 'existing';
-  await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
-    await finishWorktreeSetup(request, repoPath, worktreePath, worktreeConfig, setupExecutor);
-    if (existingBranch) return;
+  const warnings = await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
+    const setupWarnings = await finishWorktreeSetup(
+      request,
+      repoPath,
+      worktreePath,
+      worktreeConfig,
+      setupExecutor
+    );
+    if (existingBranch) return setupWarnings;
     const identity = await getGitCheckoutIdentity(worktreePath);
     await writeFile(join(identity.gitDir, CREATION_MARKER), creationId, { flag: 'wx' });
+    return setupWarnings;
   });
 
+  // First: `workflow status` shows only a run's latest notice, and this one can wait.
+  if (!existingBranch) warnings.unshift(...(await localWorkWarnings(repoPath)));
+  // Last, for the same reason: this one needs action.
   const lockWarning = await releaseSetupLock(repoPath, worktreePath);
-  const warnings = lockWarning ? [lockWarning] : [];
+  if (lockWarning) warnings.push(lockWarning);
   if (existingBranch) {
     return {
       kind: 'adopted',
@@ -347,7 +359,8 @@ function adoptedExistingBranch(
 }
 
 /**
- * Turn a freshly added worktree into a checkout a run can start from.
+ * Turn a freshly added worktree into a checkout a run can start from. Returns a warning
+ * for each configured file it goes without.
  */
 async function finishWorktreeSetup(
   request: IsolationRequest,
@@ -355,7 +368,7 @@ async function finishWorktreeSetup(
   worktreePath: string,
   worktreeConfig: WorktreeCreateConfig | null,
   setupExecutor?: WorktreeSetupExecutor
-): Promise<void> {
+): Promise<string[]> {
   // Initialize submodules unless explicitly opted out. The check is free
   // when `.gitmodules` is absent (access-based short-circuit), so repos
   // without submodules pay nothing. Default-on matches git's own intent
@@ -364,11 +377,19 @@ async function finishWorktreeSetup(
     await initSubmodules(worktreePath, request.remoteEnv);
   }
 
-  const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  const { copied, warnings: copyWarnings } = await copyConfiguredFiles(
+    repoPath,
+    worktreePath,
+    worktreeConfig?.copyFiles ?? []
+  );
   // Before postCreate, so a setup command that edits a copy leaves it counted as work.
   await recordUntrackedCopies(toWorktreePath(worktreePath), repoPath, copied);
   // Before postCreate, so a setup command (a cache warm-up) writes into the shared path.
-  await linkConfiguredFiles(repoPath, worktreePath, worktreeConfig?.linkFiles ?? []);
+  const linkWarnings = await linkConfiguredFiles(
+    repoPath,
+    worktreePath,
+    worktreeConfig?.linkFiles ?? []
+  );
 
   if (worktreeConfig?.postCreate?.length && setupExecutor) {
     await setupExecutor({
@@ -384,6 +405,7 @@ async function finishWorktreeSetup(
   // setup lock is still held: no adopter can start git work in the checkout
   // and contend with the refresh for the index lock.
   await refreshIndex(worktreePath);
+  return [...copyWarnings, ...linkWarnings];
 }
 
 /**
@@ -607,7 +629,7 @@ async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
   remote: WorktreeStart,
-  request: SyncRequest,
+  request: Pick<IsolationRequest, 'remoteEnv'>,
   /** The setting that named the base when the definitions were read with these inputs. */
   source: BaseBranchSource | undefined
 ): Promise<string> {
@@ -638,35 +660,34 @@ async function ensureStartCommit(
  *   fallback to default.
  * - If `base` is omitted: Auto-detects the default branch via git.
  *
- * All sync failures are fatal — creating a worktree from an unknown
- * start-point risks branching from the wrong commit.
+ * A failed fetch is fatal: an unknown start-point risks branching from the wrong commit.
+ * A clone git refuses to fast-forward is not, since the cut does not read it.
  */
-type SyncRequest = Pick<IsolationRequest, 'landing' | 'remoteEnv'>;
-
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   base: { branch: string; source: BaseBranchSource | undefined } | undefined,
   remote: string,
-  { landing, remoteEnv }: SyncRequest
+  { remoteEnv }: Pick<IsolationRequest, 'remoteEnv'>
 ): Promise<string> {
   try {
     getLog().debug(
       { repoPath, branch: base?.branch ?? 'auto-detect', remote },
       'workspace_sync_starting'
     );
-    // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
-    // locally registered repository is the operator's checkout: it is only fetched,
-    // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
-    // branch is only fetched too (see `landing` on the request).
-    const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
+    // A clone Archon manages follows its base while it holds no work of its own. A locally
+    // registered repository is the operator's checkout: it is only fetched, never moved.
     const { branch } = await syncWorkspace(repoPath, base ? toBranchName(base.branch) : undefined, {
-      mode: reset ? 'reset' : 'fetch-only',
+      mode: isInsideArchonWorkspaces(repoPath) ? 'fast-forward' : 'fetch-only',
       remote,
       env: remoteEnv,
     });
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;
   } catch (error) {
+    if (error instanceof CheckoutNotMovedError) {
+      getLog().warn({ err: error, repoPath, remote }, 'workspace_checkout_not_moved');
+      return error.branch;
+    }
     // The named branch is proven absent: the fix is the setting that named it.
     if (error instanceof ConfiguredBaseBranchNotFoundError)
       throw new ConfiguredBaseBranchNotFoundError(
@@ -685,9 +706,10 @@ async function syncWorkspaceBeforeCreate(
 
 /**
  * Copy the files the operator listed under `worktree.copyFiles`, returning the
- * destinations copied. A copy of a file the repository does not ignore shows as
- * untracked; the caller records it so merged cleanup does not count it as work while
- * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
+ * destinations copied and a warning for each copy that failed or was refused. A copy of
+ * a file the repository does not ignore shows as untracked; the caller records it so
+ * merged cleanup does not count it as work while it stays unchanged
+ * (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it
@@ -705,49 +727,31 @@ async function copyConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<string[]> {
+): Promise<{ copied: string[]; warnings: string[] }> {
   // Only what the operator explicitly configured. Set deduplicates a repeated entry.
   const copyFiles = [...new Set(configuredFiles)];
-  if (copyFiles.length === 0) return [];
+  if (copyFiles.length === 0) return { copied: [], warnings: [] };
 
-  // Copy files - errors are handled inside copyWorktreeFiles, but wrap in
-  // try/catch for defense against unexpected errors
-  try {
-    const copied = await copyWorktreeFiles(canonicalRepoPath, worktreePath, copyFiles);
-    if (copied.length > 0) {
-      getLog().debug({ worktreePath, copiedCount: copied.length }, 'worktree_files_copied');
-    }
-
-    // Log summary if some files were configured but not all were copied
-    const attemptedCount = copyFiles.length;
-    const copiedCount = copied.length;
-    if (copiedCount < attemptedCount) {
-      getLog().warn({ worktreePath, copiedCount, attemptedCount }, 'worktree_file_copy_partial');
-    }
-    return copied.map(entry => entry.destination);
-  } catch (error) {
-    // Should not happen as copyWorktreeFiles handles errors internally,
-    // but guard against unexpected errors
-    getLog().error({ err: error, worktreePath }, 'worktree_file_copy_failed');
-    return [];
+  const { copied, problems } = await copyWorktreeFiles(canonicalRepoPath, worktreePath, copyFiles);
+  if (copied.length > 0) {
+    getLog().debug({ worktreePath, copiedCount: copied.length }, 'worktree_files_copied');
   }
+  return {
+    copied: copied.map(entry => entry.destination),
+    warnings: problems.map(problem => copyWarning(problem, configuredFiles)),
+  };
 }
 
-/** Link `worktree.linkFiles`; `linkWorktreeFiles` logs each entry it could not link. */
+/** Link `worktree.linkFiles`, returning a warning for each entry that could not be linked. */
 async function linkConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<void> {
+): Promise<string[]> {
   const linkFiles = [...new Set(configuredFiles)];
-  if (linkFiles.length === 0) return;
-  const linked = await linkWorktreeFiles(canonicalRepoPath, worktreePath, linkFiles);
-  if (linked.length < linkFiles.length) {
-    getLog().warn(
-      { worktreePath, linkedCount: linked.length, attemptedCount: linkFiles.length },
-      'worktree_file_link_partial'
-    );
-  }
+  if (linkFiles.length === 0) return [];
+  const problems = await linkWorktreeFiles(canonicalRepoPath, worktreePath, linkFiles);
+  return problems.map(problem => linkWarning(problem, configuredFiles));
 }
 
 /**

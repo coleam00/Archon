@@ -18,6 +18,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import {
   updatedUserAiPrefsResponseSchema,
   userAiPrefsResponseSchema,
@@ -47,6 +48,7 @@ const userAiPrefsGetRoute = createRoute({
 const userAiPrefsTiersRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/tiers',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Update the current web user’s model-tier presets (per-key merge; null unsets)',
   request: {
@@ -69,6 +71,7 @@ const userAiPrefsTiersRoute = createRoute({
 const userAiPrefsAliasesRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/aliases',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Update the current web user’s @custom aliases (per-key merge; null unsets)',
   request: {
@@ -91,6 +94,7 @@ const userAiPrefsAliasesRoute = createRoute({
 const userAiPrefsDefaultRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/default',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary:
     'Set (or clear with null) the current web user’s default assistant + default chat model (written atomically; omitted model clears any pin)',

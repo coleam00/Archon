@@ -49,8 +49,8 @@ import {
   type RunCommand,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
-import { installTimer } from './trigger-schedule';
-import { captureCli } from '../test-support/command';
+import { installTimer, scheduleTimer } from './trigger-schedule';
+import { captureCli, captureCommand } from '../test-support/command';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** The binding of a generated event file as the GitHub source plugin runs it. */
@@ -1417,6 +1417,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       rescheduled: [sweep],
       scheduled: [],
       notScheduled: [],
+      left: [],
     });
     expect(applied.events.removed).toEqual([openedId]);
   });
@@ -1484,7 +1485,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readFile(sweep, 'utf8')).toBe(edited);
 
     await writePack(UPDATED);
-    await writeFile(sweep, edited.replace('1200', '"often"'));
+    // The key is part of the match: a random id or digest above it can hold 1200 too.
+    await writeFile(sweep, edited.replace('"intervalSeconds": 1200', '"intervalSeconds": "often"'));
     await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 
@@ -1822,6 +1824,230 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const applied = await appliedOf(() => apply(schedules, { json: true }));
     expect(applied.out.unchanged).toEqual([basename(sweep)]);
     expect(await readFile(sweep, 'utf8')).toBe(compact);
+  });
+
+  describe('a binding the operator removed stays off, whatever its kind', () => {
+    /** Run-ended, asks-settled, fire-only and timer bindings, in one version of the pack. */
+    const version = (mode: string, outcomes: string, seconds: number, more = '') =>
+      `${RUN_ENDED_DECLARATION.replace('[planned, blocked]', outcomes)
+        .replace('mode: fast', `mode: ${mode}`)
+        .concat(ASKS_SETTLED_DECLARATION.replace('bindings:\n', ''))}  drain:
+    workflow: fixture-sweep
+    resource: drain-${mode}
+    overlap: queue
+  sweep:
+    workflow: fixture-sweep
+    resource: sweep
+    overlap: skip
+    schedule: { interval_seconds: ${String(seconds)} }
+${more}`;
+    const ONE = version('fast', '[planned]', 300);
+    const GAINED = `  gained:
+    workflow: fixture-build
+    resource: build
+    overlap: queue
+    run_ended: { workflow: fixture-plan, outcome: blocked }
+    inputs: { plan: { result: /plan }, issue: { input: issue } }
+`;
+    const idIn = (name: string) => /-widgets-(build-again|[a-z]+)-/.exec(name)?.[1] ?? name;
+    const registered = async () =>
+      (await readdir(join(root, 'home', 'triggers')).catch(() => [])).map(idIn).sort();
+    const applied = (schedules: NativeScheduleOptions, extra: Partial<PackBindingsOptions> = {}) =>
+      appliedOf(() => apply(schedules, { json: true, ...extra }));
+    /** Runs a printed `archon trigger` command, on the scratch scheduler. */
+    const run = async (command: string, schedules: NativeScheduleOptions) => {
+      const [, ...words] = (command.match(/'[^']*'|\S+/g) ?? []).map(word =>
+        word.replaceAll("'", '')
+      );
+      const [, action, operation, , file] = words;
+      const { status, output } =
+        action === 'schedule'
+          ? await captureCommand({}, async () =>
+              scheduleTimer({
+                operation: operation as 'install' | 'remove',
+                config: triggerConfigSchema.parse(JSON.parse(await readFile(file ?? '', 'utf8'))),
+                configPath: file ?? '',
+                schedules,
+                assertKnownRunAsUser: async () => {},
+              })
+            )
+          : await captureCli([...words, '--cwd', cwd]);
+      if (status !== 0) throw new Error(output);
+    };
+    /** Turns a registered trigger file off by its binding id, which is its name. */
+    const removeTrigger = async (id: string, schedules: NativeScheduleOptions) => {
+      for (const name of await readdir(join(root, 'home', 'triggers')))
+        if (idIn(name) === id)
+          await run(`archon trigger remove ${basename(name, '.json')}`, schedules);
+    };
+    /** Schedules the timer with the command an apply prints, and unschedules it again. */
+    const scheduledByHand = async (schedules: NativeScheduleOptions) => {
+      const sweep = join(out, await fileFor('sweep'));
+      await run(`archon trigger schedule install --config '${sweep}'`, schedules);
+      expect(await firedFiles(schedules)).toEqual([sweep]);
+      await run(`archon trigger schedule remove --config '${sweep}'`, schedules);
+    };
+    /** Applies `ONE`, schedules its timer by hand, then removes `ids` and the timer again. */
+    const removing = async (schedules: NativeScheduleOptions, ...ids: string[]) => {
+      await writePack(ONE);
+      await apply(schedules);
+      for (const id of ids) await removeTrigger(id, schedules);
+      await scheduledByHand(schedules);
+    };
+    const leftIn = ({ left, timers }: Awaited<ReturnType<typeof applied>>) =>
+      [...left, ...timers.left].map(({ name }) => idIn(name)).sort();
+
+    /** One apply, which a dry run beforehand must plan alike and print with each command. */
+    const previewed = async (schedules: NativeScheduleOptions, schedule: boolean) => {
+      const planned = await applied(schedules, { schedule, dryRun: true });
+      logSpy.mockClear();
+      await apply(schedules, { schedule, dryRun: true });
+      const printed = logSpy.mock.calls.flat().join('\n');
+      const result = await applied(schedules, { schedule });
+      expect(planned).toEqual({ ...result, dryRun: true, unchecked: planned.unchecked });
+      for (const { name, register } of [...result.left, ...result.timers.left])
+        for (const said of [`left out: ${name} `, register]) expect(printed).toContain(said);
+      return result;
+    };
+
+    it.each([
+      ['nothing', ONE, []],
+      [
+        'an input, an outcome and the interval, and gained a binding',
+        version('slow', '[blocked]', 600, GAINED.replace('blocked', 'planned')),
+        ['gained'],
+      ],
+    ] as const)(
+      'when the pack changed %s, and the output names each',
+      async (_case, next, gained) => {
+        const { schedules } = scheduler();
+        await removing(schedules, 'build', 'build-again', 'drain');
+        await writePack(next);
+        const first = await previewed(schedules, false);
+        expect(first.added.map(idIn)).toEqual([...gained]);
+        expect(first.new.map(idIn)).toEqual([...gained]);
+        const second = await previewed(schedules, true);
+        expect(second.added).toEqual([]);
+        for (const result of [first, second]) {
+          expect(leftIn(result)).toEqual(['build', 'build-again', 'drain', 'sweep']);
+          expect(result.timers).toMatchObject({ scheduled: [], notScheduled: [] });
+        }
+        expect(await firedFiles(schedules)).toEqual([]);
+        expect(await registered()).toEqual([...gained]);
+      }
+    );
+
+    it('until its command is run, which brings back that one only', async () => {
+      const { schedules } = scheduler();
+      await removing(schedules, 'build', 'build-again', 'drain');
+      const { left } = await applied(schedules);
+      const build = left.find(({ name }) => idIn(name) === 'build');
+      await run(build?.register ?? '', schedules);
+      await writePack(version('slow', '[planned]', 300));
+      expect(leftIn(await applied(schedules, { schedule: true }))).toEqual([
+        'build-again',
+        'drain',
+        'sweep',
+      ]);
+      const [entry, ...others] = await runEndedIn(join(root, 'home', 'triggers'));
+      expect(others).toEqual([]);
+      expect(entry?.binding.launch.inputs).toMatchObject({ mode: 'slow' });
+
+      const [timer] = (await applied(schedules)).timers.left;
+      await run(timer?.register ?? '', schedules);
+      expect(await firedFiles(schedules)).toEqual([timer?.file ?? '']);
+      expect(leftIn(await applied(schedules))).toEqual(['build-again', 'drain']);
+    });
+
+    it('also when a release that marked no trigger copy applied it, told from what was never applied', async () => {
+      const { schedules } = scheduler();
+      const OPENED = PACK.slice(PACK.indexOf('  opened:'));
+      await writePack(ONE + OPENED);
+      await apply(schedules);
+      for (const id of ['build', 'drain']) await removeTrigger(id, schedules);
+      const live = await tree(join(root, 'home', 'triggers'));
+      for (const name of await readdir(out)) {
+        const { pack, ...document } = (await readJson(name)) as { pack: { applied?: boolean } };
+        const { applied: _applied, ...unmarked } = pack;
+        if (name.includes('-opened-')) continue;
+        await writeFile(join(out, name), fileText({ ...document, pack: unmarked }));
+      }
+      await writePack(version('fast', '[planned]', 300, GAINED + OPENED));
+      const result = await applied(schedules);
+      // A fire-only copy may never have been registered.
+      expect(leftIn(result)).toEqual(['build']);
+      expect(result.new.map(idIn).sort()).toEqual(['drain', 'gained']);
+      expect(await tree(join(root, 'home', 'triggers'))).toMatchObject(live);
+
+      await removeTrigger('drain', schedules);
+      expect(leftIn(await applied(schedules))).toEqual(['build', 'drain']);
+    });
+
+    it('also when it was added and removed by hand before the first apply, which adds the rest', async () => {
+      const { schedules } = scheduler();
+      await writePack(ONE);
+      await apply(schedules, { apply: false });
+      for (const id of ['build-planned', 'drain'])
+        await run(`archon trigger add '${join(out, await fileFor(id))}'`, schedules);
+      await removeTrigger('build', schedules);
+      await scheduledByHand(schedules);
+      // Writing the files again keeps the record.
+      await apply(schedules, { apply: false, force: true });
+      const result = await previewed(schedules, true);
+      expect(leftIn(result)).toEqual(['build', 'sweep']);
+      expect(result.added.map(idIn)).toEqual(['build-again']);
+      expect(result.new).toEqual([]);
+      expect(await registered()).toEqual(['build-again', 'drain']);
+    });
+
+    it('and what was never offered, or failed to install, is not taken for removed', async () => {
+      const { schedules, register } = scheduler();
+      await writePack(ONE);
+      await apply(schedules, { apply: false });
+      const first = await applied(schedules);
+      expect(leftIn(first)).toEqual([]);
+      expect(await registered()).toEqual(['build', 'build-again', 'drain']);
+
+      const recording = schedules.runCommand;
+      schedules.runCommand = async (_executable, args) => {
+        if (args[0] === register) throw new Error('no scheduler here');
+      };
+      await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
+      schedules.runCommand = recording;
+      const again = await applied(schedules, { schedule: true });
+      expect(leftIn(again)).toEqual([]);
+      expect(again.timers.scheduled).toHaveLength(1);
+
+      // Written before the apply that gains it, it is still new.
+      await writePack(version('fast', '[planned]', 300, GAINED));
+      await apply(schedules, { apply: false, force: true });
+      expect((await applied(schedules)).new.map(idIn)).toEqual(['gained']);
+      expect(await applied(schedules)).toMatchObject({
+        ...{ added: [], replaced: [], rewritten: [], left: [] },
+        out: { added: [], replaced: [], rewritten: [] },
+      });
+    });
+
+    it('and dropping the edit of its --out copy does not forget the removal', async () => {
+      const { schedules } = scheduler();
+      await removing(schedules, 'build');
+      for (const id of ['build-planned', 'sweep']) {
+        const file = await fileFor(id);
+        const document = (await readJson(file)) as { binding: object };
+        const binding = { ...document.binding, resource: 'mine' };
+        await writeFile(join(out, file), fileText({ ...document, binding }));
+      }
+      const { out: files } = await applied(schedules);
+      expect(files.edited).toHaveLength(2);
+      for (const { drop } of files.edited) {
+        expect(drop).not.toContain('delete');
+        expect(drop).not.toContain('--labellers');
+      }
+      await apply(schedules, { apply: false, only: 'build,sweep', force: true });
+      const result = await applied(schedules, { schedule: true });
+      expect(result.out.edited).toEqual([]);
+      expect(leftIn(result)).toEqual(['build', 'sweep']);
+    });
   });
 
   it('reports a new timer without --schedule and installs nothing', async () => {

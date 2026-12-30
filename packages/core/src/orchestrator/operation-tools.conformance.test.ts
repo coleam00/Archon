@@ -6,8 +6,8 @@
  * call builds the tools for that user, as a chat turn does.
  */
 import { expect, test } from 'bun:test';
+import { rm } from 'node:fs/promises';
 import { nativeToolInputParser } from '@archon/provider-contract';
-import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { NativeTool } from '@archon/providers/types';
 import type { Refusal } from '../operations/operation';
 import {
@@ -42,36 +42,53 @@ async function callTool(
 
 /**
  * The chat tool runs inside the server, so on a server started with `--no-wake` the reply to
- * an answer must not say this host continues the run: it names the wakers and the resume.
+ * an answer or a signal must not say this host continues the run: it says whether another
+ * waker does, and how to go on when none is known to.
  */
-function noWakeServerAnswer(host: ConformanceHost): void {
-  test('on a server that wakes no runs, an answer and the no_waker item name the same wakers, and the resume command', async () => {
-    const run = await host.store.createWorkflowRun({
+function noWakeServerContinuation(host: ConformanceHost): void {
+  const pausedAt = new Date();
+  const waits = {
+    attention: { kind: 'attention', form: 'approval', message: 'Ship it?' },
+    event: {
+      kind: 'event',
+      event: 'checks.complete',
+      resumeAt: new Date(pausedAt.getTime() + 3_600_000).toISOString(),
+    },
+  } as const;
+
+  /** Pause a fresh run at `kind`, then answer or signal it: its id and what the tool returned. */
+  async function moveRun(tools: readonly NativeTool[], kind: keyof typeof waits) {
+    const { id: runId } = await host.store.createWorkflowRun({
       workflow_name: 'ship',
       user_message: '',
       codebase_id: host.codebaseId,
-      item_key: 'no-wake-answer',
     });
-    await host.store.claimPendingWorkflowRun(run.id);
+    await host.store.claimPendingWorkflowRun(runId);
     await host.store.pauseWorkflowRunForWait(
-      run.id,
+      runId,
       {
         owner: 'node',
         nodeId: 'review',
-        kind: 'attention',
-        form: 'approval',
         pauseId: 'first',
-        waitingSince: new Date().toISOString(),
-        message: 'Ship it?',
+        waitingSince: pausedAt.toISOString(),
+        ...waits[kind],
       },
       { kind: 'started', stepName: 'review' }
     );
-    const item = await readAttentionQueueItem(host.deps.queue, run.id);
-    if (item === null || item === undefined) throw new Error('the wait is not in the queue');
+    const ref = `${runId}:first`;
+    const outcome =
+      kind === 'attention'
+        ? await callTool(tools, 'attentionAnswer', { ref, choose: ['approve'] })
+        : await callTool(tools, 'waitSignal', { ref });
+    return { runId, outcome };
+  }
+
+  test('on a server that wakes no runs, an answer and a signal say whether another waker continues the run', async () => {
     // Loaded only now, so the database they open is the scratch home's.
     const { operatorAttentionQueue } = await import('../operations/attention-queue');
     const { createWorkflowHostStore } = await import('../workflows/sql-host');
-    // As the server builds them: the queue and the answer from one host fact.
+    const { recordWakePass, wakerPassPath } = await import('../workflows/wake-last-pass');
+    // As the server builds them: the queue and the continuation from one host fact.
     const hostWaking = 'no_wake_server';
     const queue = operatorAttentionQueue(
       host.store,
@@ -84,32 +101,46 @@ function noWakeServerAnswer(host: ConformanceHost): void {
       { kind: 'operator' },
       'chat_tool'
     );
-    const answer = await callTool(tools, 'attentionAnswer', {
-      ref: item.ref,
-      choose: ['approve'],
-    });
-    expect(answer).toMatchObject({
-      ok: true,
-      result: {
-        answered: 'run',
-        runId: run.id,
-        continuation: {
-          kind: 'not_scheduled',
-          // The server the chat runs in is the install's server, so it names no `archon serve`.
-          wakeWith: ['archon workflow wake schedule install'],
-          resumeCommand: `archon workflow resume --run ${run.id}`,
-        },
-      },
-    });
-    // The answered run is now due, and the scratch home has no waker record, so the queue's
-    // no_waker item lists it (among other fixtures' runs), naming the wakers the answer named.
+    // The server the chat runs in is the install's server, so it names no `archon serve`.
+    const wakeWith = ['archon workflow wake schedule install', 'archon workflow wake --watch'];
+    const expectContinuation = async (kind: string, commands: boolean): Promise<string[]> => {
+      const moved = [await moveRun(tools, 'attention'), await moveRun(tools, 'event')];
+      for (const { runId, outcome } of moved) {
+        if (!outcome.ok) throw new Error(JSON.stringify(outcome.refusal));
+        const { runId: signalled = runId, ...continuation } = (
+          outcome.result as { continuation: { runId?: string } }
+        ).continuation;
+        expect(signalled).toBe(runId);
+        expect(continuation as object).toEqual(
+          commands
+            ? { kind, wakeWith, resumeCommand: `archon workflow resume --run ${runId}` }
+            : { kind }
+        );
+      }
+      return moved.map(({ runId }) => runId);
+    };
+
+    // The scratch home has no waker record, so the queue's no_waker item lists both runs, now
+    // due (among other fixtures' runs), naming the wakers the results named.
+    const due = await expectContinuation('not_scheduled', true);
     const noWaker = (await queue.itemsWithoutRun?.())?.find(
       found => 'kind' in found && found.kind === 'no_waker'
     );
     expect(noWaker).toMatchObject({
-      continuations: expect.arrayContaining([expect.objectContaining({ runId: run.id })]),
-      wakeWith: ['archon workflow wake schedule install'],
+      continuations: expect.arrayContaining(due.map(runId => expect.objectContaining({ runId }))),
+      wakeWith,
     });
+
+    try {
+      // A one-shot wake may run again, and nothing here knows when.
+      await recordWakePass('once', true, []);
+      await expectContinuation('waker_unknown', true);
+      await recordWakePass('watch', true, []);
+      await expectContinuation('scheduled', false);
+    } finally {
+      await rm(wakerPassPath('once'), { force: true });
+      await rm(wakerPassPath('watch'), { force: true });
+    }
   });
 }
 
@@ -128,6 +159,6 @@ runOperatorConformance(
       },
     };
   },
-  [noWakeServerAnswer],
+  [noWakeServerContinuation],
   { signsIn: true, transcribed: true }
 );

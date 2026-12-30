@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { BaseRunDefinitions } from '../schemas/run-metadata';
+import type { BaseRunDefinitions } from '../schemas/run-definitions';
 import { withChildDefinitions } from './child-definitions';
 
 const track = trackTempRoots();

@@ -33,8 +33,13 @@ import {
   type DamagedStartReceipt,
   type IResourceStartStore,
   type StartBindingInspection,
+  type StartNotPrepared,
 } from '../resource-start-store';
-import type { OpenRestart, StartStanding } from '../schemas/start-acceptance';
+import {
+  RefusedStartWithdrawnError,
+  type OpenRestart,
+  type StartStanding,
+} from '../schemas/start-acceptance';
 import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
@@ -76,8 +81,9 @@ type ReceiptOperations = Pick<
   | 'getStartReceipt'
   | 'listStartReceipts'
   | 'listPendingStartBindings'
+  | 'listStartsNotPrepared'
   | 'claimStartBindingPreparation'
-  | 'withdrawUnpreparedStart'
+  | 'withdrawStartBinding'
   | 'completeStartBindingPreparation'
   | 'failStartBindingPreparation'
   | 'resetStartBindingPreparation'
@@ -96,6 +102,19 @@ export function createReceiptOperations(
     for (const path of await documentPaths(root, kind))
       rows.push(schema.parse(await readJson(join(root, path))));
     return rows;
+  }
+  /** Every receipt document, each read on its own, so one that does not read hides no other. */
+  async function receiptDocuments(): Promise<
+    { path: string; read: ReceiptDocument | { unread: unknown } }[]
+  > {
+    const documents: { path: string; read: ReceiptDocument | { unread: unknown } }[] = [];
+    for (const path of await documentPaths(root, 'receipts'))
+      try {
+        documents.push({ path, read: readReceiptDocument(await readJson(join(root, path)), path) });
+      } catch (unread) {
+        documents.push({ path, read: { unread } });
+      }
+    return documents;
   }
   /**
    * The receipt that retried each refused binding of `row`, by binding id: one whose
@@ -117,7 +136,7 @@ export function createReceiptOperations(
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
-    const { startOverrides, refusal, withdrawnAt, ...stored } = item;
+    const { startOverrides, refusal, withdrawnAt, withdrawal, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
@@ -127,6 +146,7 @@ export function createReceiptOperations(
     return {
       ...inspection,
       ...(refusal === undefined ? {} : { refusal }),
+      ...(withdrawal === undefined ? {} : { withdrawal }),
       requestId,
       requestStatus,
       withdrawn: startWithdrawn({ withdrawnAt, requestStatus }),
@@ -229,6 +249,11 @@ export function createReceiptOperations(
             : deliveryPathFor(input.receipt.sourceInstanceId, input.receipt.deliveryId);
         const replay = await replayed(tx, input, deliveryPath);
         if (replay) return replay;
+        const { retries } = input.receipt;
+        if (retries !== undefined)
+          for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
+            if ((await tx.binding({ receiptId: retries, bindingId }))?.withdrawnAt !== undefined)
+              throw new RefusedStartWithdrawnError(retries, bindingId);
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,
@@ -324,23 +349,19 @@ export function createReceiptOperations(
       ),
     listPendingStartBindings: options =>
       query(async tx => {
-        // Each receipt, and each binding of it, is read on its own: one damaged document or
-        // binding must not hide every host's pending bindings.
+        // One damaged document or binding must not hide every host's pending bindings.
         const damaged: DamagedStartReceipt[] = [];
         const rows: { binding: Binding; createdAt: string }[] = [];
         const wanted = options.receiptIds && new Set(options.receiptIds);
-        for (const path of await documentPaths(root, 'receipts')) {
-          let read: ReceiptDocument;
-          try {
-            read = readReceiptDocument(await readJson(join(root, path)), path);
-          } catch (error) {
+        for (const { path, read } of await receiptDocuments()) {
+          if ('unread' in read) {
             if (wanted) continue;
             damaged.push({
               document: path,
               // It fails every host's drain until it reads, so the text says what clears it.
               error: new Error(
                 `Invalid start receipt document '${path}'; repair or remove that file under the store directory`,
-                { cause: error }
+                { cause: read.unread }
               ),
             });
             continue;
@@ -369,6 +390,38 @@ export function createReceiptOperations(
         );
         return [...damaged, ...bindings];
       }),
+    // An operator's holds do not exist here, so none keeps a start. A document that does not read
+    // is `listPendingStartBindings`' to report.
+    listStartsNotPrepared: () =>
+      query(async () => {
+        const waiting: (StartNotPrepared & { createdAt: string })[] = [];
+        for (const { read } of await receiptDocuments()) {
+          if ('unread' in read) continue;
+          const { id: receiptId, receivedAt, createdAt, bindings } = read.receipt;
+          for (const { bindingId, hostId, status, error, intent } of bindings)
+            if (
+              CLAIMABLE_START_BINDING_STATUSES.includes(status) &&
+              hostId !== null &&
+              error !== null
+            )
+              waiting.push({
+                receiptId,
+                bindingId,
+                hostId,
+                workflow: intent?.launch.workflowName ?? null,
+                reason: error,
+                receivedAt,
+                createdAt,
+              });
+        }
+        return waiting
+          .sort(
+            (a, b) =>
+              compareCodeUnits(a.createdAt, b.createdAt) ||
+              compareCodeUnits(a.bindingId, b.bindingId)
+          )
+          .map(({ createdAt: _, ...start }) => start);
+      }),
     claimStartBindingPreparation: input =>
       write(async tx => {
         const item = await tx.binding(input);
@@ -377,15 +430,23 @@ export function createReceiptOperations(
         item.ownerId = input.ownerId;
         return true;
       }),
-    // `complete`, as the SQL store's `withdrawUnpreparedStart` says why.
-    withdrawUnpreparedStart: input =>
+    // `complete`, as the SQL store's `withdrawStartBinding` says why.
+    withdrawStartBinding: ({ from, act, ...input }) =>
       write(async tx => {
         const item = await tx.binding(input);
-        if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        if (!item) return false;
+        if (from === 'refused') {
+          const receipt = await tx.receipt(input.receiptId);
+          if (item.status !== 'rejected' || !receipt) return false;
+          if ((await retriedBy(receipt)).has(item.bindingId)) return false;
+        } else {
+          if (!CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+          item.error = null;
+        }
         item.status = 'complete';
         item.withdrawnAt = new Date().toISOString();
+        item.withdrawal = { at: item.withdrawnAt, ...act };
         item.ownerId = null;
-        item.error = null;
         return true;
       }),
     completeStartBindingPreparation: input =>
@@ -422,6 +483,7 @@ export function createReceiptOperations(
         if (!item) return false;
         item.status = 'pending';
         item.ownerId = null;
+        item.error = input.problem ?? null;
         return true;
       }),
     replaceStartBindingIntent: input =>

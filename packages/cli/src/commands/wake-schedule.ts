@@ -23,6 +23,7 @@ import {
   archonCommand,
   WAKE_SCHEDULE_INSTALL_COMMAND,
   WAKE_SCHEDULE_REMOVE_ARGS,
+  WAKE_WATCH_ARGS,
   wakeScheduleInstallArgs,
 } from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
@@ -44,6 +45,7 @@ import {
   NativeScheduleUnsupportedError,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
+import type { PlainExit } from '../utils/exit-codes';
 
 // Owned by the engine (`wake-schedule-commands`), whose `no_waker` attention item names it too.
 export { WAKE_SCHEDULE_INSTALL_COMMAND };
@@ -69,7 +71,7 @@ export function workflowWakeScheduleConfig(
   const [executable, ...prefix] = scheduledCliProgramArguments();
   return {
     id,
-    programArguments: [executable, ...prefix, 'workflow', 'wake', '--watch', '--json'],
+    programArguments: [executable, ...prefix, ...WAKE_WATCH_ARGS, '--json'],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: archonHomeIdentity(archonHome),
     archonHome,
@@ -392,7 +394,10 @@ function parseOperation(args: string[]): Operation {
 }
 
 /** `args` starts at `schedule`. */
-export async function workflowWakeScheduleCommand(args: string[], values: Values): Promise<number> {
+export async function workflowWakeScheduleCommand(
+  args: string[],
+  values: Values
+): Promise<PlainExit> {
   const json = values.json === true;
   try {
     const operation = parseOperation(args);
