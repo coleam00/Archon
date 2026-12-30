@@ -87,6 +87,7 @@ import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { endFailuresAfter, recordOutlasted } from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
+import { closeRefusalsMovedOnBy } from './replaced-starts';
 import { newRunMetadata } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { closeAbandonedFailures, takeRefusedRestarts } from './withdrawn-starts';
@@ -140,6 +141,7 @@ export async function insertWorkflowRun(
       origin,
       itemId
     );
+    await closeRefusalsMovedOnBy(query, row.id);
     return normalizeWorkflowRun(row);
   } catch (error) {
     throw new Error(`Failed to create workflow run: ${(error as Error).message}`, {

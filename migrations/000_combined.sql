@@ -1055,6 +1055,12 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdra
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_proof TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_run_id TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_node_path TEXT;
+-- When later work replaced a refused start, and the id of that work: a run on its item, or a later
+-- start of its timer or of the same restart (a start's id is its run's id). Its preparation_status
+-- is 'complete' then, as a withdrawn one's is, and it keeps its refusal and preparation_error. No
+-- foreign key: the end outlives the run.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS replaced_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS replaced_by UUID;
 -- The start's id, given when it is recorded and kept as its request's and its run's, also when it
 -- is prepared again. NULL on a binding that matched nothing, and on a start an older binary
 -- recorded until a drain sends its queued request back to preparation, which stores that id.
@@ -1181,11 +1187,12 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
 
 -- The runs a refused start saw on the items with its key when it was refused, and below their
 -- steps, copied in the write that records the refusal, as an end's are: the refusal still
--- stops its item until work it did not see starts there (`refusalStanding`). The marker
--- runs_seen_recorded says the copy was made, since an empty copy is valid. NULL means an
--- older binary recorded the refusal; it is read by that binary's rule, a step started on the
--- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
--- the row.
+-- stops its item until work it did not see starts there (`laterWorkOn`). The marker
+-- runs_seen_recorded says a binary that copies them wrote the refusal, since an empty copy is
+-- valid; one on no item sees none and is marked too. NULL means an older binary recorded the
+-- refusal; it is read by that binary's rule: a step started on the item after the refusal row was
+-- written, or, on no item, any later start of its binding. run_id has no foreign key, so run
+-- cleanup keeps the row.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
 -- The runs a refused start saw on its items, copied in the transaction that records the refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (

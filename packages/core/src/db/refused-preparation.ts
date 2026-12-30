@@ -16,6 +16,7 @@ import type { StoppedRefusal } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
+import { closeRefusalsReplacedByStart } from './replaced-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
@@ -32,6 +33,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
   return getDatabase().withTransaction(async query => {
     if (!(await markRejected(query, input))) return false;
     await recordRefusalRunsSeen(query, input);
+    await closeRefusalsReplacedByStart(query, input.receiptId);
     const row = (
       await query<{ intent: unknown }>(
         'SELECT intent FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',

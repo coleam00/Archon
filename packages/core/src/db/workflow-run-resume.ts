@@ -62,6 +62,7 @@ import {
 import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
+import { closeRefusalsMovedOnBy } from './replaced-starts';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
@@ -396,6 +397,7 @@ async function casResumeRun(
 
   if (result.rowCount === 0) return undefined;
   for (const event of events) await insertWorkflowEvent(query, event);
+  await closeRefusalsMovedOnBy(query, id);
   const selected = await query<WorkflowRunRow>(
     'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
     [id]

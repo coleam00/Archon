@@ -336,6 +336,8 @@ export const refusedStartSchema = z
      * cause is `restart`): it is started again by restarting that run, not by a trigger.
      */
     restartOf: z.string().optional(),
+    /** A timer made this start, so the next start of its rule replaces it. Left out otherwise. */
+    timer: z.boolean().optional(),
     /**
      * `archon start retry` can start it again: from the start it recorded, or from the kept
      * message its source refused (`refusalRetryable`). False for a start refused while its
@@ -438,15 +440,14 @@ const refusedStartItemSchema = z
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
-     * that run's stop shows it too): one on another item, or one on this item once a later
-     * step moved it on or its failure ended, or always when the binding itself cannot start, when `binding` names
-     * the file, why and the fix. While a stop on its item is listed, it shows on that stop
+     * that run's stop shows it too): one on another item, or one on this item once that stop no
+     * longer shows it. When the binding itself cannot start, `binding` names the file, why and the
+     * fix. While a stop on its item is listed, it shows on that stop
      * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
-     * than a sibling start of the same end, or a later start of the same binding on it, closes it.
-     * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
-     * start, shown once per binding; any later start of that binding, a retry included, closes it.
-     * An operator's start on no item is shown by itself, until it is retried. Either closes too
-     * when an operator withdraws it (`startWithdraw`), which no start on an item does.
+     * than a sibling start of the same end closes it. One a timer made (`timer`) is closed by the
+     * next start of its rule, refused or not, on an item and on none. Any other that names no item
+     * (`itemKey` null) is shown by itself, until it is retried or an operator withdraws it
+     * (`startWithdraw`), which no start on an item is.
      */
     start: refusedStartSchema,
     /**
@@ -460,7 +461,7 @@ const refusedStartItemSchema = z
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item closes it, and so does the next start of its rule when a timer made it (`timer`); `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z

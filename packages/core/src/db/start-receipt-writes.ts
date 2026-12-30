@@ -3,6 +3,7 @@ import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/b
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import {
   ItemStartsMovedError,
+  RefusedStartReplacedError,
   RefusedStartWithdrawnError,
 } from '@archon/workflows/schemas/start-acceptance';
 import {
@@ -39,7 +40,8 @@ import {
 } from './item-stops';
 import { keepMessage, settleKeptMessages } from './kept-messages';
 import { recordRefusalRunsSeen } from './refused-starts';
-import { firstReceiptOf } from './retry-chain';
+import { closeRefusalsReplacedByStart } from './replaced-starts';
+import { firstReceiptOf, retryingReceiptSql } from './retry-chain';
 import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
 import { takeTurn } from './take-turn';
@@ -65,8 +67,8 @@ import { getLog } from './workflow-run-shared';
  * With `startsSeen`, it is recorded only while its item still has that many receipts
  * (`assertItemUnmoved`).
  * A restart of a run whose earlier restart is open is a replay of that one (`replayedRestart`).
- * A retry is recorded only while the refused start it names was not withdrawn
- * (`assertRefusalNotWithdrawn`).
+ * A retry is recorded only while the refused start it names was neither withdrawn nor replaced
+ * (`assertRefusalOpen`).
  * With `keep`, the message is kept when the binding's source refused it (`keepMessage`); a retry
  * removes the one no refusal needs any more (`settleKeptMessages`).
  */
@@ -107,7 +109,7 @@ export async function acceptStartReceipt(
   const retried = retriedRefusals(input);
   return getDatabase().withTransaction(async query => {
     await assertItemUnmoved(query, input, startsSeen);
-    for (const refused of retried) await assertRefusalNotWithdrawn(query, refused);
+    for (const refused of retried) await assertRefusalOpen(query, refused);
     const accepted =
       (await replayedRestart(query, cause)) ??
       (await insertStartReceipt(
@@ -193,16 +195,27 @@ export async function takeRefusedStartTurn(query: Query, refused: RefusedBinding
   await takeTurn(query, ['refused-start', `${refused.receiptId}:${refused.bindingId}`]);
 }
 
-/** Refuses a retry of a refused start that was withdrawn (`withdrawStartBinding`). */
-async function assertRefusalNotWithdrawn(query: Query, refused: RefusedBinding): Promise<void> {
+/**
+ * Refuses a retry of a refused start that was withdrawn (`withdrawStartBinding`) or that later work
+ * replaced (`closeReplaced`). One retried before that end was seen replays its retry.
+ */
+async function assertRefusalOpen(query: Query, refused: RefusedBinding): Promise<void> {
   await takeRefusedStartTurn(query, refused);
   const { receiptId, bindingId } = refused;
-  const withdrawn = await query<{ start_id: string | null }>(
-    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2 AND withdrawn_at IS NOT NULL',
+  const ended = await query<{ start_id: string | null; replaced_by: string | null }>(
+    `SELECT b.start_id, CAST(b.replaced_by AS TEXT) AS replaced_by
+       FROM remote_agent_start_receipt_bindings b
+      WHERE b.receipt_id = $1 AND b.binding_id = $2
+        AND (b.withdrawn_at IS NOT NULL
+          OR (b.replaced_at IS NOT NULL AND NOT EXISTS (${retryingReceiptSql})))`,
     [receiptId, bindingId]
   );
-  const [row] = withdrawn.rows;
-  if (row) throw new RefusedStartWithdrawnError({ startId: row.start_id, receiptId, bindingId });
+  const [row] = ended.rows;
+  if (row === undefined) return;
+  const start = { startId: row.start_id, receiptId, bindingId };
+  throw row.replaced_by === null
+    ? new RefusedStartWithdrawnError(start)
+    : new RefusedStartReplacedError(start, row.replaced_by);
 }
 
 /**
@@ -457,6 +470,7 @@ export async function insertStartReceipt(
     (await projectWithoutFolder(query, recorded.receipt, bindingId));
   await insertStarts(query, recorded, startIds, projectId);
   await insertEvaluatedBindings(query, recorded, startIds, projectId);
+  await closeRefusalsReplacedByStart(query, recorded.receipt.id);
   await keepRefusedMessage(query, recorded, keep);
   return { receiptId: recorded.receipt.id, replay: false };
 }

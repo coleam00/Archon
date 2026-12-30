@@ -38,6 +38,10 @@ export function startSubject(name: StartName): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** How a refused start that later work ended reads, after its subject: `by` is that run or start. */
+export const replacedStartText = (by: string): string =>
+  `was refused, and later work replaced it: ${by}`;
+
 /**
  * The command that makes the start of binding `bindingId` anew when an operator's command, not a
  * trigger file or a source, made it; undefined for any other start.

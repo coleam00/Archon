@@ -83,6 +83,7 @@ import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
 import { recordRefusalRunsSeen } from './refused-starts';
+import { closeRefusalsReplacedByStart } from './replaced-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { heldIntent } from './install-hold';
@@ -654,6 +655,7 @@ export async function completeStartBindingPreparation(
         ]
       );
       await recordRefusalRunsSeen(query, input);
+      await closeRefusalsReplacedByStart(query, input.receiptId);
       return { status: 'refused', reason: counted.refused };
     }
     // Prepared again after a drain sent it back: its earlier request, withdrawn and detached, has

@@ -27,8 +27,9 @@ export class StartGrantRefusedError extends Error {
 
 /**
  * Whether a refused start still stops its item, as the SQL store's `refusalStanding` decides.
- * `outstanding`: nothing on the item has answered it. `moved_on`: a step it did not see started
- * on the item, or a run it saw was resumed. `held`: something on the item is active or waiting,
+ * `outstanding`: nothing on the item has answered it. `replaced`: later work ended it, which its
+ * record says, and names that run or start. `moved_on`: a step it did not see started
+ * on the item, or a run it saw was resumed, and no end was recorded. `held`: something on the item is active or waiting,
  * as an end is refused on, a run or queued start of its own workflow, observing ones included,
  * or an item it depends on that is open or has a live step (`dependencyHold`). `ended`: an end
  * holds on the item. A start still in preparation holds nothing: which project its checkout is
@@ -37,6 +38,7 @@ export class StartGrantRefusedError extends Error {
  */
 export type RefusalStanding =
   | { state: 'outstanding' }
+  | { state: 'replaced'; by: string }
   | { state: 'moved_on'; runId: string }
   | {
       state: 'held';
@@ -54,6 +56,8 @@ export function refusalStandingText(
   itemKey: string
 ): string {
   switch (standing.state) {
+    case 'replaced':
+      return `later work on item '${itemKey}' replaced it: ${standing.by}`;
     case 'moved_on':
       return `item '${itemKey}' moved on since the refusal: run ${standing.runId} started there`;
     case 'ended':

@@ -13506,6 +13506,7 @@ export interface components {
         workflow: string;
       };
       restartOf?: string;
+      timer?: boolean;
       retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
@@ -13569,7 +13570,7 @@ export interface components {
       /** @enum {string} */
       restart: 'record' | 'binding';
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item closes it, and so does the next start of its rule when a timer made it (`timer`); `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -14441,6 +14442,7 @@ export interface components {
                   }
                 | unknown;
               withdrawn: boolean;
+              replacedBy: string | null;
             }[];
             unread?: string;
           }[];
@@ -14678,6 +14680,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       }[];
@@ -15313,6 +15316,7 @@ export interface components {
                   }
                 | unknown;
               withdrawn: boolean;
+              replacedBy: string | null;
             }[];
             unread?: string;
           };
@@ -15474,6 +15478,7 @@ export interface components {
                     }
                   | unknown;
                 withdrawn: boolean;
+                replacedBy: string | null;
               }[];
               unread?: string;
             };
@@ -15980,6 +15985,7 @@ export interface components {
                     }
                   | unknown;
                 withdrawn: boolean;
+                replacedBy: string | null;
               }[];
               unread?: string;
             }[];
@@ -17519,6 +17525,7 @@ export interface components {
                 }
               | unknown;
             withdrawn: boolean;
+            replacedBy: string | null;
           }[];
           unread?: string;
         };
@@ -17911,6 +17918,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       };
@@ -19067,6 +19075,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       };
@@ -20513,6 +20522,7 @@ export interface components {
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
+        timer?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -21756,6 +21766,7 @@ export interface components {
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
+        timer?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -22261,6 +22272,7 @@ export interface components {
             inputs?: string[];
             reasonText: string;
             restartOf?: string;
+            timer?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -22675,6 +22687,7 @@ export interface components {
             inputs?: string[];
             reasonText: string;
             restartOf?: string;
+            timer?: boolean;
             retryable: boolean;
             lines: string[];
           }[];

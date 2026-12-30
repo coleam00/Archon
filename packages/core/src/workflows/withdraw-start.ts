@@ -27,6 +27,7 @@ import {
   inspectStartCommand,
   recoverPreparationCommand,
   refusalRetryCommand,
+  replacedStartText,
   startSubject,
   startText,
   type StartName,
@@ -209,7 +210,7 @@ async function onItsItem(
   if (found === null) return null;
   const { item, standing } = found;
   const refused = `Refused ${startText(start)}`;
-  if (standing.state === 'moved_on' || standing.state === 'ended')
+  if (standing.state !== 'outstanding' && standing.state !== 'held')
     return {
       code: 'not_queued',
       message: `${refused} no longer stops its item, so there is nothing to withdraw: ${refusalStandingText(standing, item.key)}.`,
@@ -321,6 +322,8 @@ async function pastWithdrawal(
 
 function pastWithdrawalText(state: StartState): string {
   switch (state.status) {
+    case 'replaced':
+      return replacedStartText(state.by);
     case 'withdrawn':
       return 'was already withdrawn';
     case 'admitted':

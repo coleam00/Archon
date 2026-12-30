@@ -18,6 +18,7 @@ import {
   RESOURCE_START_METADATA_KEY,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
+  TIMER_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -89,6 +90,15 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         [receiptId, step.id]
       );
       expect(await standing(harness, receiptId, itemId)).toEqual({
+        state: 'replaced',
+        by: step.id,
+      });
+      // Nor when the end was not stored, and the read works it out.
+      await harness.db.query(
+        "UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', replaced_at = NULL WHERE receipt_id = $1",
+        [receiptId]
+      );
+      expect(await standing(harness, receiptId, itemId)).toEqual({
         state: 'moved_on',
         runId: step.id,
       });
@@ -112,9 +122,9 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const itemId = failedFirst.item_id ?? '';
       expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
       await harness.store.resumeWorkflowRun(failedFirst.id);
-      expect(await standing(harness, receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
-        runId: failedFirst.id,
+      expect(await standing(harness, receiptId, itemId)).toEqual({
+        state: 'replaced',
+        by: failedFirst.id,
       });
     }));
 
@@ -349,7 +359,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const other = await startOne(harness, 'webhook', ended.id, null, false);
       await finish(harness, other);
       expect(await standing(harness, refused.receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
+        state: 'replaced',
       });
     }));
 
@@ -371,7 +381,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         await startOne(harness, 'review-file', `${failed.id}:2`, failed, false)
       );
       expect(await standing(harness, refused.receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
+        state: 'replaced',
       });
     }));
 
@@ -651,7 +661,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     return id;
   }
 
-  /** The `minute`th tick of schedule binding `tick`, on no item, refused at the hand-off; its receipt. */
+  /** The `minute`th tick of timer binding `tick`, on no item, refused at the hand-off; its receipt. */
   async function refusedTick(harness: Harness, minute: number): Promise<string> {
     const id = randomUUID();
     await harness.store.acceptStartReceipt({
@@ -662,7 +672,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         contentDigest: id,
         receivedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
         occurredAt: null,
-        sourceActor: null,
+        sourceActor: { source: TIMER_SOURCE_ACTOR, id: 'tick' },
       },
       outcome: 'unmatched',
       bindings: [],

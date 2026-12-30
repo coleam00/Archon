@@ -335,21 +335,6 @@ export function runFailuresSql(
 }
 
 /**
- * Whether the item of step `runId` no longer stands at it (`standingStep`): its stop is then no
- * longer the item's, so it shows nothing it recorded. Never so for a failed run: its stop is
- * listed, with the refusals it records, until its failure ends, whatever started since.
- */
-export async function steppedPast(query: Query, runId: string): Promise<boolean> {
-  const result = await query(
-    `SELECT 1 FROM remote_agent_workflow_runs r
-      WHERE r.id = $1 AND r.status <> 'failed'
-        AND COALESCE(${standingStep('r.item_id')}, '') <> CAST(r.id AS TEXT)`,
-    [runId]
-  );
-  return result.rows.length > 0;
-}
-
-/**
  * The run that caused a start, from the receipt's stored source actor: a run whose end,
  * failure or settled asks started it (`formOfSource`), or the run a restart starts again
  * (`archon workflow restart`). Undefined for a start anything else caused (a fire, a
@@ -419,9 +404,8 @@ export async function causingRunOf(
 
 /**
  * The stop of run `runId` when it is a stop that shows the refused starts it caused, or
- * undefined when it is not: the one rule for where a refusal shows, read by every write of a
- * refusal onto a stop and by `listStoredRefusedStarts`, which lists a refusal on its own unless
- * that stop records it. Such a run is a step on an item (`stepRun`; a run that observes its
+ * undefined when it is not: read by every write of a refusal onto a stop, and by
+ * `stopShowsRefusal`, which decides whether a refusal shows there or is listed on its own. Such a run is a step on an item (`stepRun`; a run that observes its
  * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`, so
  * not one whose failure ended), and is not a failure attention lists as a failed run
  * (`runFailureListed`). `stop` is what
@@ -449,6 +433,55 @@ export async function refusalStopRun(
   const metadata = normalizeMetadata(run.metadata, { workflowRunId: runId });
   if (runFailureListed({ status: run.status, metadata })) return undefined;
   return { stop: readItemStopped(metadata), raw: storedStop(metadata) };
+}
+
+/**
+ * Whether refused start `start` shows on the stop of `causing`, the run that caused it
+ * (`causingRunOf`), rather than in the refused-start listing: the one decision between the two.
+ * It does when that run is on the start's own item, its stop records the refusal
+ * (`refusalStopRun`), and the item still stands at that run (`steppedPast`).
+ */
+export async function stopShowsRefusal(
+  query: Query,
+  start: { receiptId: string; bindingId: string; itemKey: string | null },
+  causing: { runId: string; itemKey: string | null } | undefined
+): Promise<boolean> {
+  if (causing === undefined || causing.itemKey !== start.itemKey) return false;
+  const stop = (await refusalStopRun(query, causing.runId))?.stop;
+  return recordsRefusal(stop, start) && !(await steppedPast(query, causing.runId));
+}
+
+/**
+ * Whether `stop` records the refusal of binding `bindingId` on receipt `receiptId`: a refused
+ * start of it, or its limit. A limit an older binary recorded names no receipt, only its binding.
+ */
+function recordsRefusal(
+  stop: ItemStopped | undefined,
+  { receiptId, bindingId }: { receiptId: string; bindingId: string }
+): boolean {
+  if (stop === undefined) return false;
+  const { limit, refused = [] } = stop;
+  return (
+    refused.some(entry => entry.receiptId === receiptId && entry.bindingId === bindingId) ||
+    (limit !== undefined &&
+      limit.bindingId === bindingId &&
+      (limit.receiptId === undefined || limit.receiptId === receiptId))
+  );
+}
+
+/**
+ * Whether the item of step `runId` no longer stands at it (`standingStep`): its stop is then no
+ * longer the item's, so it shows nothing it recorded. Never so for a failed run: its stop is
+ * listed, with the refusals it records, until its failure ends, whatever started since.
+ */
+async function steppedPast(query: Query, runId: string): Promise<boolean> {
+  const result = await query(
+    `SELECT 1 FROM remote_agent_workflow_runs r
+      WHERE r.id = $1 AND r.status <> 'failed'
+        AND COALESCE(${standingStep('r.item_id')}, '') <> CAST(r.id AS TEXT)`,
+    [runId]
+  );
+  return result.rows.length > 0;
 }
 
 /**

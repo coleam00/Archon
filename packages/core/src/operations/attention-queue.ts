@@ -212,8 +212,7 @@ export function attentionQueueSource<Store extends QueueStore>(
  * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
  * already offers the step and the end that close it. Both lists are final, every hold applied,
  * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
- * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
- * among them) is not repeated. When an item lists several stops (a failure stays listed until a
+ * A refusal its causing run's stop records is not listed (`stopShowsRefusal`), so none is repeated. When an item lists several stops (a failure stays listed until a
  * later step completes), a refusal none of them records goes on the newest. Joins on ids.
  */
 function foldRefusedStartsOntoStops(
@@ -223,18 +222,8 @@ function foldRefusedStartsOntoStops(
   const folded = [...stops];
   // Stops are listed by start, so the last on an item is its newest.
   const stopAt = new Map<string, number>();
-  // What the listed stops of each item record, whichever of them does.
-  const recorded = new Set<string>();
-  const startKey = (itemId: string, start: { receiptId?: string; bindingId: string }) =>
-    JSON.stringify([itemId, start.receiptId, start.bindingId]);
   folded.forEach((stop, index) => {
-    if (isAttentionDegraded(stop) || stop.item === undefined) return;
-    stopAt.set(stop.item.id, index);
-    for (const start of [
-      ...(stop.limit === undefined ? [] : [stop.limit]),
-      ...(stop.refused ?? []),
-    ])
-      recorded.add(startKey(stop.item.id, start));
+    if (!isAttentionDegraded(stop) && stop.item !== undefined) stopAt.set(stop.item.id, index);
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
@@ -244,11 +233,9 @@ function foldRefusedStartsOntoStops(
       kept.push(entry);
       continue;
     }
-    const { start } = entry;
-    if (entry.item !== undefined && recorded.has(startKey(entry.item.id, start))) continue;
     const withStart = {
       ...stop,
-      refusedStarts: [...(stop.refusedStarts ?? []), start],
+      refusedStarts: [...(stop.refusedStarts ?? []), entry.start],
       // A stop dates from its latest refusal, as a refusal it records does.
       pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
     };

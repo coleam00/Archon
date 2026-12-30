@@ -160,13 +160,21 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
     requestId: string | null;
     requestStatus: ResourceStartRequestInspection['status'] | null;
     disposition: ResourceStartDisposition | null;
-    /** Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn since. */
+    /**
+     * Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn or
+     * replaced since.
+     */
     refusal?: BindingRefusal;
     /**
      * Set while the message this refusal is of is kept, so a retry maps it again. Not stored on
      * the binding (`keptMessage`).
      */
     messageKept?: true;
+    /**
+     * Set when later work replaced the refused start: when, and the run or later start (`by`, whose
+     * id is its run's) that did. Never set beside `retriedBy`.
+     */
+    replaced?: { at: string; by: string };
     /** The receipt that retried this binding's refusal (`start retry`), or null. Not stored. */
     retriedBy: string | null;
   };
@@ -221,9 +229,8 @@ export type { HeldStart } from './schemas/hold';
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it or the binding cannot start;
- * one on no item (`itemKey` null) is its binding's newest start, any operator's start, or the
- * newest of the messages a rule refused for one fault (`messages`). Its
+ * another item, or on this one when its stop no longer shows it. One on no item (`itemKey` null)
+ * stands alone, or for the messages a rule refused for one fault (`messages`), whose newest it is. Its
  * `codebase` is the project recorded with it or its checkout is registered as or, when neither
  * resolves, the project of the run that caused it; `item` is the item its key names there.
  */
@@ -241,6 +248,8 @@ export interface RefusedStart {
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
+  /** A timer made it (`startCause`), so its rule's next start replaces it. */
+  timer: boolean;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;

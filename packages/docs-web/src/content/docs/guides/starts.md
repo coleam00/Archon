@@ -19,7 +19,7 @@ A start is one piece of work that is owed. Archon records it before anything run
 - A **resource** is a named slot. Runs that must not overlap share one.
 - A **blocker** is another run that a start waits behind. It is never the start's own run.
 
-A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or later work replaces it. **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
+A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or [later work replaces it](#what-replaces-a-refused-start). **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
 
 ## Why a start has not run
 
@@ -68,6 +68,14 @@ A fire refuses a rule that takes another run's checkout. For one of those, use `
 A start refused at its limit needs `--grant`, which allows one more.
 
 A [message that did not fit its event binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding) has no recorded start. If Archon kept the message, a retry maps it with the binding as it is now. With `--same-fault`, one retry starts every kept message of the attention entry, each once.
+
+### What replaces a refused start
+
+- On an item: a run that starts or resumes there later. A start that the same event made does not count.
+- A timer's start: the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
+- Any other start on no item: nothing. A later message does not answer an earlier one, so each start stays in attention until you retry or withdraw it.
+
+`archon start inspect <start-id>` then shows the state `replaced` and, in `by`, the id of the run or start that replaced it. `archon workflow get <id>` shows that one. A replaced start cannot be retried. If its work is still wanted, start it by hand.
 
 ### Withdraw a start
 

@@ -329,20 +329,24 @@ export function refusalStartsAgainText(
 }
 
 /**
- * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a hand start
- * stands by itself, any other start for its binding. The withdrawal, which clears either, is
- * offered beside this (`leavesAttentionLine` in the attention text).
+ * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a timer's stands
+ * for its rule, which starts again by itself, any other for itself. The withdrawal, which clears
+ * either, is offered beside this (`leavesAttentionLine` in the attention text).
  */
 export function itemlessRefusalClearsText({
   bindingId,
   retryable,
+  timer = false,
 }: {
   bindingId: string;
   retryable: boolean;
+  timer?: boolean;
 }): string {
   if (bindingId === OPERATOR_START_BINDING_ID)
     return 'this clears when it is retried; a retry refused at once says so in its own answer';
-  return `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${retryable ? ', a retry included' : ''}, and a refusal of that start takes its place; removing the binding does not clear it`;
+  if (timer)
+    return `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from a tick or a fire${retryable ? ', a retry included' : ''}, and a refusal of that start takes its place; removing the binding does not clear it`;
+  return `this stays until it is ${retryable ? 'retried or ' : ''}withdrawn: a later start of binding ${bindingId} does not clear it, and neither does removing the binding`;
 }
 
 /**

@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { RecordedStart } from '../recorded-starts';
-import { operatorStartCommand, startSubject, withdrawCommand } from '../start-commands';
+import {
+  operatorStartCommand,
+  replacedStartText,
+  startSubject,
+  withdrawCommand,
+} from '../start-commands';
 import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
 import { startIdSchema } from './start-id';
@@ -50,14 +55,29 @@ export class ItemStartsMovedError extends Error {
   }
 }
 
+/** What starts the work of a refused start that is not retried any more. */
+function startAnewText({ bindingId }: RecordedStart): string {
+  const command = operatorStartCommand(bindingId);
+  return `If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`;
+}
+
 /** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
 export class RefusedStartWithdrawnError extends Error {
   constructor(refused: RecordedStart) {
-    const command = operatorStartCommand(refused.bindingId);
     super(
-      `${startSubject(refused)} was refused and then withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
+      `${startSubject(refused)} was refused and then withdrawn, so it is not retried. ${startAnewText(refused)}`
     );
     this.name = 'RefusedStartWithdrawnError';
+  }
+}
+
+/** The refused start a retry names was replaced by later work, run or start `by`: nothing was recorded. */
+export class RefusedStartReplacedError extends Error {
+  constructor(refused: RecordedStart, by: string) {
+    super(
+      `${startSubject(refused)} ${replacedStartText(by)}, so it is not retried. ${startAnewText(refused)}`
+    );
+    this.name = 'RefusedStartReplacedError';
   }
 }
 
@@ -75,7 +95,8 @@ export interface IStartAcceptanceStore {
    *
    * A retry (`retries`) of a refused start that was withdrawn throws
    * `RefusedStartWithdrawnError` and writes nothing. It takes turns with that withdrawal
-   * (`withdrawStartBinding`), so of the two only one takes effect.
+   * (`withdrawStartBinding`), so of the two only one takes effect. A retry of one that later work
+   * replaced throws `RefusedStartReplacedError`.
    *
    * `keep` is the verified message the acceptance is of. It is kept, with the receipt, when a
    * binding was refused before its start was recorded (`refusalRedelivers`), until each such

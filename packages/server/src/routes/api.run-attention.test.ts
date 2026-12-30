@@ -1059,6 +1059,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
       retryable: true,
     },
   ]);
@@ -1102,6 +1103,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       causedBy: null,
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
       retryable: true,
     },
   ]);

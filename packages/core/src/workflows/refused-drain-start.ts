@@ -25,7 +25,10 @@ export function refusedStartOf(
   bindingId: string
 ): RefusedStartFields | undefined {
   const binding = receipt?.bindings.find(entry => entry.bindingId === bindingId);
-  if (!receipt || binding?.status !== 'rejected' || binding.refusal === undefined) return undefined;
+  // One a later start of its timer replaced as it was refused was still refused by this drain.
+  if (!receipt || !binding || (binding.status !== 'rejected' && !binding.replaced))
+    return undefined;
+  if (binding.refusal === undefined) return undefined;
   const { intent, refusal } = binding;
   const cause = startCause(receipt);
   return refusedStartFields({
@@ -39,6 +42,7 @@ export function refusedStartOf(
     // Naming the causing run takes another read; `start inspect`, which the lines name, shows it.
     causedBy: null,
     restartOf: cause.kind === 'restart' ? cause.runId : null,
+    timer: cause.kind === 'timer',
     retryable: refusedStartRetryable(intent, refusal),
   });
 }

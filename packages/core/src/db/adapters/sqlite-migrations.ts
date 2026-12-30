@@ -649,12 +649,14 @@ function addReceiptBindingColumns(db: Database): void {
     'withdrawn_by_proof',
     'withdrawn_from_run_id',
     'withdrawn_from_node_path',
+    'replaced_at',
+    'replaced_by',
     'start_id',
     'codebase_id',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
-  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
+  // Set by the refusal's write, with the runs it saw; see migrations/000_combined.sql.
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
