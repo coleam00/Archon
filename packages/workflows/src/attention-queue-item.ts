@@ -25,9 +25,14 @@ import {
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
-import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusalCauseSchema,
+  refusedMessagesSchema,
+} from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
+import { overdueClockRuleSchema } from './schemas/clock-trigger';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
 
@@ -445,11 +450,18 @@ const refusedStartItemSchema = z
      * when an operator withdraws it (`triggerWithdraw`), which no start on an item does.
      */
     start: refusedStartSchema,
+    /**
+     * Set when the entry stands for every message one rule of an event source refused for the
+     * same `fault` and that names no item. `start` is then the newest of them, and nothing the
+     * source wrote about them is on it (`problem`). Only the messages themselves close it:
+     * each leaves when it is sent again and starts, or is withdrawn.
+     */
+    messages: refusedMessagesSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z
@@ -631,8 +643,9 @@ const noWakerItemSchema = z
       z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
     ),
     /**
-     * Every event binding a watcher would read: one without a fault, of a source with
-     * `observe`. Empty while a process that watches events runs, such as `archon serve --no-wake`.
+     * Every event binding a watcher would read (one without a fault, of a source with
+     * `observe`) and every trigger file with `clock` that reads. Empty while a process that
+     * watches events runs, such as `archon serve --no-wake`.
      */
     rules: z.array(
       z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
@@ -653,7 +666,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z
@@ -661,7 +674,7 @@ const unreadTriggerFilesItemSchema = z
     kind: z.literal('unread_trigger_files'),
     ...itemBase,
     /**
-     * Every trigger file with `on` in `ARCHON_HOME/triggers` that does not read, or the
+     * Every trigger file with `on` or `clock` in `ARCHON_HOME/triggers` that does not read, or the
      * directory itself when it cannot be listed: the file, why, and the command that fixes
      * it. Each refuses only the starts it would make; a run whose end it may bind records it
      * on its stop (`handOffIncomplete`).
@@ -671,7 +684,23 @@ const unreadTriggerFilesItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadTriggerFilesItem',
     description:
-      'Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
+      'Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
+  });
+
+const overdueClockItemSchema = z
+  .object({
+    kind: z.literal('overdue_clock'),
+    ...itemBase,
+    rules: z.array(overdueClockRuleSchema).min(1),
+    /** Whether a process that watches events runs now, so that starting one is not the fix. */
+    watched: z.boolean(),
+    /** The commands that start a process which starts these times, on this install's store. */
+    startWith: z.array(z.string()).min(1),
+  })
+  .meta({
+    id: 'AttentionQueueOverdueClockItem',
+    description:
+      'Clock times that passed without a start. A running watcher starts the last one of each rule, late; the item closes once each has a start, or its file is changed or removed.',
   });
 
 const eventSourcesItemSchema = z
@@ -742,6 +771,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
+  overdueClockItemSchema,
   eventSourcesItemSchema,
   containerLeakedItemSchema,
 ]);
@@ -774,6 +804,7 @@ export const attentionQueueItemVariants = {
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
+  overdue_clock: overdueClockItemSchema,
   event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
 } satisfies {

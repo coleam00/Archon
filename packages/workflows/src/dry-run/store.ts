@@ -20,6 +20,7 @@ import {
 import type { IWorkflowStore } from '../store';
 import { readWorkflowNotices, type RecordedWorkflowNotice } from '../workflow-notice';
 import { DRY_RUN_ID } from './context';
+import { readDryRunFires, type DryRunFire } from './fires';
 
 /**
  * The project's state documents a dry run starts with, by name, held to what a put accepts. An
@@ -53,6 +54,8 @@ export interface DryRunStore {
   open(): Promise<IWorkflowStore>;
   /** The notices executed code emitted, in order. Throws when the store could not be created. */
   notices(): Promise<RecordedWorkflowNotice[]>;
+  /** The trigger fires executed code asked for, in order. */
+  fires(): Promise<DryRunFire[]>;
 }
 
 export function dryRunStore(root: string, start: DryRunStoreStart): DryRunStore {
@@ -65,6 +68,7 @@ export function dryRunStore(root: string, start: DryRunStoreStart): DryRunStore 
       const events = await (await opened).listEventsForRuns([DRY_RUN_ID], ['workflow_notice']);
       return readWorkflowNotices(events.get(DRY_RUN_ID) ?? []);
     },
+    fires: async () => (opened === undefined ? [] : await readDryRunFires(root)),
   };
 }
 

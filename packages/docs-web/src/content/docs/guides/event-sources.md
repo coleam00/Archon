@@ -184,12 +184,37 @@ A sender that follows Standard Webhooks signs each message with a shared secret.
 
 Add both with `event source add` and `event add`, restart the server, and send to `https://<your-host>/webhooks/sources/orders`. `inputMapping` holds JSON Pointers into the body. Every valid message starts every binding of the source, so have the sender send only the events you want.
 
-**A message that lacks a mapped field starts nothing, and the sender still gets 200.** Only `archon trigger list` shows it.
+**A message that lacks a mapped field starts nothing, and the sender still gets 200.** Attention lists it: see [messages that do not fit](#when-a-message-does-not-fit-its-binding).
 
 - The three headers `webhook-id`, `webhook-timestamp` and `webhook-signature` are required, with a `v1` signature.
 - The timestamp must be within 300 seconds of now.
 - A repeat with the same `webhook-id` and the same bytes starts nothing new. The same id with other bytes gets 409.
 - A body may be 32 MiB at most.
+
+## When a message does not fit its binding
+
+A message can lack a field that a binding maps. Nothing starts, and the sender does not know. `archon workflow attention` shows a `refused_start` in the project of the binding's `launch.cwd`. A GitHub event that a binding matches but cannot map shows the same way; if its item was mapped, it shows on that item instead.
+
+Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the input and the field, how many messages there are, and when the first and the last came. A message that lacks two fields names the first. No text from a message is shown.
+
+To start the messages:
+
+1. Fix the binding. The running watcher uses it on its next pass.
+2. Have the sender send each message again, with the same `webhook-id` and body. For GitHub, redeliver it from the webhook's recent deliveries. For the ids, run `archon trigger list --limit 1000` and read `refusal.route`. It prints the latest receipts of all sources, 50 without `--limit` and 1000 at most, so an older message can be missing.
+
+Each message starts once and leaves the entry. One sent again before the fix is refused again, and still counts once. `archon trigger retry` cannot start them, because Archon keeps nothing of a message. A refused label add does not come back: remove the label, add it again, and then close the entry.
+
+If nobody wants the messages, close the entry with the command it prints:
+
+```bash
+archon trigger withdraw --request <receipt-id> --binding <binding-id> --same-fault
+```
+
+This withdraws every message in the entry up to the one it names. They start nothing, also when they are sent again. A later message with the same fault opens the entry again.
+
+- A later message that fits starts its own run. It does not clear the entry.
+- Removing the binding does not clear the entry either.
+- Messages refused before Archon recorded the fault are only in `archon trigger list`, which needs `--limit` to go back further than 50 receipts. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
 
 ## Poll a system that cannot send webhooks
 
@@ -247,6 +272,28 @@ done < "$poll_dir/items.jsonl"
 ```
 
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
+
+## Take in files that someone uploads
+
+A file can be there before it is complete. Two checks belong together:
+
+1. **Is the upload over?** Best, the sender writes under another name and renames the file at the end, or adds an empty `<name>.done`. If you cannot ask for that, take only files that nothing has changed for a while, as below.
+2. **Is everything in it?** An upload that broke off also stands still. Check what must be there, such as a last line, a row count or every day of the week, and refuse the file when it is not.
+
+```yaml
+name: take-uploads
+description: List the uploaded files that nothing has changed for ten minutes
+returns: files
+nodes:
+  - id: files
+    bash: |
+      set -euo pipefail   # a missing folder must fail, not list another one
+      cd /srv/uploads
+      echo "still arriving: $(find . -name '*.csv' -mmin -11 | wc -l)" >&2
+      find . -name '*.csv' -mmin +10 | jq -R -s -c 'split("\n") | map(select(length > 0))'
+```
+
+Run it from a [timer](/guides/triggers/#write-a-rule), so that a file that comes late is found by the next run. Move each file away when it is done, or remember it in a [state document](/reference/state/).
 
 ## Change what is registered
 

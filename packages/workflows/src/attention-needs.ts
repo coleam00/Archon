@@ -76,6 +76,7 @@ export function attentionWatchReader(
           case 'usage_limited_start':
           case 'no_waker':
           case 'unread_trigger_files':
+          case 'overdue_clock':
           case 'event_sources':
           case 'container_leaked':
           case 'usage_limit':

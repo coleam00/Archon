@@ -42,7 +42,10 @@ function withdrawnBinding({
   receiptId,
   bindingId,
   from,
+  messages,
 }: Extract<TriggerWithdrawResult, { receiptId: string }>): string {
+  if (messages !== undefined)
+    return `Withdrew ${messages === 1 ? '1 message' : `${String(messages)} messages`} that binding ${bindingId} refused for the same fault, up to receipt ${receiptId}: none of them starts, also when sent again. Any message that came later stays in attention.`;
   return from === 'refused'
     ? `Withdrew the refused start of receipt ${receiptId} (binding ${bindingId}): it will not run and is out of attention. Its refusal stays readable: archon trigger inspect ${receiptId}`
     : `Withdrew the start of receipt ${receiptId} (binding ${bindingId}) before it was prepared; it had captured no source.`;

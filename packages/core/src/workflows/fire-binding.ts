@@ -1,11 +1,13 @@
 /**
- * Firing a binding: the one way a trigger file's start is recorded because somebody asked for
- * it, by `archon trigger fire` or by an operation that finds the file itself (`itemOrder`).
+ * Firing a binding: the one way a trigger file's start is recorded by itself, because somebody
+ * asked for it (`archon trigger fire`), an operation found the file (`itemOrder`), or its clock
+ * time came (`clock-pass`).
  * It checks the file's binding, settles the item the start is on, and accepts the receipt;
  * draining the host the receipt names is the caller's.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import type { DryRunFire } from '@archon/workflows/dry-run/fires';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
@@ -28,7 +30,9 @@ import {
 } from '../services/codebase-checkout-resolver';
 import type { WorkflowHost } from './host-store';
 import { findOrRegisterCodebase } from './resource-start-host';
+import type { ClockTime } from './clock-times';
 import { triggerRevision } from './run-ended';
+import { deliveryReceiptId } from './seen-markers';
 import { firedSource } from './trigger-files';
 
 /** A fire that cannot be recorded as asked, with why. Nothing was recorded or started. */
@@ -65,8 +69,13 @@ export interface BindingFire {
    */
   startsSeen?: number;
   /**
-   * What fires it: the run and node it comes from, known to this store; the binding's timer; or
-   * null for anyone else outside a run.
+   * The time of the file's `clock` the fire is for. It names the delivery, and the input
+   * `clock.input` names receives it; `eventInputs` and `deliveryId` are not read.
+   */
+  clockTime?: ClockTime;
+  /**
+   * What fires it: the run and node it comes from, known to this store; the binding's timer, as
+   * for each time of its `clock`; or null for anyone else outside a run.
    */
   caller: { kind: 'run'; runId: string; nodePath: string } | { kind: 'timer' } | null;
 }
@@ -146,6 +155,14 @@ async function inheritedItemKey(
   );
 }
 
+/** Refuses `--priority` on a start that is on no item, as there is nothing to give it to. */
+function assertPriorityItem(itemKey: string | undefined): asserts itemKey is string {
+  if (itemKey === undefined)
+    throw new FireRefusedError(
+      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
+    );
+}
+
 /**
  * Whether the fire asks its acceptance to give the item priority. The acceptance that records
  * the delivery writes it, so the item must be known and its checkout's project registered
@@ -159,10 +176,7 @@ async function firePriority(
   cwd: string
 ): Promise<boolean> {
   if (!asked || recorded) return false;
-  if (itemKey === undefined)
-    throw new FireRefusedError(
-      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
-    );
+  assertPriorityItem(itemKey);
   await findOrRegisterCodebase(
     host,
     cwd,
@@ -196,10 +210,11 @@ export function boundItemKey(
  * through `inherited` only when nothing before it decides. A binding that maps its item never
  * inherits one, and a fire whose inputs cannot name the item is refused before anything
  * is recorded. A recorded delivery keeps its first acceptance's item, so only `--item` and
- * `--no-item` are read for it.
+ * `--no-item` are read for it. `config` is null for a rule that was not looked up: its mapping
+ * is unknown, so `inherited` answers for that too.
  */
 export async function fireItemKey(fire: {
-  config: TriggerConfig;
+  config: TriggerConfig | null;
   explicit: string | undefined;
   noItem: boolean;
   eventInputs: Readonly<Record<string, unknown>> | undefined;
@@ -209,8 +224,72 @@ export async function fireItemKey(fire: {
   const { config } = fire;
   if (fire.noItem) return undefined;
   if (fire.explicit !== undefined || fire.recorded) return fire.explicit;
-  if (config.item === undefined) return fire.inherited();
+  if (config?.item === undefined) return fire.inherited();
   return boundItemKey({ ...config, item: config.item }, fire.eventInputs ?? {});
+}
+
+const digestOf = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+/** What a fire's receipt is told apart by, when it happened, and the event inputs it brings. */
+function occurrenceOf({ config, clockTime, eventInputs, deliveryId }: BindingFire): {
+  receipt: Pick<SourceReceiptInput, 'id' | 'contentDigest' | 'occurredAt'> & {
+    deliveryId: string | null;
+  };
+  eventInputs: BindingFire['eventInputs'];
+} {
+  if (clockTime === undefined)
+    return {
+      receipt: {
+        id: randomUUID(),
+        deliveryId: deliveryId ?? null,
+        contentDigest: digestOf(
+          JSON.stringify(deliveryId === undefined ? config : (eventInputs ?? {}))
+        ),
+        occurredAt: null,
+      },
+      eventInputs,
+    };
+  const input = config.clock?.input;
+  return {
+    receipt: {
+      id: deliveryReceiptId(config.sourceInstanceId, clockTime.deliveryId),
+      deliveryId: clockTime.deliveryId,
+      // The time alone: two hosts whose files name other inputs still start it once.
+      contentDigest: digestOf(clockTime.deliveryId),
+      occurredAt: clockTime.instant,
+    },
+    eventInputs: input === undefined ? undefined : { [input]: clockTime.scheduledFor },
+  };
+}
+
+/**
+ * The item of a fire as far as it is settled without an install, for a dry run, whose run has no
+ * item and which looks up no rule (`source` is null then). `unsettled` is an item the rule's
+ * mapping or the calling run would decide.
+ * @throws FireRefusedError for what the binding file or the flags alone refuse.
+ */
+export async function fireItemWithoutInstall(
+  fire: Pick<BindingFire, 'item' | 'noItem' | 'priority' | 'eventInputs'> & {
+    source: Pick<BindingFire, 'file' | 'config'> | null;
+  }
+): Promise<DryRunFire['item']> {
+  const { source } = fire;
+  if (source !== null) assertOwnCheckout(source.file, source.config);
+  let settled = true;
+  const key = await fireItemKey({
+    config: source?.config ?? null,
+    explicit: fire.item,
+    noItem: fire.noItem === true,
+    eventInputs: fire.eventInputs,
+    recorded: false,
+    inherited: async () => {
+      settled = false;
+      return undefined;
+    },
+  });
+  if (!settled) return { kind: 'unsettled' };
+  if (fire.priority === true) assertPriorityItem(key);
+  return key === undefined ? { kind: 'none' } : { kind: 'key', key };
 }
 
 /**
@@ -235,7 +314,9 @@ export async function fireBinding(
   host: FireHost,
   fire: BindingFire
 ): Promise<{ receiptId: string; replay: boolean; acceptance: SourceReceiptAcceptance }> {
-  const { file, config, eventInputs, deliveryId, caller, startsSeen } = fire;
+  const { file, config, caller, startsSeen } = fire;
+  const { receipt: occurrence, eventInputs } = occurrenceOf(fire);
+  const { deliveryId } = occurrence;
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   const sourceActor = firedBy(caller, config);
@@ -245,7 +326,7 @@ export async function fireBinding(
   // because receipts are never deleted: retention would let a vanished receipt pass
   // here as an unvalidated first acceptance.
   const recorded =
-    deliveryId !== undefined &&
+    deliveryId !== null &&
     (await store.hasStartReceiptForDelivery(config.sourceInstanceId, deliveryId));
   if (!recorded) await assertKnownRunAsUser(host, config);
   const startOverrides = await fire.startOverrides?.(recorded);
@@ -261,14 +342,9 @@ export async function fireBinding(
   const priority = await firePriority(host, fire.priority === true, recorded, itemKey, cwd);
   const acceptance: SourceReceiptAcceptance = {
     receipt: {
-      id: randomUUID(),
+      ...occurrence,
       sourceInstanceId: config.sourceInstanceId,
-      deliveryId: deliveryId ?? null,
-      contentDigest: createHash('sha256')
-        .update(JSON.stringify(deliveryId === undefined ? config : (eventInputs ?? {})))
-        .digest('hex'),
       receivedAt: new Date().toISOString(),
-      occurredAt: null,
       sourceActor,
       ...(itemKey === undefined ? {} : { itemKey }),
       ...(priority ? { priority: true as const } : {}),

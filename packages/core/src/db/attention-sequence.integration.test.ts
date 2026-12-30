@@ -419,7 +419,8 @@ test('a sub-run on another host changes what the observer sees once, when it goe
     { kind: 'started', stepName: 'each' }
   );
   await store.recordOwnerSeen(child.id);
-  const seen = (minutes: number) => observeHostAttention(store, Date.now() + minutes * 60_000);
+  const seen = (minutes: number) =>
+    observeHostAttention(store, new Date(Date.now() + minutes * 60_000));
   const healthy = await seen(0);
   expect(await seen(4)).toBe(healthy);
   const quiet = await seen(6);

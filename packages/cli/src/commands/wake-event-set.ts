@@ -1,6 +1,7 @@
 /** What a wake observes, and what it says of the event set it runs as that set changes. */
 import type { EventSet } from '@archon/core/workflows/event-set';
 import type { AwaitedPullRequestPass } from '@archon/core/workflows/awaited-pull-requests';
+import type { clockPass } from '@archon/core/workflows/clock-pass';
 import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -21,6 +22,8 @@ export interface WakeObservation {
   /** Records that this watcher ended on its own. */
   stop(): Promise<void>;
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
+  /** Records the starts of the clock times that came (`clockPass`). */
+  startClockTimes: ReturnType<typeof clockPass>;
   /** Asks the forge about the pull requests held items wait for (`readAwaitedPullRequests`). */
   readPullRequests(): Promise<AwaitedPullRequestPass>;
 }
@@ -30,7 +33,7 @@ export interface WakeObservation {
  * the held start waits on whichever host its binding names. It never throws, so observation goes
  * on after it, and it needs no event source.
  */
-export async function oweMergedStarts(
+async function oweMergedStarts(
   store: Parameters<typeof installHosts>[0],
   observation: Pick<WakeObservation, 'readPullRequests'>,
   owed: Set<string>,
@@ -53,6 +56,56 @@ export async function oweMergedStarts(
     else console.error(`observe: ${reason}`);
   }
   return failed.length === 0;
+}
+
+/**
+ * Record the start of each clock time that came, report it, and owe its host a drain. A failure
+ * goes into every pass's `errors` while it lasts and is printed once. It never throws, so
+ * observation goes on after it, and it needs no event source.
+ */
+async function oweClockStarts(
+  observation: Pick<WakeObservation, 'startClockTimes'>,
+  owed: Set<string>,
+  json: boolean,
+  errors: string[]
+): Promise<boolean> {
+  const say = async (error: string, file?: string): Promise<void> => {
+    if (json)
+      await writeStdout(`${JSON.stringify({ ok: false, action: 'observe', file, error })}\n`);
+    else console.error(`observe: ${file === undefined ? 'clock times' : file}: ${error}`);
+  };
+  try {
+    const { started, failures, news } = await observation.startClockTimes(new Date());
+    for (const { hostId } of started) owed.add(hostId);
+    errors.push(...failures.map(({ file, error }) => `${file}: ${error}`));
+    if (json && started.length > 0)
+      await writeStdout(`${JSON.stringify({ ok: true, action: 'observe', clock: started })}\n`);
+    else
+      for (const { bindingId, scheduledFor, receiptId } of started)
+        console.log(`observe: ${bindingId} is due (${scheduledFor}), receipt ${receiptId}`);
+    for (const { file, error } of news) await say(error, file);
+    return failures.length === 0;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    errors.push(`clock times: ${reason}`);
+    await say(reason);
+    return false;
+  }
+}
+
+/**
+ * Owe the starts a pass finds without an event source: the clock times that came, and what
+ * merged pull requests let go. Each runs whatever the other does; false when either failed.
+ */
+export async function oweOwnStarts(
+  store: Parameters<typeof installHosts>[0],
+  observation: Pick<WakeObservation, 'startClockTimes' | 'readPullRequests'>,
+  owed: Set<string>,
+  json: boolean,
+  errors: string[]
+): Promise<boolean> {
+  const clocks = await oweClockStarts(observation, owed, json, errors);
+  return (await oweMergedStarts(store, observation, owed, json, errors)) && clocks;
 }
 
 /** Says which sources a watch observes and how often. */

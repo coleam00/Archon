@@ -17,7 +17,11 @@ import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
-import { withdrawStart, type WithdrawStartStore } from '../workflows/withdraw-start';
+import {
+  withdrawSameFault,
+  withdrawStart,
+  type WithdrawStartStore,
+} from '../workflows/withdraw-start';
 import { attentionStartSchema } from './attention-operations';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -356,6 +360,7 @@ const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('not_queued'), message: z.string() }),
   z.object({ code: z.literal('stops_item'), message: z.string() }),
   z.object({ code: z.literal('preparing'), message: z.string() }),
+  z.object({ code: z.literal('no_message_fault'), message: z.string() }),
   z.object({
     code: z.literal('binding_required'),
     message: z.string(),
@@ -396,6 +401,11 @@ const triggerWithdrawRefusals = refusalSet({
       meaning:
         'The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.',
     },
+    no_message_fault: {
+      kind: 'invalid',
+      meaning:
+        'sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.',
+    },
     ...startUnreadableRefusals,
     ...notPermittedRefusals,
   },
@@ -403,8 +413,8 @@ const triggerWithdrawRefusals = refusalSet({
 
 /**
  * A start withdrawn before it was prepared or once it was refused (`from`), which had captured no
- * source (`not_captured`); or a
- * withdrawn request, and what became of the source its launch captured: `released` (or it
+ * source (`not_captured`), with how many `messages` were withdrawn when `sameFault` asked for all
+ * that share its fault; or a withdrawn request, and what became of the source its launch captured: `released` (or it
  * captured none), `unreadable_launch` when its stored launch did not read so no source could be
  * found, or `left` with why its removal failed, so storage needs inspecting.
  */
@@ -417,6 +427,7 @@ const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
     bindingId: z.string(),
     source: z.literal('not_captured'),
     from: z.enum(['unprepared', 'refused']),
+    messages: z.number().int().positive().optional(),
   }),
 ]);
 export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
@@ -437,6 +448,12 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
       .describe(
         'The binding whose start to withdraw; needed only when a receipt has several that can be'
       ),
+    sameFault: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry'
+      ),
   }),
   result: triggerWithdrawResultSchema,
   refusals: {
@@ -448,12 +465,18 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
       'preparing',
       'binding_required',
       'start_unreadable',
+      'no_message_fault',
     ],
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.triggerRepairs;
     const act = await itemAct(store, actor, via);
-    const withdrawn = await withdrawStart(store, act, input.request, input.binding);
+    const withdrawn = await (input.sameFault ? withdrawSameFault : withdrawStart)(
+      store,
+      act,
+      input.request,
+      input.binding
+    );
     return 'code' in withdrawn
       ? triggerWithdrawRefusals.refuse(withdrawn)
       : { ok: true, result: withdrawn };

@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
+import { describe, test, expect, mock, afterEach, beforeEach, jest } from 'bun:test';
 import { hostname } from 'node:os';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchEvent, RunLiveOwnerWatchResult } from './run-live-owner';
@@ -179,6 +179,11 @@ beforeEach(() => {
   ownerEvents.clear();
   ownerUnsubscribes.length = 0;
   mockWatchRunLiveOwner.mockClear();
+});
+
+// Not in a test's own `finally`: a test that times out never reaches it.
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 // ---------------------------------------------------------------------------
@@ -972,14 +977,11 @@ describe('waitForRunAttention', () => {
       reachableOwners = new Set();
       await Bun.sleep(20);
       jest.useFakeTimers();
-      try {
-        ownerEvents.get('r1')?.('disconnected');
-        // The disconnect's re-read arms the grace timer, on the fake clock.
-        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-        jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
-      } finally {
-        jest.useRealTimers();
-      }
+      ownerEvents.get('r1')?.('disconnected');
+      // The disconnect's re-read arms the grace timer, on the fake clock.
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
+      // The woken wait reads the clock again, so it has to end before the real one is back.
       expect(await pending).toEqual({ kind: 'owner_lost', runId: 'r1', observedStatus: 'running' });
     });
 

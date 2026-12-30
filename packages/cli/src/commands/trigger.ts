@@ -1,9 +1,8 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import { createLogger } from '@archon/paths';
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { assertKnownRunAsUser, fireBinding, fireConfig } from '@archon/core/workflows/fire-binding';
+import { assertKnownRunAsUser, fireBinding } from '@archon/core/workflows/fire-binding';
 import {
   drainResourceStartHost,
   startAdmittedResourceStart,
@@ -14,6 +13,8 @@ import {
   runResultConversationId,
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
+import { clockTimes } from '@archon/core/workflows/clock-times';
+import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
 import { startOfRequest } from '@archon/core/workflows/start-state';
@@ -28,21 +29,19 @@ import {
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import { describeHolds } from '@archon/workflows/schemas/hold';
-import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   refusedBindingRetryable,
   type BindingRefusal,
 } from '@archon/workflows/schemas/binding-refusal';
 import {
-  assertItemOptions,
   fireStartOverrides,
-  fireTarget,
-  readEventInputs,
+  loadFireConfig,
+  readFire,
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { unservedCommand } from '../routes/context';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStderr } from '../utils/stdout';
 import {
   claimDetachedRunProcessOwner,
   DETACHED_RUN_OWNER_ENV,
@@ -52,7 +51,12 @@ import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file'
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { type CallingNode, readCallingNode, readCallingPack } from '../utils/calling-node';
+import {
+  type CallingNode,
+  readCallingNode,
+  readCallingPack,
+  readCallingSimulation,
+} from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
@@ -72,9 +76,6 @@ import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
 
 const log = createLogger('cli.trigger');
-async function loadFireConfig(path: string): Promise<TriggerConfig> {
-  return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
-}
 
 /** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's failures. */
 export function drainHost(
@@ -237,16 +238,7 @@ async function triggerFire(
   wait: PreparationWait,
   schedules: NativeScheduleOptions
 ): Promise<void> {
-  const fired = fireTarget(options);
-  if (fired === undefined)
-    throw new Error(
-      'Usage: archon trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
-    );
-  const { target, layer } = fired;
-  if (options.deliveryId !== undefined && options.deliveryId.length === 0)
-    throw new Error('--delivery-id must not be empty.');
-  const eventInputs = await readEventInputs(options);
-  assertItemOptions(options);
+  const { target, layer, eventInputs } = await readFire(options);
   const firing = await firingNode(host, env);
   const file =
     target.kind === 'file'
@@ -521,7 +513,18 @@ async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
   const added = await addTriggerFile(host.deps.store, resolve(file));
   await recordByHand(resolve(file));
-  await writeJsonLine({ added });
+  await writeJsonLine({ added, ...(await addedClock(added)) });
+}
+
+/** When a file just added starts next, if it is a clock rule; one that does not read says why. */
+async function addedClock(added: string): Promise<{ clock?: { next: string; timeZone: string } }> {
+  const { bindings, unread } = await readClockBindings(getTriggersPath());
+  for (const { file, reason, fix } of unread)
+    if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
+  const rule = bindings.find(({ file }) => file === added);
+  if (rule === undefined) return {};
+  const { next } = clockTimes(rule.clock, new Date());
+  return { clock: { next: next.scheduledFor, timeZone: rule.clock.timeZone } };
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
@@ -547,6 +550,9 @@ export interface TriggerDependencies {
  * `trigger execute` process was handed its run by a drain of the host it runs for
  * (`executorHost`), so the run it ends admits that host's next start; each admitted run
  * starts in its own detached `trigger execute` process.
+ *
+ * A fire from code a dry run executes gets no host: the install's store is not its run's, and
+ * nothing may start.
  */
 export async function cliTriggerCommand(
   action: string | undefined,
@@ -554,6 +560,11 @@ export async function cliTriggerCommand(
   options: TriggerOptions,
   context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
 ): Promise<PlainExit | void> {
+  const simulation = action === 'fire' ? readCallingSimulation(process.env) : undefined;
+  if (simulation !== undefined) {
+    const { simulateFire } = await import('./trigger-fire-simulated');
+    return simulateFire(simulation.storeRoot, options, process.env);
+  }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost(
     { forgeTrustedEnv: context.forgeTrustedEnv },

@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
@@ -22,13 +22,18 @@ import {
   writeEventFiles,
 } from '@archon/core/workflows/event-files.test-fixture';
 import { getEventsPath } from '@archon/core/workflows/event-files';
+import { withdrawSameFault } from '@archon/core/workflows/withdraw-start';
+import type { WebhookSourceHostDependencies } from '@archon/core/workflows/source-plugins';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 
+const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const GITHUB_SECRET = 'redelivery-secret';
 const STANDARD_SECRET = `whsec_${Buffer.from('standard-redelivery-secret').toString('base64')}`;
@@ -53,7 +58,7 @@ beforeEach(async () => {
   execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/owner/repo.git']);
   await getDatabase().query(
     `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'project', $2, 'claude')`,
-    ['33333333-3333-4333-8333-333333333333', root]
+    [PROJECT_ID, root]
   );
 });
 
@@ -90,7 +95,7 @@ function checkBinding(overrides: Record<string, JsonValue>) {
 }
 
 /** A receive host over the install's owned files. */
-const receiveHost = () =>
+const receiveHost = (overrides: Partial<WebhookSourceHostDependencies> = {}) =>
   loadTestSourceHost(
     getEventsPath(),
     {
@@ -100,6 +105,7 @@ const receiveHost = () =>
         store().hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => store().getStartReceipt(id),
       bells: sourceBells,
+      ...overrides,
     },
     { bundled: bundledSourcePlugins }
   );
@@ -201,6 +207,7 @@ interface MappingCase {
   broken: Record<string, JsonValue>;
   fixed: Record<string, JsonValue>;
   reason: string;
+  fault: MappingFault;
   started: 'pending' | 'unmatched';
 }
 
@@ -211,6 +218,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { item: { field: 'check.result' } },
       fixed: {},
       reason: "Item: field 'check.result' is missing",
+      fault: { kind: 'item', field: 'check.result', problem: 'missing' },
       // Mapped now, the start is recorded for preparation.
       started: 'pending',
     },
@@ -219,6 +227,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { inputMapping: { result: { source: 'field', field: 'check.result' } } },
       fixed: { inputMapping: { name: { source: 'field', field: 'check.unit.name' } } },
       reason: "Input 'result': Required event field check.result is unavailable",
+      fault: { kind: 'input', input: 'result', field: 'check.result', problem: 'missing' },
       started: 'pending',
     },
     {
@@ -226,12 +235,13 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.result' } } },
       fixed: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } } },
       reason: "Wake: field 'check.result' is missing",
+      fault: { kind: 'wake', field: 'check.result', problem: 'missing' },
       // About the commit now, the wake is left to the source's read of it.
       started: 'unmatched',
     },
   ])(
     'fixing its $what mapping and redelivering it evaluates it once',
-    async ({ broken, fixed, reason, started }) => {
+    async ({ broken, fixed, reason, fault, started }) => {
       const refusing = await github([checkBinding(broken)]);
       expect(await refusing.receive('github', delivery('d-1'))).toBe('accepted');
       const [refused] = await receipts();
@@ -242,6 +252,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
         refusal: {
           reason: 'rejected_by_source',
           route: { kind: 'redeliver', deliveryId: 'd-1' },
+          fault,
           problem: reason,
         },
       });
@@ -389,7 +400,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     // The project registered, the redelivery resolves the wake again: no wait is open.
     await getDatabase().query(
       `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'project', $2, 'claude')`,
-      ['33333333-3333-4333-8333-333333333333', root]
+      [PROJECT_ID, root]
     );
     await host.receive('github', delivery('d-1'));
     await host.receive('github', delivery('d-1'));
@@ -461,8 +472,8 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     return receiveHost();
   }
 
-  function message(id: string) {
-    const body = JSON.stringify({ data: { name: 'build' } });
+  function message(id: string, data: Record<string, JsonValue> = { name: 'build' }) {
+    const body = JSON.stringify({ data });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const key = Buffer.from(STANDARD_SECRET.slice('whsec_'.length), 'base64');
     const signature = createHmac('sha256', key)
@@ -487,6 +498,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
       refusal: {
         reason: 'rejected_by_source',
         route: { kind: 'resend', messageId: 'msg-1' },
+        fault: { kind: 'input', input: 'name', field: '/data/missing', problem: 'missing' },
         problem: "Input 'name': pointer /data/missing did not resolve",
       },
     });
@@ -496,5 +508,117 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     const all = await receipts();
     expect(all.map(entry => entry.retries_receipt_id)).toEqual([null, refused?.id]);
     expect((await bindingOf(all[1]?.id ?? '')).status).toBe('pending');
+  });
+
+  /** The entries attention lists for the project the binding launches in. */
+  const entries = async () =>
+    (await refusedStarts()).flatMap(item =>
+      item.kind === 'refused_start' && item.project?.codebaseId === PROJECT_ID ? [item] : []
+    );
+  const withdraw = (request: string) =>
+    withdrawSameFault(store(), { via: 'cli', by: null, byProof: null, fromRun: null }, request);
+  const MARKER = 'body-text-that-must-not-leak';
+
+  test('messages without the field are one entry in the project of the rule, until each is resent after the fix', async () => {
+    const broken = await standard('/data/service');
+    await broken.receive('standard', message('msg-1', { note: MARKER }));
+    const [entry] = await entries();
+    expect(entry).toMatchObject({
+      messages: { source: 'standard', count: 1 },
+      start: {
+        bindingId: 'react',
+        workflow: 'react',
+        fault: { kind: 'input', input: 'name', field: '/data/service', problem: 'missing' },
+        retryable: false,
+      },
+    });
+    const cameFirst = entry?.messages?.firstReceivedAt;
+
+    // One that fits starts its own run and answers none of the others.
+    await broken.receive('standard', message('msg-2', { note: MARKER }));
+    await broken.receive('standard', message('good', { service: 'api' }));
+    await broken.receive('standard', message('msg-3', { note: MARKER }));
+    // Sent again before the fix, a message is refused again and still counts once.
+    await broken.receive('standard', message('msg-1', { note: MARKER }));
+    const three = await entries();
+    expect(three).toMatchObject([
+      { ref: entry?.ref, messages: { count: 3, firstReceivedAt: cameFirst } },
+    ]);
+    expect((await receipts()).length).toBe(5);
+
+    const fixed = await standard('/data/note');
+    await fixed.receive('standard', message('msg-1', { note: MARKER }));
+    await fixed.receive('standard', message('msg-1', { note: MARKER }));
+    expect(await receipts()).toHaveLength(6);
+    expect(await entries()).toMatchObject([{ ref: entry?.ref, messages: { count: 2 } }]);
+  });
+
+  test('one withdrawal closes the entry; a withdrawn message sent again starts nothing, and a new one opens it', async () => {
+    const host = await standard('/data/service');
+    await host.receive('standard', message('msg-1'));
+    await host.receive('standard', message('msg-2'));
+    const [entry] = await entries();
+    expect(await withdraw(entry?.start.receiptId ?? '')).toMatchObject({ messages: 2 });
+    expect(await entries()).toEqual([]);
+    expect(await host.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await receipts()).toHaveLength(2);
+    expect(await entries()).toEqual([]);
+    await host.receive('standard', message('msg-3'));
+    expect(await entries()).toMatchObject([{ ref: entry?.ref, messages: { count: 1 } }]);
+  });
+
+  test('a message withdrawn while it is being sent again is answered as ever and starts nothing', async () => {
+    await (await standard('/data/service')).receive('standard', message('msg-1'));
+    const [refused] = await receipts();
+    await standard('/data/name');
+    // The withdrawal lands after the resend read the refusal, before it records its retry.
+    const fixed = await receiveHost({
+      getReceipt: async id => {
+        const read = await store().getStartReceipt(id);
+        await withdraw(refused?.id ?? '');
+        return read;
+      },
+    });
+    expect(await fixed.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await receipts()).toHaveLength(1);
+    expect(await entries()).toEqual([]);
+  });
+
+  test('no text of a message reaches attention or a log, also from a plugin that quotes it and names no fault', async () => {
+    const logged: string[] = [];
+    const sink = setLogSink(line => logged.push(line));
+    const previous = getLogLevel();
+    setLogLevel('trace');
+    try {
+      await (await standard('/data/service')).receive('standard', message('m', { note: MARKER }));
+      const module = join(root, 'quoting.mjs');
+      await writeFile(
+        module,
+        `export default ({ sourceInstanceId, bindings }) => ({
+          bindings: [{ bindingId: 'react', event: 'x', workflow: 'react', cwd: ${JSON.stringify(root)}, reads: [], delivered: true, unserved: 'x' }],
+          receive: async ({ body, receivedAt }) => ({ status: 'received', acceptance: {
+            receipt: { id: crypto.randomUUID(), sourceInstanceId, deliveryId: 'q-1', contentDigest: 'q', receivedAt, occurredAt: null, sourceActor: null },
+            outcome: 'unmatched', bindings: [],
+            evaluatedBindings: [{ bindingId: 'react', bindingRevision: null, status: 'rejected', reason: 'cannot use ' + body }],
+          } }),
+        });`
+      );
+      await writeEventFiles([
+        { sourceInstanceId: 'quoting', module, config: {}, bindings: [{ binding: binding({}) }] },
+      ]);
+      await (await receiveHost()).receive('quoting', message('q', { note: MARKER }));
+      const items = await refusedStarts();
+      const faults = items.flatMap(item =>
+        item.kind === 'refused_start' ? [item.start.fault?.kind] : []
+      );
+      expect(faults.sort()).toEqual(['input', 'unnamed']);
+      const shown = items.map(item => ('run' in item ? [] : attentionItemWithoutRunLines(item)));
+      expect(JSON.stringify([items, shown])).not.toContain(MARKER);
+    } finally {
+      setLogLevel(previous);
+      setLogSink(sink);
+    }
+    expect(logged).not.toEqual([]);
+    expect(logged.join('')).not.toContain(MARKER);
   });
 });

@@ -11,11 +11,15 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
-import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  resourceStartBindingIntentSchema,
+  type TriggerConfig,
+} from '@archon/workflows/schemas/resource-start';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
+import { fireConfig } from '@archon/core/workflows/fire-binding';
 import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
 import type { RuleName } from '../triggers/registered-rule';
 
@@ -41,10 +45,37 @@ export interface FireFlagOptions {
 }
 
 /** What a fire names: a binding file, or a registered rule still to be found. */
-export type FireTarget =
+type FireTarget =
   /** `asTimer`: the fire is spelled as an installed timer's job spells it (`timerProgramArguments`). */
   | { kind: 'file'; file: string; asTimer: boolean }
   | { kind: 'rule'; name: RuleName; project: string | undefined };
+
+/** What a fire's flags say before anything is looked up or recorded. */
+interface FireRequest {
+  target: FireTarget;
+  /** The run config layer, for `fireStartOverrides`. */
+  layer: string | undefined;
+  eventInputs: Awaited<ReturnType<typeof readEventInputs>>;
+}
+
+/** @throws when the flags name nothing to fire, contradict each other or do not read. */
+export async function readFire(options: FireFlagOptions): Promise<FireRequest> {
+  const fired = fireTarget(options);
+  if (fired === undefined)
+    throw new Error(
+      'Usage: archon trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
+    );
+  if (options.deliveryId !== undefined && options.deliveryId.length === 0)
+    throw new Error('--delivery-id must not be empty.');
+  const eventInputs = await readEventInputs(options);
+  assertItemOptions(options);
+  return { ...fired, eventInputs };
+}
+
+/** The binding file at `path`, parsed as a fire accepts it. */
+export async function loadFireConfig(path: string): Promise<TriggerConfig> {
+  return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
+}
 
 /**
  * What a fire names, and the run config layer it gives, if any; undefined when it names nothing.
@@ -55,7 +86,7 @@ export type FireTarget =
  * need a reinstall. Beside `--binding` or
  * `--rule` it is the run config layer.
  */
-export function fireTarget(
+function fireTarget(
   options: FireFlagOptions
 ): { target: FireTarget; layer: string | undefined } | undefined {
   const { binding, rule, project, config } = options;
@@ -112,7 +143,7 @@ export async function fireStartOverrides(
 }
 
 /** `--item` names one item and `--no-item` refuses one; both together are refused. */
-export function assertItemOptions(options: FireFlagOptions): void {
+function assertItemOptions(options: FireFlagOptions): void {
   if (options.item === undefined) return;
   if (options.noItem) throw new Error('--item and --no-item are mutually exclusive.');
   assertItemKey(options.item);
@@ -127,7 +158,7 @@ export function assertItemOptions(options: FireFlagOptions): void {
  *
  * @throws on an unreadable or invalid file, a malformed assignment, or a name given twice.
  */
-export async function readEventInputs(
+async function readEventInputs(
   options: Pick<FireFlagOptions, 'inputs' | 'input'>
 ): Promise<z.infer<typeof resourceStartBindingIntentSchema>['eventInputs']> {
   let fromFile: z.infer<typeof resourceStartBindingIntentSchema>['eventInputs'];

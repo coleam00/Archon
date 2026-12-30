@@ -21,6 +21,7 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { InstalledJob } from '../triggers/native-schedule';
+import type { WakeObservation } from './wake-event-set';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -1410,6 +1411,11 @@ function observation(receipts: string[]) {
   };
   const stop = mock(async () => undefined);
   const readPullRequests = mock(async () => ({ merged: false, errors: [] }));
+  const startClockTimes = mock<WakeObservation['startClockTimes']>(async () => ({
+    started: [],
+    failures: [],
+    news: [],
+  }));
   return {
     dispatch,
     pass,
@@ -1419,6 +1425,7 @@ function observation(receipts: string[]) {
     set,
     observing: sources,
     stop,
+    startClockTimes,
     value: {
       observer: { observing: sources, pass, rung },
       events: { current: set },
@@ -1426,6 +1433,7 @@ function observation(receipts: string[]) {
       stop,
       dispatch,
       readPullRequests,
+      startClockTimes,
     },
   };
 }
@@ -1476,6 +1484,28 @@ test('watch says what it observes, and starts what an observed wait admitted on 
       refusedStarts: [],
     },
   ]);
+});
+
+test('a wake starts the clock times that came on their hosts, and fails on one it cannot start', async () => {
+  const observed = observation([]);
+  const start = {
+    bindingId: 'report',
+    scheduledFor: '2026-12-29T08:00:00+01:00',
+    receiptId: 'due',
+    hostId: 'build-host',
+  };
+  const failure = { file: '/t/broken.json', error: 'did not start: unknown user' };
+  observed.startClockTimes.mockImplementation(async () => ({
+    started: [start],
+    failures: [failure],
+    news: [failure],
+  }));
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(1);
+  expect(output).toContainEqual({ ok: true, action: 'observe', clock: [start] });
+  expect(output).toContainEqual({ ok: false, action: 'observe', ...failure });
+  expect(observedDrains()).toEqual(['build-host']);
 });
 
 test('a one-shot wake names the run its observation started as text, and exits 0', async () => {

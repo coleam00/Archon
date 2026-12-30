@@ -16,6 +16,7 @@ export {
 } from './checkout-keys';
 import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
 import { AdmissionMetadataError, readAdmissionCheckoutGuard } from './schemas/resource-start';
+import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
 import { readStartProviders } from './schemas/prepared-launch';
 import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-usage-limits';
@@ -25,7 +26,7 @@ export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/r
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { BindingSource, StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause, RefusedMessages } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { HeldStart, Hold } from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
@@ -192,7 +193,8 @@ export type { HeldStart } from './schemas/hold';
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
  * another item, or on this one when its stop no longer shows it or the binding cannot start;
- * one on no item (`itemKey` null) is its binding's newest start, or any operator's start. Its
+ * one on no item (`itemKey` null) is its binding's newest start, any operator's start, or the
+ * newest of the messages a rule refused for one fault (`messages`). Its
  * `codebase` is the project its checkout is registered as or, when that no longer resolves or was
  * never recorded, the project of the run that caused it; `item` is the item its key names there.
  */
@@ -204,6 +206,8 @@ export interface RefusedStart {
   itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
+  /** Set when this entry stands for every message of a source that failed its rule the same way. */
+  messages: RefusedMessages | null;
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
@@ -352,8 +356,10 @@ export async function awaitingExecution(
 }
 
 export function validateStartReceiptLimit(limit = 50): number {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
-    throw new Error('Receipt limit must be an integer from 1 to 1000.');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LISTED_START_RECEIPTS)
+    throw new Error(
+      `Receipt limit must be an integer from 1 to ${String(MAX_LISTED_START_RECEIPTS)}.`
+    );
   return limit;
 }
 

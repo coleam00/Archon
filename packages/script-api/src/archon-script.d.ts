@@ -3629,6 +3629,24 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'wake';
         };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
+        };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
@@ -3746,6 +3764,24 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'wake';
         };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
+        };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
@@ -3755,6 +3791,12 @@ declare module 'archon:script' {
         };
         readonly restartOf?: string;
         readonly retryable: boolean;
+      };
+      readonly messages?: {
+        readonly source: string;
+        readonly count: number;
+        readonly firstReceivedAt: string;
+        readonly lastReceivedAt: string;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -4067,6 +4109,35 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+    } | {
+      readonly kind: 'overdue_clock';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly rules: ReadonlyArray<{
+        readonly bindingId: string;
+        readonly sourceInstanceId: string;
+        readonly file: string;
+        readonly workflow: string;
+        readonly hostId: string;
+        readonly scheduledFor: string;
+        readonly timeZone: string;
+      }>;
+      readonly watched: boolean;
+      readonly startWith: ReadonlyArray<string>;
     } | {
       readonly kind: 'event_sources';
       readonly ref: string;
@@ -5344,6 +5415,24 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'wake';
           };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
+          };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
@@ -5461,6 +5550,24 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'wake';
           };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
+          };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
@@ -5470,6 +5577,12 @@ declare module 'archon:script' {
           };
           readonly restartOf?: string;
           readonly retryable: boolean;
+        };
+        readonly messages?: {
+          readonly source: string;
+          readonly count: number;
+          readonly firstReceivedAt: string;
+          readonly lastReceivedAt: string;
         };
       } | {
         readonly kind: 'preparation_lost';
@@ -5782,6 +5895,35 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+      } | {
+        readonly kind: 'overdue_clock';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly rules: ReadonlyArray<{
+          readonly bindingId: string;
+          readonly sourceInstanceId: string;
+          readonly file: string;
+          readonly workflow: string;
+          readonly hostId: string;
+          readonly scheduledFor: string;
+          readonly timeZone: string;
+        }>;
+        readonly watched: boolean;
+        readonly startWith: ReadonlyArray<string>;
       } | {
         readonly kind: 'event_sources';
         readonly ref: string;
@@ -6583,7 +6725,10 @@ declare module 'archon:script' {
       /** Give the item these starts are on priority (`--priority`); refused without an item. */
       readonly priority?: boolean;
   }
-  /** A fire's receipt and the admission its binding's request got; null when it got none. */
+  /**
+   * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
+   * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+   */
   export interface TriggerFired {
       readonly receiptId: string;
       readonly disposition: StartDisposition | null;

@@ -339,7 +339,14 @@ async function retryRefusal(
     if (damaged) return damaged.error;
     const row = refused?.bindings.find(entry => entry.bindingId === bindingId);
     if (!refused || row?.status !== 'rejected' || !refusalRedelivers(row.refusal)) return undefined;
-    const retried = await admit(retry(refused));
+    let retried: Awaited<ReturnType<Admit>>;
+    try {
+      retried = await admit(retry(refused));
+    } catch (error) {
+      // Withdrawn since it was read: as when read so, nothing of it is retried.
+      if (error instanceof RefusedStartWithdrawnError) return undefined;
+      throw error;
+    }
     // The once-key's digest is the same for every retry of one refusal.
     if (retried.outcome === 'conflict')
       throw new Error(`Retry ${refused.id}:${bindingId} conflicts with a recorded retry`);

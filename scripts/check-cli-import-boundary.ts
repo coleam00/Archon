@@ -115,6 +115,7 @@ const GITHUB_SOURCE_PLUGIN_FILES = new Set(
     'binding-reads',
     'normalize-event',
     'observed-events',
+    'event-wake',
     'actor',
     'api',
     'webhook-signature',

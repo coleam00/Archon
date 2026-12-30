@@ -115,7 +115,7 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 | `items(query)` | Read the project's items over a period, a page at a time |
 | `runResult(id)` | Read the result of another run of this project |
 | `linkItem`, `recordChange`, `recordMerge`, `recordLanding`, `recordTitle` | Record facts on this run's own item |
-| `trigger.fire({ rule }, inputs, options)` | Start work through a rule of this pack, [by its name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name). A rule file you wrote yourself goes by its path |
+| `trigger.fire({ rule }, inputs, options)` | Start work through a rule of this pack, [by its name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name). A rule file you wrote yourself goes by its path. In a dry run it is [listed, not sent](/guides/testing-workflows/#test-steps-that-fire-a-rule) |
 | `notice(text, labels)` | Tell whoever watches attention what the run did. One line of at most 300 characters, 50 per run |
 
 `archon script types --out archon-script.d.ts` writes every export with its types, and the request and result of each forge operation. Put the file in the `tsconfig.json` that covers your scripts. Write it again after you update Archon; `--check` tells you when it is stale.

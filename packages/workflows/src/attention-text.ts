@@ -11,6 +11,12 @@ import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
 import { noWakerLines } from './no-waker-item';
+import { overdueClockLines } from './overdue-clock-item';
+import {
+  eventSourcesLines,
+  unreadTriggerFileLines,
+  unreadTriggerFilesLines,
+} from './trigger-file-text';
 import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -40,6 +46,7 @@ import {
   itemlessRefusalClearsText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { mappingFaultText } from './schemas/mapping-fault';
 import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import {
@@ -55,6 +62,7 @@ import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './sc
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
+import { refusedMessagesLines } from './refused-messages-text';
 import {
   drainCommand,
   recoverPreparationCommand,
@@ -238,7 +246,8 @@ export function checkoutHeldText(held: CheckoutHeld): string {
 
 /**
  * Why a start was refused: what its binding or the setting it is about names, else its code,
- * with what failed when the refusal recorded it (`problem`). The binding's own reason beats
+ * with what failed when the refusal recorded it: `problem`, or the `fault` for an entry of
+ * refused messages, which leaves `problem` out (`listStoredRefusedStarts`). The binding's own reason beats
  * the code, which says only the stage that failed. A refused start's `reasonText` on the
  * queue item is this text.
  */
@@ -246,13 +255,9 @@ export function refusalReasonText({
   reason,
   fileSetting,
   binding,
-  problem,
-}: {
-  reason: string;
-  fileSetting?: FileSettingRefusal;
-  binding?: TriggerFileReport;
-  problem?: string;
-}): string {
+  fault,
+  problem = fault && mappingFaultText(fault),
+}: Pick<BindingRefusal, 'reason' | 'fileSetting' | 'binding' | 'fault' | 'problem'>): string {
   if (binding !== undefined) return binding.reason;
   if (fileSetting !== undefined) return fileSettingReason(fileSetting);
   return problem === undefined ? refusalText(reason) : `${refusalText(reason)}: ${problem}`;
@@ -473,35 +478,6 @@ export function runStopRecordLines(
   return [header, ...details.map(line => `  ${line}`)];
 }
 
-/** Each trigger file that does not read: the file, why, and the command that fixes it. */
-function unreadTriggerFileLines(files: readonly TriggerFileReport[]): string[] {
-  return files.flatMap(({ file, reason, fix }) => [
-    `  ${file}: ${oneLine(reason)}`,
-    `    fix: ${fix}`,
-  ]);
-}
-
-/** The install's trigger files that do not read, and what refuses only their own starts. */
-function unreadTriggerFilesLines(
-  item: Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>
-): string[] {
-  const count = item.files.length;
-  return [
-    `${count === 1 ? '1 trigger file does' : `${String(count)} trigger files do`} not read; each starts nothing, and every other binding runs:`,
-    ...unreadTriggerFileLines(item.files),
-    'check them all: archon trigger check',
-  ];
-}
-
-/** The install's event files that need its operator, and the read that lists every binding. */
-function eventSourcesLines(item: Extract<AttentionQueueItem, { kind: 'event_sources' }>): string[] {
-  return [
-    'Event sources or bindings need you; every other one runs, and one that loaded before keeps its last good version:',
-    ...unreadTriggerFileLines(item.files),
-    'see them all: archon event list, and archon trigger check',
-  ];
-}
-
 /** A stopped item's lines: a failed run's, or a stop's. */
 function stoppedItemLines(item: StoppedItem): string[] {
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
@@ -687,6 +663,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return noWakerLines(item);
     case 'unread_trigger_files':
       return unreadTriggerFilesLines(item);
+    case 'overdue_clock':
+      return overdueClockLines(item);
     case 'event_sources':
       return eventSourcesLines(item);
     case 'container_leaked':
@@ -703,7 +681,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
  * on the item. On no item see `itemlessRefusalClearsText`. The item's end hides it while the end holds.
  */
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
-  const { start } = item;
+  const { start, messages } = item;
+  if (messages !== undefined) return refusedMessagesLines(start, messages);
   const { receiptId, workflow, itemKey, limit, causedBy, restartOf } = start;
   const lines = refusedStartDetailLines(start);
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
@@ -737,7 +716,7 @@ function leavesAttentionLine({ item, project, start }: RefusedStartQueueItem): s
  * `refusalReasonText`. Attention and a retry refused again both say it.
  */
 export function bindingRefusalText(
-  refusal: Pick<BindingRefusal, 'reason' | 'fileSetting' | 'binding' | 'checkoutHeld' | 'problem'>
+  refusal: Parameters<typeof refusalReasonText>[0] & Pick<BindingRefusal, 'checkoutHeld'>
 ): string {
   return refusal.checkoutHeld === undefined
     ? refusalReasonText(refusal)
