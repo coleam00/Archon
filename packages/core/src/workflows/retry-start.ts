@@ -6,7 +6,7 @@
  * recorded cause. Any other start (a fire, a schedule, a webhook, a label) is accepted again
  * exactly as recorded, as its waiting start would run: the same binding revision, run-as
  * user, resource, limit and inputs, judged again by admission and preparation. It reads no
- * trigger file, so after a fix to its binding, firing the binding runs the current one. An event
+ * trigger file, so a later fix to its binding is not in it. An event
  * its source refused has no recorded start: while its message is kept, it is mapped again by the
  * binding as it is now (`kept-message-retry.ts`), as when it is delivered again. A
  * retry writes a new receipt linked to the refused one (`retries`); the refused receipt keeps

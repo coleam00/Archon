@@ -211,7 +211,11 @@ It takes every message in the entry up to the one it names, maps each with the b
 It prints how many started, how many did not, and why, and exits with 1 when any did not. What to do depends on the reason:
 
 - **The message still does not fit.** It stays in attention with its current reason, under a new receipt id, so take the next command from attention.
-- **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows only the binding's newest refused start. Fix the cause, then run the command that the output names for each start: `archon trigger retry --receipt <its-new-receipt> --binding <binding-id>`. If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
+- **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows only the binding's newest refused start. What to do depends on where the cause is:
+  - **Outside the rule**: fix it, for example by adding the workflow under that name or restoring the remote. Then run the command that the output names for each start: `archon trigger retry --receipt <its-new-receipt> --binding <binding-id>`.
+  - **In the rule**: that command does not help, because it [repeats the start as it was recorded](/guides/starts/#retry-a-refused-start), without your later edits to the rule. Start the right workflow by hand with the inputs that `archon trigger inspect <its-new-receipt>` shows, or have the sender send it as a new message with a new `webhook-id`.
+
+  If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
 - **The start did not begin**, because a fault stopped its preparation. Do not start it again. Run the `archon trigger drain` command that the output names.
 - **The start was skipped**, because the binding says `overlap: skip` and its resource was full. Neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs that `archon trigger inspect <its-new-receipt>` shows, or have the sender send it as a new message with a new `webhook-id`.
 

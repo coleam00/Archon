@@ -85,17 +85,38 @@ export function triggerRetryDeps(
   };
 }
 
+/** What no retry of a recorded start takes up. */
+const RULE_AS_RECORDED = 'so a later change to its rule is not in it';
+
+/**
+ * How the start of a message runs when no retry can make it right: its event file cannot be
+ * fired, and the same message sent again is a replay. Every text that names this route takes it
+ * from here. Without `receiptId` it covers several starts, each listed with its own receipt.
+ */
+export function messageStartRoute(receiptId = '<its-new-receipt>'): string {
+  return `start the right workflow by hand with the inputs \`archon trigger inspect ${receiptId}\` shows, or have the sender send it as a new message, with a new id`;
+}
+
+/** What a retry does with the refused start of a message, for the starts one command lists. */
+export function messageRetryNote(): string {
+  return `A retry runs the start as recorded, ${RULE_AS_RECORDED}. If the rule was wrong, ${messageStartRoute()}.`;
+}
+
 /**
  * What a retry run as recorded says about its definition: it ran what was recorded at the
- * refusal, so a change since then needs a new start, by a fire of its binding or, for an
- * operator's own start, by the command that made it.
+ * refusal, so a change since then needs a new start. An operator's own start names the command
+ * that made it. For any other, a retry's result does not say whether a message or a trigger file
+ * made it, so the text gives the route of each.
  */
-export function snapshotNote(start: { bindingId: string; bindingRevision: string | null }): string {
-  const { bindingId, bindingRevision } = start;
+export function snapshotNote(start: {
+  receiptId: string;
+  bindingId: string;
+  bindingRevision: string | null;
+}): string {
+  const { receiptId, bindingId, bindingRevision } = start;
+  const recorded = `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}`;
   const command = operatorStartCommand(bindingId);
-  const current =
-    command === undefined
-      ? "to run the binding's current definition, fire the binding again or let its source deliver the event again"
-      : `to run the current definition, start it anew (on the CLI: ${command})`;
-  return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; ${current}.`;
+  return command === undefined
+    ? `${recorded}, ${RULE_AS_RECORDED}. If the rule was wrong and a message made the start, ${messageStartRoute(receiptId)}. If a trigger file made it, fire that file again.`
+    : `${recorded}; to run the current definition, start it anew (on the CLI: ${command}).`;
 }

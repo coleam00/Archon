@@ -202,6 +202,6 @@ function admissionLine(
     case 'queued':
       return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
     case 'skipped':
-      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Once the resource is free, fire its binding again, or start its workflow by hand with the inputs archon trigger inspect ${receiptId} shows.`;
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Once the resource is free, start its workflow by hand with the inputs archon trigger inspect ${receiptId} shows, or, if a trigger file made the start, fire that file again.`;
   }
 }

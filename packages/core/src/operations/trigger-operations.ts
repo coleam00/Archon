@@ -42,7 +42,12 @@ import {
   startUnreadableRefusals,
 } from './start-read-back';
 import { startRetrierText } from './start-retrier';
-import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
+import {
+  messageRetryNote,
+  messageStartRoute,
+  snapshotNote,
+  type TriggerRetryDeps,
+} from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
 const notHandedOnFileSchema = z.discriminatedUnion('status', [
@@ -207,8 +212,7 @@ export const triggerRetryInputSchema = z.union(
  * where its start stands. `replay` when this start was already started again, by an earlier retry
  * or, for a restart, by a later restart of its run that is still open: `receiptId` is that one's. `snapshot` when the
  * start ran as recorded at binding revision `bindingRevision` (a fire, a schedule, a webhook
- * or a label): a fix to the binding since then is not in it, so fire the binding to run its
- * current definition. A message its source refused is mapped by the binding as it is now. A start a run caused is checked against its unchanged trigger file.
+ * or a label): a fix to the binding since then is not in it (`snapshotNote` says how to run it). A message its source refused is mapped by the binding as it is now. A start a run caused is checked against its unchanged trigger file.
  */
 const receiptRetryResultSchema = z.object({
   receiptId: z.string(),
@@ -429,7 +433,10 @@ async function messageRead(
       const { reason, refusal } = state.refused;
       // One that still does not fit is in attention, whose entry names one command for them all.
       return refusal?.fault === undefined
-        ? none(reason, refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal))
+        ? none(
+            `its start was refused. ${messageRetryNote()} The cause: ${reason}`,
+            refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal)
+          )
         : none(reason);
     }
     case 'unmatched':
@@ -438,7 +445,7 @@ async function messageRead(
       return none('its start was withdrawn');
     case 'skipped':
       return none(
-        'its resource was full and its binding says `overlap: skip`, so its start is gone for good: neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs the start recorded, or have the sender send it as a new message, with a new id',
+        `its resource was full and its binding says \`overlap: skip\`, so its start is gone for good: neither attention nor the same message sent again brings it back. To run it, ${messageStartRoute()}`,
         `archon trigger inspect ${receiptId}`
       );
     case 'unreadable':
