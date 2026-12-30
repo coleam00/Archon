@@ -248,7 +248,7 @@ const triggerCommands: HelpEntry[] = [
   },
   operationEntry(
     'triggerRetry',
-    "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
+    "Start a refused start again once its cause is fixed (--receipt), or every message a rule refused for one fault (--same-fault), or finish a stopped run's hand-off once its trigger files read (--ref)"
   ),
   {
     kind: 'command',

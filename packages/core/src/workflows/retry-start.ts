@@ -314,7 +314,8 @@ export type MappingRetry = { bindingId: string } & (
 
 /**
  * A redelivery of a recorded delivery (`redelivered`, the source's acceptance of it again), by
- * its source or from its kept message, evaluates again each binding refused before its start was recorded (`refusalRedelivers`):
+ * its source or from its kept message, evaluates again each binding refused before its start was
+ * recorded (`refusalRedelivers`):
  * by the source while mapping the event, or while its wake was resolved. Each goes through the
  * binding's current mapping and starts as the retry of its refusal, or is refused again with
  * the current reason. Every other binding of the delivery stays a replay: one it started, or
