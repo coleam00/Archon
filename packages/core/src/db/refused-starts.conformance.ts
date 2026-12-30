@@ -3,9 +3,8 @@
  * the SQLite and PostgreSQL integration tests. Each refusal writer records the runs the
  * refusal saw; work it did not see moves the item on, by run identity and execution claim,
  * never by clock. A timestamp is set only to pin the clock a case is about. Then which refused
- * hand starts on no item are listed (`listStoredRefusedStarts`), by what their
- * caller was answered (`answerStart`), and how messages a source refused are one entry per
- * binding and fault.
+ * hand starts on no item are listed, by what their caller was answered (`answerStart`), and how
+ * messages a source refused are one entry per binding and fault.
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
