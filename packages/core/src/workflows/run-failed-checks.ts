@@ -2,13 +2,9 @@
  * `archon trigger check` for run-failed bindings: each one read against the workflows of the
  * project it launches in, as `runEndedTriggerCheck` reads a run-ended binding.
  */
-import { existsSync } from 'node:fs';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
-import {
-  discoverBindingWorkflows,
-  type BindingCheck,
-  type BindingDefinitionsDeps,
-} from './definition-source';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
 import { bindingProjectKey, type RunEndedStartsDependencies } from './run-ended';
@@ -29,12 +25,9 @@ export async function runFailedTriggerCheck(
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runFailed } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      checks.push({
-        problems: [
-          `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-        ],
-      });
+    const missing = await missingCheckout(binding, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       continue;
     }
     const project = (await bindingProjectKey(candidate, deps)) ?? binding.launch.cwd;

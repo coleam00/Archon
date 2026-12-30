@@ -10,7 +10,6 @@
  */
 import { loadStoreSelection } from '../config/store-selection';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import { existsSync } from 'node:fs';
 import {
   PackSettingsError,
   packSettingsFile,
@@ -46,6 +45,7 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
+import { missingCheckout } from './binding-acceptance';
 import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
 import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
 import {
@@ -148,14 +148,9 @@ async function installedArrows(
     // A start from a missing checkout is in no project, so the end of a run never starts
     // it (`launchProjectKey`). Which project it was meant for cannot be known, so a file
     // about this pack is shown with the problem `trigger check` gives it, not hidden.
-    if (!existsSync(file.binding.launch.cwd)) {
-      installed.push({
-        ...entry,
-        startsStep: true,
-        problems: [
-          `binding.launch.cwd '${file.binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-        ],
-      });
+    const missing = await missingCheckout(file.binding, deps.isKnownUser);
+    if (missing !== null) {
+      installed.push({ ...entry, startsStep: true, problems: missing.problems });
       continue;
     }
     const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;

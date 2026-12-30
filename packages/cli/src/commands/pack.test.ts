@@ -102,6 +102,8 @@ const DECLARATION = `bindings:
 let root: string;
 let cwd: string;
 let out: string;
+/** Who `options` binds as: no user this install knows, until `asKnownUser`. */
+let runAs: string;
 let logSpy: ReturnType<typeof spyOn>;
 const originalArchonHome = process.env.ARCHON_HOME;
 const originalDefaultAssistant = process.env.DEFAULT_AI_ASSISTANT;
@@ -206,10 +208,17 @@ function options(extra: Partial<PackBindingsOptions> = {}): PackBindingsOptions 
     cwd,
     repo: 'git.example.com/acme/widgets',
     host: 'host-1',
-    runAs: 'user-1',
+    runAs,
     out,
     ...extra,
   };
+}
+
+/** Bind as a user the install knows, which a run-ended or asks-settled file must name. */
+async function asKnownUser(): Promise<void> {
+  const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
+  if (!user) throw new Error('Expected a user');
+  runAs = user.id;
 }
 
 /** git in `dir`: the checkout whose remote a defaulted --cwd is matched against. */
@@ -247,6 +256,7 @@ beforeEach(async () => {
   cwd = join(root, 'checkout');
   // A space in the path: the printed commands must still pass it as one argument.
   out = join(root, 'binding files');
+  runAs = 'user-1';
   process.env.ARCHON_HOME = join(root, 'home');
   // The CLI identity a defaulted --run-as resolves, whatever the shell's $USER is.
   process.env.ARCHON_USER_ID = 'pack-operator';
@@ -763,6 +773,7 @@ describe('archon pack bindings', () => {
 
 describe('archon pack bindings: run-ended', () => {
   it('writes one trigger file per outcome to --out, mapping inputs from the ended run, and activates none', async () => {
+    await asKnownUser();
     const source = join(root, 'pack source');
     const runConfig = join(root, 'run.yaml');
     await writeFile(runConfig, 'assistants: {}\n');
@@ -787,7 +798,7 @@ describe('archon pack bindings: run-ended', () => {
         bindingId: name,
         bindingRevision: null,
         hostId: 'host-1',
-        runAsUserId: 'user-1',
+        runAsUserId: runAs,
         resource: 'fixture:git.example.com/acme/widgets:build',
         capacity: 2,
         overlap: 'queue',
@@ -809,6 +820,7 @@ describe('archon pack bindings: run-ended', () => {
   });
 
   it('writes a linked binding into on.runEnded.linked, with the items it names and their entries', async () => {
+    await asKnownUser();
     const declaration = RUN_ENDED_DECLARATION.replace(
       '[planned, blocked] }',
       'planned, linked: { kind: part_of, holder: from, items: /start } }'
@@ -827,6 +839,7 @@ describe('archon pack bindings: run-ended', () => {
   });
 
   it('writes a linked binding that starts the workflow whose end fires it: it runs on other items', async () => {
+    await asKnownUser();
     const declaration = RUN_ENDED_DECLARATION.replace(
       '[planned, blocked] }',
       'planned, linked: { kind: part_of, holder: from } }'
@@ -869,8 +882,17 @@ describe('archon pack bindings: run-ended', () => {
       'the workflow whose end fires it',
     ],
   ])('refuses %s, writing nothing', async (_case, declaration, reason) => {
+    await asKnownUser();
     await writePack(declaration);
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('refuses a run-as user this install does not know, writing nothing', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(
+      "unknown run-as user 'user-1'"
+    );
     expect(existsSync(out)).toBe(false);
   });
 
@@ -910,6 +932,7 @@ describe('archon pack bindings --apply', () => {
   };
 
   it("registers the pack's set, then after the pack drops a binding removes only its files, keeping a hand-written one", async () => {
+    await asKnownUser();
     await writePack(RUN_ENDED_DECLARATION);
     await handWritten('mine.json');
     await packCommand('bindings', ['fixture'], options({ apply: true }));
@@ -987,6 +1010,7 @@ ${extra}`;
   });
 
   it('records the host of a file it removes when no earlier command had', async () => {
+    await asKnownUser();
     const triggerHost = join(root, 'home', 'trigger-host.json');
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
@@ -1003,6 +1027,7 @@ ${extra}`;
   });
 
   it('leaves another repository of the same pack alone', async () => {
+    await asKnownUser();
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand(
       'bindings',
@@ -1017,6 +1042,7 @@ ${extra}`;
   });
 
   it('refuses a hand-written file at a path it writes, writing nothing, and takes it over with --force', async () => {
+    await asKnownUser();
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
     expect(existsSync(triggers())).toBe(false);
@@ -1038,6 +1064,7 @@ ${extra}`;
   });
 
   it('rewrites run-ended and asks-settled trigger files from before pack without --force', async () => {
+    await asKnownUser();
     const declaration = `${RUN_ENDED_DECLARATION}${ASKS_SETTLED_DECLARATION.replace('bindings:\n', '')}`;
     await writePack(declaration);
     await packCommand('bindings', ['fixture'], options({ apply: true }));
@@ -1089,6 +1116,7 @@ ${extra}`;
   });
 
   it('refuses a trigger file from before pack that differs, naming the differing fields', async () => {
+    await asKnownUser();
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand('bindings', ['fixture'], options({ apply: true }));
     const triggerDir = triggers();
@@ -1143,6 +1171,7 @@ ${extra}`;
   });
 
   it('names the checks a dry run skipped in --json, and none for an apply', async () => {
+    await asKnownUser();
     await writePack(RUN_ENDED_DECLARATION);
     const run = (extra: Partial<PackBindingsOptions>) => () =>
       packCommand('bindings', ['fixture'], options({ apply: true, json: true, ...extra }));
@@ -2064,6 +2093,7 @@ ${more}`;
 
 describe('archon pack bindings: asks-settled', () => {
   it("writes one trigger file that takes the asking run's checkout and its answers, and activates none", async () => {
+    await asKnownUser();
     await writePack(ASKS_SETTLED_DECLARATION);
     await packCommand('bindings', ['fixture'], options());
 
@@ -2083,6 +2113,7 @@ describe('archon pack bindings: asks-settled', () => {
   });
 
   it('writes one trigger file per option a binding lists', async () => {
+    await asKnownUser();
     await writePack(
       ASKS_SETTLED_DECLARATION.replace(
         'settled: answered,',
@@ -2113,6 +2144,7 @@ describe('archon pack bindings: asks-settled', () => {
       "does not declare input 'decisions'",
     ],
   ])('refuses %s, writing nothing', async (_case, declaration, reason) => {
+    await asKnownUser();
     await writePack(
       `${declaration}  sweep:\n    workflow: fixture-sweep\n    resource: sweep\n    overlap: skip\n`
     );
@@ -2133,6 +2165,7 @@ describe('archon pack bindings: start limits', () => {
   )}`;
 
   it('writes one limit that every outcome file of a binding counts under, and the grant that names it', async () => {
+    await asKnownUser();
     await writePack(LIMITED);
     await packCommand('bindings', ['fixture'], options());
 
@@ -2530,6 +2563,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
   });
 
   it('keeps the per-binding refusal when the folder declares another owner than the installed key', async () => {
+    await asKnownUser();
     const source = await writeRunEndedPackFolder();
     await installCopy(source);
     const manifestFile = join(source, 'archon-plugin.json');
@@ -2543,6 +2577,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
   });
 
   it('keeps the per-binding refusal when the source is not a pack folder', async () => {
+    await asKnownUser();
     await installCopy(await writeRunEndedPackFolder());
     const source = join(root, 'plain-source');
     await mkdir(join(source, '.archon'), { recursive: true });

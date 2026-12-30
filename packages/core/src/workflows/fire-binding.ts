@@ -28,6 +28,7 @@ import {
   registeredProjectKeyForPath,
   resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
+import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
 import type { WorkflowHost } from './host-store';
 import { findOrRegisterCodebase } from './resource-start-host';
 import type { ClockTime } from './clock-times';
@@ -92,13 +93,13 @@ export function fireConfig(json: unknown): TriggerConfig {
   return value.data;
 }
 
-/** A start runs as its binding's user, so a binding naming an unknown one never starts. */
+/** A start runs as its binding's user, so a fire of one naming an unknown user is refused. */
 export async function assertKnownRunAsUser(
   host: { records: { users: Pick<WorkflowHost['records']['users'], 'getUserById'> } },
   config: TriggerConfig
 ): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new FireRefusedError('Trigger binding names an unknown run-as user.');
+  const refusal = await bindingRefusal(config.binding, knownUserIn(host.records.users));
+  if (refusal !== null) throw new FireRefusedError(refusalText(refusal));
 }
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */

@@ -392,6 +392,7 @@ mock.module('./services/web-push', () => ({
 // no awaited pull request, which a tick reads.
 const mockDuePullRequests = mock(async () => []);
 const workflowHost = {
+  records: { users: { getUserById: async () => null } },
   deps: {
     store: {
       listQueuedStartsOffHosts: async () => [],

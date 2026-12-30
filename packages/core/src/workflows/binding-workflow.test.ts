@@ -99,6 +99,7 @@ describe('trigger check refuses what a fire refuses', () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => null,
     githubDeps: () => ({ store: { getCodebase: async () => null } }),
   };

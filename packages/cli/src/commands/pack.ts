@@ -38,6 +38,8 @@ import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin'
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -746,6 +748,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
       triggersDirectory: getTriggersPath,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
+      isKnownUser: knownUserIn({ getUserById }),
       githubDeps: createCliGithubDeps,
     },
     workflowSource === undefined ? {} : { workflowSource }

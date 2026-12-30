@@ -177,8 +177,8 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` does not check what the file says, except a `clock`. `trigger check` does: it finds a missing workflow, an input that is not declared, and a file that does not read. It also lists the outcomes that no rule follows.
-- A clean check does not prove that a start will be accepted. It tests the run-as user only for a rule with `clock`, for example.
+- `trigger add` does not check what the file says, except a `clock`. `trigger check` does: it finds a missing workflow, an input that is not declared, a `runAsUserId` that this install does not know, and a file that does not read. It also lists the outcomes that no rule follows.
+- A clean check does not prove that a start will be accepted. It does not test the forge access that a pack requires, for example, nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing that it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
 

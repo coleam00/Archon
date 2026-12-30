@@ -734,6 +734,7 @@ describe("a run's definitions", () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => ({
       id: 'cb-1',
       kind: 'repo' as const,

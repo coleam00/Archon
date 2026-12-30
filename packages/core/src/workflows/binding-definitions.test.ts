@@ -257,6 +257,7 @@ describe('a binding start fired from a scrubbed node', () => {
     const operation = withOneDefinitionsRead({
       loadConfig: host.deps.loadConfig,
       githubDeps: () => ({ ...host.deps, ...deps }),
+      isKnownUser: async () => true,
       projectOf: async () =>
         registered
           ? {
