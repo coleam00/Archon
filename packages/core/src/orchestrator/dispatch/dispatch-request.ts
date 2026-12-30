@@ -1,4 +1,5 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import { messageInput } from '@archon/workflows/workflow-inputs';
 import { invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import type { RunStartRefusal, RunStarted } from '../../operations/run-start-operation';
@@ -71,7 +72,7 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
       { workflowName: workflow.name, conversationId, refusal: outcome.refusal.code },
       'orchestrator.run_start_refused'
     );
-    await platform.sendMessage(conversationId, refusalText(workflow.name, outcome.refusal), {
+    await platform.sendMessage(conversationId, refusalText(workflow, outcome.refusal), {
       segment: 'new',
     });
     return;
@@ -88,9 +89,11 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
  * The table's refusal in words a chat user can act on. A written start's refusal keeps the
  * table's cause and names its receipt, which `archon trigger inspect` shows whole. A refused
  * start is retried by sending the command again, not through `runStart`, and a missing input
- * is supplied through the assistant, as the CLI adds its `--input` flag.
+ * is supplied through the assistant, as the CLI adds its `--input` flag. The table's text
+ * already says how to type a missing message.
  */
-function refusalText(workflowName: string, refusal: RunStartRefusal): string {
+function refusalText(workflow: ResolvedWorkflow, refusal: RunStartRefusal): string {
+  const workflowName = workflow.name;
   const inspect = (receiptId: string): string =>
     `Inspect it: \`archon trigger inspect ${receiptId}\``;
   switch (refusal.code) {
@@ -100,12 +103,16 @@ function refusalText(workflowName: string, refusal: RunStartRefusal): string {
         `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`
       );
     case 'missing_inputs': {
-      const names = refusal.inputs.map(name => `'${name}'`).join(', ');
+      const fromMessage = messageInput(workflow.inputs)?.name;
+      const names = refusal.inputs.filter(name => name !== fromMessage).map(name => `'${name}'`);
+      const ask =
+        names.length === 0
+          ? ''
+          : `Ask the assistant to start **${workflowName}** with a value for ${names.join(', ')}; ` +
+            'its `invoke_workflow` tool supplies inputs. ';
       return (
-        `${refusal.message}\n` +
-        `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
-        '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
-        `incurred. ${inspect(refusal.receiptId)}`
+        `${refusal.message}\n${ask}` +
+        `No worktree was created and no AI cost was incurred. ${inspect(refusal.receiptId)}`
       );
     }
     case 'unknown_workflow':

@@ -1398,6 +1398,7 @@ nodes:
         [
           'name: block',
           'description: shared block',
+          'mutates_checkout: false',
           'nodes:',
           '  - id: work',
           '    prompt: do it',
@@ -1427,6 +1428,10 @@ nodes:
       const parent = byName.get('parent');
       expect(parent).toBeDefined();
       expect(parent?.parseWarnings ?? []).toEqual([]);
+      // What it drops of the block is no parse warning: `workflow list` and `run` print those.
+      expect(parent?.droppedByIncludes).toEqual([
+        { block: 'block', fields: [{ field: 'mutates_checkout', unset: expect.any(String) }] },
+      ]);
     });
   });
 

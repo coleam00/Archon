@@ -4,7 +4,6 @@ import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
 import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
-import { askDeclarationFields } from '../schemas/ask-option';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
 import {
   resourceNameSchema,
@@ -16,6 +15,7 @@ import {
   workflowRunBudgetSchema,
   workflowDeprecationSchema,
   workflowInputSpecSchema,
+  workflowResultContractSchema,
   workflowContainerPolicySchema,
   workflowWorktreePolicySchema,
 } from '../schemas/workflow';
@@ -26,6 +26,7 @@ import type {
   WorkflowInputSpec,
   WorkflowResultContract,
 } from '../schemas/workflow';
+import { messageInput } from '../workflow-inputs';
 import { getLog } from './log';
 
 /**
@@ -228,8 +229,10 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
  * an invalid spec, a non-identifier name (env mangling needs identifier names), or
  * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
  * filled from the item (`result_of`, `history_of`) that also declares `required`,
- * `default` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
- * is a load error: either reading would silently pick one meaning. The
+ * `default`, `from` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
+ * is a load error: either reading would silently pick one meaning. An input that declares
+ * `from` is never dropped: every mistake in it is a load error, since dropping it would let
+ * the workflow start without the message it needs. The
  * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
@@ -260,6 +263,8 @@ function validInputSpecs(
 ): Record<string, WorkflowInputSpec> | string {
   const valid: Record<string, WorkflowInputSpec> = {};
   for (const [name, spec] of Object.entries(rawInputs)) {
+    const mistake = messageInputMistake(name, spec, valid);
+    if (mistake !== null) return mistake;
     if (!INPUT_NAME_PATTERN.test(name)) {
       getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
       continue;
@@ -285,19 +290,42 @@ function validInputSpecs(
   return valid;
 }
 
+/**
+ * What is wrong with an input that declares `from`, where another input would be dropped
+ * with a warning; null for an input without it. `earlier` are the inputs read before it.
+ */
+function messageInputMistake(
+  name: string,
+  spec: unknown,
+  earlier: Readonly<Record<string, WorkflowInputSpec>>
+): string | null {
+  if (spec === null || typeof spec !== 'object' || !Object.hasOwn(spec, 'from')) return null;
+  if (!INPUT_NAME_PATTERN.test(name))
+    return `Input '${name}' declares 'from', but its name is invalid: a name must start with a letter or underscore and contain only letters, digits, underscores, and hyphens`;
+  const parsed = workflowInputSpecSchema.safeParse(spec);
+  if (!parsed.success)
+    return `Input '${name}' declares 'from', but is invalid (${z.prettifyError(parsed.error)})`;
+  if (parsed.data.required === true && parsed.data.default !== undefined)
+    return `Input '${name}' declares both 'required' and 'default': with a default the message is optional, so keep one`;
+  const other = messageInput(earlier);
+  return other === undefined
+    ? null
+    : `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+}
+
 function sessionInputContradiction(name: string, spec: unknown): string | null {
   if (spec === null || typeof spec !== 'object' || !('session' in spec) || spec.session !== true)
     return null;
   const conflict =
-    ['default', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
+    ['default', 'from', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
       Object.hasOwn(spec, key)
     ) ?? ('required' in spec && spec.required === false ? 'required' : undefined);
   return conflict === undefined ? null : `Session input '${name}' cannot declare '${conflict}'`;
 }
 
 /**
- * An input filled from the item (`result_of`, `history_of`) takes no `required` or
- * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
+ * An input filled from the item (`result_of`, `history_of`) takes no `required`, `default` or
+ * `from`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
  */
 function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   return qualifierContradiction(name, spec) ?? filledInputContradiction(name, spec);
@@ -317,7 +345,7 @@ function qualifierContradiction(name: string, spec: WorkflowInputSpec): string |
     : null;
 }
 
-/** An input filled from the item takes no `required` or `default`. */
+/** An input filled from the item takes no `required`, `default` or `from`. */
 function filledInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   const key =
     spec.result_of !== undefined
@@ -326,7 +354,14 @@ function filledInputContradiction(name: string, spec: WorkflowInputSpec): string
         ? 'history_of'
         : null;
   if (key === null) return null;
-  const other = spec.required === true ? 'required' : spec.default !== undefined ? 'default' : null;
+  const other =
+    spec.required === true
+      ? 'required'
+      : spec.default !== undefined
+        ? 'default'
+        : spec.from !== undefined
+          ? 'from'
+          : null;
   return other === null
     ? null
     : `Input '${name}' declares both '${key}' and '${other}': a ${key} input is filled from the run's item, so it takes no '${other}'`;
@@ -366,19 +401,13 @@ export interface ParsedReturns {
   readonly result: WorkflowResultContract | undefined;
 }
 
-const returnsObjectSchema = z.strictObject({
+const returnsObjectSchema = workflowResultContractSchema.extend({
   node: z.string().trim().min(1),
-  outcome: z.string().trim().min(1).optional(),
-  asks: z.string().trim().min(1).optional(),
-  ...askDeclarationFields,
-  waits: z.string().trim().min(1).optional(),
-  ends: z.array(z.string().trim().min(1)).min(1).optional(),
-  summary: z.string().trim().min(1).optional(),
 });
 
 /**
  * Parse optional returns: the node id whose output IS this workflow's result (#2470),
- * as `returns: <id>` or `returns: { node: <id>, outcome?, asks?, options?, names?, other?, waits?, ends?, summary? }`. Every part the
+ * as `returns: <id>` or `returns: { node: <id>, ... }` (`workflowResultContractSchema`). Every part the
  * engine reads from that output is a key of the object form, never a sibling field and
  * never inferred from a name. An unknown key is refused rather than dropped: dropping
  * one would silently ignore a declared contract. A present but invalid value is refused
@@ -405,25 +434,15 @@ export function parseReturns(
   if (!parsed.success) {
     getLog().debug({ filename, value: raw }, 'invalid_workflow_returns_value_rejected');
     return {
-      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], names?: [<name>] | true, other?: <boolean>, waits?: <field>, ends?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
+      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], names?: [<name>] | true, other?: <boolean>, waits?: <field>, ends?: [<outcome>], stops?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
     };
   }
-  const { node, outcome, asks, options, names, other, waits, ends, summary } = parsed.data;
+  const { node, ...result } = parsed.data;
   if (!dagNodes.some(n => n.id === node)) {
     return {
       error: `Workflow declares returns: '${node}' but no top-level node has that id`,
     };
   }
-  const result = {
-    ...(outcome === undefined ? {} : { outcome }),
-    ...(asks === undefined ? {} : { asks }),
-    ...(options === undefined ? {} : { options }),
-    ...(names === undefined ? {} : { names }),
-    ...(other === undefined ? {} : { other }),
-    ...(waits === undefined ? {} : { waits }),
-    ...(ends === undefined ? {} : { ends }),
-    ...(summary === undefined ? {} : { summary }),
-  };
   return { value: { node, result: Object.keys(result).length === 0 ? undefined : result } };
 }
 

@@ -1,8 +1,8 @@
 /**
- * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
- * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
- * stopped it. A reader names the items whose stops a change may show or hide
- * (`itemsAffectedBy`).
+ * What a read of stops and failures covers (`IWorkflowStore.listStoppedItemRuns`,
+ * `listRunFailures`): those among `runs`, and on each item in `items` its open failures and the
+ * stop its last step (not an `observes: true` run) left. A reader names the items whose stops a
+ * change may show or hide (`itemsAffectedBy`).
  */
 export interface StoppedItemRunsScope {
   runs: readonly string[];

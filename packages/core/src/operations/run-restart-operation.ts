@@ -202,9 +202,10 @@ async function isListedStop(
   run: WorkflowRun
 ): Promise<boolean> {
   if (run.item_id === null) return false;
+  const scope = { runs: [run.id], items: [] };
   const listed = [
-    ...(await store.listStoppedItemRuns({ runs: [], items: [run.item_id] })),
-    ...(await store.listRunFailures([run.id])),
+    ...(await store.listStoppedItemRuns(scope)),
+    ...(await store.listRunFailures(scope)),
   ];
   return listed.some(entry => !('type' in entry) && entry.id === run.id);
 }

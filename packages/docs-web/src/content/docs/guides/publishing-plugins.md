@@ -9,7 +9,7 @@ sidebar:
   order: 24
 ---
 
-A pack is published from your own public GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
+A pack is published from your own GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
 
 ## Publish a first pack
 
@@ -26,6 +26,7 @@ hello-pack/
 {
   "schemaVersion": 1,
   "kind": "workflow-pack",
+  "owner": "<you>",
   "name": "hello-pack",
   "description": "Says hello",
   "entrypoints": { "hello": "hello/hello.yaml" }
@@ -40,7 +41,7 @@ nodes:
     bash: echo hello
 ```
 
-Check it and run it from its own folder, without installing it:
+`owner` is your GitHub name. Check the pack and run it from its own folder, without installing it:
 
 ```bash
 cd hello-pack
@@ -53,12 +54,22 @@ archon workflow try --workflow hello --project hello-pack --source .
 
 `--workflow-source .` checks this pack alone. It also warns about manifest keys Archon does not know, which is how you find a typo.
 
-Add a `README.md` that says what the pack needs and what it does. Then publish it, and install it yourself as anyone else would:
+Then install it from the folder, to see it as others will get it, under its installed name:
+
+```bash
+archon plugin add .
+archon workflow run --workflow <you>/hello-pack:hello --project hello-pack
+```
+
+The installed pack stays as it is while you edit the folder. `archon plugin update <you>/hello-pack` installs your changes, committed or not. Files Git ignores are left out, as they are from the published pack, so a workflow that needs a generated file finds it only when Git does not ignore it. Outside a repository, the folder's own `.gitignore` files decide.
+
+Add a `README.md` that says what the pack needs and what it does. Then publish it, remove the copy you installed from the folder, and install the pack yourself as anyone else would:
 
 ```bash
 gh repo create hello-pack --public --source . --push
 gh repo edit --add-topic archon-plugin
 archon plugin check <you>/hello-pack
+archon plugin remove <you>/hello-pack
 archon plugin add <you>/hello-pack
 archon workflow run --workflow <you>/hello-pack:hello --project hello-pack
 ```
@@ -76,7 +87,7 @@ The topic `archon-plugin` puts it on [archon.diy/plugins](https://archon.diy/plu
 | `description` | One line for the plugin list |
 | `entrypoints` | The workflows others can run, as name and file: `<folder>/<file>.yaml`, or one group folder deeper. Use the workflow's own `name:` as the name, or the pack's rules cannot start it. **Every other workflow is internal**: only this pack can include it |
 | `compatibility.archon` | The Archon versions it works with, such as `">=0.21.0"`. Checked at install |
-| `owner` | Your GitHub owner. With it, a run from the pack's own folder reads the same project settings file as the installed pack |
+| `owner` | Your GitHub owner. Required to install the pack from a folder, where it gives the `<owner>` of its names. With it, a run from the pack's own folder reads the same project settings file as the installed pack |
 | `skill` | `{ "name": ..., "path": ... }`: a folder with a `SKILL.md` that teaches an agent to use the pack. Users add it with `archon skill add --pack <id>` |
 | `document` | A Markdown file that explains the pack. `how-it-works.md` at the root is found without it |
 
@@ -111,6 +122,8 @@ Without a tag, an install takes the newest commit of the default branch, so what
 git tag v1.0.0 && git push origin v1.0.0
 archon plugin add <you>/hello-pack@v1.0.0
 ```
+
+A team can keep its pack in a private repository. It installs for everyone whose git can read that repository. For anyone else, `archon plugin add` says how to sign in.
 
 Nobody is updated by you. Each user runs `archon plugin update <id>`, and a run in progress keeps the version it started with. If you added or changed rules, tell users to run `archon pack bindings <you>.hello-pack --repo <host>/<owner>/<repo> --apply` again. The pack's name has a dot there, not a slash.
 

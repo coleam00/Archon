@@ -413,6 +413,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       getItemMerge: async () => null,
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item;
@@ -575,6 +576,7 @@ describe('a launch failure on a merged item', () => {
       getItemMerge,
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
     });
 
   test('hides a restart started after the merge when its hand-off source run ended before the merge, while keeping post-merge hand-offs and unreadable sources listed', async () => {

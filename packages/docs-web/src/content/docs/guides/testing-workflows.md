@@ -20,7 +20,7 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 ## Validate
 
-`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the [item](/guides/items-and-stages/) stopped.
+`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the item stopped, unless [`returns.stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) lists it.
 
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
@@ -48,7 +48,7 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 
 - A node that is reached without a stub fails the dry run. `--default-stubs` fills in placeholders for agent, `bash` and `script` nodes.
 - A `workflow:` node always needs a stub that you write: the scaffold leaves it out. With `fan_out`, give a list with one result per item.
-- A `wait:` node without a stub ends the walk as paused. The stub of a question is its answer. A stub for a wait on a time or an event is not used, so the walk always ends there: test what follows in a workflow of its own.
+- A `wait:` node without a stub ends the walk as paused. The stub of a question is its answer. The stub of a [wait on a time or an event](/guides/waits/) is the result it ends with, such as `{ status: satisfied, waited_ms: 3600000 }`. `waited_ms` is at least the wait's duration, or its deadline when the event expired.
 - A node from an included workflow is `<include>__<node>`. A node in a loop body keeps its own id.
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
@@ -143,4 +143,4 @@ A fixture that never failed proves little. Break the workflow once, for example 
 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
-`state` and `notice()` do not work in a dry run. To test them for free, as well as fan-outs and timed waits, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+`state` does not work in a dry run. `notice()` does with `--exec-code`: the dry run lists the notice and sends nothing. To test `state` for free, as well as fan-outs, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.

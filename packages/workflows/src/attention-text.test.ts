@@ -423,15 +423,16 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   test('any other failure renders as before: restart first', () => {
     expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
       'build failed: boom',
-      'start it again from its record, which closes this: archon workflow restart --run run-9',
+      'start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
       'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
+      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
     expect(attentionItemWithoutRunLines(runFailed({ error: 'boom' }, 'record'))).toEqual([
       'build failed: boom',
-      'no stop on the item shows this failure, and no other step on it clears it',
+      'no stop on the item shows this failure; a later step on it that completes clears it',
       'to clear this, start it again from its record: archon workflow restart --run run-9',
       'or resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',

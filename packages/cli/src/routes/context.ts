@@ -42,6 +42,11 @@ export async function fail(json: boolean | undefined, message: string): Promise<
   return 1;
 }
 
+/** A command declared in `COMMAND_FLAGS` or by an operation, which no route serves: a bug here. */
+export function unservedCommand({ positionals }: Pick<CliRouteContext, 'positionals'>): never {
+  throw new Error(`No route serves 'archon ${positionals.join(' ')}'.`);
+}
+
 /**
  * Print help somebody asked for (`--help`, `archon help`): `printUsageFor`'s text and, for a
  * command that runs operator operations, what the operator table says of each. The table loads

@@ -129,8 +129,10 @@ afterAll(async () => {
   }
 });
 
+type OfferedInput = NonNullable<Parameters<typeof toWorkflow>[0]['workflow']['inputs']>[string];
+
 /** The workflows the card offers now; `inputs` is each one's current declaration. */
-function offer(...workflows: { name: string; inputs: Record<string, { default?: string }> }[]) {
+function offer(...workflows: { name: string; inputs: Record<string, OfferedInput> }[]) {
   set(K.workflows(projectCwd), {
     workflows: workflows.map(workflow => toWorkflow({ workflow, source: 'project' })),
     recommended: [],
@@ -501,4 +503,71 @@ test('a start-run link fills the message and keeps the workflow the card would p
   expect(body?.workflow).toBe('a-other');
   expect(body?.message).toBe(item);
   expect(body?.inputs).toBeUndefined();
+});
+
+const TASK = { required: true, from: 'message', description: 'The bug to fix' } as const;
+
+test('the message box is the field of the input the message fills, labelled with what to write', async () => {
+  offer({ name: 'build', inputs: { task: TASK, issue: {} } });
+  // A run started with a message records it as the input too; only the message is sent again.
+  await rerun({ message: 'the bug', supplied: { task: 'the bug', issue: '42' } });
+
+  expect(field('task')).toBeNull();
+  const box = container.querySelector('textarea');
+  expect(box?.value).toBe('the bug');
+  const label = container.querySelector(`label[for="${box?.id ?? ''}"]`);
+  expect(label?.textContent).toBe('message*The bug to fix');
+  const body = await start();
+  expect(body?.message).toBe('the bug');
+  expect(body?.inputs).toEqual({ issue: '42' });
+});
+
+test('a re-run of a run a trigger started shows its input in the message box and sends it as the message', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await rerun({ message: '', supplied: { task: 'from the event' } });
+
+  expect(container.querySelector('textarea')?.value).toBe('from the event');
+  const body = await start();
+  expect(body?.message).toBe('from the event');
+  expect(body?.inputs).toBeUndefined();
+});
+
+test('continuing a run whose message filled an input starts with an empty box', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await follow(
+    continuePath({
+      id: 'run-1',
+      workflow: 'build',
+      suppliedInputs: { task: 'the old bug' },
+      projectId: 'p1',
+    })
+  );
+  expect(container.querySelector('textarea')?.value).toBe('');
+});
+
+test('a start refused for want of a message shows the engine text and marks the box until it is typed in', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await rerun({ message: '', supplied: {} });
+  const refusal = "Workflow 'build' needs a message.";
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json(
+        { error: refusal, refusal: { code: 'missing_inputs', message: refusal, inputs: ['task'] } },
+        { status: 400 }
+      ),
+    { preconnect: originalFetch.preconnect }
+  );
+  await click(startButton());
+  await settle();
+
+  const box = container.querySelector('textarea');
+  expect(container.textContent).toContain(refusal);
+  expect(box?.getAttribute('aria-invalid')).toBe('true');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+    setter?.call(box, 'the bug');
+    box?.dispatchEvent(new dom.Event('input', { bubbles: true }) as unknown as Event);
+  });
+  expect(box?.hasAttribute('aria-invalid')).toBe(false);
+  expect(container.textContent).not.toContain(refusal);
 });

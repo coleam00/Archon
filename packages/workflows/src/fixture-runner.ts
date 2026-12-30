@@ -450,9 +450,10 @@ async function selectFixtures(
       isCallerRelativePathTarget(targetName) && (await exists(targetFromInvocation))
         ? targetFromInvocation
         : resolve(options.cwd, targetName);
-    // Discovery reports fixture paths as real paths, so canonicalize the target
-    // before the containment check; a nonexistent target can never contain a
-    // fixture, so keeping its resolved spelling there is safe.
+    // Canonicalize the target before the containment checks; a nonexistent target can
+    // never contain a fixture, so keeping its resolved spelling there is safe. A target
+    // that is a linked pack resolves to the link's destination, which holds only the real
+    // path; one above the link holds only the walked path.
     const targetReal = await realpath(targetDir).catch(() => targetDir);
     // Name matching is gated on catalog membership: a workflow file can sit on disk with
     // a `fixtures/` dir beside it and still never load. Without the gate its name would
@@ -464,7 +465,8 @@ async function selectFixtures(
       fixture =>
         (targetIsLoadedWorkflow && fixture.workflowNames.includes(targetName)) ||
         fixture.dirs.includes(targetName) ||
-        isPathInside(targetReal, fixture.path, { lexical: true })
+        isPathInside(targetReal, fixture.path, { lexical: true }) ||
+        isPathInside(targetReal, fixture.realPath, { lexical: true })
     );
     if (matching.every(entry => entry.ignored)) {
       const fixtures = all.filter(entry => !entry.ignored);
@@ -563,7 +565,7 @@ async function checkFixture(
   };
   try {
     const execCode = parsed.execCode;
-    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs);
+    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs, '');
     const config = await resolveFixtureConfig(options, execCode);
     const run = (workspace: string): Promise<DryRunSimulation> =>
       simulateWorkflow({

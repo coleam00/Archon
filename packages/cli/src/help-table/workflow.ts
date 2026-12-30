@@ -163,7 +163,8 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --count-by: count the attention waits opened since then, answered or\n' +
             'still open, by the labels each opened with, and how many carried a\n' +
-            'recommendation and were answered as recommended',
+            'recommendation and were answered as recommended; one that expired counts\n' +
+            'as not answered',
         },
         {
           spec: '--watch',

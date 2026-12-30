@@ -99,6 +99,7 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
     invocation: execution.invocation,
     attempt: execution.attempt,
     ...(scope === undefined || scope.kind === 'none' ? {} : { pack: { key: scope.pack.key } }),
+    simulation: execution.simulation,
   };
   return JSON.stringify(identity);
 }

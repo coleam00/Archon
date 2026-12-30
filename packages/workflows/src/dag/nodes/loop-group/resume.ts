@@ -17,6 +17,7 @@ import {
   isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
+import { isAttentionExpiry } from '../../../schemas/run-wait';
 import { safeSendMessage } from '../../../platform-messages';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
@@ -82,8 +83,12 @@ export function readLoopGroupResume(
     startIteration,
   });
   // max_iterations bounds autonomous work. An answer authorizes one fresh iteration even
-  // after that bound: resuming an attention wait, which did no work while paused.
-  const answered = isEscalatedWaitResume && loopOwnedWaitMeta?.kind === 'attention';
+  // after that bound: resuming an attention wait, which did no work while paused. An expiry
+  // does not: nobody answered, so the group would run a round at every deadline without end.
+  const answered =
+    isEscalatedWaitResume &&
+    loopOwnedWaitMeta?.kind === 'attention' &&
+    !isAttentionExpiry(loopOwnedWaitMeta);
   // The limit is at least the round the run reached: an answer authorized that round, so a
   // failed or killed round re-runs, and a finished one reports the limit it ran under.
   // Round + 1 still starts above it and needs a fresh answer.

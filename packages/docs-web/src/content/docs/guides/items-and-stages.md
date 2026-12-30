@@ -58,7 +58,13 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 `returns:` tells Archon how to read a stage's result. From `sdlc-triage`:
 
 ```yaml
-returns: { node: triage, outcome: outcome, asks: asks, ends: [questions, blocked, close], summary: summary }
+returns:
+  node: triage
+  outcome: outcome
+  asks: asks
+  ends: [questions, blocked, close]
+  stops: [ask, not_triaged]
+  summary: summary
 
 nodes:
   - id: triage
@@ -78,6 +84,7 @@ nodes:
 - `node` is the node whose output is the run's result.
 - `outcome` names a required property of it, an `enum` or a boolean. A run cannot complete with a value the workflow did not declare.
 - `ends` lists the outcomes that finish the item.
+- `stops` lists the outcomes you mean to stop it. `archon validate workflows` then warns only about an outcome you forgot. A run still stops the item, and attention and `archon trigger check` still list it.
 - `summary` is the text an operator sees when the item stops.
 - `asks` and `waits` name where the stage puts questions and events to wait for. Both are below. Archon adds their shape to `output_format`, so do not declare them there.
 
@@ -86,11 +93,11 @@ When a stage completes, one of these holds:
 1. A rule starts the next stage.
 2. The outcome is in `ends`. The item is finished.
 3. The stage left a question or a wait.
-4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`.
+4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`. A stage that failed stays listed [until a later one completes](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 A failed or cancelled run has no outcome, so it starts no next stage, and its item stops too.
 
-A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item.
+A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item. One that fails is listed as [`run_failed`](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 ## Rules connect the stages
 
@@ -377,7 +384,7 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 ## Check a pack
 
 ```bash
-archon validate workflows          # warns [stops] for each outcome that no rule follows, of a stage a rule starts; an installed pack needs --all
+archon validate workflows          # warns [stops] for each outcome that no rule follows and `stops` does not list, of a stage a rule starts; an installed pack needs --all
 archon pack graph <pack>           # stages, outcomes, and which arrows are registered here
 archon pack bindings <pack> --repo <host>/<owner>/<name>   # checks every rule, registers none
 archon trigger check               # the registered rules

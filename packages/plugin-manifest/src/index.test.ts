@@ -1,6 +1,7 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { providerCapabilitiesSchema } from '@archon/provider-contract';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
 import {
@@ -17,6 +18,7 @@ import {
   PLUGIN_MANIFEST_FILE,
   pluginManifestSchema,
   pluginReceiptSchema,
+  type PluginReceipt,
   describeIssues,
   unknownManifestKeys,
 } from './index';
@@ -28,6 +30,36 @@ const manifest = {
   description: 'Example forge',
   executable: 'archon-forge-example',
 };
+
+test('an Archon that predates folder installs refuses only the receipt of a pack from a folder', () => {
+  // The pack receipt as it shipped before `folder`.
+  const shipped = z.object({
+    schemaVersion: z.literal(1),
+    id: z.string().min(1),
+    manifest: workflowPackManifestSchema,
+    tag: z.string().min(1).optional(),
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+    installedAt: z.iso.datetime(),
+  });
+  const base = {
+    schemaVersion: 1,
+    id: 'acme/kit',
+    manifest: {
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      owner: 'acme',
+      name: 'kit',
+      description: 'fixture',
+      entrypoints: { go: 'go/go.yaml' },
+    },
+    installedAt: '2026-12-29T00:00:00.000Z',
+  };
+  const github = { ...base, commit: 'a'.repeat(40) };
+  const folder = { ...base, folder: { path: '/kit', digest: 'b'.repeat(40) } };
+  expect(pluginReceiptSchema.parse(github)).toEqual(shipped.parse(github));
+  expect(pluginReceiptSchema.parse(folder)).toEqual(folder as PluginReceipt);
+  expect(shipped.safeParse(folder).success).toBe(false);
+});
 
 describe('plugin manifest', () => {
   test('the GitHub forge plugin manifest in this repository is valid', async () => {

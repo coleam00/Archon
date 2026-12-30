@@ -58,7 +58,7 @@ export {
 export { validateProjectPackSettings } from './pack-settings';
 export { discoverAvailableCommands, validateCommand } from './validator/commands';
 export { discoverAvailableScripts, validateScript } from './validator/scripts';
-export { workflowCycleIssues } from './validator/workflow-targets';
+export { childSettingsIssues, workflowTargetIssues } from './validator/workflow-targets';
 
 /**
  * Validate a workflow's external resource references (Level 3).

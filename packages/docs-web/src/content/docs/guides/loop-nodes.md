@@ -165,7 +165,7 @@ nodes:
 - The question must be the one last node, with every other node leading to it.
 - `until_bash` must read the answer. Otherwise the answers never end the loop, and validation warns.
 - `$notes.output` is the draft, not the answer.
-- An answer always allows one more round, even past `max_iterations`.
+- An answer always allows one more round, even past `max_iterations`. A question that [expired](/guides/waits/#when-nobody-answers-in-time) does not. Let `until_bash` accept `expired` if the loop should end on it.
 - To ask only when needed, give the question a `when:` and let `until_bash` test a field of the work. An `until_bash` that reads a skipped question fails the loop.
 
 ## Pause a loop

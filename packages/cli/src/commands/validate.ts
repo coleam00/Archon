@@ -16,7 +16,6 @@ import {
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
-import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
   validateWorkflowResources,
@@ -25,7 +24,8 @@ import {
   discoverAvailableCommands,
   discoverAvailableScripts,
   makeWorkflowResult,
-  workflowCycleIssues,
+  childSettingsIssues,
+  workflowTargetIssues,
 } from '@archon/workflows/validator';
 import type {
   ValidationIssue,
@@ -35,7 +35,6 @@ import type {
   CommandValidationResult,
 } from '@archon/workflows/validator';
 import { loadConfig } from '@archon/core';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
@@ -52,7 +51,8 @@ import {
   unlabelled,
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
-import { packBindingResults } from './validate-pack-bindings';
+import { includeIssues } from './validate-include';
+import { bindingInputIssues, packBindingResults } from './validate-pack-bindings';
 import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
@@ -69,7 +69,7 @@ import type { PlainExit } from '../utils/exit-codes';
 // =============================================================================
 
 function formatIssue(issue: ValidationIssue, indent = '    '): string {
-  const prefix = issue.level === 'error' ? 'ERROR' : 'WARNING';
+  const prefix = issue.level.toUpperCase();
   const nodeStr = issue.nodeId ? ` Node '${issue.nodeId}':` : '';
   let line = `${indent}${prefix} [${issue.field}]${nodeStr} ${issue.message}`;
   if (issue.hint) {
@@ -309,9 +309,11 @@ async function collectWorkflowResults(
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
   const stops = stopIssues(workflowEntries);
-  const wakeInputs = wakeInputIssues(workflowEntries);
-  const cycles = workflowCycleIssues(catalog.map(entry => entry.workflow));
-  for (const { workflow, source, parseWarnings } of reported) {
+  const bindingInputs = bindingInputIssues(packGroups(workflowEntries).values());
+  const workflows = catalog.map(entry => entry.workflow);
+  const targets = workflowTargetIssues(workflows);
+  for (const entry of reported) {
+    const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
       // Undefined without a source: the validator then reads commands and scripts from cwd.
@@ -319,7 +321,10 @@ async function collectWorkflowResults(
       workflowSource: source,
     });
 
-    issues.push(...(await packSettingsIssues(cwd, workflow)));
+    issues.push(
+      ...(await packSettingsIssues(cwd, workflow)),
+      ...(await childSettingsIssues(workflow, workflows, cwd))
+    );
 
     if (workflow.pack?.forge !== undefined) {
       forgePlugins ??= discoverInstalledForgePlugins(forgeTrustedEnv).catch((error: unknown) =>
@@ -334,7 +339,8 @@ async function collectWorkflowResults(
       }
     }
 
-    for (const found of [cycles, stops, wakeInputs])
+    issues.push(...includeIssues(entry));
+    for (const found of [targets, stops, bindingInputs])
       issues.push(...(found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
   }
@@ -352,41 +358,14 @@ function packGroups(entries: readonly WorkflowWithSource[]): Map<string, Workflo
   return groups;
 }
 
-/**
- * Each input a pack's wake binding reads, as `{ input }`, that its `wake.workflow` does not
- * declare, by that workflow's name: the run that left the wait has no such input, so the
- * read maps nothing on every start. An error, as `archon pack bindings` refuses it. A
- * `wake.workflow` the pack's manifest does not list is `packBindingResults`'.
- */
-function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
-  const issues = new Map<string, ValidationIssue[]>();
-  for (const workflows of packGroups(entries).values()) {
-    const stages = workflows.map(entry => entry.workflow);
-    for (const [id, binding] of Object.entries(nearestPackBindings(workflows) ?? {})) {
-      const found = packWakeInputProblems(binding, stages);
-      if (found === undefined) continue;
-      for (const problem of found.problems)
-        issues.set(found.waiting, [
-          ...(issues.get(found.waiting) ?? []),
-          {
-            level: 'error',
-            field: 'pack_bindings',
-            message: `binding '${id}' in ${PACK_DECLARATION_PATH}: ${problem}`,
-            hint: 'Declare the input in the waiting workflow, or map it from somewhere else; a wake start reads the inputs of the run that left the wait.',
-          },
-        ]);
-    }
-  }
-  return issues;
-}
-
 /** What a run leaves, named in the singular, for a stop that holds only without it. */
 const LEFT = { asks: 'ask', waits: 'wait' } as const;
 
 /**
  * Each outcome that stops its item, of a step workflow a binding its pack declares starts,
- * when only those bindings start stages, by workflow name (`declaredStops`). A warning: a deliberate stop is legal, and the attention queue lists the item when
- * it happens.
+ * when only those bindings start stages, by workflow name (`declaredStops`). A warning, and none
+ * for a stop the author stated in `returns.stops`: a deliberate stop is legal, and the attention
+ * queue lists the item when it happens.
  */
 function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
   const issues = new Map<string, ValidationIssue[]>();
@@ -406,7 +385,7 @@ function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, Validat
             unless.length === 0
               ? `outcome '${outcome}' starts no step on the item, leaves no ask or wait and ends nothing: a run that ends with it stops its item`
               : `outcome '${outcome}' starts no step on the item and ends nothing: a run that ends with it and leaves no ${unless.map(part => LEFT[part]).join(' or ')} stops its item`,
-          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), or declare observes: true when the workflow is not a step of its item. A stop is listed in `archon workflow attention`.',
+          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), declare observes: true when the workflow is not a step of its item, or list it in returns.stops when the stop is intended. A stop is listed in `archon workflow attention`.',
         },
       ]);
   }

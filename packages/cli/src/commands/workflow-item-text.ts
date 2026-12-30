@@ -34,6 +34,7 @@ import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
+import { isAttentionExpiry } from '@archon/workflows/schemas/run-wait';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
 import { capacityWaitLines } from './capacity-wait-text';
 import { answererText, attentionItemLines } from './workflow-attention-text';
@@ -64,6 +65,8 @@ function answeredText(
   subject: string
 ): string {
   if (answer.answer === null) return `${subject}answered (answer not recorded)`;
+  if (isAttentionExpiry({ answer: answer.answer, answeredVia: answer.via }))
+    return `${subject}expired, nobody answered in time`;
   const chosen =
     'decisions' in answer.answer
       ? answer.answer.decisions.join(', ')
