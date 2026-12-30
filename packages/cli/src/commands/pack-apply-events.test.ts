@@ -24,6 +24,7 @@ type Json = Record<string, unknown> & {
 
 const trackTempRoot = trackTempRoots();
 const savedHome = process.env.ARCHON_HOME;
+const savedDatabaseUrl = process.env.DATABASE_URL;
 let root: string;
 let home: string;
 let cwd: string;
@@ -61,10 +62,14 @@ beforeEach(async () => {
   oldSources = '';
   [home, cwd] = [join(root, 'home'), join(root, 'checkout')];
   process.env.ARCHON_HOME = home;
-  const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
-  if (!user) throw new Error('Expected a user');
-  runAs = user.id;
-  await closeDatabase();
+  process.env.DATABASE_URL = '';
+  try {
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
+    if (!user) throw new Error('Expected a user');
+    runAs = user.id;
+  } finally {
+    await closeDatabase();
+  }
   const pack = join(cwd, '.archon', 'workflows', 'fixture');
   await mkdir(join(pack, '.pack'), { recursive: true });
   await mkdir(join(pack, 'fixture-work'));
@@ -81,6 +86,8 @@ beforeEach(async () => {
 afterAll(() => {
   if (savedHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = savedHome;
+  if (savedDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = savedDatabaseUrl;
 });
 
 const archon = (...args: string[]) =>
