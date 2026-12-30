@@ -395,19 +395,26 @@ test('a refused value says what is wrong with it and never repeats it', async ()
   });
   expect(await store.listStateRevisions(project, 'review/123')).toEqual([]);
 });
-test('stored data that does not parse is not blamed on the arguments', async () => {
+test('stored data that does not parse is not blamed on the arguments or the input', async () => {
   const { invoke, output, store } = await fixture();
-  const read = spyOn(store, 'listStateRevisions').mockImplementation(async () => {
-    stateDocumentNameSchema.parse('Stored Name');
-    return [];
-  });
-  expect(await invoke('get')).toBe(1);
-  read.mockRestore();
-  expect(output.at(-1)).toEqual({
-    ok: false,
-    error: 'Archon could not read its own stored data',
-    code: 1,
-  });
+  for (const damaged of [
+    () => stateDocumentNameSchema.parse('Stored Name'),
+    () => JSON.parse('{'),
+  ]) {
+    const read = spyOn(store, 'listStateRevisions').mockImplementation(async () => {
+      damaged();
+      return [];
+    });
+    expect(await invoke('get')).toBe(1);
+    read.mockRestore();
+    expect(output.at(-1)).toEqual({
+      ok: false,
+      error: 'Archon could not read its own stored data',
+      code: 1,
+    });
+  }
+  expect(await invoke('put', '{', { ifRevision: '0' })).toBe(1);
+  expect(output.at(-1)).toEqual({ ok: false, error: 'Invalid JSON input', code: 1 });
 });
 test('an operator write records the CLI surface in the registered folder project', async () => {
   const { host, root, output } = await fixture();

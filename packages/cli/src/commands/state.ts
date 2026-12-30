@@ -277,6 +277,15 @@ async function getStateDocument(store: StateDocuments, scope: StateScope, name: 
     : { scope, name, revision, value, lease };
 }
 
+function parseInput(source: string): unknown {
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error('Invalid JSON input');
+  }
+}
+
 async function putStateDocument(
   store: StateDocuments,
   input: StateWriteInput,
@@ -289,7 +298,7 @@ async function putStateDocument(
   const source = await readInput();
   const value = raw
     ? source
-    : parseArgument('value on stdin', stateValueSchema, JSON.parse(source));
+    : parseArgument('value on stdin', stateValueSchema, parseInput(source));
   if (value === null) throw new StateNullValueError(`Cannot put '${name}': ${NULL_VALUE_REFUSAL}`);
   return { scope, ...(await store.putStateDocument({ ...input, value, ifRevision })) };
 }
@@ -332,7 +341,7 @@ async function claimStateDocuments(
   readInput: () => Promise<string>
 ) {
   if (writer.kind !== 'run') throw new Error('state claim is only valid inside a run');
-  const candidates = stateClaimCandidatesSchema.safeParse(JSON.parse(await readInput()));
+  const candidates = stateClaimCandidatesSchema.safeParse(parseInput(await readInput()));
   if (!candidates.success)
     throw new Error('Invalid claim input; expected [{"name": "...", "ifRevision": <n>}, ...]');
   return {
@@ -435,9 +444,9 @@ function stateErrorCode(error: unknown): CommandExit<'state'> {
 }
 
 function stateErrorMessage(error: unknown): string {
-  // Arguments and stored revisions are refused by name above; this is any other stored record.
-  if (error instanceof z.ZodError) return 'Archon could not read its own stored data';
-  if (error instanceof SyntaxError) return 'Invalid JSON input';
+  // Arguments, input and stored revisions are refused above; this is any other stored record.
+  if (error instanceof z.ZodError || error instanceof SyntaxError)
+    return 'Archon could not read its own stored data';
   return error instanceof Error ? error.message : String(error);
 }
 
