@@ -154,7 +154,7 @@ The values are fixed at the moment it happens. A later answer is not in them.
    "by": { "declared": "alice" }, "via": "cli", "at": "2027-03-01T08:00:00.000Z" }]
 ```
 
-A question with a [name](#name-the-questions) also has `name`. When `closedAs` is `withdrawn`, `answer` and `option` are `null`. `{ item: answers }` has these entries with a `workflowName`, and others with a `kind`, such as `ruling`.
+`by` is `{ "declared": <name> }` for an operator, `{ "userId": <id> }` for a signed-in or chat user, or `null`. Handle all three. A question with a [name](#name-the-questions) also has `name`. When `closedAs` is `withdrawn`, `answer` and `option` are `null`. `{ item: answers }` has these entries with a `workflowName`, and others with a `kind`, such as `ruling`.
 
 ### Keep the change on one branch
 

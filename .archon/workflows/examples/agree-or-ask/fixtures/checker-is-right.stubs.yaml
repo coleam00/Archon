@@ -1,0 +1,18 @@
+# Three rounds without agreement: the operator sees the third text and sides with the checker.
+decide: { decision: checker, text: Say that the price follows. }
+settle: { text: The price follows. }
+exec-code: true
+fixture:
+  authored: decided
+  reached: [rounds, decide, settle, result]
+  inputs: { request: Name the price., text: A bike shed opens in May., facts: "Opens in May. No price is known." }
+  iteration-stubs:
+    editor:
+      - { text: It costs 5 euros., objections: [] }
+      - { text: It costs 6 euros., objections: [] }
+      - { text: It costs 7 euros., objections: [] }
+    checker:
+      - { objections: [No price is known.] }
+  resolved-text-contains:
+    decide: "- No price is known.\n\nThe text:\nIt costs 7 euros."
+    settle: "Say that the price follows."
