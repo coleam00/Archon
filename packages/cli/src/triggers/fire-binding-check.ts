@@ -7,13 +7,16 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { getArchonHome } from '@archon/paths';
 import {
   selectStartedWorkflow,
   startedWorkflowInputProblems,
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
-import { fireConfig } from '@archon/core/workflows/fire-binding';
+import {
+  assertKnownRunAsUser,
+  fireConfig,
+  FireRefusedError,
+} from '@archon/core/workflows/fire-binding';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
 import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
@@ -22,12 +25,10 @@ import {
   type BindingCheck,
   type BindingDefinitionsDeps,
 } from '@archon/core/workflows/definition-source';
-import {
-  listNativeSchedules,
-  type InstalledSchedule,
-  type NativeScheduleOptions,
-} from './native-schedule';
-import { timerConfigPath } from './timer-job';
+import { installedTimers } from './installed-timers';
+import type { InstalledSchedule, NativeScheduleOptions } from './native-schedule';
+
+type UsersReader = Parameters<typeof assertKnownRunAsUser>[0]['records']['users'];
 
 /** One binding without `on`, as `trigger check` lists it; null where the file cannot say. */
 export interface CheckedFireBinding {
@@ -38,6 +39,7 @@ export interface CheckedFireBinding {
   workflowName: string | null;
   cwd: string | null;
   schedule: TriggerConfig['schedule'] | null;
+  clock: TriggerConfig['clock'] | null;
   /** The installed job that fires this file: its definition file, or null when none does. */
   timer: string | null;
   problems: string[];
@@ -65,12 +67,13 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
 }
 
 /**
- * The files without `on` in the triggers directory. A file that does not parse or cannot be
- * opened may be of any form, so `readOnBindings` lists it under `unread` instead.
+ * The files without `on` in the triggers directory, but those of `unread`, which `trigger check`
+ * lists by themselves: a file that does not parse or cannot be opened, which may be of any form,
+ * and one with `clock` that does not read.
  */
-async function readDirectoryBindings(): Promise<FireBindingFile[]> {
+async function readDirectoryBindings(unread: ReadonlySet<string>): Promise<FireBindingFile[]> {
   return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) =>
-    value !== null && typeof value === 'object' && 'on' in value
+    unread.has(file) || (value !== null && typeof value === 'object' && 'on' in value)
       ? []
       : [{ file: resolve(file), timer: null, fix, ...readFireConfig(value) }]
   );
@@ -115,10 +118,13 @@ async function readTimerConfig(
 }
 
 /** The directory's bindings, then each installed timer's config not already among them. */
-async function readFireBindingFiles(schedules: NativeScheduleOptions): Promise<FireBindingFile[]> {
-  const files = await readDirectoryBindings();
-  for (const job of await listNativeSchedules(getArchonHome(), schedules)) {
-    if ('unreadable' in job) {
+async function readFireBindingFiles(
+  schedules: NativeScheduleOptions,
+  unread: ReadonlySet<string>
+): Promise<FireBindingFile[]> {
+  const files = await readDirectoryBindings(unread);
+  for (const { job, configPath } of await installedTimers(schedules)) {
+    if (configPath === null) {
       files.push({
         file: job.definition,
         timer: job.definition,
@@ -126,9 +132,6 @@ async function readFireBindingFiles(schedules: NativeScheduleOptions): Promise<F
       });
       continue;
     }
-    const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
-    if (configPath === undefined) continue;
     const listed = files.find(entry => entry.file === configPath);
     if (!listed) files.push(await readTimerConfig(job, configPath));
     else {
@@ -164,19 +167,42 @@ async function fireBindingCheck(
   };
 }
 
+/** What a start of `config` brings beside its own inputs, when `installed` says a timer fires it. */
+function suppliedAtStart({ clock, schedule }: TriggerConfig, installed: boolean): SuppliedAtStart {
+  if (clock !== undefined) return { mapped: clock.input === undefined ? [] : [clock.input] };
+  return schedule !== undefined || installed ? { mapped: [] } : 'at-fire';
+}
+
+/**
+ * Why no clock time of the binding can be recorded: a refusal nobody sees, since no person or job
+ * fires it. A start of any other form reports it to whoever fires.
+ */
+async function clockProblems(users: UsersReader, config: TriggerConfig): Promise<string[]> {
+  if (config.clock === undefined) return [];
+  return assertKnownRunAsUser({ records: { users } }, config).then(
+    () => [],
+    (error: unknown) => {
+      if (error instanceof FireRefusedError) return [error.message];
+      throw error;
+    }
+  );
+}
+
 /**
  * Every binding without `on`, checked as a start of it would be. A timer's job runs
  * `trigger fire` alone, with no `--inputs`, so a timer, or a file with `schedule`,
- * must supply every required input itself; a fire-only file may leave one to `--inputs`.
+ * must supply every required input itself, and so must one with `clock`, but for the input that
+ * receives the scheduled time; a fire-only file may leave one to `--inputs`.
  * `readable` is each binding that could be read, for the reports that read what it starts.
  */
 export async function checkFireBindings(
   deps: BindingDefinitionsDeps,
-  schedules: NativeScheduleOptions
+  schedules: NativeScheduleOptions,
+  { unread, users }: { unread: ReadonlySet<string>; users: UsersReader }
 ): Promise<{ checked: CheckedFireBinding[]; readable: OnBindingFile[] }> {
   const checked: CheckedFireBinding[] = [];
   const readable: OnBindingFile[] = [];
-  for (const entry of await readFireBindingFiles(schedules)) {
+  for (const entry of await readFireBindingFiles(schedules, unread)) {
     const base = { file: entry.file, timer: entry.timer };
     const fixed = ({ problems, fix = entry.fix }: BindingCheck): BindingCheck =>
       problems.length > 0 && fix !== undefined ? { problems, fix } : { problems };
@@ -189,6 +215,7 @@ export async function checkFireBindings(
         workflowName: null,
         cwd: null,
         schedule: null,
+        clock: null,
         ...fixed({ problems: [entry.problem] }),
       });
       continue;
@@ -200,7 +227,8 @@ export async function checkFireBindings(
       sourceInstanceId: config.sourceInstanceId,
       binding: config.binding,
     });
-    const timer = config.schedule !== undefined || entry.timer !== null;
+    const supplied = suppliedAtStart(config, entry.timer !== null);
+    const { problems, fix } = await fireBindingCheck(deps, config, supplied);
     checked.push({
       ...base,
       sourceInstanceId: config.sourceInstanceId,
@@ -209,7 +237,8 @@ export async function checkFireBindings(
       workflowName: launch.workflowName,
       cwd: launch.cwd,
       schedule: config.schedule ?? null,
-      ...fixed(await fireBindingCheck(deps, config, timer ? { mapped: [] } : 'at-fire')),
+      clock: config.clock ?? null,
+      ...fixed({ problems: [...(await clockProblems(users, config)), ...problems], fix }),
     });
   }
   return { checked, readable };

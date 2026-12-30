@@ -293,7 +293,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(Date.parse(recorded.at)).toBeGreaterThanOrEqual(before);
       expect(Date.parse(recorded.at)).toBeLessThanOrEqual(Date.now());
       expect(await stoppedRefs(harness)).toEqual([]);
-      // Ending changes no run, and the stop stays recorded, so a binary that predates ends
+      // Ending changes no completed run, and the stop stays recorded, so a binary that predates ends
       // still lists it.
       expect(await harness.store.getWorkflowRunStatus(latest)).toBe('completed');
       expect((await harness.store.listStoppedItemRuns()).map(run => 'id' in run && run.id)).toEqual(

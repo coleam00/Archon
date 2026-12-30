@@ -390,7 +390,7 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
     }, 180_000);
   }
 
-  test('a parent killed in its first sub-run names the command that recovers it', async () => {
+  test('one resume of a parent killed in its first sub-run completes both', async () => {
     const fixture = makeFixture();
     const pidFile = join(fixture.repo, '..', 'child.pid');
     const workflowDir = join(fixture.repo, '.archon', 'workflows');
@@ -430,21 +430,10 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
     expect(child.status).toBe('running');
 
     resume(fixture, parent.id);
-    await waitFor('the resumed parent to pause on its sub-run', () =>
-      readRun(fixture, 'first-parent')?.status === 'paused' ? true : undefined
-    );
-    // The parent waits on its sub-run, so it must name the command that moves the sub-run.
-    // The resumed parent runs in a detached owner, which writes what it says to its own log.
-    const ownerLog = join(fixture.archonHome, 'logs', `detached-run-${parent.id}.log`);
-    await waitFor('the resumed parent to name the sub-run command', () => {
-      const text = existsSync(ownerLog) ? readFileSync(ownerLog, 'utf8') : '';
-      return text.includes(`resume --run ${child.id}`) ? text : undefined;
-    });
-
-    resume(fixture, child.id);
-    await waitFor('the parent to complete', () =>
+    await waitFor('the resumed parent to complete', () =>
       readRun(fixture, 'first-parent')?.status === 'completed' ? true : undefined
     );
-    expect(readRun(fixture, 'first-child')?.status).toBe('completed');
+    // The sub-run continued in its own row.
+    expect(readRuns(fixture, 'first-child')).toEqual([{ ...child, status: 'completed' }]);
   }, 180_000);
 });

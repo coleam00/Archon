@@ -40,6 +40,7 @@ beforeAll(async () => {
   deps = {
     ...triggerRetryDeps(
       { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
+      {},
       started
     ),
     hostWaking: 'wakes_none',

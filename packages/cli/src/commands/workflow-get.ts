@@ -1,5 +1,7 @@
 import type { CliReaders } from '../utils/command-host';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
+import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
+import { readChildBlock } from '@archon/workflows/schemas/child-block';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import {
@@ -24,7 +26,8 @@ import {
   type RunTarget,
 } from './run-target';
 import { describeWaitingStart } from './queued-start-text';
-import { capacityWaitJson, readCapacityWaitNow } from './capacity-wait-text';
+import { capacityWaitJson } from './capacity-wait-text';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import {
   buildLeaveBehind,
   type LeaveBehind,
@@ -141,12 +144,16 @@ export async function workflowGetCommand(
   }
 
   const limit = await readRunLimit(host.deps.store, run);
+  // Read from the children, not from the wait, so a sub-run's own sub-runs are named too.
+  const subRuns =
+    readChildBlock(run) === undefined ? [] : await unfinishedSubRuns(host.deps.store, run);
   const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
   printRunDetail(run, {
     ...detail,
     requestedBy: origin,
     throughput: throughputReport,
     capacityWait: capacityWait ?? undefined,
+    subRuns,
   });
   return 0;
 }

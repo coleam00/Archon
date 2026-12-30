@@ -11,7 +11,15 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { runStartsAgainLines } from '@archon/workflows/run-failed-text';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
+import {
+  checkThenResumeText,
+  failedRunAdvice,
+  restartCancelledText,
+} from '@archon/workflows/run-failed-text';
+import { runFailureReason } from '@archon/workflows/run-failure-reason';
+import { restartFrom } from '@archon/workflows/schemas/start-checkout';
+import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
 import {
   refusedBindingRetryable,
   retryOrRouteLine,
@@ -119,7 +127,7 @@ export async function answerFire(host: WorkflowHost, receiptId: string): Promise
   const start = await currentStart(store, receiptId, binding.bindingId);
   const bindings = start.receipt?.bindings ?? [];
   const holds = receiptHolds(await store.listHeldStarts(), start.receiptId, bindings);
-  const answer = answerOf(start, holds.length > 0, fired.deliveryId);
+  const answer = await answerOf(store, start, holds.length > 0, fired.deliveryId);
   if ('failure' in answer) throw new Error(answer.failure.join('\n  '));
   const notes = [
     ...(start.receiptId === receiptId
@@ -142,10 +150,14 @@ export async function answerFire(host: WorkflowHost, receiptId: string): Promise
 /** A success and what to say of it, or the lines of a failure: what happened, what to do, why. */
 type FireAnswer = { note?: string } | { failure: string[] };
 
-function answerOf(start: CurrentStart, held: boolean, deliveryId: string | null): FireAnswer {
+async function answerOf(
+  store: WorkflowHost['deps']['store'],
+  start: CurrentStart,
+  held: boolean,
+  deliveryId: string | null
+): Promise<FireAnswer> {
   const { receiptId, bindingId, receipt, state, run } = start;
   const binding = receipt?.bindings.find(candidate => candidate.bindingId === bindingId);
-  const cause = (why: string | null) => `The cause: ${why ?? 'no reason was recorded'}`;
   switch (state.status) {
     case 'pending':
       if (state.problem === null || state.preparing || held) return {};
@@ -167,10 +179,7 @@ function answerOf(start: CurrentStart, held: boolean, deliveryId: string | null)
       return {
         failure: [
           `Run ${run.id} of receipt ${receiptId} ${run.status === 'cancelled' ? 'was cancelled' : 'failed'}, so nothing does its work now.`,
-          ...runStartsAgainLines(run),
-          `show the run: archon workflow get ${run.id}`,
-          ...repeatLines(deliveryId),
-          ...(typeof run.metadata.error === 'string' ? [cause(run.metadata.error)] : []),
+          ...(await deadRunLines(store, run, deliveryId)),
         ],
       };
     case 'skipped':
@@ -207,6 +216,24 @@ function answerOf(start: CurrentStart, held: boolean, deliveryId: string | null)
         ],
       };
   }
+}
+
+const cause = (why: string | null): string => `The cause: ${why ?? 'no reason was recorded'}`;
+
+/** What starts dead run `run` again, and why it failed, as attention says both for a failed run. */
+async function deadRunLines(
+  store: WorkflowHost['deps']['store'],
+  run: WorkflowRun,
+  deliveryId: string | null
+): Promise<string[]> {
+  const about = [`show the run: archon workflow get ${run.id}`, ...repeatLines(deliveryId)];
+  if (run.status === 'cancelled') return [restartCancelledText(run.id), ...about];
+  const events =
+    (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
+  const advice = isOutcomeUnknownRun(run)
+    ? [checkThenResumeText(run.id)]
+    : failedRunAdvice(run.id, await readFailedResume(store, run, events), restartFrom(run), []);
+  return [...advice, ...about, cause(runFailureReason(run, events)[0] ?? null)];
 }
 
 /** Why firing a failed start's delivery again is no way on; nothing for a fire without an id. */

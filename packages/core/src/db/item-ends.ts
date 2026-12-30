@@ -22,8 +22,10 @@ import {
 } from '@archon/workflows/schemas/item-end';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { getDatabase, pool } from './connection';
 import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
+import { endFailuresOnEndedItem } from './item-failures';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
@@ -158,7 +160,7 @@ export async function recordCompletedRunEnd(
     {
       itemId,
       reason: end.reason,
-      via: 'engine',
+      via: ENGINE_RECORD_SURFACE,
       by: null,
       byProof: null,
       fromRun: { runId, nodePath: end.node },
@@ -173,7 +175,9 @@ export async function recordCompletedRunEnd(
  * holds the database, so no run or start slips in between; on PostgreSQL a run committed
  * before the check is seen, and one committed after it is not among the runs the end saw,
  * so it opens the item. While anything on the item is active or waiting, throws
- * `ItemEndRefusedError` and writes nothing.
+ * `ItemEndRefusedError` and writes nothing. The end closes the item's failures for good
+ * (`endFailuresOnEndedItem`); everything else it only hides while it holds. An end the engine
+ * records needs no such write: the run that finished the item ended them as it completed.
  */
 export async function recordItemEnd(
   input: { itemId: string; key: string; reason: string } & ItemAct
@@ -183,6 +187,7 @@ export async function recordItemEnd(
     const row = await insertItemEnd(query, input);
     const blocker = await blockerOf(query, input.itemId);
     if (blocker !== null) throw new ItemEndRefusedError(input.key, blocker);
+    await endFailuresOnEndedItem(query, input.itemId);
     const read = endRead(row);
     if ('type' in read) throw new Error(`End '${row.id}' was written but does not read back`);
     return read;

@@ -91,23 +91,28 @@ export const STALLED_LABEL = 'Stalled';
 
 /**
  * Whether a running run is stalled, as the attention list has it: it has overdue tool calls,
- * and its owner is not gone. A process that died mid-call leaves its calls on the row, and
- * then the gone owner is what there is to act on. Other activity of the run does not undo a
+ * and its owner is neither gone nor listed as quiet on another machine. A process that died
+ * mid-call leaves its calls on the row, and then the owner is what there is to act on. While
+ * the list cannot be read, the row alone decides. Other activity of the run does not undo a
  * stall: parallel nodes can move while one is stuck.
  */
 export function isStalled(
-  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation'>
+  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'quietElsewhere'>
 ): boolean {
   return (
     run.status === 'running' &&
     (run.toolCallAttention?.length ?? 0) > 0 &&
-    run.ownerObservation !== 'unreachable'
+    run.ownerObservation !== 'unreachable' &&
+    run.quietElsewhere === undefined
   );
 }
 
 /** The status whose colours a run is drawn in: a stalled run takes the amber of a waiting one. */
 export function runTone(
-  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'waitingToStart'>
+  run: Pick<
+    Run,
+    'status' | 'toolCallAttention' | 'ownerObservation' | 'quietElsewhere' | 'waitingToStart'
+  >
 ): RunStatus {
   return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
 }
@@ -180,7 +185,7 @@ export function operatorPauseHint(run: Run): string | null {
   const proof = byProof == null ? '' : ` (${byProof})`;
   const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
-    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes finish.`;
+    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
   return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 

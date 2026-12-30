@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { attentionItemWithoutRunLines } from './attention-text';
 import type { WaitingStart } from './drain-failed-items';
-import { noWakerItems, wakerCommands } from './no-waker-item';
+import { noWakerItems, wakerCommands, wakerCommandsText } from './no-waker-item';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 
@@ -91,7 +91,7 @@ describe('work that waits for a waker while none passes', () => {
     );
     expect(unread).toMatchObject({ continuations: [], rules: [rule], starts: [] });
     expect(unread && attentionItemWithoutRunLines(unread)).toEqual([
-      '1 event rule is not read, because no waker runs on this install:',
+      '1 event or clock rule starts nothing, because no waker runs on this install:',
       '  ready  (source forge)',
       'start a waker: start a waker',
     ]);
@@ -131,15 +131,35 @@ describe('work that waits for a waker while none passes', () => {
 });
 
 describe('the commands that start a waker', () => {
-  test('are the wake job and a server on the database store, and the wake job alone on the file store, which no server serves', () => {
-    expect(wakerCommands('database')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve']);
-    expect(wakerCommands('files')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
+  const watch = 'archon workflow wake --watch';
+
+  test('are the wake job, a server and the watch run by hand, without the server on the file store, which none serves', () => {
+    expect(wakerCommands('database')).toEqual([
+      WAKE_SCHEDULE_INSTALL_COMMAND,
+      'archon serve',
+      watch,
+    ]);
+    expect(wakerCommands('files')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND, watch]);
   });
 
   test('leave out the server when a `--no-wake` server asks, since it is the server that wakes none', () => {
     expect(wakerCommands('database', { noWakeServer: true })).toEqual([
       WAKE_SCHEDULE_INSTALL_COMMAND,
+      watch,
     ]);
-    expect(wakerCommands('files', { noWakeServer: true })).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
+    expect(wakerCommands('files', { noWakeServer: true })).toEqual([
+      WAKE_SCHEDULE_INSTALL_COMMAND,
+      watch,
+    ]);
+  });
+
+  test('read as one list that says how long the watch lasts', () => {
+    const lasts = `${watch} (installs nothing and lasts as long as its process)`;
+    expect(wakerCommandsText(wakerCommands('database'))).toBe(
+      `${WAKE_SCHEDULE_INSTALL_COMMAND}, archon serve, or ${lasts}`
+    );
+    expect(wakerCommandsText(wakerCommands('files'))).toBe(
+      `${WAKE_SCHEDULE_INSTALL_COMMAND} or ${lasts}`
+    );
   });
 });

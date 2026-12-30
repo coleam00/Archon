@@ -31,10 +31,10 @@ async function ordersFixture(label: string, written = true): Promise<Fixture> {
   return fixture;
 }
 
-const writeOrders = (fixture: Fixture): void =>
+const writeOrders = (fixture: Fixture, bash = 'echo read'): void =>
   writeFileSync(
     join(fixture.projectRoot, '.archon', 'workflows', 'orders.yaml'),
-    'name: orders\ndescription: Read an order.\nworktree: { enabled: false }\nnodes:\n  - id: read\n    bash: echo read\n'
+    `name: orders\ndescription: Read an order.\nworktree: { enabled: false }\nnodes:\n  - id: read\n    bash: ${bash}\n`
   );
 
 const receiptIds = (fixture: Fixture) =>
@@ -118,6 +118,24 @@ describe('a delivery fired again', () => {
     await fixture.settleOutputs();
     expect(printed(await fire()).run).toMatchObject({ id: restarted?.id, status: 'completed' });
     expect(runs(fixture)).toHaveLength(2);
+  });
+
+  test('fails once its run failed, and leads with the resume that goes on with it', async () => {
+    const fixture = await ordersFixture('again-failed', false);
+    writeOrders(fixture, 'test -f repaired');
+    const fire = fireOf(fixture, fixture.fireConfig('order', 'orders', 'orders'));
+    const { run } = printed(await fire());
+    const id = run?.id ?? '';
+    await fixture.settleOutputs();
+    const dead = await fire();
+    expect(dead.exitCode).toBe(1);
+    expect(dead.stderr).toContain(`Run ${id} of receipt`);
+    expect(dead.stderr).toContain("Bash node 'read' failed");
+    const [resume, restart] = ['resume', 'restart'].map(verb =>
+      dead.stderr.indexOf(`archon workflow ${verb} --run ${id}`)
+    );
+    expect(resume).toBeGreaterThan(-1);
+    expect(restart).toBeGreaterThan(resume ?? 0);
   });
 
   test('says its start was refused at a start limit the first time too, and how to grant one more', async () => {

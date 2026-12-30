@@ -3,8 +3,9 @@
  * id is a queued start request's, or the receipt's that `archon workflow run` prints. A start is
  * withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
  * once it was refused and stops no item; each is one compare-and-set, so a start another process
- * took is left to it. Everything else is refused with what the id names and where that stands,
- * and no more.
+ * took is left to it. With `sameFault` the id names one message its rule refused, and every
+ * message attention lists with it is withdrawn, up to that one. Everything else is refused with
+ * what the id names and where that stands, and no more.
  */
 import type {
   BindingWithdrawal,
@@ -16,7 +17,7 @@ import { endItemCommand } from '@archon/workflows/item-end-command';
 import {
   type BindingRefusal,
   refusalRouteLine,
-  refusedStartRetryable,
+  refusalRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
@@ -27,6 +28,12 @@ import {
   refusalRetryCommand,
   withdrawCommand,
 } from '@archon/workflows/trigger-commands';
+import {
+  hasBinding,
+  listedBindings,
+  noSuchBindingText,
+  refusedMessageEntry,
+} from './refused-message-entry';
 import { startStateOf, type StartState } from './start-state';
 import { withdrawQueuedStart, type WithdrawnSource } from './queued-launch-source';
 
@@ -36,21 +43,26 @@ export type WithdrawStartStore = Pick<
   | 'withdrawStartBinding'
   | 'getStartReceipt'
   | 'refusedStartStanding'
+  | 'refusedMessagesUpTo'
 >;
 
 /** A start left as it was, and why. */
 type NotWithdrawn =
-  | { code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item'; message: string }
+  | {
+      code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item' | 'no_message_fault';
+      message: string;
+    }
   | { code: 'binding_required'; message: string; bindings: string[] }
   | { code: 'start_unreadable'; message: string; receiptId: string };
 
 /**
  * What was withdrawn: a queued request with its source, or a start that had captured none, either
- * unprepared or refused.
+ * unprepared or refused, with how many `messages` were withdrawn when it was to take all that
+ * share its fault.
  */
 type Withdrawn =
   | ({ requestId: string } & WithdrawnSource)
-  | ({ source: 'not_captured' } & Omit<BindingWithdrawal, 'act'>);
+  | ({ source: 'not_captured'; messages?: number } & Omit<BindingWithdrawal, 'act'>);
 
 /**
  * Withdraw the start `id` names, by `act`; `bindingId` picks one of a receipt that made several.
@@ -75,6 +87,45 @@ export async function withdrawStart(
     };
   }
   return withdrawFromReceipt(store, act, id, bindingId);
+}
+
+/**
+ * Withdraw every message attention lists in one entry with the one receipt `id` recorded, up to
+ * that one: a message that came since stays listed. Each is a withdrawal of its own, which takes
+ * turns with a message being sent again, so one that started meanwhile is left to its start; a
+ * process that stops part way leaves the rest listed.
+ */
+export async function withdrawSameFault(
+  store: WithdrawStartStore,
+  act: ItemAct,
+  id: string,
+  named?: string
+): Promise<Withdrawn | NotWithdrawn> {
+  const entry = await refusedMessageEntry(store, id, named);
+  if ('code' in entry)
+    switch (entry.code) {
+      case 'unknown_receipt':
+      case 'unknown_binding':
+        return { code: 'unknown_start', message: entry.message };
+      case 'binding_required':
+        return entry;
+      case 'no_message_fault':
+        return {
+          code: entry.code,
+          message: `${entry.message}, so it has no others to withdraw. Withdraw its start alone (on the CLI: ${withdrawCommand(id, entry.bindingId)}).`,
+        };
+    }
+  const { bindingId, receiptIds } = entry;
+  let messages = 0;
+  for (const receiptId of receiptIds)
+    if (await store.withdrawStartBinding({ receiptId, bindingId, from: 'refused', act }))
+      messages += 1;
+  return messages === 0
+    ? {
+        code: 'not_queued',
+        message: `No message that binding ${bindingId} refused for this fault up to receipt ${id} is left to withdraw: each was started, refused again or withdrawn. ${readIt(id)}`,
+      }
+    : { source: 'not_captured', receiptId: id, bindingId, from: 'refused', messages };
 }
 
 /** Withdraw the start of receipt `id`: unprepared, queued, or refused and stopping no item. */
@@ -129,7 +180,7 @@ async function withdrawBinding(
  */
 async function onItsItem(
   store: Pick<WithdrawStartStore, 'refusedStartStanding'>,
-  { receiptId, bindingId, intent }: StartBindingInspection,
+  { receiptId, bindingId, intent, messageKept }: StartBindingInspection,
   refusal: BindingRefusal
 ): Promise<NotWithdrawn | null> {
   const found = await store.refusedStartStanding(receiptId, bindingId);
@@ -142,7 +193,7 @@ async function onItsItem(
       message: `${refused} no longer stops its item, so there is nothing to withdraw: ${refusalStandingText(standing, item.key)}.`,
     };
   const held = standing.state === 'held' ? ` (now ${refusalStandingText(standing, item.key)})` : '';
-  const again = refusedStartRetryable(intent, refusal)
+  const again = refusalRetryable({ intent, refusal, messageKept })
     ? `Retry it once its cause allows it (on the CLI: ${refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal)})`
     : `It is not retried: ${refusalRouteLine(refusal)}`;
   return {
@@ -177,11 +228,8 @@ function withdrawableStart(
       : bindings.filter(binding => binding.bindingId === bindingId);
   const bindings = named(receipt.bindings);
   const damaged = named(receipt.damagedBindings);
-  if (bindingId !== undefined && bindings.length === 0 && damaged.length === 0)
-    return {
-      code: 'unknown_start',
-      message: `Receipt ${receipt.id} has no binding ${bindingId}; it has ${listed([...receipt.bindings, ...receipt.damagedBindings])}.`,
-    };
+  if (bindingId !== undefined && !hasBinding(receipt, bindingId))
+    return { code: 'unknown_start', message: noSuchBindingText(receipt, bindingId) };
   const open = bindings.filter(
     ({ status, disposition, refusal, retriedBy }) =>
       CLAIMABLE_START_BINDING_STATUSES.includes(status) ||
@@ -193,7 +241,7 @@ function withdrawableStart(
   if (only !== undefined)
     return {
       code: 'binding_required',
-      message: `Receipt ${receipt.id} made several starts that can be withdrawn; name one binding: ${listed(open)}.`,
+      message: `Receipt ${receipt.id} made several starts that can be withdrawn; name one binding: ${listedBindings(open)}.`,
       bindings: open.map(binding => binding.bindingId),
     };
   const preparing = bindings.find(binding => binding.status === 'preparing');
@@ -214,9 +262,6 @@ function withdrawableStart(
     message: `Receipt ${receipt.id} has no start left to withdraw: ${stand.join('; ') || (receipt.reason ?? 'it started nothing')}. ${readIt(receipt.id)}`,
   };
 }
-
-const listed = (bindings: readonly { bindingId: string }[]): string =>
-  bindings.map(binding => binding.bindingId).join(', ') || 'none';
 
 function beingPrepared(
   receiptId: string,

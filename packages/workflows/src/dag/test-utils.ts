@@ -240,6 +240,7 @@ export function createMockStore(): MockWorkflowStore {
       updateWorkflowActivity: mock<IWorkflowStore['updateWorkflowActivity']>(
         async _id => undefined
       ),
+      recordOwnerSeen: mock<IWorkflowStore['recordOwnerSeen']>(async _id => undefined),
       getWorkflowRunStatus,
       completeWorkflowRun: mock<IWorkflowStore['completeWorkflowRun']>(
         async (_id, _completion, _metadata) => ({ startReceipts: [] })
@@ -278,7 +279,6 @@ export function createMockStore(): MockWorkflowStore {
           completedNodeOutputs: new Map<string, { output: string }>(),
           fanOutSnapshots: new Map(),
           failedNodes: new Map(),
-          unresolvedNodeStarts: new Set(),
           budget: { workUnits: 0, spendUsd: 0 },
           tokens: { input: 0, output: 0 },
           costUsd: 0,

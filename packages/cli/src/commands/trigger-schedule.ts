@@ -85,8 +85,15 @@ async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest):
   return removed;
 }
 
-/** The job a timer binding is installed as; throws for a fire-only binding, which has none. */
+/**
+ * The job a timer binding is installed as; throws for a binding without a `schedule`, which has
+ * none, saying what starts it instead.
+ */
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
+  if (config.clock)
+    throw new Error(
+      `Binding '${config.binding.bindingId}' has a clock, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows its next time.`
+    );
   if (!config.schedule)
     throw new Error(
       `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellWord(configPath)}`

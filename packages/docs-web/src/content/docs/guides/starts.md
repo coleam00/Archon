@@ -50,7 +50,10 @@ Archon never decides that a run or a start is dead because time passed. When it 
 archon trigger retry --receipt <receipt-id>
 ```
 
-A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it: fire the rule again to use them, with a new delivery id if the first fire had one.
+A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it.
+
+- To use the edits when a timer or a fire made the start, fire the rule again, with a new delivery id if the first fire had one.
+- When an event made it, neither a fire nor the same event sent again starts it. Start the right workflow by hand with the inputs that `archon trigger inspect <receipt-id>` shows, in `launch.inputs` and `eventInputs`, or have the sender send the event as a new one, with a new id.
 
 When the end of a run or an answer made the start, a retry works only while its trigger file is unchanged. If you fixed the file, start the stage by hand with the inputs the rule would have passed:
 
@@ -62,6 +65,8 @@ A fire refuses a rule that takes another run's checkout. For one of those, use `
 
 A start refused at its limit needs `--grant`, which allows one more.
 
+A [message that did not fit its event binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding) has no recorded start. If Archon kept the message, a retry maps it with the binding as it is now. With `--same-fault`, one retry starts every kept message of the attention entry, each once.
+
 ### Withdraw a start
 
 ```bash
@@ -71,6 +76,8 @@ archon trigger withdraw --request <id>
 This drops a start that has no run yet, by its receipt id or its request id. `workflow cancel` refuses such a start, because there is no run to cancel. If one receipt has several starts, name one with `--binding <binding-id>`.
 
 It also takes a refused start off attention, by its receipt id, when that start stops no item. One that stops its item is refused with `stops_item`: retry it, or end the item with `archon item end`.
+
+With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 
 ## Who starts the work
 

@@ -33,7 +33,7 @@ const userCommands: CommandHelp[] = [
 
 const eventList = operationEntry(
   'eventList',
-  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its fire-only bindings with\ntheir command; and the watchers"
 );
 
 const eventCommands: CommandHelp[] = [
@@ -156,14 +156,28 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'fire',
-    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
+    spec: 'trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
     description: 'Record a configured start and drain its execution host',
     prints: `${ONE_DOCUMENT} the receipt with each binding and what became of its start${ON_FAILURE}`,
     scopedFlags: [
-      { spec: '--binding <file>', description: 'The binding file to fire (required)' },
+      {
+        spec: '--rule [<pack>/]<rule>',
+        description:
+          "Fire this rule of a pack: one registered in ARCHON_HOME/triggers or by an installed\ntimer. In a run, the pack may be left out: it is the calling node's",
+      },
+      {
+        spec: '--project <project>',
+        description:
+          "With --rule: the project it is registered for, by id, name or key (default in a run: the\nrun's; required outside one)",
+      },
+      {
+        spec: '--binding <file>',
+        description: 'Fire this binding file, for one no pack registered',
+      },
       {
         spec: '--delivery-id <key>',
-        description: 'Deduplicate this delivery within the configured source',
+        description:
+          'Deduplicate this delivery within the configured source: a repeat starts nothing, answers\nfor the first start, and fails when that was refused or its run failed or was cancelled',
       },
       { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
       {
@@ -197,7 +211,7 @@ const triggerCommands: HelpEntry[] = [
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
     description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
-    prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
+    prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },
   {
@@ -235,7 +249,7 @@ const triggerCommands: HelpEntry[] = [
   },
   operationEntry(
     'triggerRetry',
-    "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
+    "Start a refused start again once its cause is fixed (--receipt), or every message a rule refused for one fault (--same-fault), or finish a stopped run's hand-off once its trigger files read (--ref)"
   ),
   {
     kind: 'command',

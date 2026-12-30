@@ -41,6 +41,7 @@ returns:
   node: verdict
   outcome: outcome
   asks: asks
+  stops: [ask]
   summary: summary
   # The options every ask of this stage offers. The asks-settled bindings in
   # `.pack/pack.yaml` route on these ids, so the agent picks one but never invents one.

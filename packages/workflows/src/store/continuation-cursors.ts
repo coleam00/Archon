@@ -105,7 +105,11 @@ export function requireOwnerlessLease(id: string, cursor: ResumeClaimCursor | un
   }
 }
 
-/** How long an unaccepted continuation, or a run released for unreadable source, waits before the next claim. */
+/**
+ * How long an unaccepted continuation, or a run released for unreadable source, waits before the
+ * next claim. One refused because its slot is full waits for the slot instead
+ * (`IWorkflowStore.listDueWorkflowContinuations`).
+ */
 export const CONTINUATION_RETRY_MS = 60_000;
 
 /**

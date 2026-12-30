@@ -3,6 +3,7 @@
  * waits it left, and the item it stopped. Each is built and read back only here. A run id is a
  * UUID, so no run ref takes any of these forms.
  */
+import type { RunTimer } from './schemas/item-role';
 
 const ASK_REF_PREFIX = 'ask:';
 
@@ -54,9 +55,17 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
 
 const RUN_FAILED_REF_PREFIX = 'run-failed:';
 
-/** The ref of a failed run that observes its item; nothing reads it back. */
+/** The ref of a failed run no stop shows; nothing reads it back. */
 export function runFailedRef(runId: string): string {
   return `${RUN_FAILED_REF_PREFIX}${runId}`;
+}
+
+/**
+ * The ref of a timer's failures on no item, the same however many there are; nothing reads it
+ * back. Each part is encoded, so no two timers share one.
+ */
+export function timerFailedRef({ sourceInstanceId, bindingId }: RunTimer): string {
+  return `${RUN_FAILED_REF_PREFIX}timer:${encodeURIComponent(sourceInstanceId)}:${encodeURIComponent(bindingId)}`;
 }
 
 const REFUSED_REF_PREFIX = 'refused:';
@@ -64,6 +73,16 @@ const REFUSED_REF_PREFIX = 'refused:';
 /** The ref of a refused start no run caused; nothing reads it back. */
 export function refusedStartRef(receiptId: string, bindingId: string): string {
   return `${REFUSED_REF_PREFIX}${receiptId}:${bindingId}`;
+}
+
+const REFUSED_MESSAGES_REF_PREFIX = 'refused-messages:';
+
+/**
+ * The ref of the messages one rule refused for one fault, by the store's key for them. It stays
+ * the same while messages come and go; nothing reads it back.
+ */
+export function refusedMessagesRef(key: string): string {
+  return `${REFUSED_MESSAGES_REF_PREFIX}${key}`;
 }
 
 const PREPARING_REF_PREFIX = 'preparing:';
@@ -121,6 +140,9 @@ export const NO_WAKER_REF = 'no-waker';
 /** The ref of the install's one item of trigger files that do not read. */
 export const UNREAD_TRIGGER_FILES_REF = 'unread-trigger-files';
 
+/** The ref of the install's one item of clock times that passed without a start. */
+export const OVERDUE_CLOCK_REF = 'overdue-clock';
+
 /** The ref of the install's one item of event sources and bindings that do not load. */
 export const EVENT_SOURCES_REF = 'event-sources';
 
@@ -132,6 +154,8 @@ export function isItemWithoutRunRef(ref: string): boolean {
     stoppedRunIdOfRef(ref) !== undefined ||
     (ref.startsWith(RUN_FAILED_REF_PREFIX) && ref.length > RUN_FAILED_REF_PREFIX.length) ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
+    (ref.startsWith(REFUSED_MESSAGES_REF_PREFIX) &&
+      ref.length > REFUSED_MESSAGES_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||
@@ -143,6 +167,7 @@ export function isItemWithoutRunRef(ref: string): boolean {
     (ref.startsWith(DRAIN_FAILED_REF_PREFIX) && ref.length > DRAIN_FAILED_REF_PREFIX.length) ||
     ref === NO_WAKER_REF ||
     ref === UNREAD_TRIGGER_FILES_REF ||
+    ref === OVERDUE_CLOCK_REF ||
     ref === EVENT_SOURCES_REF
   );
 }

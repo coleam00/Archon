@@ -1,3 +1,4 @@
+import type { WorkflowInputSpec } from '@archon/workflows/schemas/workflow';
 import { unusedOperatorDeps } from '../../test/operator-deps';
 import { beforeEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -25,7 +26,7 @@ export function setupRoutingTests() {
       force?: boolean;
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
-      inputs?: Record<string, { required?: boolean; default?: string }>;
+      inputs?: Record<string, WorkflowInputSpec>;
     } = {}
   ) {
     return {

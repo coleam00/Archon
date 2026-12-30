@@ -8,6 +8,7 @@ import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
+import { addOpenFailureIndexes } from './open-failures-index';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -166,6 +167,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_open_failures_index_failed',
+    apply: addOpenFailureIndexes,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_start_limit_columns_failed',
     apply: addStartLimitColumns,
   },
@@ -222,6 +229,12 @@ const sqliteMigrations: readonly Migration[] = [
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_owner_seen_at_column_failed',
+    apply: addOwnerSeenAtColumn,
   },
   {
     kind: 'tolerated',
@@ -727,9 +740,9 @@ function addItemColumns(db: Database): void {
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
   db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
-  // An item's steps, in start order: the stopped-item read's later-step and last-step seeks
-  // (`stoppedItemRunsSql`). Observing runs are left out, so an item a workflow keeps observing
-  // costs those seeks nothing; the predicate is `stepRun` as that read states it. Its
+  // An item's steps, in start order: the seek for the step an item stands at (`standingStep`).
+  // Observing runs are left out, so an item a workflow keeps observing
+  // costs that seek nothing; the predicate is `stepRun` as that read states it. Its
   // json_valid guard keeps a row of malformed metadata from failing this migration and later
   // writes, as for idx_workflow_runs_wake.
   db.run(
@@ -829,6 +842,13 @@ function addCompletedOutcomeColumn(db: Database): void {
 function addFilesRetiredAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
+  }
+}
+
+// When the process executing a run was last there; see migrations/000_combined.sql.
+function addOwnerSeenAtColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_workflow_runs').has('owner_seen_at')) {
+    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN owner_seen_at TEXT');
   }
 }
 

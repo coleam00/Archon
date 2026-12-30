@@ -76,7 +76,8 @@ import {
 } from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { enterRunExecution, releaseRunScratch } from './run-scratch';
+import { beginRunExecution } from './run-execution';
+import { releaseRunScratch } from './run-scratch';
 import { keepAwake } from './utils/keep-awake';
 import { defaultRunInputs } from './workflow-inputs';
 
@@ -333,13 +334,12 @@ export async function executeWorkflow(
   const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
-  //
   // Hold a Windows keep-awake request for the executing window (see
   // utils/keep-awake.ts for the Modern Standby / mid-run-death rationale and
   // best-effort semantics). Source establishment is inside the paired window;
   // its stopped results also release through this try's finally.
   keepAwake.acquire();
-  const leaveRunExecution = enterRunExecution(workflowRun.id);
+  const leaveRunExecution = beginRunExecution(deps.store, workflowRun.id);
   const exit: RunExitState = { executionStopped: false, terminalStatusWriteFailed: false };
   // Built once the run's GitHub credential is layered: an end before then reads nothing,
   // rather than reading the forge as whoever the host's ambient credential names.
@@ -439,7 +439,7 @@ export async function executeWorkflow(
     // may throw — so it always pairs with the acquire above this try, on every
     // exit path (success, thrown error, or backstop failure).
     keepAwake.release();
-    leaveRunExecution();
+    await leaveRunExecution();
     // Before the backstop: a run left running is held before it is failed, and a stop an
     // operator requested ends it cancelled, not failed.
     await ownRun.exit(exit.executionStopped);

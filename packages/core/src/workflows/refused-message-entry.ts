@@ -1,0 +1,64 @@
+/**
+ * The messages one attention entry holds, by the receipt an operator names: what `--same-fault`
+ * takes, for the retry that starts them (`kept-message-retry.ts`) and the withdrawal that drops
+ * them (`withdraw-start.ts`).
+ */
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import type { IWorkflowStore } from '@archon/workflows/store';
+
+/** Why a receipt names no entry; its caller says what else to do. */
+export type NoMessageEntry =
+  | { code: 'unknown_receipt' | 'unknown_binding'; message: string }
+  | { code: 'binding_required'; message: string; bindings: string[] }
+  | { code: 'no_message_fault'; message: string; bindingId: string | undefined };
+
+/**
+ * The receipts of the messages still listed with the one receipt `id` recorded, up to that one,
+ * oldest first: a message that came since is not among them. `named` picks the binding when
+ * several refused it. Empty when each has started or was withdrawn since.
+ */
+export async function refusedMessageEntry(
+  store: Pick<IWorkflowStore, 'getStartReceipt' | 'refusedMessagesUpTo'>,
+  id: string,
+  named: string | undefined
+): Promise<{ bindingId: string; receiptIds: string[] } | NoMessageEntry> {
+  const receipt = await store.getStartReceipt(id);
+  if (receipt === null)
+    return {
+      code: 'unknown_receipt',
+      message: `No start receipt has id ${id}. Name the receipt of a refused message, as attention does.`,
+    };
+  if (named !== undefined && !hasBinding(receipt, named))
+    return { code: 'unknown_binding', message: noSuchBindingText(receipt, named) };
+  const faulty = receipt.bindings.filter(({ refusal }) => refusal?.fault !== undefined);
+  if (named === undefined && faulty.length > 1)
+    return {
+      code: 'binding_required',
+      message: `Receipt ${id} was refused by several bindings; name one: ${listedBindings(faulty)}.`,
+      bindings: faulty.map(binding => binding.bindingId),
+    };
+  const bindingId = named ?? faulty[0]?.bindingId;
+  const receiptIds =
+    bindingId === undefined ? null : await store.refusedMessagesUpTo({ receiptId: id, bindingId });
+  return bindingId === undefined || receiptIds === null
+    ? {
+        code: 'no_message_fault',
+        message: `Receipt ${id} holds no message its binding refused for a fault attention lists messages by`,
+        bindingId,
+      }
+    : { bindingId, receiptIds };
+}
+
+const allBindings = (receipt: StartReceiptInspection): { bindingId: string }[] => [
+  ...receipt.bindings,
+  ...receipt.damagedBindings,
+];
+
+export const hasBinding = (receipt: StartReceiptInspection, bindingId: string): boolean =>
+  allBindings(receipt).some(binding => binding.bindingId === bindingId);
+
+export const noSuchBindingText = (receipt: StartReceiptInspection, bindingId: string): string =>
+  `Receipt ${receipt.id} has no binding ${bindingId}; it has ${listedBindings(allBindings(receipt))}.`;
+
+export const listedBindings = (bindings: readonly { bindingId: string }[]): string =>
+  bindings.map(binding => binding.bindingId).join(', ') || 'none';

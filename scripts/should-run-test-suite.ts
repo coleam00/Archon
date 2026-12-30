@@ -20,8 +20,8 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *   - `provider-capabilities.md` is generated from the providers' `capabilities.ts`
  *     (`check:capability-matrix`), and lives under the docs site without being prose.
  *   - The docs manifest is copied by the Docker dependency layer.
- *   - `home.md` and the permission list in `security.md` are generated
- *     (`check:docs-tables`).
+ *   - `home.md`, the permission list in `security.md` and the workflow in each example guide are
+ *     generated (`check:docs-tables`).
  *   - The brand guide holds the console token table that `check-console-tokens.ts` (`lint`)
  *     compares against the theme in `packages/web/src/index.css`.
  *   - The chat commands reference's command cells are checked against the chat command tables
@@ -38,10 +38,12 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/reference/home.md',
   'packages/docs-web/src/content/docs/reference/security.md',
   'packages/docs-web/src/content/docs/reference/workflow-language.md',
-  'packages/docs-web/src/content/docs/reference/api.md',
   'packages/docs-web/src/content/docs/reference/commands.md',
   'packages/docs-web/src/content/docs/deployment/docker.md',
   'packages/docs-web/src/content/docs/getting-started/operate.md',
+  'packages/docs-web/src/content/docs/guides/agree-or-ask.md',
+  'packages/docs-web/src/content/docs/guides/asks.md',
+  'packages/docs-web/src/content/docs/guides/checked-answer.md',
   'packages/docs-web/src/content/docs/guides/triggers.md',
   'packages/docs-web/src/content/docs/guides/event-sources.md',
   'packages/docs-web/src/content/docs/guides/items-and-stages.md',

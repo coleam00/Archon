@@ -38,6 +38,7 @@ import {
   wait,
   attentionWait,
   attentionAnswer,
+  questionDue,
   eight,
   running,
   rejection,
@@ -273,6 +274,54 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       expect(await store.answerAttentionWait(run.id, attentionAnswer('use-dev'))).toEqual({
         answered: false,
       });
+    });
+    test('an answer and an expiry in the same moment leave one result', async () => {
+      const run = await running(store);
+      await pauseAtAttention(store, run.id, questionDue());
+      const landed = await eight(async index => {
+        if (index % 2 === 0)
+          return (await store.answerAttentionWait(run.id, attentionAnswer('use-dev'))).answered
+            ? 'use-dev'
+            : undefined;
+        return (await store.expireAttentionWait(run.id, 'ask-1', new Date())).expired
+          ? 'expired'
+          : undefined;
+      });
+      const [winner, ...others] = landed.filter(decision => decision !== undefined);
+      expect(others).toEqual([]);
+      const stored = pausedAttentionWait((await store.getWorkflowRun(run.id)) ?? run);
+      expect(stored?.answer).toEqual({ decision: winner ?? '', text: '' });
+      const rows = (await store.listWorkflowEvents(run.id)).filter(
+        event => event.event_type === 'wait_answered'
+      );
+      expect(rows.map(row => row.data)).toEqual([
+        {
+          via: winner === 'expired' ? 'engine' : 'cli',
+          occurrence: 'ask-1',
+          answer: { decision: winner, text: '' },
+        },
+      ]);
+    });
+    test('a question expires only past its deadline, at its occurrence and unanswered; until then an answer counts', async () => {
+      const deadlineAt = '2026-01-02T00:00:00.000Z';
+      const before = new Date(Date.parse(deadlineAt) - 1);
+      const at = new Date(deadlineAt);
+      const run = await running(store);
+      await pauseAtAttention(store, run.id, questionDue(deadlineAt));
+      for (const [pauseId, now] of [
+        ['ask-1', before],
+        ['stale', at],
+      ] as const)
+        expect(await store.expireAttentionWait(run.id, pauseId, now)).toEqual({ expired: false });
+      // The deadline has passed and no expiry is recorded, so the answer counts.
+      expect(await store.answerAttentionWait(run.id, attentionAnswer('use-main'))).toEqual({
+        answered: true,
+      });
+      expect(await store.expireAttentionWait(run.id, 'ask-1', at)).toEqual({ expired: false });
+
+      const open = await running(store);
+      await pauseAtAttention(store, open.id);
+      expect(await store.expireAttentionWait(open.id, 'ask-1', at)).toEqual({ expired: false });
     });
     test('a label write merges, bumps the revision with its audit row, and refuses another pause', async () => {
       const run = await running(store);
@@ -527,13 +576,15 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const pause = async (
         labels: Record<string, string>,
         input: Partial<Parameters<IWorkflowStore['createWorkflowRun']>[0]> = {},
-        recommended?: string
+        recommended?: string,
+        deadlineAt?: string
       ): Promise<Extract<WorkflowWaitContext, { kind: 'attention' }> & { runId: string }> => {
         const run = await running(store, input);
         const context = {
           ...attentionWait,
           pauseId: `ask-${run.id}`,
           labels,
+          ...(deadlineAt === undefined ? {} : { deadlineAt }),
           ...(recommended === undefined
             ? {}
             : {
@@ -570,7 +621,11 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       expect((await store.getWorkflowRun(answered.runId))?.metadata.wait).toBeUndefined();
       const declined = await pause({ class: 'ci' }, {}, 'use-main');
       await store.answerAttentionWait(declined.runId, attentionAnswer('use-dev', declined.pauseId));
-      await pause({ class: 'ci' }, {}, 'use-dev');
+      // The engine's expiry is no answer: the count below stays at two of three.
+      const expired = await pause({ class: 'ci' }, {}, 'use-dev', '2026-01-02T00:00:00.000Z');
+      expect(
+        await store.expireAttentionWait(expired.runId, expired.pauseId ?? '', new Date())
+      ).toEqual({ expired: true });
       await pause({ class: 'review' });
       // A wait started before labels and the ask were recorded, and a wait that is not an
       // attention wait.

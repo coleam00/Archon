@@ -5,8 +5,8 @@ import { z } from 'zod';
  * source plugin names on its acceptance of the event: a GitHub webhook delivery is redelivered
  * (`redeliver`, by its delivery id), a Standard Webhooks message is resent by its sender
  * (`resend`, by its message id), and an observed label add is made again (`readd_label`),
- * since each add is its own event. The engine keeps no event content, so nothing else starts
- * it again (`refusalRoute`).
+ * since each add is its own event. For an event Archon did not keep, nothing else starts it
+ * again (`refusalRoute`).
  */
 export const sourceRefusalRouteSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('redeliver'), deliveryId: z.string().min(1) }),

@@ -7,23 +7,37 @@ import { runProject, type AttentionQueueItem, type CodebaseCache } from './atten
 import { damagedReceiptText } from './drain-failed-items';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
+import { WAKE_SCHEDULE_INSTALL_COMMAND, WAKE_WATCH_COMMAND } from './wake-schedule-commands';
 
 /**
- * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`). The
- * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
- * answer's or signal's continuation where no waker is known to pass. Asked by a server running with
- * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
- * server, and it is the one that wakes no runs.
+ * The commands that start a waker on a store of `kind`: the wake watcher job, a server's
+ * scheduler, which runs on the database store only (the server refuses `store: files`), or
+ * the wake watcher run by hand, which installs nothing. The one list every surface names a
+ * waker from: the `no_waker` item's `wakeWith`, and an answer's or signal's continuation where
+ * no waker is known to pass. Asked by a server running with `--no-wake` (`noWakeServer`), it
+ * leaves `archon serve` out: that server is the install's server, and it is the one that wakes
+ * no runs.
  */
 export function wakerCommands(
   kind: WorkflowStoreKind,
   { noWakeServer = false }: { noWakeServer?: boolean } = {}
 ): string[] {
-  return kind === 'files' || noWakeServer
-    ? [WAKE_SCHEDULE_INSTALL_COMMAND]
-    : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
+  return [
+    WAKE_SCHEDULE_INSTALL_COMMAND,
+    ...(kind === 'files' || noWakeServer ? [] : ['archon serve']),
+    WAKE_WATCH_COMMAND,
+  ];
+}
+
+/** `wakerCommands`' list in a sentence, saying of the watch run by hand how long it lasts. */
+export function wakerCommandsText(commands: readonly string[]): string {
+  return new Intl.ListFormat('en', { type: 'disjunction' }).format(
+    commands.map(command =>
+      command === WAKE_WATCH_COMMAND
+        ? `${command} (installs nothing and lasts as long as its process)`
+        : command
+    )
+  );
 }
 
 /**
@@ -42,11 +56,11 @@ export interface NoWakerSource {
   /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
   /**
-   * Whether a process that watches events runs now. It reads the event rules and drains the
-   * waiting starts without being a waker, as a server started with `--no-wake` does.
+   * Whether a process that watches events runs now. It reads the event rules, starts the
+   * clock rules' times and drains the waiting starts without being a waker, as a server started with `--no-wake` does.
    */
   eventsWatched(now: Date): Promise<boolean>;
-  /** The event rules a watcher would read. Read only once none runs, as `starts` is. */
+  /** The event rules a watcher would read, and the clock rules it would start. Read only once none runs, as `starts` is. */
   rules(): Promise<NoWakerQueueItem['rules']>;
   /** The starts that wait for a drain nothing running makes. */
   starts(): Promise<NoWakerQueueItem['starts']>;
@@ -61,7 +75,7 @@ export interface NoWakerSource {
 export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
- * The due continuations no waker resumes, the event rules nothing reads and the starts nothing
+ * The due continuations no waker resumes, the event and clock rules nothing runs and the starts nothing
  * drains, as the install's one queue item, for `AttentionQueueSource.itemsWithoutRun`; none when
  * all three are empty. Due is every continuation a wake pass would take, by the pass's own rule
  * (`NoWakerSource.due`), so the two cannot disagree. Everything is read only once no waker
@@ -126,8 +140,8 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       item.rules.map(
         ({ sourceInstanceId, bindingId }) => `${bindingId}  (source ${sourceInstanceId})`
       ),
-      'event rule is not read, because no waker runs on this install',
-      'event rules are not read, because no waker runs on this install'
+      'event or clock rule starts nothing, because no waker runs on this install',
+      'event or clock rules start nothing, because no waker runs on this install'
     ),
     ...listedUnder(
       item.starts.map(start => {
@@ -143,6 +157,6 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       'start waits for a drain, and nothing running drains it',
       'starts wait for a drain, and nothing running drains them'
     ),
-    `start a waker: ${item.wakeWith.join(', or ')}`,
+    `start a waker: ${wakerCommandsText(item.wakeWith)}`,
   ];
 }

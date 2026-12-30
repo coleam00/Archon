@@ -1108,6 +1108,14 @@ ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS completed_outcom
 ALTER TABLE remote_agent_workflow_runs
   ADD COLUMN IF NOT EXISTS files_retired_at TIMESTAMP WITH TIME ZONE;
 
+-- When the process executing the run last said it was there (#8741): it writes this as it
+-- begins and once a minute until it stops, whatever step runs. It is only shown, so that
+-- another machine on this database can say how long ago it was seen. Nothing ends a run or
+-- allows a second start on it. NULL until a build that writes it executes the run. Declared
+-- as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS owner_seen_at TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.
@@ -1211,6 +1219,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
   UNIQUE (retry_receipt_id, binding_id),
   FOREIGN KEY (retry_receipt_id, binding_id)
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+);
+
+-- The content of a message a binding refused, so `archon trigger retry` can start it once the
+-- binding is right. receipt_id is the message's first receipt. headers is a JSON object of the
+-- request headers its source plugin named, never a signature. The row is removed when every
+-- binding that refused the message recorded its start or had it withdrawn; the receipt stays, so a
+-- repeated delivery is still recognised.
+CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+  receipt_id UUID PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  headers TEXT NOT NULL,
+  kept_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
@@ -1798,12 +1818,73 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
   ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
 DROP INDEX IF EXISTS idx_workflow_runs_item;
--- An item's steps, in start order: the stopped-item read's later-step and last-step seeks.
--- Observing runs are left out, so an item a workflow keeps observing costs those seeks nothing;
+-- An item's steps, in start order: the seek for the step an item stands at (`standingStep`).
+-- Observing runs are left out, so an item a workflow keeps observing costs that seek nothing;
 -- the predicate is the stop read's `stepRun` term as it states it.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)
   WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
+-- An item's failures that have not ended (`unendedItemFailure` in item-failures.ts), so a read of one
+-- item's open failures never visits its run history; the predicate is that read's own.
+-- The index's absence is also what says this database has not run the UPDATE before it, which
+-- ends (`run_failed: false`) the failures the earlier rule had closed for good without storing
+-- it, or every old one would be listed: a step any later step followed, one deleted since
+-- included, a step an end on its item saw fail, since the step that opens the item again would
+-- have followed it, and a run no stop shows that a later run of its workflow followed on the item. One
+-- hidden only by an open question or wait was going to be listed again and is left. A later
+-- apply finds the index and marks nothing. Renaming or dropping the index would run the marking
+-- again, against failures the current rule still lists.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NOT NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND CASE
+     WHEN (r.metadata->>'run_failed') IS NOT NULL
+       OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed'
+     THEN EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+     ELSE EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND (n.metadata->>'observes_item') IS NULL
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_items i
+                   WHERE i.id = r.item_id
+                     AND (i.moved_on_at, i.moved_on_tie) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_item_ends e
+                   JOIN remote_agent_item_end_runs k ON k.end_id = e.id
+                   WHERE e.item_id = r.item_id AND k.run_id = r.id::text
+                     AND k.execution_claim IS NOT DISTINCT FROM (r.metadata->>'execution_claim'))
+   END;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures
+  ON remote_agent_workflow_runs(item_id)
+  WHERE item_id IS NOT NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
+-- The failures on no item that have not ended (`unendedNoItemFailure` in item-failures.ts), by the
+-- timer each belongs to, so attention's read and a timer's end never visit the run history.
+-- As above, the index's absence says this database has not run the UPDATE before it, which ends
+-- the failures a later run of the same workflow on no item in the project had hidden, or every old
+-- one would be listed. Never rename or drop the index: that would run the marking again.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures_no_item') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND ((r.metadata->>'run_failed') IS NOT NULL
+     OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed')
+   AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                WHERE n.workflow_name = r.workflow_name
+                  AND n.codebase_id IS NOT DISTINCT FROM r.codebase_id
+                  AND n.item_id IS NULL AND n.parent_run_id IS NULL
+                  AND (n.started_at, n.id) > (r.started_at, r.id));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
+  ON remote_agent_workflow_runs((metadata->'timer'->>'sourceInstanceId'), (metadata->'timer'->>'bindingId'))
+  WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
 -- when each ended. Expression and predicates are spelled as the read spells them.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed

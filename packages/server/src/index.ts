@@ -67,6 +67,7 @@ import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reade
 import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
+import { clockStarts } from './services/clock-starts';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
@@ -320,6 +321,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits();
       resourceStarts.readPullRequests();
+      resourceStarts.startClockTimes();
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
@@ -586,13 +588,14 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   observeWaits: () => void;
   /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
   readPullRequests: () => void;
+  startClockTimes: () => void;
   eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
   const webhookSources = createWebhookSourceHost(
     createEventSet({ host: 'server', bundled: bundledSourcePlugins }),
     {
-      acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
+      acceptReceipt: (input, keep) => workflowHost.deps.store.acceptStartReceipt(input, keep),
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
@@ -652,6 +655,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
     drain: host.drain,
     observeWaits,
     readPullRequests,
+    startClockTimes: clockStarts(workflowHost, serverDrainedHosts(triggerHost), requestDrain),
     eventWatcher,
   };
 }

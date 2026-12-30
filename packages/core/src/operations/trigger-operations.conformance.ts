@@ -89,8 +89,19 @@ export function triggerConformance(host: ConformanceHost): void {
     }
 
     /** A source that refused bindings while mapping its event: they recorded no start. */
-    async function refusedWhileMapping(bindingIds: readonly string[]): Promise<string> {
-      const delivered = receipt();
+    async function refusedWhileMapping(
+      bindingIds: readonly string[],
+      message?: { source: string; receivedAt: string }
+    ): Promise<string> {
+      const delivered =
+        message === undefined
+          ? receipt()
+          : {
+              ...receipt(),
+              itemKey: undefined,
+              sourceInstanceId: message.source,
+              receivedAt: message.receivedAt,
+            };
       await host.store.acceptStartReceipt({
         receipt: delivered,
         outcome: 'unmatched',
@@ -100,6 +111,9 @@ export function triggerConformance(host: ConformanceHost): void {
           bindingRevision: null,
           status: 'rejected' as const,
           reason: 'the item mapping named nothing',
+          ...(message === undefined
+            ? {}
+            : { fault: { kind: 'item' as const, field: '/number', problem: 'missing' as const } }),
         })),
       });
       return delivered.id;
@@ -203,6 +217,30 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(await call('triggerRetry', { receipt: refusedId, extra: true })).toEqual(
         refused('input_invalid')
       );
+      // `sameFault` takes the messages of one entry, so a start that is none has no others, and
+      // it is no grant.
+      expect(await call('triggerRetry', { receipt: refusedId, sameFault: true })).toEqual(
+        refused('no_message_fault')
+      );
+      expect(await call('triggerRetry', { receipt: crypto.randomUUID(), sameFault: true })).toEqual(
+        refused('unknown_receipt')
+      );
+      expect(
+        await call('triggerRetry', { receipt: refusedId, sameFault: true, grant: true })
+      ).toEqual(refused('input_invalid'));
+      // A message Archon did not keep is reported with why, not dropped.
+      const unkept = await refusedWhileMapping(['alerts'], {
+        source: 'unkept-mail',
+        receivedAt: new Date().toISOString(),
+      });
+      expect(await call('triggerRetry', { receipt: unkept, sameFault: true })).toEqual({
+        ok: true,
+        result: {
+          bindingId: 'alerts',
+          started: [],
+          notStarted: [{ receiptId: unkept, reason: expect.any(String) }],
+        },
+      });
       // By a stopped item's ref: a ref of another kind, or a run that does not exist, names none.
       expect(await call('triggerRetry', { ref: `stopped:${crypto.randomUUID()}` })).toEqual(
         refused('unknown_ref')
@@ -412,9 +450,9 @@ export function triggerConformance(host: ConformanceHost): void {
 
     /** Refused as `code`, its message holding each of `says`. */
     async function withdrawRefused(
-      input: { request: string; binding?: string },
+      input: { request: string; binding?: string; sameFault?: true },
       code: string,
-      fields: object,
+      fields: object = {},
       ...says: string[]
     ): Promise<void> {
       const outcome = await call('triggerWithdraw', input);
@@ -537,6 +575,43 @@ export function triggerConformance(host: ConformanceHost): void {
       }
       await withdrawRefused({ request: receiptId }, 'not_queued', {}, 'was already withdrawn');
       expect(await host.store.listStartReceipts()).toHaveLength(receipts);
+    });
+
+    test('withdraw with sameFault takes every message of the fault up to the one named, and nothing else', async () => {
+      const source = `pager-${crypto.randomUUID()}`;
+      const at = (minute: number) => ({ source, receivedAt: `2026-01-01T00:0${minute}:00.000Z` });
+      await refusedWhileMapping(['alerts'], at(1));
+      const newest = await refusedWhileMapping(['alerts'], at(2));
+      const later = await refusedWhileMapping(['alerts', 'other'], at(3));
+      const input = { request: newest, sameFault: true } as const;
+      expect(await call('triggerWithdraw', input)).toEqual({
+        ok: true,
+        result: {
+          receiptId: newest,
+          bindingId: 'alerts',
+          source: 'not_captured',
+          from: 'refused',
+          messages: 2,
+        },
+      });
+      const listed = (await host.store.listRefusedStarts())
+        .filter(start => start.messages?.source === source)
+        .map(start => [start.receiptId, start.bindingId, start.messages?.count]);
+      expect(listed.sort()).toEqual([
+        [later, 'alerts', 1],
+        [later, 'other', 1],
+      ]);
+      await withdrawRefused(input, 'not_queued');
+      await withdrawRefused({ request: later, sameFault: true }, 'binding_required', {
+        bindings: ['alerts', 'other'],
+      });
+      // A start refused for another reason is left as it was.
+      await withdrawRefused({ request: crypto.randomUUID(), sameFault: true }, 'unknown_start');
+      const other = await refusedDelivery(null);
+      await withdrawRefused({ request: other, sameFault: true }, 'no_message_fault');
+      expect((await host.store.getStartReceipt(other))?.bindings).toMatchObject([
+        { status: 'rejected', withdrawn: false },
+      ]);
     });
 
     test('withdraw of a refused start another retried names the retry', async () => {

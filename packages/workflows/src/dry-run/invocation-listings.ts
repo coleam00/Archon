@@ -7,13 +7,13 @@ import type { InvocationListings } from '../invocation-listings';
 import type { NodeArtifactLoopFrame } from '../schemas/node-artifact';
 import type { NodeOutcome } from '../schemas/node-outcomes';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
-import type { DryRunContext } from './context';
+import { DRY_RUN_ID, type DryRunContext } from './context';
 
 export async function writeDryRunInvocationListings(
   ctx: DryRunContext,
   running?: { nodeId: string; loopGroupPath: readonly NodeArtifactLoopFrame[] }
 ): Promise<InvocationListings> {
-  const typedArtifactsFile = await writeNodeArtifactsListing(ctx.artifactsDir, 'dry-run');
+  const typedArtifactsFile = await writeNodeArtifactsListing(ctx.artifactsDir, DRY_RUN_ID);
   const nodeOutcomesFile = join(
     ctx.artifactsDir,
     RUN_ARTIFACTS_ENGINE_SUBDIR,
@@ -22,7 +22,7 @@ export async function writeDryRunInvocationListings(
   );
   const nodes = dryRunNodeOutcomes(ctx, running);
   const listing = nodeOutcomesListingSchema.parse({
-    run_id: 'dry-run',
+    run_id: DRY_RUN_ID,
     first_failed_node: nodes.find(node => node.state === 'failed')?.node_id ?? null,
     nodes,
   });

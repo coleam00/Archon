@@ -61,17 +61,10 @@ export function knownMissingProviderMessage(
   return undefined;
 }
 
-export const NO_DEFAULT_PROVIDER_MESSAGE =
-  "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup";
-
 /** The command that installs any maintained provider. */
 export const PROVIDER_INSTALL_COMMAND = `archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`;
 
-export function noDefaultProviderMessage(registry: ProviderRegistry): string {
-  return registry.list().length === 0
-    ? `No providers installed. Run: ${PROVIDER_INSTALL_COMMAND}`
-    : NO_DEFAULT_PROVIDER_MESSAGE;
-}
+export const NO_PROVIDER_INSTALLED_MESSAGE = `No providers installed. Run: ${PROVIDER_INSTALL_COMMAND}`;
 
 /**
  * The codes a refusal for want of a provider answers: none installed at all, or none set as
@@ -95,10 +88,16 @@ export class NoDefaultProviderError extends Error {
   /** Which of {@link NO_DEFAULT_PROVIDER_REFUSALS} this refusal is. */
   readonly code: NoDefaultProviderRefusal;
 
-  constructor(registry?: ProviderRegistry) {
-    super(registry ? noDefaultProviderMessage(registry) : NO_DEFAULT_PROVIDER_MESSAGE);
+  /** `configPath` is the install's config file, where the default is set (`getArchonConfigPath`). */
+  constructor(configPath: string, registry?: ProviderRegistry) {
+    const noneInstalled = registry !== undefined && registry.list().length === 0;
+    super(
+      noneInstalled
+        ? NO_PROVIDER_INSTALLED_MESSAGE
+        : `No default provider: set 'defaultAssistant' in ${configPath} or run archon setup`
+    );
     this.name = 'NoDefaultProviderError';
-    this.noneInstalled = registry !== undefined && registry.list().length === 0;
+    this.noneInstalled = noneInstalled;
     this.code = this.noneInstalled ? 'no_provider_installed' : 'no_default_provider';
   }
 }

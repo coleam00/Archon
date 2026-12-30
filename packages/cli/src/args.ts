@@ -136,6 +136,8 @@ const commandArgOptions = {
   // `workflow try --source <dir>`: the local checkout the start reads its workflow from.
   source: { type: 'string' },
   binding: { type: 'string' },
+  // `trigger fire --rule <pack>/<rule>`: a registered rule in place of its file.
+  rule: { type: 'string' },
   config: { type: 'string' },
   host: { type: 'string' },
   'delivery-id': { type: 'string' },

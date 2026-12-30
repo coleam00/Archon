@@ -1,6 +1,7 @@
 /**
  * Refused starts listed on their own item, or, when they name no item, a hand start by
- * itself and any other start but a restart per binding (`newerBindingStart`): binding starts a
+ * itself, a message its source refused per binding and fault (`messageEntries`), and any other
+ * start but a restart per binding (`newerBindingStart`): binding starts a
  * fire, a schedule, a webhook or a label made, refused with a stored reason
  * (`refusal`, see `bindingRefusalSchema`); a linked start refused at its limit, which belongs
  * to its own item rather than to the run that caused it; and a linked start refused before
@@ -8,14 +9,14 @@
  * run (`causedBy`). A refusal the stop of its causing run on its own item records
  * (`causingRunOf`, `refusalStopRun` in `item-stops.ts`) is not here while that stop can show
  * it: once a later step moved the item on, such as a sibling binding of the same end that did
- * start, it is listed here naming that run; once the run is deleted the stop has nowhere to
+ * start, or, for a failed run, once its failure ended, it is listed here naming that run; once the run is deleted the stop has nowhere to
  * show, so it is listed here with no cause. Only what that stop records is hidden, so a
  * refusal no stop holds (one written before stops showed it, or one whose stop write was
  * skipped) is listed here rather than nowhere. A refusal of a binding that cannot start
  * (`binding` on its refusal) is always listed, naming its causing run, so its kind never
  * depends on whether a sibling started. A refused restart is listed here (`restartOf`) only
- * when its run's stop does not show it: a run attention lists as a failed run, or one a later
- * step moved past.
+ * when its run's stop does not show it: a run attention lists as a failed run, one a later
+ * step moved past, or one whose failure ended.
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`,
  * by the runs-seen model item ends use (`item-runs-seen.ts`): the write that records a
@@ -23,12 +24,15 @@
  * item until work it did not see starts there. Where a refusal shows (here, or on its causing
  * run's stop) is the run-stop rule's (`refusalStopRun`, `steppedPast`), not this one's.
  */
+import { createHash } from 'node:crypto';
 import {
   storedBindingRefusalSchema,
   type BindingRefusal,
   type RefusalCause,
+  type RefusedMessages,
   refusalRedelivers,
-  refusedStartRetryable,
+  refusalRetryable,
+  withoutSourceText,
 } from '@archon/workflows/schemas/binding-refusal';
 import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
 import type { ItemStopped } from '@archon/workflows/schemas/run-metadata';
@@ -40,15 +44,16 @@ import {
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
-import { retryingReceiptSql } from './start-receipt-reads';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { readItemLinks } from './item-links';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
+import { isMessageKept, keptMessageReceipts } from './kept-messages';
 import { liveStepOn, queuedItemStarts, storedStartCause } from './item-step';
 import { causingRun, causingRunOf, refusalStopRun, steppedPast } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
+import { retryingReceiptSql } from './retry-chain';
 import { workOrderStore } from './work-order-store';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -65,6 +70,8 @@ export interface StoredRefusedStart {
   itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
+  /** Set on the newest of the messages its binding refused for one fault, which it stands for. */
+  messages: RefusedMessages | null;
   /**
    * The run whose end, failure or settled asks caused the start, or null; null for a restart,
    * which names its run in `restartOf`.
@@ -78,20 +85,23 @@ export interface StoredRefusedStart {
   causeCodebaseId: string | null;
   /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
   restartOf: string | null;
-  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
+  /** `archon trigger retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
 }
+
+/** A refused start's row, whatever its status is now: a withdrawn one keeps its refusal. */
+const REFUSAL_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
+            b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
+            r.source_instance_id, r.source_actor, r.received_at
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id`;
 
 /**
  * The rejected binding starts that recorded why (`refusal`), whatever their standing on their
  * item (`refusalStanding`). One an older binary wrote has no `refusal` and stays in
  * `archon trigger list` only. Oldest refusal first.
  */
-const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
-            b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
-            r.source_instance_id, r.source_actor, r.received_at
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+const REFUSED_START_SELECT = `${REFUSAL_SELECT}
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`;
 
 /**
@@ -102,7 +112,7 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
  * `rejected`, so it is not here (`withdrawStartBinding`). On no item, a restart is not listed, and
  * an operator's start only while its caller is owed the answer (`answer_owed`): one refused while
  * its caller waited was told. Which refusals of another binding on no item are listed is
- * `listStoredRefusedStarts`'s (`newerBindingStart`).
+ * `listStoredRefusedStarts`'s (`messageEntries`, `newerBindingStart`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
@@ -127,7 +137,7 @@ interface RefusedStartRow {
   item_key: string | null;
   refusal: unknown;
   updated_at: string | Date;
-  source_instance_id: string | null;
+  source_instance_id: string;
   source_actor: unknown;
   received_at: string | Date;
 }
@@ -137,11 +147,14 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   const starts: StoredRefusedStart[] = [];
   const rows = (await query<RefusedStartRow>(refusedStartBindingsSql)).rows;
   const newest = newestBindingRefusals(rows);
+  const entries = await messageEntries(query, rows);
   for (const row of rows) {
     // A refusal on no item has no item to stand on, so it is listed per binding: only the
     // binding's newest refusal, and only while nothing newer started it (`newerBindingStart`).
     // Operators' starts share one binding without being starts of one thing: each stands alone.
+    const messages = entries.get(row) ?? null;
     if (
+      messages === null &&
       row.item_key === null &&
       row.source_instance_id !== OPERATOR_START_SOURCE_ACTOR &&
       (newest.get(bindingOf(row)) !== row || (await newerBindingStart(query, row)))
@@ -150,8 +163,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     const read = await storedRefusedStart(query, row);
     if (read === null) continue;
     const { start, causing } = read;
-    // A stop on its causing run shows it while that run is its own item's newest step and
-    // its stop records it. A binding that cannot start (`binding`) is listed whatever the
+    // A stop on its causing run shows it while that stop is listed (a failure that has not ended,
+    // or its item's newest step) and records it. A binding that cannot start (`binding`) is listed whatever the
     // item's standing: the operator fixes the file, which the stop does not name as its own entry.
     if (
       causing !== undefined &&
@@ -165,9 +178,123 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       !(await steppedPast(query, causing.runId))
     )
       continue;
-    starts.push(start);
+    starts.push(messages === null ? start : messagesStart(start, messages));
   }
   return starts;
+}
+
+/**
+ * `start`, the newest of `messages`, as the entry for them, without its source's own words.
+ */
+function messagesStart(start: StoredRefusedStart, messages: RefusedMessages): StoredRefusedStart {
+  return { ...start, refusal: withoutSourceText(start.refusal), messages };
+}
+
+/**
+ * Which messages are one entry, as a key, for a message its source refused on no item, naming
+ * the fault (`MappingFault`): those of one source instance and binding with the same fault,
+ * whatever the binding's revision. Undefined for any other refusal. One that names no fault was
+ * refused by the engine (a wake it could not resolve) or stored by an older binary: only
+ * `archon trigger list` shows it.
+ */
+function messageEntryKey(row: RefusedStartRow): string | undefined {
+  const refusal = storedRefusal(row.refusal);
+  if (row.item_key !== null || !refusalRedelivers(refusal) || refusal?.fault === undefined)
+    return undefined;
+  return createHash('sha256')
+    .update(JSON.stringify([row.source_instance_id, row.binding_id, refusal.fault]))
+    .digest('hex');
+}
+
+/**
+ * The refused messages of `rows` as attention lists them (`messageEntryKey`): the newest row of
+ * each entry with the entry. A refusal that was retried is not among `rows`, so a message sent
+ * again counts once, and it came when its first receipt did.
+ */
+async function messageEntries(
+  query: TransactionQuery,
+  rows: readonly RefusedStartRow[]
+): Promise<Map<RefusedStartRow, RefusedMessages>> {
+  const held = new Map<string, RefusedStartRow[]>();
+  for (const row of rows) {
+    const key = messageEntryKey(row);
+    if (key === undefined) continue;
+    const entry = held.get(key);
+    if (entry === undefined) held.set(key, [row]);
+    else entry.push(row);
+  }
+  const entries = new Map<RefusedStartRow, RefusedMessages>();
+  if (held.size === 0) return entries;
+  const { rows: resent } = await query<{
+    id: string;
+    first_id: string;
+    first_received_at: string | Date;
+  }>(resentMessagesSql);
+  const firstOf = new Map(resent.map(row => [String(row.id), row]));
+  const kept = await keptMessageReceipts(query);
+  for (const [key, messages] of held) {
+    const came = messages.map(row =>
+      new Date(firstOf.get(String(row.receipt_id))?.first_received_at ?? row.received_at).getTime()
+    );
+    const newest = messages.reduce((a, b) => (isNewer(b, a) ? b : a));
+    entries.set(newest, {
+      key,
+      source: newest.source_instance_id,
+      count: messages.length,
+      kept: messages.filter(({ receipt_id }) =>
+        kept.has(String(firstOf.get(String(receipt_id))?.first_id ?? receipt_id))
+      ).length,
+      firstReceivedAt: new Date(came.reduce((a, b) => Math.min(a, b))).toISOString(),
+      lastReceivedAt: new Date(came.reduce((a, b) => Math.max(a, b))).toISOString(),
+    });
+  }
+  return entries;
+}
+
+/** Whether `a` was received after `b`; of two received at once, the one with the higher id. */
+const isNewer = (a: RefusedStartRow, b: RefusedStartRow): boolean =>
+  receivedAt(a) === receivedAt(b)
+    ? String(a.receipt_id) > String(b.receipt_id)
+    : receivedAt(a) > receivedAt(b);
+
+/** The first receipt of each refused start that is itself a retry, and when it was received. */
+const resentMessagesSql = `WITH RECURSIVE chain(id, at_id, received_at, earlier) AS (
+      SELECT r.id, r.id, r.received_at, r.retries_receipt_id
+        FROM remote_agent_start_receipt_bindings b
+        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
+         AND r.retries_receipt_id IS NOT NULL
+      UNION
+      SELECT chain.id, e.id, e.received_at, e.retries_receipt_id
+        FROM chain JOIN remote_agent_start_receipts e ON e.id = chain.earlier)
+    SELECT id, at_id AS first_id, received_at AS first_received_at FROM chain WHERE earlier IS NULL`;
+
+/** See `IStartWithdrawalStore.refusedMessagesUpTo`. */
+export async function refusedMessagesUpTo({
+  receiptId,
+  bindingId,
+}: {
+  receiptId: string;
+  bindingId: string;
+}): Promise<string[] | null> {
+  const query = databaseQuery();
+  // A message sent again or withdrawn since still names its fault.
+  const [named] = (
+    await query<RefusedStartRow>(
+      `${REFUSAL_SELECT} WHERE b.receipt_id = $1 AND b.binding_id = $2`,
+      [receiptId, bindingId]
+    )
+  ).rows;
+  const key = named && messageEntryKey(named);
+  if (key === undefined) return null;
+  const { rows } = await query<RefusedStartRow>(
+    `${REFUSED_START_SELECT} AND NOT EXISTS (${retryingReceiptSql})
+        AND r.source_instance_id = $1 AND b.binding_id = $2
+        AND r.received_at <= (SELECT received_at FROM remote_agent_start_receipts WHERE id = $3)
+      ORDER BY r.received_at`,
+    [named.source_instance_id, bindingId, receiptId]
+  );
+  return rows.filter(row => messageEntryKey(row) === key).map(row => String(row.receipt_id));
 }
 
 /** A binding across its receipts: their source instance and its binding id. */
@@ -177,7 +304,7 @@ const bindingOf = (row: RefusedStartRow): string =>
 /**
  * Each binding's newest refusal on no item, by receipt time. An event its source rejected
  * (`refusalRedelivers`) is no start of its binding, so it is never the one listed: each event
- * is its own, and `archon trigger list` shows it.
+ * is its own, and `messageEntries` lists it.
  */
 function newestBindingRefusals(rows: readonly RefusedStartRow[]): Map<string, RefusedStartRow> {
   const newest = new Map<string, RefusedStartRow>();
@@ -200,8 +327,9 @@ const storedRefusal = (refusal: unknown) =>
  * after it: a later receipt of the binding that was not unmatched. Refused again, that refusal
  * is the binding's newest and is listed in its place, so a binding refused on every tick shows
  * once; prepared, it got past the cause. A retry keeps its receipt's source instance, so it is
- * such a start too. One that was withdrawn still counts: it brings no earlier refusal back. An event its source rejected (`refusalRedelivers`) is not: each event is its
- * own, so it answers no earlier start, and the binding's refusal stays listed.
+ * such a start too. One that was withdrawn still counts: it brings no earlier refusal back. An
+ * event its source rejected (`refusalRedelivers`) is not: each event is its own
+ * (`messageEntries`), so it answers no earlier start, and the binding's refusal stays listed.
  */
 async function newerBindingStart(query: TransactionQuery, row: RefusedStartRow): Promise<boolean> {
   const later = await query<{ refusal: unknown }>(
@@ -296,13 +424,19 @@ async function storedRefusedStart(
       itemKey: row.item_key,
       refusal: refusal.data,
       refusedAt: toIsoTimestamp(row.updated_at),
+      messages: null,
       causedBy:
         causedBy === undefined || restartOf !== null
           ? null
           : { runId: causedBy.runId, workflow: causedBy.workflow },
       causeCodebaseId: causedBy?.codebaseId ?? null,
       restartOf,
-      retryable: refusedStartRetryable(row.intent, refusal.data),
+      retryable: refusalRetryable({
+        intent: row.intent,
+        refusal: refusal.data,
+        messageKept:
+          refusalRedelivers(refusal.data) && (await isMessageKept(query, String(row.receipt_id))),
+      }),
     },
     causing: causedBy,
   };
@@ -462,7 +596,7 @@ export async function refusalStanding(
 /**
  * The first item `itemId` depends on that still holds it, or null: the one rule for "an item it
  * depends on holds this item", read by `refusalStanding` and by the stop list for every other
- * stop that is no failure (`listStoppedItemRuns` in the store adapter). A dependency holds while
+ * stop that is no failure (`listStoppedItemRuns` in `listed-stops.ts`). A dependency holds while
  * it is open (`waitsOn`), and while it has a live step (`liveStepOn`) whatever its state: that
  * run's end can start this item's next step (a linked start), and the merge it records mid-run,
  * as a landing run does, closes the wait before that start exists.

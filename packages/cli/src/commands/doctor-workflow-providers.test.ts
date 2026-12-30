@@ -679,7 +679,7 @@ test('a workflow that does not resolve keeps the models of the ones discovered a
   });
   expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
   expect(selection.unresolved).toEqual([
-    'workflows did not resolve (probe); run `archon validate workflows`',
+    'workflows did not resolve (probe); run `archon validate workflows --all`',
   ]);
   expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
 });

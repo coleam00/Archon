@@ -35,6 +35,7 @@ export type WorkflowStoreReadMethod =
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunItemIds'
   | 'getWorkflowRunsByIds'
+  | 'hasStartReceiptForDelivery'
   | 'holdsKeeping'
   | 'listAllHeldItemStarts'
   | 'listAttentionClaims'
@@ -79,6 +80,7 @@ export type WorkflowStoreReadMethod =
   | 'listWorkflowEvents'
   | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'
+  | 'readCheckoutRefusal'
   | 'readItemStartLimits'
   | 'readWorkflowEventsAfter'
   | 'subscribeAttention';

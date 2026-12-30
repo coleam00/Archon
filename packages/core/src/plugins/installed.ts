@@ -1,5 +1,10 @@
 /** The plugins of this install, as `archon plugin list --json` and the console read them. */
-import { isBinaryReceipt, type PluginManifest } from '@archon/plugin-manifest';
+import {
+  isBinaryReceipt,
+  isFolderPackReceipt,
+  type PackFolder,
+  type PluginManifest,
+} from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { brokenReceiptNote, type InstalledPluginsEnvironment } from './common';
 import { configuredChatPlugins, configuredForgePlugins, type ConfiguredPlugin } from './configured';
@@ -24,13 +29,10 @@ async function configuredRows(
   }
 }
 
-export interface InstalledPlugin {
+interface InstalledPluginBase {
   id: string;
   kind: PluginManifest['kind'];
   name: string;
-  /** Null for a workflow pack installed from its default branch. */
-  tag: string | null;
-  commit: string;
   /** The Archon versions it accepts; null when it declares none. */
   archon: string | null;
   /** The file it runs; absent for a workflow pack. */
@@ -38,6 +40,18 @@ export interface InstalledPlugin {
   /** What `archon plugin update` would do; present when asked for. */
   update?: PluginUpdate;
 }
+
+export type InstalledPlugin = InstalledPluginBase &
+  (
+    | {
+        /** Null for a workflow pack installed from its default branch. */
+        tag: string | null;
+        commit: string;
+        folder?: undefined;
+      }
+    /** A workflow pack installed from a folder, which has neither. */
+    | { tag: null; commit: null; folder: PackFolder }
+  );
 
 export interface BrokenPlugin {
   id: string;
@@ -52,7 +66,7 @@ export interface InstalledPlugins {
   configured: ConfiguredRow[];
 }
 
-/** `updates` also asks GitHub what an update would install for each plugin. */
+/** `updates` also asks GitHub, or a pack's folder, what an update would install for each plugin. */
 export async function installedPlugins(
   env: InstalledPluginsEnvironment,
   { updates = false }: { updates?: boolean } = {}
@@ -70,8 +84,9 @@ export async function installedPlugins(
         id: receipt.id,
         kind: receipt.manifest.kind,
         name: receipt.manifest.name,
-        tag: receipt.tag ?? null,
-        commit: receipt.commit,
+        ...(isFolderPackReceipt(receipt)
+          ? { tag: null, commit: null, folder: receipt.folder }
+          : { tag: receipt.tag ?? null, commit: receipt.commit }),
         archon: receipt.manifest.compatibility?.archon ?? null,
         ...(isBinaryReceipt(receipt) ? { executable: receipt.manifest.executable } : {}),
         ...(update ? { update } : {}),

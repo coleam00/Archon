@@ -38,6 +38,9 @@ import {
 import { scriptApiDeclaration } from './text';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-script-api-')));
+/** The stand-in's `update/` document, and the `state` arguments it was called with. */
+const stateFile = join(root, 'state.json');
+const stateCalls = join(root, 'state-calls.jsonl');
 const previous = process.env.ARCHON_CLI_COMMAND;
 const previousRun = process.env.WORKFLOW_ID;
 const previousRepository = process.env.ARCHON_RUN_REPOSITORY;
@@ -47,7 +50,9 @@ beforeAll(() => {
   // Stands in for `archon`: answers each command from the arguments and input it was handed.
   writeFileSync(
     host,
-    `import { readFileSync, writeFileSync } from 'node:fs';
+    `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+const stateFile = ${JSON.stringify(stateFile)};
+const stateCalls = ${JSON.stringify(stateCalls)};
 const args = process.argv.slice(2);
 const [command, sub] = args;
 const answer = (value: unknown, code = 0): void => {
@@ -76,6 +81,21 @@ if (command === 'forge') {
         ...(request.remedy ? { remedy: request.remedy } : {}),
         mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord, ...textMasked }, request.exit ?? 1);
     else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored, ...textMasked }, request.exit ?? 0);
+  }
+} else if (command === 'state' && args[2] === 'update/unanswered' && sub === 'put') {
+  appendFileSync(stateCalls, JSON.stringify(args.slice(1)) + '\\n');
+  process.exitCode = 1;
+} else if (command === 'state' && args[2]?.startsWith('update/')) {
+  // One document that keeps what is put to it, and refuses a put at another revision.
+  appendFileSync(stateCalls, JSON.stringify(args.slice(1)) + '\\n');
+  const held = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { revision: 0, value: null };
+  if (sub === 'get') answer(held);
+  else if (Number(args[args.indexOf('--if-revision') + 1]) !== held.revision)
+    answer({ ok: false, error: 'moved', code: 3, reason: 'revision_moved' }, 3);
+  else {
+    const next = { revision: held.revision + 1, value: JSON.parse(await Bun.stdin.text()) };
+    writeFileSync(stateFile, JSON.stringify(next));
+    answer(next);
   }
 } else if (command === 'state' && args.includes('--held')) {
   answer({ ok: false, error: 'not held', code: 3, reason: 'lease_not_held' }, 3);
@@ -267,6 +287,103 @@ test('state writes send their conditions and report a refusal by its reason', ()
   });
 });
 
+/** Runs `use` on a document never written, and returns the `state` calls the host got. */
+function stateCallsOf(use: () => void): string[][] {
+  rmSync(stateFile, { force: true });
+  writeFileSync(stateCalls, '');
+  use();
+  return readFileSync(stateCalls, 'utf8')
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => JSON.parse(line) as string[]);
+}
+
+test('state.update hands a missing document over as null and returns the revision it wrote', () => {
+  const seen: unknown[] = [];
+  const calls = stateCallsOf(() => {
+    const written = state.update<string[]>('update/a', current => {
+      seen.push(current);
+      return [...(current ?? []), 'first'];
+    });
+    expect(written).toEqual({ revision: 1, value: ['first'] } as never);
+  });
+  expect(seen).toEqual([null]);
+  expect(calls).toEqual([
+    ['get', 'update/a'],
+    ['put', 'update/a', '--if-revision', '0'],
+  ]);
+});
+
+test('state.update starts over on the new value when another write lands first', () => {
+  const seen: unknown[] = [];
+  stateCallsOf(() => {
+    const written = state.update<string[]>('update/a', current => {
+      seen.push(current);
+      if (seen.length === 1) state.put('update/a', ['theirs'], { ifRevision: 0 });
+      return [...(current ?? []), 'mine'];
+    });
+    expect(written).toEqual({ revision: 2, value: ['theirs', 'mine'] } as never);
+  });
+  expect(seen).toEqual([null, ['theirs']]);
+});
+
+test('state.update writes nothing when its function throws, is async, or returns null or nothing', () => {
+  const refused = new Error('no');
+  const failures: unknown[] = [];
+  const calls = stateCallsOf(() => {
+    for (const change of [
+      (): never => {
+        throw refused;
+      },
+      async (): Promise<string[]> => [],
+      (): null => null,
+      (): undefined => undefined,
+    ])
+      failures.push(thrownBy(() => state.update<unknown>('update/a', change)));
+  });
+  expect(failures).toEqual([refused, expect.any(Error), expect.any(Error), expect.any(Error)]);
+  expect(calls).toEqual([
+    ['get', 'update/a'],
+    ['get', 'update/a'],
+    ['get', 'update/a'],
+    ['get', 'update/a'],
+  ]);
+});
+
+test('state.update gives up with an error that names the document when every write is refused', () => {
+  const get = spyOn(state, 'get').mockReturnValue({ revision: 1, value: 1 } as never);
+  const put = spyOn(state, 'put').mockReturnValue({ ok: false, conflict: 'revision_moved' });
+  const sleep = spyOn(Bun, 'sleepSync').mockImplementation(() => undefined);
+  try {
+    const failure = thrownBy(() => state.update<number>('update/busy', n => (n ?? 0) + 1));
+    expect((failure as Error).message).toContain('update/busy');
+    expect(put).toHaveBeenCalledTimes(50);
+  } finally {
+    get.mockRestore();
+    put.mockRestore();
+    sleep.mockRestore();
+  }
+});
+
+test('state.update never repeats a write the host did not answer', () => {
+  const calls = stateCallsOf(() => {
+    expect(thrownBy(() => state.update('update/unanswered', () => 1))).toBeInstanceOf(
+      HostCommandError
+    );
+  });
+  expect(calls.map(([sub]) => sub)).toEqual(['get', 'put']);
+});
+
+test("state.update reads and writes the install's document with install", () => {
+  const calls = stateCallsOf(() => {
+    state.update('update/a', () => 1, { install: true });
+  });
+  expect(calls).toEqual([
+    ['get', 'update/a', '--install'],
+    ['put', 'update/a', '--install', '--if-revision', '0'],
+  ]);
+});
+
 test('trigger.fire hands the binding its inputs in a stable order and returns the admission and the run', () => {
   expect(trigger.fire('/bindings/next.json', { b: 2, a: 1 }, { deliveryId: 'pr-7' })).toEqual({
     receiptId: 'receipt-1',
@@ -288,6 +405,17 @@ test('trigger.fire names the item, declines one, or leaves the host to inherit i
   expect(sent({ item: 'item-2' })).toEqual([...binding, '--item', 'item-2']);
   expect(sent({ item: null })).toEqual([...binding, '--no-item']);
   expect(sent({})).toEqual(binding);
+});
+
+test('trigger.fire names a rule in place of a file, and asks for priority', () => {
+  trigger.fire({ rule: 'sweep' }, {}, { item: 'item-2', priority: true });
+  expect(JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'))).toEqual([
+    '--rule',
+    'sweep',
+    '--priority',
+    '--item',
+    'item-2',
+  ]);
 });
 
 test('trigger.fire passes the config layer and the model rebindings it was given', () => {
@@ -587,6 +715,9 @@ export const conflict: 'revision_moved' | 'lease_held' | 'lease_not_held' | numb
   : written.conflict;
 // @ts-expect-error a put names the revision it replaces
 state.put('queue/a', {});
+export const ledger: number = state.update('ledger', (seen: string[] | null) => [...(seen ?? []), 'a']).revision;
+// @ts-expect-error the change function is synchronous
+state.update('ledger', async (seen: string[] | null) => [...(seen ?? []), 'a']);
 export const states: string[] = outcomes().nodes.map(node => node.state);
 export const started: string | undefined = trigger.fire('binding.json').disposition?.requestId;
 export const created: boolean = linkItem({ kind: 'part_of', to: 'parent' }).created;

@@ -25,7 +25,6 @@ import {
   type HostStartVerdict,
 } from '../host-start-decision';
 import {
-  admissionCapacity,
   compareCodeUnits,
   type ResourceSlotInspection,
   type ReusableCheckout,
@@ -119,13 +118,14 @@ export function createFileAdmissionStore(
     resource: string,
     runs: readonly WorkflowRun[]
   ): Promise<ResourceSlotInspection> {
-    const row = await tx.live(resource);
+    const { queue } = await tx.live(resource);
+    const { capacity, source, holders, waiters } = await tx.slotRoom(resource, runs);
     const inspectRun = (id: string): ResourceSlotInspection['holders'][number] => ({
       runId: id,
       workflowName: runs.find(run => run.id === id)?.workflow_name ?? null,
     });
     const queued: ResourceSlotInspection['queued'] = [];
-    for (const id of row.queue) {
+    for (const id of queue) {
       const request = await tx.request(id);
       if (!request) throw new Error(`Queued resource request '${id}' is missing`);
       queued.push({
@@ -136,12 +136,10 @@ export function createFileAdmissionStore(
     }
     return {
       resource,
-      ...admissionCapacity(await resourceCapacity(resource), row.capacity),
-      holders: row.holders.flatMap(({ kind, id }) => (kind === 'run' ? [inspectRun(id)] : [])),
-      waiters: (await tx.waiters(resource, runs)).map(({ id, since }) => ({
-        ...inspectRun(id),
-        since,
-      })),
+      limit: capacity,
+      source,
+      holders: holders.flatMap(({ kind, id }) => (kind === 'run' ? [inspectRun(id)] : [])),
+      waiters: waiters.map(({ id, since }) => ({ ...inspectRun(id), since })),
       queued,
     };
   }
@@ -311,6 +309,8 @@ export function createFileAdmissionStore(
     // No start names an item here (`FileStoreUnsupportedError('items')`).
     listSkippedItemStarts: async () => [],
     listWithdrawnItemStarts: async () => [],
+    refusedMessagesUpTo: async () => null,
+    keptMessage: async () => null,
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {

@@ -81,7 +81,7 @@ describe('archon project list', () => {
     ]);
   });
 
-  it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
+  it('refuses a config without exactly one project before opening the store', async () => {
     const stdout: string[] = [];
     const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
       chunk: string,
@@ -92,7 +92,7 @@ describe('archon project list', () => {
       return true;
     }) as typeof process.stdout.write);
     try {
-      for (const args of [['show'], ['config'], ['config', 'a', 'b']]) {
+      for (const args of [[], ['a', 'b']]) {
         stdout.length = 0;
         expect(await projectCommand(args, { json: true })).toBe(1);
         expect(JSON.parse(stdout.join(''))).toEqual({

@@ -363,7 +363,13 @@ function lifecycleFor(
       const point = nodeExecutionMetadataSchema.shape.lifecycle.options[4].shape.point.safeParse(
         data.suspend_point
       );
-      return point.success ? { status: 'suspended', point: point.data } : undefined;
+      return point.success
+        ? {
+            status: 'suspended',
+            point: point.data,
+            ...(data.items_left !== undefined ? { itemsLeft: data.items_left } : {}),
+          }
+        : undefined;
     }
   }
   return eventType satisfies never;

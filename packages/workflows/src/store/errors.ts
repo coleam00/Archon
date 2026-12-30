@@ -343,23 +343,31 @@ export class ResumeCheckoutMissingError extends Error {
   }
 }
 
+/** What {@link missingResumeCheckout} reads of a run. */
+type CheckoutRun = Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>;
+
 /**
- * Refuse to resume `run` when its recorded working path is gone, before anything claims it.
- * Only absence refuses; any other stat failure (a permission error, a symlink loop) is the
- * operator's to fix and is thrown as it is.
+ * The refusal of a resume of `run` when its recorded working path is gone from this host, or
+ * undefined. Only absence refuses; any other stat failure (a permission error, a symlink loop)
+ * is the operator's to fix and is thrown as it is.
  */
-export function assertResumeCheckoutExists(
-  run: Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>
-): void {
-  if (!run.working_path || existsSync(run.working_path)) return;
+export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingError | undefined {
+  if (!run.working_path || existsSync(run.working_path)) return undefined;
   // `existsSync` is false for any failure; only a stat tells absence from a denied read.
   try {
     statSync(run.working_path);
+    return undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    throw new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
+    return new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
   }
+}
+
+/** Refuse to resume `run` when {@link missingResumeCheckout} does, before anything claims it. */
+export function assertResumeCheckoutExists(run: CheckoutRun): void {
+  const missing = missingResumeCheckout(run);
+  if (missing) throw missing;
 }
 
 /**

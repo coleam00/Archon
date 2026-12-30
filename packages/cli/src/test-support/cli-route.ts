@@ -4,7 +4,7 @@ import { clearConfigCache } from '@archon/core/config/config-loader';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
 import { runAi, runPack, runTrigger, runValidate } from '../routes/commands';
-import type { CliRouteContext } from '../routes/context';
+import { type CliRouteContext, unservedCommand } from '../routes/context';
 import {
   prepareWorkflowRoute,
   runWorkflowAttention,
@@ -12,7 +12,6 @@ import {
   runWorkflowResult,
   runWorkflowRuns,
   runWorkflowWait,
-  runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
@@ -45,7 +44,7 @@ export const route = {
   validate: runValidate,
   ai: runAi,
   // `workflow run` is the runStart operation; dispatch always selects it.
-  run: workflowRoute(runUnknownWorkflowSubcommand),
+  run: workflowRoute(unservedCommand),
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
@@ -53,22 +52,26 @@ export const route = {
   attention: workflowRoute(runWorkflowAttention),
   // Dispatch selects the answer and withdraw operations from the table before the
   // subcommand runs.
-  answer: workflowRoute(runUnknownWorkflowSubcommand),
-  withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  answer: workflowRoute(unservedCommand),
+  withdraw: workflowRoute(unservedCommand),
+  // `workflow resume` is an operation only. The owner it starts is a process of its own.
+  resume: workflowRoute(unservedCommand),
+  // `workflow restart` is an operation only.
+  restart: workflowRoute(unservedCommand),
   // `trigger retry` is an operation only; dispatch always selects it.
-  retry: workflowRoute(runUnknownWorkflowSubcommand),
+  retry: workflowRoute(unservedCommand),
   // `capacity list` and `capacity set` are operations only.
-  capacity: workflowRoute(runUnknownWorkflowSubcommand),
+  capacity: workflowRoute(unservedCommand),
   // `workflow config` is an operation only.
-  config: workflowRoute(runUnknownWorkflowSubcommand),
+  config: workflowRoute(unservedCommand),
   // `link record`, `link withdraw` and `landing record` are operations only.
-  link: workflowRoute(runUnknownWorkflowSubcommand),
-  landing: workflowRoute(runUnknownWorkflowSubcommand),
+  link: workflowRoute(unservedCommand),
+  landing: workflowRoute(unservedCommand),
   // `hold set` and `hold withdraw` are operations only.
-  hold: workflowRoute(runUnknownWorkflowSubcommand),
+  hold: workflowRoute(unservedCommand),
   // `item end` and `isolation cleanup` are operations only.
-  item: workflowRoute(runUnknownWorkflowSubcommand),
-  isolation: workflowRoute(runUnknownWorkflowSubcommand),
+  item: workflowRoute(unservedCommand),
+  isolation: workflowRoute(unservedCommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 

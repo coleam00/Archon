@@ -116,7 +116,11 @@ describe('expandWorkflowIncludes — namespacing', () => {
       },
       {
         id: 'wait-for-action',
-        wait: { attention: 'Confirm $schedule.output with $INPUTS.operator.' },
+        wait: {
+          attention: 'Confirm $schedule.output with $INPUTS.operator.',
+          form: 'approval',
+          deadline_ms: 1000,
+        },
         depends_on: ['wait-for-input-time'],
       },
     ]);
@@ -151,7 +155,11 @@ describe('expandWorkflowIncludes — namespacing', () => {
       wait: { until: '2026-08-25T23:00:00Z' },
     });
     expect(nodeById(expanded, 'waiting__wait-for-action')).toMatchObject({
-      wait: { attention: 'Confirm $waiting__schedule.output with release manager.' },
+      wait: {
+        attention: 'Confirm $waiting__schedule.output with release manager.',
+        form: 'approval',
+        deadline_ms: 1000,
+      },
     });
   });
 

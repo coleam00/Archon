@@ -659,6 +659,42 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   });
 });
 
+test('a clock rule must give every required input but the scheduled one, and name a known user', async () => {
+  const { archonHome, config, check } = await fixture();
+  const path = join(archonHome, 'triggers', 'clock.json');
+  const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+  const operatorHost = await hostForTest();
+  const user = await operatorHost.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
+  if (!user) throw new Error('Expected a user');
+  const checked = () => check({ operatorHost });
+  const place = (clock: object, runAsUserId = user.id) => {
+    const file = config({}, false);
+    const binding = { ...file.binding, runAsUserId };
+    return writeFile(path, JSON.stringify({ ...file, binding, clock }));
+  };
+  await place(clock);
+  expect((await checked()).bindings[0]).toMatchObject({
+    clock,
+    problems: ["Workflow 'stage' requires input 'a'."],
+  });
+  await place({ ...clock, input: 'a' });
+  expect((await checked()).bindings[0]).toMatchObject({ problems: [] });
+  await place({ ...clock, input: 'a' }, 'nobody');
+  expect((await checked()).bindings[0]?.problems[0]).toContain('unknown run-as user');
+
+  // One that does not read is listed once, with what is wrong.
+  await place({ ...clock, timeZone: '+01:00' });
+  const broken = await checked();
+  expect(broken.bindings).toEqual([]);
+  expect((broken as unknown as { unread: unknown }).unread).toEqual([
+    {
+      file: path,
+      reason: expect.stringContaining('clock.timeZone'),
+      fix: 'archon trigger remove timer',
+    },
+  ]);
+});
+
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
   const { root, archonHome, config, check } = await fixture();
   await writeFile(
