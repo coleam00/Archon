@@ -25,6 +25,7 @@ import {
   type PullRequestView,
 } from './pull-request-read';
 import { forgeThroughCli, type ForgeCliContext } from './run-forge-access';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { readCheckoutHandoff } from './schemas/start-checkout';
 import type { IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -133,7 +134,7 @@ export async function observeItemMerge(
         ? resolved.read
         : (
             await recordForgeMerge(store, resolved.item, resolved.read, {
-              via: 'engine',
+              via: ENGINE_RECORD_SURFACE,
               fromRun: null,
             })
           ).outcome;

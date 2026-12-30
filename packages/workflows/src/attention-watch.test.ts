@@ -2195,6 +2195,37 @@ describe('items runs stopped', () => {
     }
   });
 
+  test('with an attention signal, a stop its move did not name shows at the sweep, with no other move', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      // As a withdrawn restart does: the move is read by a scope that does not cover the stop.
+      source.stops = [stop('r1')];
+      move();
+      await ticks(source.scopes, 1);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      setSystemTime(new Date(start + 30_000));
+      await stream.next(about('stopped:r1', 'attention'));
+      // The sweep owes nothing, so a quiet install is not read again.
+      const read = source.scopes.length;
+      setSystemTime(new Date(start + 90_000));
+      await Bun.sleep(50);
+      expect(source.scopes).toHaveLength(read);
+    } finally {
+      await stream.close();
+      setSystemTime();
+    }
+  });
+
   test('with an attention signal, a tick that delivers events reads their runs without a move', async () => {
     // The move an event's commit rings can be consumed by a read that ran before the event
     // committed; the page that delivers it must still read its run.

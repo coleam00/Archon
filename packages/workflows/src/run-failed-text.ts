@@ -6,7 +6,7 @@ import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
-import type { OpenRestart, ReportedOpenRestart } from './schemas/start-acceptance';
+import type { OpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -62,78 +62,112 @@ const raiseEach = (
     )
     .join(' and ');
 
+const ON_HEAD = "it ran on a pull request's head, which a restart from its record cannot read";
+
 /**
- * How a failed run goes on, the same on an item's stop and on a run's own entry. The resume
- * leads, since it repeats the least; a run it refuses (`resumeRefusal`) says why
- * instead. The restart follows, from its record, or for a run on a pull request's head from
- * its binding (`restartFrom`). A limit a child used up (`childLimits`) is raised before either.
+ * How a failed run goes on and what closes its entry, the same on an item's stop and on a run's
+ * own entry. The resume leads, since it repeats the least; a run it refuses (`resumeRefusal`) says
+ * why instead. A limit a child used up (`childLimits`) is raised before either. The restart
+ * follows, and then the entry's `others`.
  */
-export function resumeOrRestartLines(
+export function failedRunAdvice(
   runId: string,
   {
     resumeRefusal,
     childLimits = [],
   }: Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>,
-  restart: RunFailedQueueItem['restart']
+  /**
+   * Where it is started again (`restartFrom`): from its record, or from its binding. `separate` is
+   * a binding whose new run is other work, as on no item, so it does not close this entry.
+   */
+  restart: RunFailedQueueItem['restart'] | 'separate',
+  others: readonly string[],
+  /** What the advice calls the run: an entry that stands for several names the newest. */
+  run = 'it'
 ): string[] {
-  const again =
-    restart === 'record'
-      ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : `start it again with a new event its binding matches, ${RESTART_REPEATS}: it ran on a pull request's head, which a restart from its record cannot read`;
-  const atLimit = childLimits.map(
-    ({ limit, workflow }) =>
-      `the limit is in ${workflow}, which it started: ${CHILD_LIMIT_TEXT[limit].used}`
-  );
-  const raiseForRestart =
-    childLimits.length === 0
-      ? ''
-      : `${raiseEach(childLimits, checkout => (checkout === undefined ? '' : ' in the project'))}, then `;
-  if (resumeRefusal === null) {
-    const fix =
-      childLimits.length === 0
-        ? 'fix what its error names'
-        : raiseEach(childLimits, checkout =>
-            checkout === undefined ? '' : ` in this run's checkout (${checkout})`
-          );
-    return [
-      ...atLimit,
-      `to clear this, ${fix}, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
-      `or ${raiseForRestart}${again}`,
-    ];
-  }
-  const { why, first = '' } = RESUME_REFUSAL_TEXT[resumeRefusal];
+  const refusal = resumeRefusal === null ? undefined : RESUME_REFUSAL_TEXT[resumeRefusal];
+  const limited = childLimits.length > 0;
+  const raiseForRestart = [
+    refusal?.first ?? '',
+    limited
+      ? `${raiseEach(childLimits, checkout => (checkout === undefined ? '' : ' in the project'))}, then `
+      : '',
+  ].join('');
+  const fix = limited
+    ? raiseEach(childLimits, checkout =>
+        checkout === undefined ? '' : ` in this run's checkout (${checkout})`
+      )
+    : 'fix what its error names';
+  const again = {
+    record: `${raiseForRestart}start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
+    binding: `${raiseForRestart}start ${run} again with a new event its binding matches, ${RESTART_REPEATS}: ${ON_HEAD}`,
+    separate: undefined,
+  }[restart];
+  const ways = [
+    ...(refusal === undefined
+      ? [
+          `${fix}, then resume ${run}; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
+        ]
+      : []),
+    ...(again === undefined ? [] : [again]),
+    ...others,
+  ];
   return [
-    ...atLimit,
-    `it cannot be resumed: ${why}`,
-    `to clear this, ${first}${raiseForRestart}${again}`,
+    ...childLimits.map(
+      ({ limit, workflow }) =>
+        `the limit is in ${workflow}, which it started: ${CHILD_LIMIT_TEXT[limit].used}`
+    ),
+    ...(refusal === undefined ? [] : [`it cannot be resumed: ${refusal.why}`]),
+    ...ways.map((way, index) => `${index === 0 ? 'to clear this, ' : 'or '}${way}`),
+    ...(restart === 'separate'
+      ? [`${ON_HEAD}; a new event its binding matches does its work again and leaves this listed`]
+      : []),
   ];
 }
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
  * launch: its error, why nothing else shows it, and the ways to clear the entry
- * (`resumeOrRestartLines`, or an abandon). No other step on an item clears it. While a
- * restart of it is open (`openRestart`), it names that restart and offers neither.
+ * (`failedRunAdvice`). On an item, a later step that completes clears it too. A timer's failures
+ * (`timer`) are one entry: how often it failed and since when, with the newest run's error and
+ * commands.
  */
 export function runFailedLines(item: RunFailedQueueItem): string[] {
   const {
     failedIn: { runId, workflow },
     failed,
+    restart,
+    timer,
   } = item;
+  const said = failed.error === null ? '' : `: ${oneLine(failed.error)}`;
+  const several = timer !== undefined && timer.count > 1;
+  const run = several ? 'the newest run' : 'it';
+  const closesAll = several ? `, which closes all ${String(timer.count)} failures` : '';
   return [
-    `${workflow} failed${failed.error === null ? '' : `: ${oneLine(failed.error)}`}`,
-    item.item === undefined
-      ? 'it ran on no item, so nothing else shows this failure'
-      : 'no stop on the item shows this failure, and no other step on it clears it',
-    ...(item.openRestart === undefined
-      ? [
-          ...resumeOrRestartLines(runId, failed, item.restart),
-          `or abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
-        ]
-      : openRestartLines(item.openRestart, runId)),
+    several
+      ? `${workflow} failed ${String(timer.count)} times since ${timer.firstFailedAt}, last${said}`
+      : `${workflow} failed${said}`,
+    whereListed(item),
+    ...failedRunAdvice(
+      runId,
+      failed,
+      // On no item, the run a new event starts is separate work, which does not clear this one.
+      restart === 'binding' && item.item === undefined ? 'separate' : restart,
+      [`abandon ${run}${closesAll}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`],
+      run
+    ),
     `show the run: ${command(`get ${runId}`)}`,
     ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
   ];
+}
+
+/** Why nothing else shows the failure, and what clears it without a command. */
+function whereListed({ item, timer }: RunFailedQueueItem): string {
+  if (item !== undefined)
+    return 'no stop on the item shows this failure; a later step on it that completes clears it';
+  return timer === undefined
+    ? 'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it'
+    : `timer ${timer.bindingId} started it on no item, so nothing else shows this failure; the timer's next run that completes clears it`;
 }
 
 /** Where an open restart stands, to follow "is", and the command that inspects it there. */
@@ -150,20 +184,4 @@ export function describeOpenRestart({ status, runId, receiptId }: OpenRestart): 
     standing: `${status === 'admitted' ? 'running' : 'queued'} as ${runId}`,
     inspect: command(`get ${runId}`),
   };
-}
-
-/**
- * The restart failed run `failedRunId` already has: how to inspect it and how to drop it.
- * Abandoning the failed run only clears the entry, so its line says the restart still runs.
- */
-function openRestartLines(restart: ReportedOpenRestart, failedRunId: string): string[] {
-  const { standing, inspect } = describeOpenRestart(restart);
-  const clears = restart.status === 'queued' ? ', which clears this once it starts' : '';
-  return [
-    `a restart of it is ${standing}${clears}: ${inspect}`,
-    ...(restart.withdrawCommand === undefined
-      ? []
-      : [`to drop that restart: ${restart.withdrawCommand}`]),
-    `or abandon the failed run, which clears this and leaves that restart to run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`,
-  ];
 }

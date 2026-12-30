@@ -163,7 +163,8 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --count-by: count the attention waits opened since then, answered or\n' +
             'still open, by the labels each opened with, and how many carried a\n' +
-            'recommendation and were answered as recommended',
+            'recommendation and were answered as recommended; one that expired counts\n' +
+            'as not answered',
         },
         {
           spec: '--watch',
@@ -191,7 +192,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runPause',
-      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
+      "Request a pause before a running run's next node, loop round or list item\nWhat is running finishes first, a loop or list inside a round or an item and a\nsub-run included; a run with nothing left to start completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
     ),
     operationEntry(
       'runResume',

@@ -5,10 +5,11 @@
  * `AttentionQueueSource.itemsWithoutRun`. A wait's deadline raises attention and wakes
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
  * it, or it is withdrawn by its `wait:` ref. A step that stopped its item, by the store's one
- * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
- * failure of a top-level step), is listed while it is the newest step on the item (a run that
- * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
- * recorded on it (`getItemMerge`); a stop that is no failure is also left out while an item
+ * rule (`listStoppedItemRuns`), is listed while the item's end does not hold (`item-end.ts`) and
+ * no merge is
+ * recorded on it (`getItemMerge`): a failure until a later step completes or the run is
+ * abandoned, and any other stop (one recorded, asks or waits that all closed, or a cancel) while
+ * it is the newest step. A stop that is no failure is also left out while an item
  * it depends on holds it, which the store decides (`listStoppedItemRuns`), and a quiet one
  * while it has parts. It takes
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
@@ -17,13 +18,13 @@
  * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
  * whose hand-off source run ended before the item's recorded merge.
  */
-import { readOpenRestarts } from './schemas/start-acceptance';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
   askItemRef,
   EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
+  timerFailedRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
@@ -79,7 +80,7 @@ import {
 } from './unknown-outcome';
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
-import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
+import { askOffersOther, offeredAskOptions } from './schemas/ask-option';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
@@ -111,9 +112,9 @@ function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd 
 }
 
 /**
- * The queue item an ask is: a `select` question with the reserved `other` option, held by
- * no run. Its project is the run's that left it, by the rule every item uses, or, once
- * that run is gone, the item's (`itemProject`).
+ * The queue item an ask is: a `select` question held by no run, with the reserved `other`
+ * option unless the ask's workflow closed it. Its project is the run's that left it, by the
+ * rule every item uses, or, once that run is gone, the item's (`itemProject`).
  */
 export async function askQueueItem(
   store: Omit<AskItemStore, 'listOpenItemAsks'>,
@@ -134,17 +135,18 @@ export async function askQueueItem(
     labels: {},
     pausedAt: ask.openedAt,
     message: ask.ask.question,
+    ...(ask.ask.name === undefined ? {} : { name: ask.ask.name }),
     form: 'select',
-    options: [
-      ...ask.ask.options.map(option => ({
+    options: offeredAskOptions({
+      options: ask.ask.options.map(option => ({
         id: option.id,
         ...(option.label === undefined ? {} : { label: option.label }),
         does: option.does,
         cost: option.cost,
       })),
-      OTHER_ATTENTION_OPTION,
-    ],
-    other: true,
+      other: ask.ask.other,
+    }),
+    ...(askOffersOther(ask.ask) ? { other: true as const } : {}),
     ...(ask.ask.recommendation === null
       ? ask.ask.no_recommendation === undefined
         ? {}
@@ -251,7 +253,7 @@ export type StoppedItemStore = Pick<
 /**
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
  * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
- * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
+ * stopped its item by failing, and a cancelled one by being cancelled while it was live: nothing
  * moves it on by itself. Any stop carries what its run recorded (a completed run's limit,
  * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
  * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
@@ -259,8 +261,7 @@ export type StoppedItemStore = Pick<
  * refused, which restarting it again answers. A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
- * changes the item. Each surface spells the commands that read it and start a new run on it,
- * or end it, either of which closes the item.
+ * changes the item. Each surface spells the commands that read it and act on it.
  */
 export async function stoppedQueueItem(
   store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'> &
@@ -379,8 +380,7 @@ export async function stoppedItems(
 /**
  * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
  * or abandoned, even past an item end. A step's launch failure is the run-failure list's
- * while it is failed (`runFailureListed`), listed there by its own closing rule and not again as
- * a stop; once abandoned it is listed as the cancelled stop it is. Any other is hidden once its
+ * (`runFailureListed`), listed there and not again as a stop. Any other is hidden once its
  * item needs nothing more.
  */
 async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
@@ -426,7 +426,8 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getItemPriority'
     | 'getProjectIdentity'
     | 'getWorkflowRunForAttention'
-    | 'openRestarts'
+    | 'getWorkflowRunItemIds'
+    | 'listItemLinks'
   >;
 
 /**
@@ -435,50 +436,50 @@ export type RunFailedItemStore = ItemDoneStore &
  * a top-level run on no item, and a run that failed at launch, whatever its item's state except
  * a `checkout_handoff` launch failure whose hand-off source run ended before the item's recorded
  * merge. The one rule for the list, the read by ref and the watch: `listRunFailures` decides
- * what a later run of the same work, a resume or an abandon closed. None of them says where its
- * item stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`)
- * and stays listed until that restart's run closes it.
- * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
- * other run's change can, but for a step that reopens an ended item, which the next whole read
- * shows.
+ * which failures ended or are held back, and which are one entry: those of one timer on no item,
+ * under one ref, with the newest as the failed run. None of them says where its item stands
+ * (`itemStanding`).
+ * With `scope`, only the failures it covers, as `stoppedItems` reads its stops: naming a restart
+ * that was cancelled lists the failure it held back again. No run event names one that was
+ * withdrawn, so a watch lists its failure at the next sweep (`stoppedReadSchedule`).
  */
 export async function runFailedItems(
   store: RunFailedItemStore,
   scope?: AttentionScope
 ): Promise<AttentionRead<RunFailedQueueItem>[]> {
-  const runs = await store.listRunFailures(
-    scope === undefined ? undefined : [...new Set([...scope.shown, ...scope.changed])]
-  );
-  const ids = runs.flatMap(run => (isAttentionDegraded(run) ? [] : [run.id]));
+  const failures = await store.listRunFailures(await stoppedRunsScope(store, scope));
+  const ids = failures.flatMap(failure => (isAttentionDegraded(failure) ? [] : [failure.run.id]));
   const events =
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, FAILED_RUN_EVENT_TYPES);
-  const restarts = await readOpenRestarts(store, ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
-  for (const run of runs) {
-    if (isAttentionDegraded(run)) {
-      items.push(run);
+  for (const failure of failures) {
+    if (isAttentionDegraded(failure)) {
+      items.push(failure);
       continue;
     }
+    const { run, timer } = failure;
+    const endedAt = run.completed_at?.toISOString() ?? null;
     if (await isRunFailureHidden(store, run)) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await codebaseFor({ store }, run, codebases);
-    const openRestart = restarts.get(run.id);
     items.push({
       kind: 'run_failed',
-      ref: runFailedRef(run.id),
+      ref: timer === undefined ? runFailedRef(run.id) : timerFailedRef(timer),
       project: projectRefForRun(run, codebase),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
       labels: {},
-      pausedAt: run.completed_at?.toISOString() ?? null,
+      pausedAt: endedAt,
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: await failedStop(store, run, events.get(run.id) ?? [], []),
       restart: restartFrom(run),
-      ...(openRestart === undefined ? {} : { openRestart }),
+      ...(timer === undefined
+        ? {}
+        : { timer: { ...timer, lastFailedAt: endedAt ?? timer.firstFailedAt } }),
     });
   }
   return items;

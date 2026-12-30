@@ -248,6 +248,27 @@ done < "$poll_dir/items.jsonl"
 
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
 
+## Take in files that someone uploads
+
+A file can be there before it is complete. Two checks belong together:
+
+1. **Is the upload over?** Best, the sender writes under another name and renames the file at the end, or adds an empty `<name>.done`. If you cannot ask for that, take only files that nothing has changed for a while, as below.
+2. **Is everything in it?** An upload that broke off also stands still. Check what must be there, such as a last line, a row count or every day of the week, and refuse the file when it is not.
+
+```yaml
+name: take-uploads
+description: List the uploaded files that nothing has changed for ten minutes
+returns: files
+nodes:
+  - id: files
+    bash: |
+      cd /srv/uploads
+      echo "still arriving: $(find . -name '*.csv' -mmin -11 | wc -l)" >&2
+      find . -name '*.csv' -mmin +10 | jq -R -s -c 'split("\n") | map(select(length > 0))'
+```
+
+Run it from a [timer](/guides/triggers/#write-a-rule), so that a file that comes late is found by the next run. Move each file away when it is done, or remember it in a [state document](/reference/state/).
+
 ## Change what is registered
 
 ```bash

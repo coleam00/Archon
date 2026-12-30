@@ -246,7 +246,7 @@ describe('an entry no run holds that is not an ask', () => {
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
   const stoppedLines = [
     'stage-build failed: provider stream ended before settled',
-    'to clear this, start it again from its record, which runs every step again, the completed ones too: archon workflow restart --run run-9',
+    'to clear this, start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9',
   ];
 
   test('keeps its ref and item, and the text the server wrote for it', async () => {

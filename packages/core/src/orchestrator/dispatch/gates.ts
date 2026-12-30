@@ -17,11 +17,11 @@ import type { DispatchScope } from './scope';
  * fail too. A fresh start is judged by `runStart`'s drain, not here.
  */
 export function inputsHeldBackByResume(
-  { options }: Pick<DispatchScope, 'options'>,
+  { options, userMessage }: Pick<DispatchScope, 'options' | 'userMessage'>,
   definition: ResolvedWorkflow
 ): Error | undefined {
   try {
-    resolveTopLevelInputs(definition, options.inputs);
+    resolveTopLevelInputs(definition, options.inputs, userMessage);
     return undefined;
   } catch (err) {
     // Both are user-facing contract violations: a missing required input, and a key the

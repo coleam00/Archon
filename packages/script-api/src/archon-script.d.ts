@@ -2763,6 +2763,10 @@ declare module 'archon:script' {
       } | {
         readonly kind: 'operator_start';
       } | {
+        readonly kind: 'timer';
+        readonly receiptId: string;
+        readonly sourceInstanceId: string;
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -3189,6 +3193,7 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly name?: string;
       readonly form: 'message' | 'approval' | 'select' | 'multi_select';
       readonly options: ReadonlyArray<{
         readonly id: string;
@@ -3204,6 +3209,7 @@ declare module 'archon:script' {
         readonly confidence?: 'low' | 'medium' | 'high';
       };
       readonly noRecommendation?: string;
+      readonly deadline?: string;
       readonly context?: string;
       readonly artifacts?: ReadonlyArray<{
         readonly type: 'archon_artifact';
@@ -3638,13 +3644,14 @@ declare module 'archon:script' {
           readonly checkout?: string;
         }>;
       };
-      readonly restart: 'record' | 'binding';
-      readonly openRestart?: {
-        readonly status: 'admitted' | 'queued' | 'pending';
-        readonly runId: string | null;
-        readonly receiptId: string;
-        readonly withdrawCommand?: string;
+      readonly timer?: {
+        readonly sourceInstanceId: string;
+        readonly bindingId: string;
+        readonly count: number;
+        readonly firstFailedAt: string;
+        readonly lastFailedAt: string;
       };
+      readonly restart: 'record' | 'binding';
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4154,6 +4161,7 @@ declare module 'archon:script' {
       readonly via: string | null;
       readonly ref: string;
       readonly question: string;
+      readonly name?: string;
       readonly answer: {
         readonly decisions: ReadonlyArray<string>;
         readonly text: string;
@@ -4470,6 +4478,10 @@ declare module 'archon:script' {
           readonly runId: string;
         } | {
           readonly kind: 'operator_start';
+        } | {
+          readonly kind: 'timer';
+          readonly receiptId: string;
+          readonly sourceInstanceId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
@@ -4865,6 +4877,7 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly name?: string;
         readonly form: 'message' | 'approval' | 'select' | 'multi_select';
         readonly options: ReadonlyArray<{
           readonly id: string;
@@ -4880,6 +4893,7 @@ declare module 'archon:script' {
           readonly confidence?: 'low' | 'medium' | 'high';
         };
         readonly noRecommendation?: string;
+        readonly deadline?: string;
         readonly context?: string;
         readonly artifacts?: ReadonlyArray<{
           readonly type: 'archon_artifact';
@@ -5314,13 +5328,14 @@ declare module 'archon:script' {
             readonly checkout?: string;
           }>;
         };
-        readonly restart: 'record' | 'binding';
-        readonly openRestart?: {
-          readonly status: 'admitted' | 'queued' | 'pending';
-          readonly runId: string | null;
-          readonly receiptId: string;
-          readonly withdrawCommand?: string;
+        readonly timer?: {
+          readonly sourceInstanceId: string;
+          readonly bindingId: string;
+          readonly count: number;
+          readonly firstFailedAt: string;
+          readonly lastFailedAt: string;
         };
+        readonly restart: 'record' | 'binding';
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
@@ -5830,6 +5845,7 @@ declare module 'archon:script' {
         readonly via: string | null;
         readonly ref: string;
         readonly question: string;
+        readonly name?: string;
         readonly answer: {
           readonly decisions: ReadonlyArray<string>;
           readonly text: string;
@@ -6229,8 +6245,9 @@ declare module 'archon:script' {
    */
   export function refuse(reason: string): void;
   /**
-   * The host CLI gave no usable answer: it could not be started, or it exited without the
-   * JSON its command prints. After a write, the write may or may not have happened.
+   * The host CLI did not do what was asked: it refused, it failed, or it gave no usable answer.
+   * When it refused a write, such as a state value that is too large or a name that is not
+   * allowed, nothing was written. When it failed or gave no answer, the write may have happened.
    */
   export class HostCommandError extends Error {
       /** The command without its arguments, such as `forge pr.view` or `state put`. */
@@ -6304,11 +6321,32 @@ declare module 'archon:script' {
       /** Refuse the write unless this run holds the document's live lease. */
       readonly held?: boolean;
   }
-  /** The project's state documents (`archon state`), written as this run and node. */
+  export interface StateScopeOptions {
+      /** Address the install's documents, shared across projects, instead of the project's. */
+      readonly install?: boolean;
+  }
+  /**
+   * The project's state documents (`archon state`), written as this run and node. `update`,
+   * `get` and `put` address the install's documents instead with `{ install: true }`.
+   */
   export const state: {
-      get(name: string): StateDocument;
+      /**
+       * Change a document: `change` gets its current value, null when the document does not exist
+       * or was deleted, and returns the next one, never null. Returns the revision written. Runs
+       * that change one document at once all take effect: when another write lands first, `change`
+       * runs again on the new value. So it must not act outside, such as a forge call, a message
+       * or a file.
+       *
+       * `change` is synchronous; when it throws, nothing is written and the error passes through.
+       * `T` is the caller's claim about the stored value, which is not checked. Throws after a
+       * bounded number of tries, with nothing written, and {@link HostCommandError} when the host
+       * refuses the write, with nothing written, or when it fails or gives no answer, in which
+       * case the change may have been written.
+       */
+      update<T>(name: string, change: (current: T | null) => T, options?: StateScopeOptions): StateRevision;
+      get(name: string, options?: StateScopeOptions): StateDocument;
       /** Replace the document. `ifRevision` is required: 0 creates it. */
-      put(name: string, value: unknown, options: StateWriteOptions & {
+      put(name: string, value: unknown, options: StateWriteOptions & StateScopeOptions & {
           readonly ifRevision: number;
       }): StateWrite;
       /** Apply `set`, `remove` and `append` operations; without `ifRevision`, to the latest revision. */
@@ -6480,18 +6518,27 @@ declare module 'archon:script' {
        * takes them.
        */
       readonly model?: readonly string[];
+      /** Give the item these starts are on priority (`--priority`); refused without an item. */
+      readonly priority?: boolean;
   }
-  /** A fire's receipt and the admission its binding's request got; null when it got none. */
+  /**
+   * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
+   * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+   */
   export interface TriggerFired {
       readonly receiptId: string;
       readonly disposition: StartDisposition | null;
   }
   export const trigger: {
       /**
-       * Fire a trigger binding (`archon trigger fire`): `binding` is the binding's config
-       * file, `inputs` its event inputs. The run starts under the binding's resource,
-       * capacity and overlap policy, and records this run and node as its source.
+       * Fire a trigger binding (`archon trigger fire`). `{ rule: 'sweep' }` names a rule of this
+       * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
+       * project; a string is the path of a binding file no pack registered. `inputs` are its event
+       * inputs. The run starts under the binding's resource, capacity and overlap policy, and
+       * records this run and node as its source.
        */
-      fire(binding: string, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
+      fire(binding: string | {
+          readonly rule: string;
+      }, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
   };
 }

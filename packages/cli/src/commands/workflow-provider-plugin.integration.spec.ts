@@ -312,7 +312,7 @@ integration(
       'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
     );
     expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
-    expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
+    expect((await readReceipts(env.pluginsDir))[0]).toMatchObject({ tag: 'v2' });
     expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
     const beforeRemoval = count();
     const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');

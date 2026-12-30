@@ -37,6 +37,7 @@ import {
   type UnmetHoldCause,
 } from '@archon/workflows/schemas/hold';
 import type { ConditionInput, HoldWithdrawal } from '@archon/workflows/resource-start-store';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import { getDatabase } from './connection';
@@ -487,8 +488,8 @@ export async function setRunHold(runId: string, reason: string): Promise<Hold> {
     await lockAdmission(query);
     await query(
       `INSERT INTO remote_agent_run_holds (run_id, set_id, set_by, reason)
-         VALUES ($1, $2, 'engine', $3) ON CONFLICT (run_id) DO NOTHING`,
-      [runId, crypto.randomUUID(), reason]
+         VALUES ($1, $2, $3, $4) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, crypto.randomUUID(), ENGINE_RECORD_SURFACE, reason]
     );
     const hold = await readOwnHold(
       query,

@@ -37,8 +37,16 @@ inputs:
 # - `ends` lists the outcomes after which the item is done until someone starts it again.
 #   Any other outcome that no binding follows leaves the item stopped, and
 #   `archon workflow attention` lists it.
+# - `stops` lists the outcomes meant to stop the item when the run leaves no ask, so
+#   `archon validate workflows` warns only about one that was forgotten.
 # - `summary` is what an operator sees on the item.
-returns: { node: triage, outcome: outcome, asks: asks, ends: [questions, blocked, close], summary: summary }
+returns:
+  node: triage
+  outcome: outcome
+  asks: asks
+  ends: [questions, blocked, close]
+  stops: [ask, not_triaged]
+  summary: summary
 
 nodes:
   - id: triage

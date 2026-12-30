@@ -47,7 +47,7 @@ Both name the workflow exactly, with no variables. Its result is `$<id>.output`:
 
 The nodes are put in when your workflow loads, named `<include>__<node>`, such as `review__inspect`. You see these names in logs, stubs and `archon workflow get`. Includes can nest three levels deep.
 
-**What comes along.** The nodes run on the `provider`, `model`, `effort` and other agent options of their own file. The included file's `worktree`, `container`, `budget`, `mutates_checkout`, `resource` and `webSearchMode` are dropped with a warning: set them on the workflow you start. Its `requires` counts for your run.
+**What comes along.** The nodes run on the `provider`, `model`, `effort` and other agent options of their own file. The included file's `worktree`, `container`, `budget`, `mutates_checkout`, `resource`, `observes` and `webSearchMode` are dropped: set them on the workflow you start. `archon validate workflows` says in an `INFO` line which ones that workflow does not set and what applies instead. It does not compare values, so a field you set yourself is not listed. Its `requires` counts for your run.
 
 **Order.** A node that depends on the include waits for all of its last nodes. A `when:` on the include skips all of it. If both the include and its first node have a `when:`, and one contains `||`, the workflow does not load.
 
@@ -77,7 +77,7 @@ When the node behind a value may be skipped, pass `{ from: $fix.output.summary, 
 - **The child pauses:** your run pauses too. Answer the child: `archon workflow attention` lists it. An answer is only recorded: `archon serve` or `archon workflow wake` then continues the child. Without one, run `archon workflow resume --run <child-run-id>`: the child, not your run. When the child ends, your run continues.
 - **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again, from the child's workflow file as it is now, so you can fix that file first. If your run has its own worktree, fix it there: a resume does not read the project's copy. A child from an installed pack keeps the version your run started with. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
 - **You cancel or abandon your run:** its children end too.
-- Children can start children, five levels deep.
+- Children can start children, five levels deep. A workflow cannot start itself, directly or through another one: `archon validate workflows` reports it with the path, and a run refuses that start.
 
 ### Which checkout the child works in
 
@@ -129,13 +129,15 @@ nodes:
 
 - **`max_parallel` does not limit how many run in total.** 400 items are 400 paid runs. Limit the list where you make it, as `head -20` does here.
 - `$each.output` is an array in the order of the items.
-- **With `all_done`, the node completes even when items failed.** A failed item leaves `{ "archon_failed": true, "error": ..., "status": ... }` in its place. Check for `archon_failed` before you use the results, and remember that [what the item did stays](#start-a-child-run). If no child run could start at all, a `workflow` node fails, also with `all_done`.
+- **With `all_done`, the node completes even when items failed.** A failed item leaves `{ "archon_failed": true, "error": ..., "status": ... }` in its place, where `error` holds the failing step's own message. Check for `archon_failed` before you use the results, and remember that [what the item did stays](#start-a-child-run). If no child run could start at all, a `workflow` node fails, also with `all_done`.
 - **`fan_out` does not stop at a failure.** With `all_success`, one failed item fails the node, but the others still run. To stop, go [one by one](#one-by-one-until-something-fails).
 - The items share your checkout. If they write to the same files, use `max_parallel: 1`, or `workflow:` with `isolation: worktree`.
 
 Use `include` for small steps that belong to your run. An included workflow that fans out cannot hold a `wait:`, and you cannot [dry-run](/guides/testing-workflows/) the node. Use `workflow` when each item needs its own run, may pause, or needs its own worktree.
 
-On a resume, completed items are not run again, and failed children run again only when the fan-out node itself failed. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
+`archon workflow pause` takes effect between items: the running ones finish and no other starts until you resume. The resume goes on with the items that had not had their turn. An item that failed in its turn stays failed.
+
+On a resume, completed items are not run again, and interrupted ones are. Failed items run again when the fan-out node itself failed or a crash interrupted it. If you pause while they do, the next resume runs the ones that are left. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
 
 ### One by one, until something fails
 

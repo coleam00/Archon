@@ -47,7 +47,6 @@ import { installRemoteAliases } from '../services/remote-aliases';
 import { projectsByKey } from '../db/codebase-project-key';
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from '../db/codebase-path';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
-import { assertFileStoreConfiguration } from '../config/store-selection';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { completedRunWorktreeDeps, createWorkflowDeps } from './store-adapter';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
@@ -102,12 +101,15 @@ export async function readFileHostCodebases(
   return rows;
 }
 
+/**
+ * A host over the file store at `root`. Whether the install's configuration allows a file store
+ * is for the caller that opens the install's own to check (`assertFileStoreConfiguration`).
+ */
 export async function createFileWorkflowHost(
   root: string,
   /** Wraps the store every part of the host shares, before any part captures it. */
   wrapStore: <S extends IWorkflowStore>(store: S) => Promise<S> = async store => store
 ): Promise<WorkflowHost> {
-  await assertFileStoreConfiguration();
   async function users(): Promise<z.infer<typeof fileUserSchema>[]> {
     return z.array(fileUserSchema).parse((await readJson(join(root, 'host/users.json'))) ?? []);
   }

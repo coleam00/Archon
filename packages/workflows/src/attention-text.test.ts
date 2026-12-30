@@ -10,7 +10,6 @@ import {
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
-import { reportOpenRestart } from './schemas/start-acceptance';
 
 const CHAT = {};
 const ID = 'run-1';
@@ -88,7 +87,7 @@ describe('runAttentionLines', () => {
       metadata: { operator_pause: operatorPause },
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
-      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes finish',
+      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes, loop rounds and list items finish',
     ]);
   });
 
@@ -363,7 +362,7 @@ describe('how a failed run goes on', () => {
   const resume =
     'to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9';
   const fromRecord =
-    'start it again from its record, which runs every step again, the completed ones too: archon workflow restart --run run-9';
+    'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
   const fromBinding =
     "start it again with a new event its binding matches, which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
   const otherInputs =
@@ -378,6 +377,7 @@ describe('how a failed run goes on', () => {
       `or ${fromRecord}`,
       otherInputs,
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
+      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
@@ -387,7 +387,7 @@ describe('how a failed run goes on', () => {
     ] as const)
       expect(attentionItemWithoutRunLines(runFailed(failed, restart))).toEqual([
         'build failed: boom',
-        'no stop on the item shows this failure, and no other step on it clears it',
+        'no stop on the item shows this failure; a later step on it that completes clears it',
         resume,
         `or ${again}`,
         abandonIt,
@@ -466,31 +466,50 @@ describe('how a failed run goes on', () => {
     ]);
   });
 
-  test('while a restart is open, abandon says it leaves that restart to run', () => {
-    const abandon =
-      'or abandon the failed run, which clears this and leaves that restart to run: archon workflow abandon --run run-9';
-    const lines = (status: 'pending' | 'queued' | 'admitted') =>
-      attentionItemWithoutRunLines({
-        ...runFailed({ error: 'boom', resumeRefusal: null }, 'record'),
-        openRestart: reportOpenRestart({
-          receiptId: 'receipt-1',
-          status,
-          runId: status === 'pending' ? null : 'run-10',
-        }),
-      }).slice(2, -2);
-    expect(lines('pending')).toEqual([
-      'a restart of it is recorded as receipt receipt-1 and waits for its host to prepare it: archon trigger inspect receipt-1',
-      'to drop that restart: archon trigger withdraw --request receipt-1',
-      abandon,
+  test("a timer's entry says how often it failed and since when, advises on its newest run, and one abandon closes all", () => {
+    const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal: null }, 'record');
+    const timer = {
+      sourceInstanceId: 'reports',
+      bindingId: 'nightly',
+      firstFailedAt: '2026-12-01T10:00:00.000Z',
+      lastFailedAt: '2026-12-03T10:00:00.000Z',
+    };
+    expect(attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 3 } })).toEqual([
+      'build failed 3 times since 2026-12-01T10:00:00.000Z, last: boom',
+      "timer nightly started it on no item, so nothing else shows this failure; the timer's next run that completes clears it",
+      resume.replace('resume it;', 'resume the newest run;'),
+      `or ${fromRecord.replace('start it', 'start the newest run')}`,
+      'or abandon the newest run, which closes all 3 failures: archon workflow abandon --run run-9',
+      'show the run: archon workflow get run-9',
     ]);
-    expect(lines('queued')).toEqual([
-      'a restart of it is queued as run-10, which clears this once it starts: archon workflow get run-10',
-      'to drop that restart: archon trigger withdraw --request run-10',
-      abandon,
+    const once = attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 1 } });
+    expect(once[0]).toBe('build failed: boom');
+    expect(once.slice(2, 5)).toEqual([resume, `or ${fromRecord}`, abandonIt]);
+  });
+
+  test('a run on no item says no other run clears it, and offers no new event as a way to', () => {
+    const lines = (resumeRefusal: 'checkout_released' | null) => {
+      const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal }, 'binding');
+      return attentionItemWithoutRunLines(entry);
+    };
+    const [separate, show] = [
+      "it ran on a pull request's head, which a restart from its record cannot read; a new event its binding matches does its work again and leaves this listed",
+      'show the run: archon workflow get run-9',
+    ];
+    expect(lines(null)).toEqual([
+      'build failed: boom',
+      'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it',
+      resume,
+      abandonIt,
+      separate,
+      show,
     ]);
-    expect(lines('admitted')).toEqual([
-      'a restart of it is running as run-10: archon workflow get run-10',
-      abandon,
+    // With no way to go on, the abandon is what clears it.
+    expect(lines('checkout_released').slice(2)).toEqual([
+      'it cannot be resumed: its worktree was removed or is being removed',
+      abandonIt.replace('or ', 'to clear this, '),
+      separate,
+      show,
     ]);
   });
 });

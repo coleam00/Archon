@@ -24,7 +24,10 @@ export interface ChatLaunch {
   entry: WorkflowWithSource;
   codebase: Codebase;
   prompt: string;
-  /** Declared inputs resolved at the tool boundary, empty when none; the dispatch gate validates them again. */
+  /**
+   * Inputs as the agent gave them, checked at the tool boundary, empty when none. The dispatch
+   * checks them again with `prompt`, so the input the prompt fills is not among them.
+   */
   inputs: Record<string, string>;
 }
 
@@ -83,11 +86,12 @@ function parseInputsArgument(raw: unknown): Record<string, string> | undefined |
 /**
  * Parse the agent's `inputs` argument and validate it with the dispatch gate's own resolver,
  * so the tool and the gate cannot disagree. Returns the refusal to hand back to the agent, or
- * the resolved map.
+ * the map as given: the dispatch fills in the input that `prompt` is the message for.
  */
 function resolveLaunchInputs(
   entry: WorkflowWithSource,
-  raw: unknown
+  raw: unknown,
+  prompt: string
 ): { refusal: string } | { inputs: Record<string, string> } {
   const supplied = parseInputsArgument(raw);
   if (supplied === null) {
@@ -98,7 +102,8 @@ function resolveLaunchInputs(
   }
   const workflow = entry.workflow;
   try {
-    return { inputs: resolveTopLevelInputs(workflow, supplied) ?? {} };
+    resolveTopLevelInputs(workflow, supplied, prompt);
+    return { inputs: supplied ?? {} };
   } catch (e: unknown) {
     if (e instanceof WorkflowMissingInputsError) {
       const missing = e.missing
@@ -167,7 +172,7 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
         const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
         if (problem) return `${problem.message} Nothing was launched.`;
 
-        const resolved = resolveLaunchInputs(entry, input.inputs);
+        const resolved = resolveLaunchInputs(entry, input.inputs, prompt);
         if ('refusal' in resolved) return resolved.refusal;
         const { inputs } = resolved;
 

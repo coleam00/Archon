@@ -11,7 +11,7 @@ import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
 import { noWakerLines } from './no-waker-item';
-import { RESTART_REPEATS, resumeOrRestartLines, runFailedLines } from './run-failed-text';
+import { failedRunAdvice, RESTART_REPEATS, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
@@ -509,10 +509,9 @@ function stoppedItemLines(item: StoppedItem): string[] {
 }
 
 /**
- * A failed run that is the newest on its item: its error, its resume and restart
- * (`resumeOrRestartLines`) and the item's end. A new run may name other inputs; ending the
- * item leaves it resting on the failed run. An unknown outcome is resumed or abandoned after
- * checking what the node did; a restart would not close it.
+ * A failed step: its error, and what closes it: its resume or restart (`failedRunAdvice`), the
+ * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed
+ * or abandoned after checking what the node did; a restart would not close it.
  */
 function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
   const { error, outcomeUnknown } = failure;
@@ -535,11 +534,13 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ];
   return [
     ...failed,
-    ...resumeOrRestartLines(runId, failure, 'record'),
-    `or start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
-    ...(item.item
-      ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
-      : []),
+    ...failedRunAdvice(runId, failure, 'record', [
+      `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+      ...(item.item
+        ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
+        : []),
+      `abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+    ]),
     show,
     readItem,
   ];

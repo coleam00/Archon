@@ -94,20 +94,16 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
-/**
- * A failed run's text, then the resume, restart and abandon it allows. While a restart of it
- * is open its text names that one, and only abandon is offered.
- */
+/** A failed run's text, then the resume, restart and abandon it allows. */
 function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   const { runId, workflow } = entry.failedIn;
-  const restarting = entry.openRestart !== undefined;
   return (
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
         <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable && !restarting }}
-          restartable={entry.restart === 'record' && !restarting}
+          stuck={{ runId, workflow, resumable: entry.resumable }}
+          restartable={entry.restart === 'record'}
         />
       </div>
     </>
@@ -158,6 +154,13 @@ function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
   }
 }
 
+/** What a card calls its entry, with how often a timer that failed more than once did. */
+function kindLabel(entry: AttentionEntry): string {
+  const label = KIND_LABELS[entry.kind];
+  const count = entry.kind === 'run_failed' ? (entry.timer?.count ?? 1) : 1;
+  return count === 1 ? label : `${label} ${String(count)} times`;
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
@@ -184,7 +187,7 @@ function EntryCard({
       <div className="py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {KIND_LABELS[entry.kind]}
+            {kindLabel(entry)}
           </span>
           {run === undefined ? null : (
             <>

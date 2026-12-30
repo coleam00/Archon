@@ -19,7 +19,7 @@ import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degrade
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 
 /**
- * One ask of a settled set as `{answers: true}` passes it: the question, how it closed, the
+ * One ask of a settled set as `{answers: true}` passes it: its name when it has one, the question, how it closed, the
  * answer and the option it chose, and who closed it, through which surface and when.
  */
 export function settledAnswer(row: StoredItemAsk): Record<string, JsonValue> {
@@ -29,6 +29,7 @@ export function settledAnswer(row: StoredItemAsk): Record<string, JsonValue> {
     throw new Error(`Ask '${row.id}' is not answered or withdrawn in a settled set`);
   const option = closed.as === 'answered' ? chosenAskOption(row.ask, closed.answer) : undefined;
   return {
+    ...(row.ask.name === undefined ? {} : { name: row.ask.name }),
     question: row.ask.question,
     closedAs: closed.as,
     answer: closed.as === 'answered' ? closed.answer : null,

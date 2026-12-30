@@ -77,7 +77,7 @@ import {
   rewriteNodeOutputRefs,
 } from './include/output-refs';
 import { collectComposedSuspensionPaths } from './include/suspension';
-import { collapseWorkflowScope, warnDroppedWorkflowLevelFields } from './include/workflow-scope';
+import { collapseWorkflowScope } from './include/workflow-scope';
 
 /**
  * Maximum include-nesting depth — chains up to this many include levels are allowed; a
@@ -429,7 +429,6 @@ function expandComposeFanOut(
       `Node '${node.id}': composed fan-out block '${node.include}' contains unsupported suspension-capable path${suspensionPaths.length === 1 ? '' : 's'} ${details}. Composed fan-out is currently limited to deterministic, non-interactive bodies because the parent has no durable per-item pause cursor. Put waits before or after the fan-out, use governed child runs, or follow #2810 for interactive instance support.`
     );
   }
-  warnDroppedWorkflowLevelFields({ id: node.id, kind: 'include', include: node.include }, child);
   // Exercise the exact ordinary-include instantiation once at load time. Width is
   // still deferred, but the block's input contract and packaged command resources
   // are static and must fail before upstream nodes can spend.
@@ -482,7 +481,6 @@ function expandIncludeDirective(
 ): void {
   const child = expandTarget(expansion, node, stack);
   validateSessionArguments(node, child, sessionInputs, authoredIds);
-  warnDroppedWorkflowLevelFields(node, child);
   list.includedRequirements.push(...(child.requires ?? []));
   const inlined = instantiateResolvedInclude(node, child, {
     commandContents: expansion.commandContents,

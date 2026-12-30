@@ -143,7 +143,7 @@ describe('archon event', () => {
       [['source', 'set', 'github', '--no-observe'], 'its source must observe as well'],
       [['source', 'remove', 'github'], 'still has 1 binding(s): intake'],
       [['remove', 'other'], "No event binding 'other'"],
-      [['nonsense'], 'Usage: archon event list'],
+      [['nonsense'], 'Unknown event subcommand: nonsense'],
     ] as const) {
       const refused = await event(...args);
       expect(refused.status).toBe(1);

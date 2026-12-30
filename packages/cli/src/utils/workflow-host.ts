@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
-import { loadStoreSelection } from '@archon/core/config/store-selection';
+import {
+  assertFileStoreConfiguration,
+  loadStoreSelection,
+} from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type {
   GitCredentialRunStore,
@@ -65,6 +68,7 @@ export async function createCliWorkflowHost(
   // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
+    await assertFileStoreConfiguration();
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
     host = await createFileWorkflowHost(getFileStoreRoot(), wrapStore);
   } else {

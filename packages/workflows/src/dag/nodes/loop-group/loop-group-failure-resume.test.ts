@@ -455,7 +455,12 @@ test('a body node killed mid-round gets its scratch back on the re-run, which re
  * which authorizes round two. The wait is skipped in round two, so a round two that runs
  * to the end meets the exhausted limit instead of pausing.
  */
-async function answeredPastLimit(root: string, group: Record<string, unknown>, failOnce: boolean) {
+async function answeredPastLimit(
+  root: string,
+  group: Record<string, unknown>,
+  failOnce: boolean,
+  close: 'answer' | 'expire' = 'answer'
+) {
   const store = await createFileWorkflowStore({ root: join(root, 'store') });
   const created = await store.createWorkflowRun({ workflow_name: 'rounds', user_message: '' });
   const run = await store.claimPendingWorkflowRun(created.id, root);
@@ -467,7 +472,10 @@ async function answeredPastLimit(root: string, group: Record<string, unknown>, f
     id: 'pause',
     depends_on: ['check'],
     when: "$check.output != 'checked-2'",
-    wait: { attention: 'Continue?' },
+    wait:
+      close === 'answer'
+        ? { attention: 'Continue?' }
+        : { attention: 'Continue?', form: 'approval', deadline_ms: 1 },
   });
   const platform = createMockPlatform();
   const options = {
@@ -493,12 +501,17 @@ async function answeredPastLimit(root: string, group: Record<string, unknown>, f
   const wait = paused?.metadata.wait;
   if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
     throw new Error('Missing attention wait');
-  await store.answerAttentionWait(run.id, {
-    pauseId: wait.pauseId,
-    answer: { text: 'continue' },
-    answeredVia: 'web',
-    answeredAt: new Date().toISOString(),
-  });
+  if (close === 'expire')
+    expect(
+      await store.expireAttentionWait(run.id, wait.pauseId, new Date(Date.now() + 1000))
+    ).toEqual({ expired: true });
+  else
+    await store.answerAttentionWait(run.id, {
+      pauseId: wait.pauseId,
+      answer: { text: 'continue' },
+      answeredVia: 'web',
+      answeredAt: new Date().toISOString(),
+    });
   return {
     store,
     run,
@@ -526,6 +539,14 @@ test('a round an attention answer authorized past max_iterations re-runs when it
     expect(await t.counter()).toBe('3');
     expect(await t.iterations()).toEqual([1, 2, 2]);
     expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('paused');
+  }));
+
+test('an expiry authorizes no round past max_iterations', () =>
+  inTempRoot(async root => {
+    const t = await answeredPastLimit(root, { on_exhausted: 'complete' }, false, 'expire');
+    await t.resume();
+    expect(await t.iterations()).toEqual([1]);
+    expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('completed');
   }));
 
 test('a finished answered round does not authorize another, and the limit reported is its round', () =>

@@ -191,7 +191,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       expect(entry).toEqual(attentionQueueItemSchema.parse(entry));
       expect(pausedReads.standing).toMatchObject({ state: 'stopped', runId: paused.runId });
 
-      // Ending the paused run, and a newer step on the failed run's item, close the entries.
+      // Ending the paused run, and a step that completes on the failed run's item, close the
+      // entries.
       // The cancel decides nothing about the paused run's item, which is left stopped.
       await harness.store.cancelWorkflowRun(paused.runId);
       const newer = await harness.store.createWorkflowRun({
@@ -200,6 +201,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'failed-gone',
       });
+      await harness.store.claimPendingWorkflowRun(newer.id);
+      await harness.store.completeWorkflowRun(newer.id, { duration_ms: 1 });
       expect((await reads(harness, paused.runId)).listed).toEqual([
         expect.objectContaining({ kind: 'stopped', cancelled: true }),
       ]);

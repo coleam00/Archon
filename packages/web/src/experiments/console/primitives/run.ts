@@ -542,7 +542,8 @@ export interface StoppedEntry extends EntryFacts {
 /**
  * A failed run that stopped no item, one that observes its item or one on no item: its card
  * draws the server's text, links the run and offers resume, restart from its record and
- * abandon, as the entry allows.
+ * abandon, as the entry allows. A timer's failures on no item are one entry, with the newest as
+ * the run.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
@@ -551,8 +552,8 @@ export interface RunFailedEntry extends EntryFacts {
   /** Whether the run can be resumed (`failed.resumeRefusal` is null on the item). */
   resumable: boolean;
   restart: RunFailedItem['restart'];
-  /** The run's restart that waits or runs now: while it is set, neither step is offered. */
-  openRestart: RunFailedItem['openRestart'];
+  /** The timer whose failures these are, with how many are open; absent for any other run. */
+  timer: RunFailedItem['timer'];
 }
 
 /**
@@ -622,9 +623,9 @@ export function toAttentionEntries(
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, failed, restart, openRestart } = item;
+      const { failedIn, failed, restart, timer } = item;
       const resumable = failed.resumeRefusal === null;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, openRestart };
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, timer };
     }
     if (item.kind === 'refused_start') {
       const { restartOf, workflow } = item.start;

@@ -454,6 +454,7 @@ describe('archon plugin check', () => {
       JSON.stringify({
         schemaVersion: 1,
         kind: 'workflow-pack',
+        owner: 'acme',
         name: 'hello-pack',
         description: 'Says hello',
         entrypoints: { hello: 'hello/hello.yaml' },
@@ -604,7 +605,7 @@ describe('archon plugin with an unreadable receipt', () => {
     expect(listed.code).toBe(0);
     expect(listed.out.split('\n')).toEqual([
       `${OTHER}  forge  v1.0.0  ${'a'.repeat(12)}  archon any  executable archon-forge-other`,
-      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. Repair it: archon plugin update ${BROKEN}, or archon plugin remove ${BROKEN}`,
+      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. To reinstall it from GitHub: archon plugin update ${BROKEN}. If it is a pack from a folder: archon plugin remove ${BROKEN}, then archon plugin add <folder>`,
     ]);
   });
 

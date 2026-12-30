@@ -19,9 +19,12 @@ import {
 } from './api-route-kit';
 
 const target = {
-  /** Absent when the update would install a workflow pack's default branch. */
+  /** Absent when the update would install a workflow pack's default branch, or a folder's files. */
   tag: z.string().optional(),
-  commit: z.string(),
+  /** Absent for a workflow pack installed from a folder. */
+  commit: z.string().optional(),
+  /** The folder the update reads again. Only for a workflow pack installed from one. */
+  folder: z.string().optional(),
 };
 const pluginUpdateSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('current') }),
@@ -41,7 +44,10 @@ const installedPluginsSchema = z
         kind: z.string(),
         name: z.string(),
         tag: z.string().nullable(),
-        commit: z.string(),
+        /** Null for a workflow pack installed from a folder. */
+        commit: z.string().nullable(),
+        /** The folder a workflow pack was installed from, and the digest of its files. */
+        folder: z.object({ path: z.string(), digest: z.string() }).optional(),
         archon: z.string().nullable(),
         update: pluginUpdateSchema.optional(),
       })
@@ -90,7 +96,8 @@ type MarketplaceResponse = z.infer<typeof marketplaceSchema>;
 
 const installedQuerySchema = z.object({
   updates: z.enum(['true', 'false']).optional().openapi({
-    description: 'Also ask GitHub what an update would install for each plugin',
+    description:
+      'Also ask GitHub, or the folder a pack was installed from, what an update would install for each plugin',
   }),
 });
 

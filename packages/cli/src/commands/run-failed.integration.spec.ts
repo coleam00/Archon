@@ -1,8 +1,9 @@
 // @archon-test-isolated
 /**
  * What follows a run's failure: the stage a run-failed binding names, with no other command,
- * and the resume attention advises. Real SQLite; every command and every start it hands off
- * run in this process, but for the owner that resume starts, a process as in production.
+ * the resume attention advises, and how the failures of a timer's fires show there. Real SQLite;
+ * every command and every start it hands off run in this process, but for the owner that resume
+ * starts, a process as in production.
  */
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,7 @@ import { itemReadSchema } from '@archon/workflows/item-read';
 import { runResumeOwner } from '../routes/workflow-run';
 import { loadWorkflowCommands } from '../routes/workflow';
 import { type CliRoute, route } from '../test-support/cli-route';
+import { timerProgramArguments } from '../triggers/timer-job';
 import {
   awaitCompletedRuns,
   makeFixture,
@@ -133,4 +135,52 @@ nodes:
   await awaitCompletedRuns(fixture, 2);
   for (const mark of ['on-item', 'off-item'])
     expect(readFileSync(join(fixture.projectRoot, `fixed-${mark}`), 'utf8')).toBe('fixed\n');
+});
+
+test("the fires of an installed timer's job are its ticks: their failures are one entry until a tick completes", async () => {
+  const fixture = await makeFixture(track, 'timer-failures');
+  const passes = join(fixture.root, 'passes');
+  writeFileSync(
+    join(fixture.projectRoot, '.archon', 'workflows', 'nightly.yaml'),
+    `name: nightly\ndescription: Report.\nmutates_checkout: false\nnodes:\n  - id: report\n    bash: test -e '${passes}'\n`
+  );
+  const file = fixture.fireConfig('nightly', 'nightly', 'nightly');
+  // A file with no schedule has no timer, however its fire is spelled.
+  const fireOnly = fixture.fireConfig('by-hand', 'nightly', 'nightly');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(file, 'utf8')),
+      schedule: { intervalSeconds: 60, runAtLoad: false },
+    })
+  );
+  const fire = async (args: readonly string[]): Promise<string> => {
+    await fixture.cli(route.trigger, args.slice(args.indexOf('trigger')));
+    await fixture.settleOutputs();
+    return fixture.rows<RunRow>(RUNS_SQL).at(-1)?.id ?? '';
+  };
+  const tick = () => fire(timerProgramArguments(file));
+  const attention = async () =>
+    (
+      JSON.parse(await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json']))
+        .items as { ref: string; failedIn: { runId: string }; timer?: { count: number } }[]
+    )
+      .map(({ ref, failedIn, timer }) => [ref, failedIn.runId, timer?.count])
+      .sort();
+
+  await tick();
+  const newest = await tick();
+  const byHand = await fire(['trigger', 'fire', '--binding', file]);
+  const fired = await fire(timerProgramArguments(fireOnly));
+  const others = [byHand, fired].map(id => [`run-failed:${id}`, id, undefined]).sort();
+  expect(await attention()).toEqual([...others, ['run-failed:timer:nightly:nightly', newest, 2]]);
+  expect(await fixture.cli(route.attention, ['workflow', 'attention', '--all'])).toContain(
+    'nightly failed 2 times since '
+  );
+  const read = JSON.parse(await fixture.cli(route.get, ['workflow', 'get', newest, '--json']));
+  expect(read.metadata.timer).toEqual({ sourceInstanceId: 'nightly', bindingId: 'nightly' });
+
+  writeFileSync(passes, '');
+  await tick();
+  expect(await attention()).toEqual(others);
 });
