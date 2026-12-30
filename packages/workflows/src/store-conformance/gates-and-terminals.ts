@@ -473,6 +473,42 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
         expect(await types(store, completed)).toEqual(['workflow_completed']);
       }
     );
+    test("a won failure commits the run's spend, and an older total stands only over rows that were read", async () => {
+      const stale = { total_cost_usd: 0.01, total_tokens_in: 1, total_tokens_out: 1 };
+      const fail = async (
+        usage: (id: string) => RunEndUsage,
+        expectedExecutionClaim: string | null = null
+      ) => {
+        const { id } = await running(store);
+        await store.updateWorkflowRun(id, { metadata: stale });
+        const options = { usage: usage(id), expectedExecutionClaim };
+        const { failed } = await store.failWorkflowRun(id, 'stopped', options);
+        const metadata = (await store.getWorkflowRun(id))?.metadata ?? {};
+        return { failed, totals: parseRunUsage(metadata), types: await types(store, id) };
+      };
+      expect(await fail(id => spent(id, { costUsd: 0.03 }))).toEqual({
+        failed: true,
+        totals: { costUsd: 0.03, tokens: undefined },
+        types: ['node_deferred_usage', 'workflow_failed'],
+      });
+      const kept = { costUsd: 0.01, tokens: { input: 1, output: 1 } };
+      expect(await fail(() => ({ figures: { costUsd: 0.005 }, rows: [] }))).toEqual({
+        failed: true,
+        totals: kept,
+        types: ['workflow_failed'],
+      });
+      expect(await fail(() => ({ rows: [] }))).toEqual({
+        failed: true,
+        totals: { costUsd: undefined, tokensUnknown: true },
+        types: ['workflow_failed'],
+      });
+      // Another execution holds the run.
+      expect(await fail(id => spent(id, { costUsd: 0.03 }), 'other-claim')).toEqual({
+        failed: false,
+        totals: kept,
+        types: [],
+      });
+    });
     // `pending` is outside the schema's resumable set: neither backend may widen it locally.
     test('a pending run is neither resumed nor cancelled by conversation reset', async () => {
       const pending = await create(store, {

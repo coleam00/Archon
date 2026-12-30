@@ -387,16 +387,22 @@ export interface RunEndUsage {
 }
 
 /**
- * What a won cancellation writes of the run's spend, decided on the locked `run` as it was before
- * the cancel: nothing for a failed run that keeps the total it stored (`keptRunUsage`). Any other
- * run whose spend could not be read gets unknown tokens and no cost, so no older total stands for
- * it. Every store commits it with the cancel, the rows before the terminal event.
+ * What a won `end` writes of the run's spend, decided on the locked `run` as it was before it:
+ * nothing for a failed run that keeps the total it stored (`keptRunUsage`). Any other run whose
+ * spend could not be read gets unknown tokens and no cost, so no older total stands for it. Every
+ * store commits it with the end, the rows before the terminal event.
+ *
+ * A live run that fails keeps a stored total as a failed one does, but only over rows that were
+ * read: unread, the total may be from before a resume.
  */
 export function runEndUsageWrite(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
-  usage: RunEndUsage | undefined
+  usage: RunEndUsage | undefined,
+  end: 'cancelled' | 'failed' = 'cancelled'
 ): { metadata: Record<string, unknown>; rows: RunEndUsage['rows'] } | undefined {
-  if (usage === undefined || keptRunUsage(run, usage.figures) !== undefined) return undefined;
+  if (usage === undefined) return undefined;
+  const status = end === 'failed' && usage.figures !== undefined ? 'failed' : run.status;
+  if (keptRunUsage({ ...run, status }, usage.figures) !== undefined) return undefined;
   const figures = usage.figures ?? { tokensUnknown: true };
   return { metadata: serializeReplacedRunUsage(figures), rows: usage.rows };
 }
