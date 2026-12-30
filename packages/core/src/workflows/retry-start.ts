@@ -391,9 +391,6 @@ async function retryRefusal(
     const acceptance = retry(refused);
     const retried = await admitUnlessWithdrawn(admit, acceptance);
     if (retried === undefined) return { bindingId, kind: 'not_refused' };
-    // The once-key's digest is the same for every retry of one refusal.
-    if (retried.outcome === 'conflict')
-      throw new Error(`Retry ${refused.id}:${bindingId} conflicts with a recorded retry`);
     if (!retried.replay)
       return { bindingId, kind: 'written', receiptId: retried.receiptId, acceptance };
     next = retried.receiptId;
@@ -411,17 +408,24 @@ export function mappingRefusal(
   return row?.status === 'rejected' && refusalRedelivers(row.refusal) ? 'refused' : 'none';
 }
 
-/** `admit`, or undefined when the refusal was withdrawn since it was read: nothing is retried. */
+/** The retry `acceptance` admitted, or undefined when its refusal was withdrawn since it was read. */
 async function admitUnlessWithdrawn(
   admit: Admit,
   acceptance: SourceReceiptAcceptance
-): Promise<SourceAdmission | undefined> {
+): Promise<Exclude<SourceAdmission, { outcome: 'conflict' }> | undefined> {
+  let retried: SourceAdmission;
   try {
-    return await admit(acceptance);
+    retried = await admit(acceptance);
   } catch (error) {
     if (error instanceof RefusedStartWithdrawnError) return undefined;
     throw error;
   }
+  // The once-key's digest is the same for every retry of one refusal.
+  if (retried.outcome === 'conflict')
+    throw new Error(
+      `Retry ${String(acceptance.receipt.deliveryId)} conflicts with a recorded retry`
+    );
+  return retried;
 }
 
 /**

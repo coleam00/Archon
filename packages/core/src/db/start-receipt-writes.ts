@@ -397,17 +397,18 @@ export async function insertStartReceipt(
       recorded.reason ?? null,
     ]);
   await insertReceiptBindings(query, recorded);
-  if (keep !== undefined) await keepRefusedMessage(query, recorded, keep);
+  await keepRefusedMessage(query, recorded, keep);
   return { receiptId: recorded.receipt.id, replay: false };
 }
 
-/** Keep the message `recorded` is of when one of its bindings needs it to start. */
+/** Keep the message an acceptance is of, when it has one and a binding needs it to start. */
 async function keepRefusedMessage(
   query: Query,
   { receipt, evaluatedBindings = [] }: SourceReceiptAcceptance,
-  message: KeptSourceMessage
+  message: KeptSourceMessage | undefined
 ): Promise<void> {
-  if (evaluatedBindings.some(rejectedBySource)) await keepMessage(query, receipt.id, message);
+  if (message !== undefined && evaluatedBindings.some(rejectedBySource))
+    await keepMessage(query, receipt.id, message);
 }
 
 /** The rows of a claimed receipt's bindings: one per start, one per binding that starts nothing. */
