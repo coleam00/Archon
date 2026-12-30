@@ -307,8 +307,7 @@ export function shouldRunPackTests(
  *   - The scripts that make the decision and judge the result.
  * The scripts that run the checks (`packRunnerInputs`) count too; the caller passes them.
  *
- * To run every job on any other branch, dispatch the workflow on it. A dispatch always runs the
- * full matrix.
+ * To run every job on any other branch, dispatch the workflow on it (`dispatchDecision`).
  */
 const EVERY_JOB_INPUTS = [
   '.github/workflows/',
@@ -337,16 +336,16 @@ export function shouldRunEveryJob(
 /**
  * The jobs a pull request leaves to the push, each with the paths that bring it back onto the
  * pull request because the job exists to check them. Only paths a short list can name are here.
- *   - `full-matrix`: the Windows set (`windows-tests`) and the macOS job. Platform-dependent code
- *     is spread across the packages, so no list names it and only `shouldRunEveryJob` selects
- *     these.
+ *   - `windows-set` (`windows-tests`) and `macos`: platform-dependent code is spread across the
+ *     packages, so no list names it and only `shouldRunEveryJob` selects these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     tests run. The image also copies every package, which is why the push builds it.
  *   - `serve-binary`: the scripts that build and compile the release binaries, the docs they embed, and the release smoke entry
  *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
-  'full-matrix': [],
+  'windows-set': [],
+  macos: [],
   'docker-build': [
     'Dockerfile',
     '.dockerignore',
@@ -507,7 +506,8 @@ function githubApi(env: NodeJS.ProcessEnv = process.env): GitHubGet {
 
 const MODES = {
   '--workspace-tests': 'workspace',
-  '--full-matrix': 'full-matrix',
+  '--windows-set': 'windows-set',
+  '--macos': 'macos',
   '--docker-build': 'docker-build',
   '--serve-binary': 'serve-binary',
   '--windows-full-suite': 'windows-full-suite',
@@ -515,34 +515,41 @@ const MODES = {
 } as const;
 export type Mode = 'suite' | (typeof MODES)[keyof typeof MODES];
 
-/** The modes a dispatch runs only on request, each named after the `test.yml` input that asks. */
-const OPT_IN_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
-
 /**
  * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only checks
  * (the `// @archon-test-scheduled` files on Linux and the Windows schedule tick). A push to `dev` runs the Windows set
- * (`full-matrix`) instead of the first, because on a slow runner the whole suite failed mostly on
+ * (`windows-set`) instead of the first, because on a slow runner the whole suite failed mostly on
  * timing, not on Windows behaviour (#5926), and skips the second, which is too slow for every
  * merge. `main` keeps both because a release has no scheduled run of its own. `dev` gets both
  * once a day from the schedule (`scheduleDecision`). A pull request runs them when its change
- * runs every job, because such a change can break them; a dispatch runs each when its input of
- * the same name asks.
+ * runs every job, because such a change can break them; a dispatch always runs them.
  */
 const MAIN_PUSH_ONLY_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
 const MAIN_REF = 'refs/heads/main';
 
+/** The `test.yml` dispatch input that leaves out what a pull request's own run covers. */
+export const ONLY_SKIPPED_INPUT = 'only-what-pull-requests-skip';
+
 /**
- * A manual dispatch runs every job on every platform, and the opt-in checks only when their
- * input asks. The event file carries a boolean input as `true` or the string `"true"`; any
- * other value but `false`, `"false"` or an absent input is a wiring bug, so it throws rather
- * than publish a guess.
+ * The modes `ONLY_SKIPPED_INPUT` leaves out: the Linux tests, which the pull request runs, and the
+ * Windows set, whose files and checks the whole suite on Windows runs too. (`static` has no mode;
+ * its `if` reads the input.)
+ */
+const LEFT_OUT_MODES: ReadonlySet<Mode> = new Set(['suite', 'workspace', 'windows-set']);
+
+/**
+ * A manual dispatch runs every job on every platform, as a push to `main` does, unless
+ * `ONLY_SKIPPED_INPUT` asks for less. The event file carries a boolean input as `true` or the
+ * string `"true"`; any other value but `false`, `"false"` or an absent input is a wiring bug, so
+ * it throws rather than publish a guess.
  */
 export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
-  if (!OPT_IN_MODES.has(mode)) return true;
-  const value = event.inputs?.[mode];
-  if (value === true || value === 'true') return true;
-  if (value === undefined || value === false || value === 'false') return false;
-  throw new Error(`The dispatch input ${mode} is ${JSON.stringify(value)}, not a boolean`);
+  const value = event.inputs?.[ONLY_SKIPPED_INPUT];
+  if (value === undefined || value === false || value === 'false') return true;
+  if (value === true || value === 'true') return !LEFT_OUT_MODES.has(mode);
+  throw new Error(
+    `The dispatch input ${ONLY_SKIPPED_INPUT} is ${JSON.stringify(value)}, not a boolean`
+  );
 }
 
 export type ScheduleCoverage = { covered: boolean; why: string };
@@ -607,7 +614,8 @@ const PREDICATES: Record<Mode, (files: Iterable<string>) => boolean> = {
     const changed = [...files];
     return shouldRunWorkspaceTests(changed, workspaceTestInputs(process.cwd(), changed));
   },
-  'full-matrix': files => shouldRunPushOnlyJob('full-matrix', files),
+  'windows-set': files => shouldRunPushOnlyJob('windows-set', files),
+  macos: files => shouldRunPushOnlyJob('macos', files),
   'docker-build': files => shouldRunPushOnlyJob('docker-build', files),
   'serve-binary': files => shouldRunPushOnlyJob('serve-binary', files),
   'windows-full-suite': () => false,

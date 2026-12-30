@@ -11,6 +11,7 @@ import {
   changedFilesBetween,
   coverageFromScheduledRuns,
   dispatchDecision,
+  ONLY_SKIPPED_INPUT,
   namedFiles,
   packRunnerInputs,
   pullRequestRange,
@@ -315,7 +316,7 @@ describe('test-suite change decision', () => {
       runDecision(trackTempRoot, 'push', { ref }, process.cwd(), [mode]).stdout;
 
     expect(decide('refs/heads/dev', '--windows-full-suite')).toBe('false');
-    expect(decide('refs/heads/dev', '--full-matrix')).toBe('true');
+    expect(decide('refs/heads/dev', '--windows-set')).toBe('true');
     expect(decide('refs/heads/main', '--windows-full-suite')).toBe('true');
     expect(decide('refs/heads/dev', '--scheduled-tests')).toBe('false');
     expect(decide('refs/heads/main', '--scheduled-tests')).toBe('true');
@@ -624,44 +625,42 @@ describe('pack selection', () => {
   });
 
   test.each([
-    [undefined, { 'windows-full-suite': 'false' }, 'true'],
-    ['--workspace-tests', { 'windows-full-suite': 'false' }, 'true'],
-    ['--full-matrix', {}, 'true'],
-    ['--windows-full-suite', {}, 'false'],
-    ['--windows-full-suite', { 'windows-full-suite': 'true' }, 'true'],
-    ['--scheduled-tests', {}, 'false'],
-    ['--scheduled-tests', { 'scheduled-tests': 'true' }, 'true'],
-    ['--docker-build', {}, 'true'],
-    ['--serve-binary', {}, 'true'],
-  ])('a dispatch with %s and inputs %j decides %s', (mode, inputs, expected) => {
-    const result = runDecision(
-      track,
-      'workflow_dispatch',
-      { inputs },
-      process.cwd(),
-      mode ? [mode] : []
-    );
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe(expected);
+    ['suite', false],
+    ['workspace', false],
+    ['windows-set', false],
+    ['macos', true],
+    ['windows-full-suite', true],
+    ['scheduled-tests', true],
+    ['docker-build', true],
+    ['serve-binary', true],
+  ] as const)(
+    'a dispatch runs %s, and with only what pull requests skip: %s',
+    (mode, whenOnlySkipped) => {
+      const asked = (value: unknown) =>
+        dispatchDecision(mode, { inputs: { [ONLY_SKIPPED_INPUT]: value } });
+      expect(dispatchDecision(mode, { inputs: null })).toBe(true);
+      expect(asked('false')).toBe(true);
+      expect(asked('true')).toBe(whenOnlySkipped);
+      expect(asked(true)).toBe(whenOnlySkipped);
+      expect(() => asked('yes')).toThrow('not a boolean');
+    }
+  );
+
+  test('the script reads the dispatch input from the event file', () => {
+    const inputs = { [ONLY_SKIPPED_INPUT]: 'true' };
+    const decide = (...args: string[]) =>
+      runDecision(track, 'workflow_dispatch', { inputs }, process.cwd(), args).stdout;
+    expect(decide()).toBe('false');
+    expect(decide('--macos')).toBe('true');
   });
 
-  test('a dispatch input that is not a boolean is fatal', () => {
-    const asked = (value: unknown) =>
-      dispatchDecision('scheduled-tests', { inputs: { 'scheduled-tests': value } });
-    expect(() => asked('yes')).toThrow('not a boolean');
-    expect(asked(true)).toBe(true);
-  });
-
-  test('every opt-in mode has the boolean dispatch input of its name in test.yml', () => {
+  test('the dispatch input is declared in test.yml, off by default', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')
     ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
-    for (const mode of ['windows-full-suite', 'scheduled-tests']) {
-      expect(workflow.on.workflow_dispatch.inputs[mode]).toMatchObject({
-        type: 'boolean',
-        default: false,
-      });
-    }
+    expect(workflow.on.workflow_dispatch.inputs).toEqual({
+      [ONLY_SKIPPED_INPUT]: expect.objectContaining({ type: 'boolean', default: false }),
+    });
   });
 });
 
@@ -669,7 +668,8 @@ describe('what a pull request leaves to the push', () => {
   const track = trackTempRoots();
   const runner = packRunnerInputs(resolve(import.meta.dir, '..'));
   const MODES = [
-    '--full-matrix',
+    '--windows-set',
+    '--macos',
     '--windows-full-suite',
     '--scheduled-tests',
     '--docker-build',
@@ -710,9 +710,8 @@ describe('what a pull request leaves to the push', () => {
     expect(shouldRunPushOnlyJob('docker-build', ['packages/core/src/index.ts'])).toBe(false);
     // No path list names platform-dependent code, so only a run of every job has the Windows
     // legs and the macOS job.
-    expect(shouldRunPushOnlyJob('full-matrix', ['Dockerfile', 'packages/paths/src/a.ts'])).toBe(
-      false
-    );
+    for (const mode of ['windows-set', 'macos'] as const)
+      expect(shouldRunPushOnlyJob(mode, ['Dockerfile', 'packages/paths/src/a.ts'])).toBe(false);
   });
 
   test('the script decides a pull request from its diff', () => {
@@ -750,21 +749,24 @@ describe('what a pull request leaves to the push', () => {
     };
 
     expect(decide('packages/core/db.ts')).toEqual({
-      '--full-matrix': 'false',
+      '--windows-set': 'false',
+      '--macos': 'false',
       '--windows-full-suite': 'false',
       '--scheduled-tests': 'false',
       '--docker-build': 'false',
       '--serve-binary': 'false',
     });
     expect(decide('Dockerfile')).toEqual({
-      '--full-matrix': 'false',
+      '--windows-set': 'false',
+      '--macos': 'false',
       '--windows-full-suite': 'false',
       '--scheduled-tests': 'false',
       '--docker-build': 'true',
       '--serve-binary': 'false',
     });
     expect(decide('.github/workflows/test.yml')).toEqual({
-      '--full-matrix': 'true',
+      '--windows-set': 'true',
+      '--macos': 'true',
       '--windows-full-suite': 'true',
       '--scheduled-tests': 'true',
       '--docker-build': 'true',
@@ -784,7 +786,14 @@ describe('a scheduled run', () => {
   const RUNS = `actions/workflows/test.yml/runs?event=schedule&head_sha=${HEAD}&status=completed`;
   const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/9';
   const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests'];
-  const OTHER_MODES: Mode[] = ['suite', 'workspace', 'full-matrix', 'docker-build', 'serve-binary'];
+  const OTHER_MODES: Mode[] = [
+    'suite',
+    'workspace',
+    'windows-set',
+    'macos',
+    'docker-build',
+    'serve-binary',
+  ];
 
   const coverage = (answer: unknown) =>
     coverageFromScheduledRuns(HEAD, async path => {
