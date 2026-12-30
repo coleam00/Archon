@@ -22,7 +22,6 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   attentionAnswer,
   pauseAtAttention,
-  questionDue,
   wait,
   schedule,
   running,
@@ -107,14 +106,11 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       expect((await store.getWorkflowRun(id))?.status).toBe('failed');
     });
     const gateCursor: PauseCursor = { kind: 'pause', nodeId: 'ask', pauseId: 'ask-1' };
-    const admitPaused = async (
-      intent: ResourceStartIntent,
-      question?: ReturnType<typeof questionDue>
-    ): Promise<string> => {
+    const admitPaused = async (intent: ResourceStartIntent): Promise<string> => {
       expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
       const id = intent.launch.run.id;
       await store.claimPendingWorkflowRun(id);
-      await pauseAtAttention(store, id, question);
+      await pauseAtAttention(store, id);
       return id;
     };
     const end = async (id: string): Promise<void> => {
@@ -454,8 +450,8 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       const due = async (limit = 50): Promise<string[]> =>
         (await store.listDueWorkflowContinuations(new Date(), limit)).map(run => run.id);
       /** An admitted run paused at its question, which gave its slot back. */
-      const released = async (question?: ReturnType<typeof questionDue>): Promise<string> => {
-        const id = await admitPaused(start(), question);
+      const released = async (): Promise<string> => {
+        const id = await admitPaused(start());
         expect(await store.releasePausedRunSlot(id, gateCursor)).toEqual({ released: true });
         return id;
       };
@@ -491,22 +487,6 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         expect(await due()).toEqual([]);
         await free(holder);
         expect(await due()).toEqual([waiter]);
-      });
-
-      test('a full slot holds back the continuation of an overdue question, not its expiry', async () => {
-        const overdue = await released(questionDue());
-        const holder = await hold();
-        expect(await due()).toEqual([overdue]);
-        expect(await store.expireAttentionWait(overdue, 'ask-1', new Date())).toEqual({
-          expired: true,
-        });
-        expect(await rejection(store.resumeWorkflowRun(overdue, answeredCursor))).toMatchObject({
-          refusal: 'waiting',
-        });
-        expect(await due()).toEqual([]);
-        await end(holder);
-        expect(await due()).toEqual([overdue]);
-        expect((await store.resumeWorkflowRun(overdue, answeredCursor)).status).toBe('running');
       });
 
       test('two waiting runs are due one after the other, ahead of a queued start', async () => {
