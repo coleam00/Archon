@@ -1,6 +1,12 @@
 import type { CliReaders } from '../utils/command-host';
+import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
-import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
+import {
+  elsewhereFacts,
+  unfinishedSubRuns,
+  waitedOnElsewhere,
+} from '@archon/workflows/owner-observation';
+import { needsOwnProcess } from '@archon/workflows/run-attention-resolution';
 import { readChildBlock } from '@archon/workflows/schemas/child-block';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
@@ -144,9 +150,16 @@ export async function workflowGetCommand(
   }
 
   const limit = await readRunLimit(host.deps.store, run);
+  const quietElsewhere = await waitedOnElsewhere(host.deps.store, run, Date.now());
+  const elsewhere = quietElsewhere === null ? null : elsewhereFacts(run, quietElsewhere);
   // Read from the children, not from the wait, so a sub-run's own sub-runs are named too.
-  const subRuns =
-    readChildBlock(run) === undefined ? [] : await unfinishedSubRuns(host.deps.store, run);
+  const isBlockedOnChildren = readChildBlock(run) !== undefined;
+  const subRuns = isBlockedOnChildren ? await unfinishedSubRuns(host.deps.store, run) : [];
+  const blockedParentOwnerLost =
+    isBlockedOnChildren &&
+    subRuns.length === 0 &&
+    (await needsOwnProcess(host.deps.store, run)) &&
+    (await observeRunOwner(host.deps.store, run)) === 'unreachable';
   const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
   printRunDetail(run, {
     ...detail,
@@ -154,6 +167,8 @@ export async function workflowGetCommand(
     throughput: throughputReport,
     capacityWait: capacityWait ?? undefined,
     subRuns,
+    elsewhere,
+    blockedParentOwnerLost,
   });
   return 0;
 }

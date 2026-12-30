@@ -47,8 +47,12 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
-import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
-import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
+import {
+  blockedParentLines,
+  ownerElsewhereLines,
+  waitedElsewhereText,
+} from '@archon/workflows/owner-elsewhere-text';
+import type { ElsewhereFacts, UnfinishedSubRun } from '@archon/workflows/owner-observation';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
@@ -86,12 +90,36 @@ function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   }
 }
 
+/**
+ * Attention lines shared by `workflow get` and `workflow status`: a quiet sub-run on another host
+ * prints its `owner_elsewhere` lines (stalls give way to it, matching `workflow attention`), and
+ * a paused parent blocked on sub-runs delegates to `blockedParentLines`.
+ */
+function inspectAttentionLines(
+  run: WorkflowRun,
+  limit: LimitFailure | undefined,
+  subRuns: readonly UnfinishedSubRun[],
+  elsewhere: ElsewhereFacts | null | undefined,
+  blockedParentOwnerLost: boolean | undefined
+): string[] {
+  if (elsewhere) return ownerElsewhereLines(elsewhere);
+  const ownerLost = blockedParentOwnerLost ? { runId: run.id } : undefined;
+  return runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit, block =>
+    blockedParentLines(block, subRuns, ownerLost)
+  );
+}
+
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
   notice?: RecordedWorkflowNotice,
-  owner?: RunOwnerObservation | null
+  owner?: RunOwnerObservation | null,
+  inspect?: {
+    elsewhere?: ElsewhereFacts | null;
+    subRuns?: readonly UnfinishedSubRun[];
+    blockedParentOwnerLost?: boolean;
+  }
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
@@ -105,9 +133,16 @@ export async function printStatusRun(
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   const limit = await readRunLimit(host.deps.store, run);
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
+  const attentionLines = inspectAttentionLines(
+    run,
+    limit,
+    inspect?.subRuns ?? [],
+    inspect?.elsewhere,
+    inspect?.blockedParentOwnerLost
+  );
+  for (const line of attentionLines) console.log(`  ${line}`);
   printEventWaitLine(run);
-  await printStallMessages(host, run);
+  if (!inspect?.elsewhere) await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printDefinitions(run);
@@ -587,6 +622,10 @@ export function printRunDetail(
     capacityWait?: CapacityWait;
     /** The unfinished sub-runs of a run paused on them; none for any other run. */
     subRuns: readonly UnfinishedSubRun[];
+    /** Facts for a running sub-run whose process went quiet on another host (`waitedOnElsewhere`). */
+    elsewhere?: ElsewhereFacts | null;
+    /** True when a paused parent's sub-runs have all ended and its own owner is unreachable. */
+    blockedParentOwnerLost?: boolean;
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -657,15 +696,19 @@ function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): vo
  */
 function printRunPauseLines(
   run: WorkflowRun,
-  { limit, capacityWait, subRuns }: Parameters<typeof printRunDetail>[1]
+  {
+    limit,
+    capacityWait,
+    subRuns,
+    elsewhere,
+    blockedParentOwnerLost,
+  }: Parameters<typeof printRunDetail>[1]
 ): void {
   if (capacityWait) {
     for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
     return;
   }
-  const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit, block =>
-    blockedParentLines(block, subRuns)
-  );
+  const lines = inspectAttentionLines(run, limit, subRuns, elsewhere, blockedParentOwnerLost);
   for (const line of lines) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;

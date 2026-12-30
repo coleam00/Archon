@@ -81,14 +81,24 @@ export function resumedOverElsewhereLines(subRuns: readonly UnfinishedSubRun[]):
 }
 
 /**
- * What `workflow get` says of a run blocked on sub-runs (`block`): the text every surface has
- * for it, then each unfinished sub-run. While the process of one is quiet on another host,
- * nobody can say that the run goes on by itself, so that text gives way.
+ * What `workflow get` and `workflow status` say of a run blocked on sub-runs (`block`): the text
+ * every surface has for it, then each unfinished sub-run. When all sub-runs have ended and the
+ * parent's own owner is gone (`ownerLost`), or while a sub-run's process is quiet on another
+ * host, nobody can say that the run goes on by itself, so that text gives way.
  */
 export function blockedParentLines(
   block: Parameters<typeof childBlockLines>[0],
-  subRuns: readonly UnfinishedSubRun[]
+  subRuns: readonly UnfinishedSubRun[],
+  ownerLost?: { runId: string }
 ): string[] {
+  if (ownerLost !== undefined) {
+    const resume = spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', ownerLost.runId);
+    const abandon = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', ownerLost.runId);
+    return [
+      `Paused at '${block.nodeId}', but its sub-runs have ended and its owner is gone.`,
+      `Continue it: ${resume}, or end it: ${abandon}`,
+    ];
+  }
   const isQuiet = subRuns.some(subRun => subRun.elsewhere?.quiet === true);
   return [
     ...(isQuiet
