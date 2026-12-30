@@ -117,6 +117,7 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
       priority: false,
       unchecked: expect.arrayContaining([
         expect.stringContaining('registered'),
+        expect.stringContaining('project directory and the workflow exist'),
         expect.stringContaining('delivery id'),
       ]),
     },
@@ -127,7 +128,11 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
       item: { kind: 'none' },
       deliveryId: null,
       priority: false,
-      unchecked: expect.arrayContaining([expect.stringContaining('run-as user')]),
+      unchecked: expect.arrayContaining([
+        expect.stringContaining('run-as user'),
+        // BINDING names a directory and a workflow that are not there.
+        expect.stringContaining('project directory and the workflow exist'),
+      ]),
     },
   ]);
   const printed = formatDryRunTrace(result);

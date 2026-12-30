@@ -50,14 +50,14 @@ function uncheckedOf({
     target.kind === 'rule'
       ? 'whether the rule is registered in that project, and what its file says'
       : "whether the file's run-as user exists",
-    'whether the workflow takes these inputs',
+    'whether the project directory and the workflow exist, and whether the workflow takes these inputs',
     ...(item.kind === 'unsettled'
       ? [
           `which item the start is on${priority ? ', and whether there is one to give priority' : ''}`,
         ]
       : []),
     ...(deliveryId === null ? [] : ['whether the delivery id was used before']),
-    'whether the start would be admitted (holds, limits, overlap)',
+    'whether the start could be prepared, and would be admitted (holds, limits, overlap)',
   ];
 }
 
