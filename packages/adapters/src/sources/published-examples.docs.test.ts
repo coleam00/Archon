@@ -67,8 +67,9 @@ test('every source and binding on the event sources page is valid for its source
   expect(bound.size).toBe(sources.length);
 });
 
-test('every pack binding on the items and stages page is valid', () => {
-  const declared = blocks('guides/items-and-stages.md', 'yaml')
+test('every pack binding on the pages about stages and asks is valid', () => {
+  const declared = ['guides/items-and-stages.md', 'guides/asks.md']
+    .flatMap(page => blocks(page, 'yaml'))
     .map(block => Bun.YAML.parse(block) as Record<string, unknown>)
     .map(block => (block.bindings ?? block) as Record<string, unknown>)
     .filter(block => Object.values(block).every(value => Object(value).workflow !== undefined));
@@ -79,8 +80,8 @@ test('every pack binding on the items and stages page is valid', () => {
     });
 });
 
-test('the asks a shell stage prints on the items and stages page are valid', () => {
-  const printed = files('guides/items-and-stages.md').filter(output => 'asks' in output);
+test('the asks a shell stage prints on the asks page are valid', () => {
+  const printed = files('guides/asks.md').filter(output => 'asks' in output);
   expect(printed).toHaveLength(1);
   for (const { asks } of printed) expect(parseItemAsks(asks)).toHaveProperty('asks');
 });
