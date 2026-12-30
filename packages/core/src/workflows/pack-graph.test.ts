@@ -84,6 +84,7 @@ async function fixture(packIn: 'project' | 'source') {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => null,
     githubDeps: () => ({ store: { getCodebase: async () => null } }),
     triggersDirectory: () => triggers,

@@ -18,7 +18,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { operatorOperationCommand } from '../commands/operator-operations';
-import { triggerCommand } from '../commands/trigger';
+import { startCommand } from '../commands/start';
 import * as workflowCommands from '../commands/workflow';
 import {
   runWorkflowGet,
@@ -216,7 +216,7 @@ export async function registerProject(f: Fixture, folder = true): Promise<void> 
   expect(registered, registered.output + registered.error).toMatchObject({ code: 0 });
 }
 /**
- * The starts handed off and not yet executed, each as its `trigger execute <request> --host
+ * The starts handed off and not yet executed, each as its `start execute <request> --host
  * <host>` would, on one file host of their own, with the starts their ends hand off, until
  * none is left. Its code is the first non-zero executor's.
  */
@@ -230,7 +230,7 @@ async function executeStarts(): Promise<Result> {
       start = queuedStarts().find(({ requestId }) => !executed.has(requestId))
     ) {
       executed.add(start.requestId);
-      const status = await triggerCommand(host, 'execute', [start.requestId], {
+      const status = await startCommand(host, 'execute', [start.requestId], {
         host: start.hostId,
       });
       if (code === 0 && typeof status === 'number') code = status;

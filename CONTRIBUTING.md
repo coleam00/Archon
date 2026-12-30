@@ -108,6 +108,12 @@ change's commits:
 `Ratchet-Allow: <path>` for a file's length, `Ratchet-Allow: <path>:<function>` for a function,
 using the names the failure prints.
 
+The same command holds the docs site. An operator page may not grow above 3,000 words, nor all of
+them together above 100,000 (`upgrading/`, `contributing/`, `brand/` and generated pages are
+exempt); waive either with `Ratchet-Allow: <page path>` or
+`Ratchet-Allow: packages/docs-web/src/content/docs`, and give the reason in that commit's message.
+It also fails on an internal link to a page or heading that does not exist, which no trailer waives.
+
 The SDK check reads exported types from installed provider SDK declarations and scans
 tracked and untracked TypeScript sources outside `packages/providers/`. Import SDK
 types instead of declaring copies. Independent same-name types and necessary SDK-free
@@ -165,11 +171,21 @@ Docker, the built binaries and the scheduled-only files. A stage starts only whe
 it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
 schedule and a dispatch run every stage whatever failed.
 
-To run every job on a branch before it merges, for example when a change touches path
-handling, process spawning or anything else that differs on Windows or macOS, dispatch the
-workflow on the branch: `gh workflow run test.yml --ref <branch>`. The results appear in the
-pull request's checks. A dispatch runs the Windows set; add `-f windows-full-suite=true` for
-the whole suite on Windows, as a push to `main` runs it. Dispatching needs write access, and the branch must be in this
+To run what a pull request skips before it merges, for example when a change touches path
+handling, process spawning or anything else that differs on Windows or macOS, start
+`before-merge.yml` on the branch:
+
+```bash
+gh workflow run before-merge.yml --ref <branch>
+```
+
+That run starts the whole suite on Windows, the macOS job, `docker-build`, `serve-binary` and the
+scheduled-only checks at once. It leaves out `static` and the Linux test jobs, which the pull request
+runs itself, and `windows-set`, which the whole suite on Windows contains. Its checks appear on the
+pull request as `Only what pull requests skip / <job>`: the change is verified when that run and the
+pull request's own `Test Suite` are both green. A newer start on the branch replaces the older one.
+The branch must contain `before-merge.yml`. To run every job instead, as a push to `main` does,
+dispatch `test.yml` on the branch. Dispatching needs write access, and the branch must be in this
 repository, so on a pull request from a fork a maintainer decides whether to push the branch
 here and dispatch it. A break that only another platform shows otherwise appears in the push
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
@@ -179,18 +195,17 @@ A Windows schedule tick runs end to end in its own workflow, `windows-schedule-t
 pull request that changes a file the tick runs through, as its `paths:` list names them, and on
 dispatch. The Test Suite also runs it as `windows-schedule-tick` wherever it runs the
 scheduled-only checks: daily on `dev`, on a push to `main`, on a pull request whose change runs
-every job, and on a dispatch with `-f scheduled-tests=true`. That daily run catches a change to a
+every job, and on a dispatch. That daily run catches a change to a
 file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
 It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
 hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
-count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
-`.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
-Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown page a test file names to run the suite, even when the mention is
-only in a comment. The test may name the page by its repository path, relative to the test file, or
+count as prose unless a test file names the page, `isPackMarkdown` matches it (pack `commands/` and
+`.shared/` documents), or `BUILD_INPUTS` lists it (bundled skills, generated docs, the docs
+manifest). `markdownNamedByTests` finds the pages tests name on each run, even when the mention is
+only in a comment, so a new page a test reads needs no entry. The test may name the page by its repository path, relative to the test file, or
 by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
 Bare filenames such as `README.md`, and paths split at any other folder
 (`join(root, 'docs', 'page.md')`), are not detected.
@@ -244,8 +259,7 @@ another: a blank line, a block comment or an import before the marker hides it. 
 has both, `// @archon-test-isolated` stays on line 1 and the Windows marker follows it;
 discovery refuses the isolation directive anywhere else in those leading lines. Every other test
 runs on Windows only on a push to `main`, in the daily scheduled run on `dev`, on a pull
-request whose change runs every job (see `EVERY_JOB_INPUTS` above), or on a dispatch with
-`windows-full-suite=true`. Most of those prove nothing Linux does not, but not all: a Windows
+request whose change runs every job (see `EVERY_JOB_INPUTS` above), or on a dispatch. Most of those prove nothing Linux does not, but not all: a Windows
 branch in an unmarked file, such as an assertion whose expected value differs on Windows, is
 not checked by a push to `dev`, only by the next scheduled run. When that branch
 is what the test is about, move the case into a marked file.
@@ -277,9 +291,8 @@ CLI processes, real git, a real provider binary), mark it `// @archon-test-sched
 like the Windows marker. A normal run (`bun run test`, `check:changed`, the test jobs of a pull
 request or a push to `dev`) skips the marked files and prints how many it skipped. The
 `scheduled-tests` job runs them on Linux in the daily scheduled run on `dev`, on a push to
-`main`, on a pull request whose change runs every job, and on a dispatch with
-`-f scheduled-tests=true`; a failure there reaches the scheduled failure issue. Run the set
-with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, runs as usual.
+`main`, on a pull request whose change runs every job, and on a dispatch; a failure there reaches the scheduled failure issue. Run the set
+with `bun run test --scheduled`; it runs one file at a time. A marked file you name, `bun run test <path>`, runs as usual.
 
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
@@ -294,7 +307,7 @@ drop; never run destructive verification against a configured live database.
 | CI job | Needs | Run it yourself |
 | --- | --- | --- |
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
-| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
+| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/cli test src/commands/state-update-race.postgres.integration.spec.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |

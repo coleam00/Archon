@@ -2,7 +2,6 @@
  * Routes for `archon workflow <subcommand>`: one function per subcommand, each
  * mapping parsed argv onto the workflow command module.
  */
-import { unknownWorkflowSubcommand } from '../dispatch-guards';
 import type { CliCommandHost } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
@@ -71,8 +70,8 @@ export async function runWorkflowTypes({
 }
 
 /**
- * The loading every gated workflow subcommand and operator operation shares, unknown
- * subcommands included. Its flags were checked before dispatch (`rejectFlags`).
+ * The loading every gated workflow subcommand and operator operation shares. Its words and
+ * flags were checked before dispatch (`rejectFlags`).
  */
 export async function loadWorkflowCommands(ctx: CliRouteContext): Promise<WorkflowCommandRoute> {
   const commands = await loadRoute(() => import('../commands/workflow'), {
@@ -277,13 +276,14 @@ export async function runWorkflowAttention(
   });
 }
 
-export async function runWorkflowNotice(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, commands } = route;
+export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit> {
+  const { positionals, values, json, commands } = await loadWorkflowCommands(ctx);
   const text = positionals[2];
   if (text === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_NOTICE_USAGE);
+  const { createNodeCommandHost } = await import('../utils/command-host');
   return await commands.workflowNoticeCommand(
-    route.host,
+    await createNodeCommandHost(process.env),
     text,
     (values.label as string[] | undefined) ?? [],
     json
@@ -323,15 +323,7 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<PlainExit
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';
 
 export async function runWorkflowEvent(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, effectiveCwd, commands } = route;
-  const action = positionals[2];
-  if (action !== 'emit') {
-    const problem =
-      action === undefined
-        ? 'Missing workflow event subcommand'
-        : `Unknown workflow event subcommand: ${action}`;
-    return await fail(false, `${problem}\nAvailable: emit`);
-  }
+  const { values, effectiveCwd, commands } = route;
   const runId = values['run-id'] as string | undefined;
   const eventType = values.type as string | undefined;
   if (!runId) {
@@ -362,12 +354,4 @@ function parseEventData(rawData: string | undefined): Record<string, unknown> | 
     );
     return undefined;
   }
-}
-
-/** The dispatch's fallback; `rejectFlags` refuses an unknown subcommand before it is reached. */
-export async function runUnknownWorkflowSubcommand({
-  subcommand,
-  json,
-}: Pick<CliRouteContext, 'subcommand' | 'json'>): Promise<PlainExit> {
-  return await fail(json, unknownWorkflowSubcommand(subcommand));
 }

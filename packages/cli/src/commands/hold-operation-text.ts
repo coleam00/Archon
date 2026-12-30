@@ -16,6 +16,7 @@ import {
   type HoldAllow,
   type HoldUntil,
 } from '@archon/workflows/schemas/hold';
+import { startText } from '@archon/workflows/start-commands';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
@@ -54,6 +55,10 @@ function openedLines(
   },
   done: string
 ): string[] {
+  // A drain that did not run covered no host, so an undrained one may be this install's.
+  const why = result.failures.some(failure => failure.notRun)
+    ? '.'
+    : ", which this install does not drain; each host's own drain starts it (archon trigger drain --host <host> where it runs).";
   return [
     ...(result.drainedHosts.length === 0
       ? []
@@ -61,13 +66,11 @@ function openedLines(
     ...queuedStartDrainLines(result, done),
     ...(result.undrainedHosts.length === 0
       ? []
-      : [
-          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which this install does not drain; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
-        ]),
+      : [`Work waits on host(s) ${result.undrainedHosts.join(', ')}${why}`]),
     ...result.stillHeld.map(
       start =>
         `Still held: ${start.workflow ?? '(unreadable)'} ${
-          start.kind === 'trigger' ? `receipt ${start.receiptId}` : `request ${start.requestId}`
+          start.kind === 'trigger' ? startText(start) : `start ${start.requestId}`
         }, by ${describeHolds(start.holds)}.`
     ),
   ];
@@ -115,7 +118,8 @@ export const HOLD_OPERATION_TEXT: {
               allow =>
                 `Removed the allow: ${describeHold(allow.excepts)} keeps ${describeHoldScope(allow.target)} again.`
             );
-      return [...lines, ...openedLines(result, 'The hold is withdrawn')].join('\n');
+      const done = result.withdrawn === 'hold' ? 'The hold is withdrawn' : 'The allow is removed';
+      return [...lines, ...openedLines(result, done)].join('\n');
     },
   },
   holdList: {

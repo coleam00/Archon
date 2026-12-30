@@ -30,7 +30,8 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  *
  * `needs` says only what someone must do:
  * - `answer`: an item that takes an answer.
- * - `look`: an item nothing can describe; a usage-limit wait, which the operator may end
+ * - `look`: an item nothing can describe; a sub-run whose process is on another host and was not
+ *   seen for a while; a usage-limit wait, which the operator may end
  *   sooner by changing the credential or the limit; a stalled stream, whose turn only the
  *   operator ends; a run that failed, completed with a
  *   failed outcome, or lost its owner; work that waits for a waker while none passes; and a
@@ -75,10 +76,12 @@ export function attentionWatchReader(
           case 'usage_limited_start':
           case 'no_waker':
           case 'unread_trigger_files':
+          case 'overdue_clock':
           case 'event_sources':
           case 'container_leaked':
           case 'usage_limit':
           case 'stalled':
+          case 'owner_elsewhere':
             shown.add(line.item.ref);
             return { needs: 'look' };
           case 'stopping':

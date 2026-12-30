@@ -72,7 +72,7 @@ Let `until_bash` change nothing but files in `$ARTIFACTS_DIR`. It does not run i
 
 ## When the rounds run out
 
-`max_iterations` is required. Reaching it fails the node. Set `on_exhausted: complete` when running out is a normal ending: the node then completes with the output of the last round, and a later node tests the field that never became true. A round that fails still fails the node.
+`max_iterations` is required. Reaching it fails the node. Set `on_exhausted: complete` when running out is a normal ending: the node then completes with the output of the last round, and a later node tests the field that never became true. [Two agents disagree, then an operator decides](/guides/agree-or-ask/) is a complete example. A round that fails still fails the node.
 
 ## What a loop gives back
 
@@ -165,12 +165,20 @@ nodes:
 - The question must be the one last node, with every other node leading to it.
 - `until_bash` must read the answer. Otherwise the answers never end the loop, and validation warns.
 - `$notes.output` is the draft, not the answer.
-- An answer always allows one more round, even past `max_iterations`.
+- An answer always allows one more round, even past `max_iterations`. A question that [expired](/guides/waits/#when-nobody-answers-in-time) does not. Let `until_bash` accept `expired` if the loop should end on it.
 - To ask only when needed, give the question a `when:` and let `until_bash` test a field of the work. An `until_bash` that reads a skipped question fails the loop.
+
+## Pause a loop
+
+`archon workflow pause --run <run-id>` takes effect between two rounds. The running round finishes, its completion check included, and the next one starts only after `archon workflow resume`. The loop then goes on as if it had not been paused: with the output and, unless each round starts fresh, the conversation of the finished rounds.
+
+A loop inside a round of another loop, or inside an item of a list, does not stop by itself. It finishes with that round or item.
 
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Start a new run with a higher limit instead.
+`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a `loop_group` that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and use `archon workflow restart` instead.
+
+A `loop:` that failed or whose process died starts again at round one. It runs, and pays for, all its rounds again.
 
 ## Test a loop
 

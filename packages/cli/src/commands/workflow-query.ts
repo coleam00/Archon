@@ -41,7 +41,7 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
-import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
+import { awaitAdmission, missingRunLines, readRunTarget, waitingId } from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -126,7 +126,8 @@ export async function workflowStatusCommand(
 }
 
 /**
- * Block until a run needs attention, loses its owner, or reaches the caller's deadline.
+ * Block until a run needs attention, loses its owner, waits for a sub-run gone quiet on another
+ * host, or reaches the caller's deadline.
  *
  * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the
@@ -192,7 +193,7 @@ async function waitForTarget(
   if (target.kind === 'missing')
     return { resolvedId: runId, result: { kind: 'not_found', runId, start: target.start } };
   if (target.kind !== 'run') {
-    const { id } = target.request;
+    const id = waitingId(target);
     return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: target.kind } };
   }
   const { id } = target.run;
@@ -253,7 +254,7 @@ async function readTranscriptRun(
     const { lines } = await describeWaitingStart(host.deps.store, target);
     if (!follow)
       lines.push(
-        `It has no transcript until it starts. Wait for it with: archon workflow logs ${target.request.id} --follow`
+        `It has no transcript until it starts. Wait for it with: archon workflow logs ${waitingId(target)} --follow`
       );
     await writeStderr(`${lines.join('\n')}\n`);
     if (!follow) return undefined;

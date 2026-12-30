@@ -52,6 +52,7 @@ import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
 import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
+import { type BindingCheck, bindingRefusal, type IsKnownUser } from './binding-acceptance';
 import { selectStartedWorkflow } from './binding-workflow';
 import {
   readRemoteAs,
@@ -60,6 +61,7 @@ import {
   remoteWasUnreadable,
   unreadableRemoteFix,
 } from './remote-read';
+import type { OnBindingFile } from './trigger-files';
 import type { Codebase } from '../schemas/codebase';
 
 const FETCH_TIMEOUT_MS = 60_000;
@@ -577,6 +579,8 @@ export function bindingDefinitionsPlan(
 export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'> {
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
+  /** Whether a binding's run-as user is known here (`knownUserIn`), as its start asks. */
+  isKnownUser: IsKnownUser;
   /**
    * What a binding's run-as user's GitHub identity is resolved with, as its start resolves it.
    * Called only when a base is read, once per operation, so it may start a host.
@@ -627,16 +631,11 @@ function readOnce<T>(
   return started;
 }
 
-/** What a check found wrong with one binding. */
-export interface BindingCheck {
-  problems: string[];
-  /** Set when the binding is not what is broken: it replaces the binding's own fix. */
-  fix?: string;
-}
-
-/** What `discoverBindingWorkflows` reads of a binding. */
-type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
-  launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+/** What `discoverBindingWorkflows` reads of a file and its binding. */
+type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
+  binding: Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
+    launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+  };
 };
 
 /**
@@ -645,6 +644,9 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
  * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
  * is read as it is, and its run's pack settings are composed as the start composes them.
  *
+ * A binding its starts refuse (`bindingRefusal`) comes back refused before anything is read, so
+ * no one is told to give an unknown run-as user access to the remote.
+ *
  * A checkout outside git with no registered project is read as it is. When the base
  * cannot be composed and the workflow the binding starts pins itself in place, the
  * checkout is read as it is, as its start reads it. Any other composition failure comes
@@ -652,9 +654,12 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
  * back to the checkout or to the credential of the process that checks.
  */
 export async function discoverBindingWorkflows(
-  { runAsUserId, launch }: CheckedBinding,
+  file: CheckedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: BindingCheck }> {
+  const { runAsUserId, launch } = file.binding;
+  const refusal = await bindingRefusal(file.binding, deps.isKnownUser, file);
+  if (refusal !== null) return { refused: { problems: [refusal.problem], fix: refusal.fix } };
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     return discoverWorkflowsWithConfig(root, deps.loadConfig);

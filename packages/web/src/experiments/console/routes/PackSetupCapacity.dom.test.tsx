@@ -228,6 +228,7 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     drainedHosts: [],
     refusedStarts: [
       {
+        startId: 'start-1',
         receiptId: 'r-1',
         bindingId: 'timer',
         hostId: 'server-host',
@@ -239,7 +240,10 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
         lines: ['the start of hello was refused: gone.', 'start it again: retry r-1'],
       },
     ],
-    failures: [{ hostId: 'server-host', error: 'the queue did not read.' }],
+    failures: [
+      { hostId: 'server-host', error: 'the queue did not read.' },
+      { notRun: true, error: 'the settings conflict.' },
+    ],
     slot: {
       resource: 'checks',
       limit: 4,
@@ -260,6 +264,9 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
   expect(lines[2]).toContain('archon trigger drain --host server-host');
   expect(lines[2]).toEndWith('The cause: the queue did not read.');
   // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
-  expect(lines[3]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
-  expect(lines).toHaveLength(4);
+  expect(lines[3]).toBe(
+    'The drain could not run, so no waiting start was drained: the settings conflict.'
+  );
+  expect(lines[4]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
+  expect(lines).toHaveLength(5);
 });

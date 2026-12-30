@@ -33,7 +33,7 @@ const userCommands: CommandHelp[] = [
 
 const eventList = operationEntry(
   'eventList',
-  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its fire-only bindings with\ntheir command; and the watchers"
 );
 
 const eventCommands: CommandHelp[] = [
@@ -156,14 +156,28 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'fire',
-    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
+    spec: 'trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
     description: 'Record a configured start and drain its execution host',
     prints: `${ONE_DOCUMENT} the receipt with each binding and what became of its start${ON_FAILURE}`,
     scopedFlags: [
-      { spec: '--binding <file>', description: 'The binding file to fire (required)' },
+      {
+        spec: '--rule [<pack>/]<rule>',
+        description:
+          "Fire this rule of a pack: one registered in ARCHON_HOME/triggers or by an installed\ntimer. In a run, the pack may be left out: it is the calling node's",
+      },
+      {
+        spec: '--project <project>',
+        description:
+          "With --rule: the project it is registered for, by id, name or key (default in a run: the\nrun's; required outside one)",
+      },
+      {
+        spec: '--binding <file>',
+        description: 'Fire this binding file, for one no pack registered',
+      },
       {
         spec: '--delivery-id <key>',
-        description: 'Deduplicate this delivery within the configured source',
+        description:
+          'Deduplicate this delivery within the configured source: a repeat starts nothing, answers\nfor the first start, and fails when that was refused or its run failed or was cancelled',
       },
       { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
       {
@@ -197,7 +211,7 @@ const triggerCommands: HelpEntry[] = [
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
     description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
-    prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
+    prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },
   {
@@ -225,36 +239,9 @@ const triggerCommands: HelpEntry[] = [
       },
     ],
   },
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'inspect',
-    spec: 'trigger inspect <receipt-or-request-id> [--json]',
-    description: 'Show causal receipt, disposition, blockers, and recovery guidance',
-    prints: `${ONE_DOCUMENT} the receipt or the request with its run and what blocks it${ON_FAILURE}`,
-  },
   operationEntry(
-    'triggerRetry',
-    "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
-  ),
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'execute',
-    spec: 'trigger execute <request-id> --host <host-id>',
-    description: 'Explicitly claim and execute an admitted pending request',
-    prints: 'the output of the run, until it ends',
-    scopedFlags: [
-      { spec: '--host <host-id>', description: "The request's execution host (required)" },
-    ],
-  },
-  operationEntry(
-    'triggerWithdraw',
-    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
-  ),
-  operationEntry(
-    'triggerRecoverPreparation',
-    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+    'triggerRetryHandOff',
+    "Finish a stopped run's hand-off once the trigger files it could not read when it completed read again"
   ),
   {
     kind: 'command',
@@ -277,6 +264,39 @@ const triggerCommands: HelpEntry[] = [
     description: 'Print the Archon user ID to use as a binding runAsUserId',
     prints: `${ONE_DOCUMENT} the user and the install's trigger host${ON_FAILURE}`,
   },
+];
+
+const startCommands: HelpEntry[] = [
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'inspect',
+    spec: 'start inspect <start-or-receipt-id> [--json]',
+    description:
+      'Show where a start stands, what it recorded, what blocks it and how to recover it',
+    prints: `${ONE_DOCUMENT} the start with its request and run, or the receipt with every start it made${ON_FAILURE}`,
+  },
+  operationEntry(
+    'startRetry',
+    'Start a refused start again once its cause is fixed, or every message a rule refused for one fault (--same-fault)'
+  ),
+  operationEntry(
+    'startWithdraw',
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
+  ),
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'execute',
+    spec: 'start execute <start-id> --host <host-id>',
+    description: 'Run an admitted start that no process runs',
+    prints: 'the output of the run, until it ends',
+    scopedFlags: [{ spec: '--host <host-id>', description: "The start's host (required)" }],
+  },
+  operationEntry(
+    'startRecoverPreparation',
+    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+  ),
 ];
 
 export const operatorHelp: HelpGroup = {
@@ -335,6 +355,7 @@ export const operatorHelp: HelpGroup = {
       'Start configured workflows and inspect durable resource admission',
       triggerCommands
     ),
+    groupEntry('start', 'Inspect, retry, withdraw or run one start by its id', startCommands),
     groupEntry(
       'event',
       'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
@@ -493,5 +514,5 @@ export const operatorHelp: HelpGroup = {
       ],
     },
   ],
-  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands],
+  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands, ...startCommands],
 };

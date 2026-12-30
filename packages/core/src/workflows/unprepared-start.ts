@@ -1,6 +1,6 @@
 /**
  * How a start whose preparation a fault stopped goes back to pending: with the reason stored on
- * its binding (`preparation_error`), so the command that made it, `trigger inspect` and
+ * its binding (`preparation_error`), so the command that made it, `start inspect` and
  * attention all read the same one. A later try that gets past the fault clears it. A preparation
  * that refuses its start stores the refusal instead and never comes here.
  */

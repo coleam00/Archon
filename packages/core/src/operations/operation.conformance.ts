@@ -20,7 +20,7 @@ import { attentionConformance } from './attention-operations.conformance';
 import { attentionFeedConformance } from './attention-feed.conformance';
 import { attentionClaimConformance } from './attention-claim-operations.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
-import { triggerConformance } from './trigger-operations.conformance';
+import { startConformance } from './start-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
@@ -124,7 +124,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
-  triggerConformance,
+  startConformance,
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
@@ -274,7 +274,8 @@ export function runOperatorConformance(
       const { createWorkflowDeps, createWorkflowStore } = await import(
         '../workflows/store-adapter'
       );
-      const { triggerRetryDeps } = await import('./trigger-retry');
+      const { startRetryDeps } = await import('./start-retry');
+      const { handOffRetryDeps } = await import('./hand-off-retry');
       const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const namedCredentials = await import('../db/named-credentials');
@@ -305,7 +306,8 @@ export function runOperatorConformance(
           deleteProject,
         },
         // No surface starts what a retry writes here; its host's drain would.
-        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
+        ...startRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
+        ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         endTurns: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
@@ -382,10 +384,10 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases },
+        events: { bundled: {}, codebases: records.codebases, store },
         endedRuns: { store },
         runCleanup: { store },
-        triggerRepairs: { store },
+        startRepairs: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },

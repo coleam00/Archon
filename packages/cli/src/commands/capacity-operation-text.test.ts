@@ -41,6 +41,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
       drainedHosts: [],
       refusedStarts: [
         {
+          startId: 'start-1',
           receiptId: 'r-1',
           bindingId: 'timer',
           hostId: 'host-a',
@@ -78,4 +79,26 @@ test('a set whose host drain failed names the retry, and only its undrained host
     'gpu is set to 2, but the start of hello was refused: gone.\n  start it again: retry r-1'
   );
   expect(text).not.toContain('..');
+});
+
+test('a set whose failures name no host tells a drain that could not run from an unread trigger file', async () => {
+  const text = await CAPACITY_OPERATION_TEXT.capacitySet.text(
+    {
+      resource: 'gpu',
+      limit: 2,
+      previous: 1,
+      drainedHosts: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error: 'the settings conflict.' }, { error: 'bad.json: no.' }],
+      slot: null,
+      undrainedHosts: [],
+    },
+    store
+  );
+  expect(text.split('\n').slice(1)).toEqual([
+    'gpu is set to 2, but the drain after it could not run, so no waiting start was drained. Once its cause is fixed, run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.',
+    '  The cause: the settings conflict.',
+    'gpu is set to 2, but a trigger file did not read. Fix it, then run archon trigger drain --host <host> for the host it names.',
+    '  The cause: bad.json: no.',
+  ]);
 });

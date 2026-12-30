@@ -301,7 +301,7 @@ function waitingHandoffSql(params: unknown[]): string {
     sqlInList(params, [QUEUED_REQUEST_STATUS]),
   ];
   const owed = sqlInList(params, OWED_START_BINDING_STATUSES);
-  return `SELECT b.receipt_id, b.binding_id, ${fromRunId} AS from_run_id, q.id AS request_id
+  return `SELECT b.receipt_id, b.binding_id, ${fromRunId} AS from_run_id, q.id AS request_id, b.start_id
      FROM remote_agent_start_receipt_bindings b
      LEFT JOIN remote_agent_resource_start_requests q
        ON b.preparation_status = ${prepared} AND q.receipt_id = b.receipt_id
@@ -368,7 +368,7 @@ export function checkoutHoldersQuery(
   const sql = `WITH ${checkoutRunsCtes()}
      SELECT o.id AS owner_id, o.status AS owner_status,
        ${released ? 's.id' : 'NULL'} AS released_id, ${released ? 's.status' : 'NULL'} AS released_status,
-       w.receipt_id, w.binding_id, w.from_run_id, w.request_id,
+       w.receipt_id, w.binding_id, w.from_run_id, w.request_id, w.start_id,
        k.asking_run_id, k.asking_item_key, k.held_by
      FROM (SELECT 1 AS one) base
      LEFT JOIN (${owner}) o ON 1 = 1
@@ -400,6 +400,7 @@ export async function readCheckoutHolders(
     binding_id: string | null;
     from_run_id: string | null;
     request_id: string | null;
+    start_id: string | null;
     asking_run_id: string | null;
     asking_item_key: string | null;
     held_by: 'asks' | 'waits' | null;
@@ -480,6 +481,7 @@ function toWaitingHandoff(row: {
   binding_id: string | null;
   from_run_id: string | null;
   request_id: string | null;
+  start_id: string | null;
 }): Extract<WaitingHandoff, { receiptId: string }> {
   const start = {
     receiptId: String(row.receipt_id),
@@ -487,6 +489,6 @@ function toWaitingHandoff(row: {
     fromRunId: String(row.from_run_id),
   };
   return row.request_id === null
-    ? { ...start, waitingFor: 'preparation' }
+    ? { ...start, waitingFor: 'preparation', startId: row.start_id }
     : { ...start, waitingFor: 'capacity', requestId: String(row.request_id) };
 }

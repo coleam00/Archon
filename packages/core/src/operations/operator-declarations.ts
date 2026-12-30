@@ -36,6 +36,7 @@ import { operatorTokenDeclarations } from './operator-declarations/operator-toke
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
+import { startDeclarations } from './operator-declarations/start';
 import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
@@ -45,6 +46,7 @@ export const operatorDeclarations = joinDeclarations(
   waitDeclarations,
   projectDeclarations,
   isolationDeclarations,
+  startDeclarations,
   triggerDeclarations,
   eventDeclarations,
   runDeclarations,

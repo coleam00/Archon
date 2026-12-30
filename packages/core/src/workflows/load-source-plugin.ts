@@ -11,6 +11,7 @@ import {
   type ObservedOpenedIssueRead,
   sourceBellsSchema,
   sourceBindingDescriptionSchema,
+  sourceKeptHeadersSchema,
   type UnservedBinding,
   type WebhookSourcePlugin,
   type WebhookSourcePluginFactory,
@@ -154,14 +155,21 @@ export async function loadSourcePlugin(
   };
 }
 
+const keptSchema = z.object({
+  headers: sourceKeptHeadersSchema,
+  map: z.custom(value => typeof value === 'function', 'Expected a function'),
+});
+
 function loadedPlugin(plugin: WebhookSourcePlugin): LoadedPlugin {
   const described = z.array(sourceBindingDescriptionSchema).safeParse(plugin.bindings ?? []);
   const bells = sourceBellsSchema.optional().safeParse(plugin.bells);
-  if (!described.success || !bells.success)
+  const kept = keptSchema.optional().safeParse(plugin.kept);
+  if (!described.success || !bells.success || !kept.success)
     throw new Error(
       `module: the plugin describes itself wrongly: ${[
         ...(described.success ? [] : [problemsText(described.error, 'bindings')]),
         ...(bells.success ? [] : [problemsText(bells.error, 'bells')]),
+        ...(kept.success ? [] : [problemsText(kept.error, 'kept')]),
       ].join('; ')}`
     );
   const descriptions = described.data.filter(

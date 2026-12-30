@@ -69,6 +69,11 @@ describeWorkflowStoreConformance('files', async () => {
       stored.intent = '{';
       await writeFile(path, JSON.stringify(document));
     },
+    forgetStartId: async receiptId => {
+      const path = join(root, pathFor('receipts', receiptId));
+      const { startIds: _startIds, ...older } = z.looseObject({}).parse(await readJson(path));
+      await writeFile(path, JSON.stringify(older));
+    },
     terminalReports: () => [...reports],
     close: async () => {},
   };

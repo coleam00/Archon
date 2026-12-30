@@ -1,18 +1,15 @@
 /**
- * How the trigger operations (`trigger retry`, by receipt or by a stopped item's ref, and the
- * repairs `trigger withdraw` and `trigger recover-preparation`) read as CLI text. The command
- * itself is the operator table's (`./operator-operations`); a refusal prints its message.
+ * How `trigger retry-hand-off` reads as CLI text. The command itself is the operator table's
+ * (`./operator-operations`); a refusal prints its message.
  */
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import type {
-  TriggerRetryResult,
-  TriggerWithdrawResult,
+  HandOffRetryResult,
   triggerOperationEntries,
 } from '@archon/core/operations/trigger-operations';
-import { snapshotNote } from '@archon/core/operations/trigger-retry';
-import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
-import { OPERATION_EXITS } from '../utils/exit-codes';
+import { startLines } from './start-operation-text';
 
 type TriggerEntries = typeof triggerOperationEntries;
 
@@ -20,59 +17,11 @@ type TriggerEntries = typeof triggerOperationEntries;
 export const TRIGGER_OPERATION_TEXT: {
   [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name], Name>;
 } = {
-  triggerRetry: {
-    text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
-  },
-  triggerWithdraw: {
-    text: async result =>
-      result.source === 'not_captured'
-        ? withdrawnBinding(result)
-        : `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
-    // A source left on disk needs the operator, so the command does not read as clean.
-    exitCode: result =>
-      result.source === 'left' ? OPERATION_EXITS.triggerWithdraw.sourceLeft.code : 0,
-  },
-  triggerRecoverPreparation: {
-    text: async result =>
-      `Binding ${result.bindingId} of receipt ${result.receiptId} is pending again; its host's next drain prepares it (archon trigger drain --host <host-id>).`,
-  },
+  triggerRetryHandOff: { text: async result => handOffText(result).join('\n') },
 };
 
-function withdrawnBinding({
-  receiptId,
-  bindingId,
-  from,
-}: Extract<TriggerWithdrawResult, { receiptId: string }>): string {
-  return from === 'refused'
-    ? `Withdrew the refused start of receipt ${receiptId} (binding ${bindingId}): it will not run and is out of attention. Its refusal stays readable: archon trigger inspect ${receiptId}`
-    : `Withdrew the start of receipt ${receiptId} (binding ${bindingId}) before it was prepared; it had captured no source.`;
-}
-
-function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: string }>): string {
-  switch (result.source) {
-    case 'released':
-      return 'its captured source was released.';
-    case 'unreadable_launch':
-      return 'its launch did not read, so no source was found to remove.';
-    case 'left':
-      return `its source was not removed: ${result.problem}`;
-  }
-}
-
-/** A refused start started again: its new receipt and where its start stands. */
-function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {
-  return [
-    result.replay
-      ? `Receipt ${result.retries} was already started again as ${result.receiptId}; nothing was started again.`
-      : `Retried receipt ${result.retries} as ${result.receiptId}${result.granted ? ', granted one more start past its start limit' : ''}.`,
-    ...startLines(result.start),
-    ...(result.snapshot ? [snapshotNote(result)] : []),
-    `See it: archon trigger inspect ${result.receiptId}`,
-  ];
-}
-
 /** A hand-off finished: each file the stop listed, and each start it made or refused. */
-function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): string[] {
+function handOffText(result: HandOffRetryResult): string[] {
   return [
     `Handed the end of run ${result.runId} on to the trigger files its stop listed:`,
     ...result.files.flatMap(file => {
@@ -82,7 +31,7 @@ function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): stri
             `  ${file.file}: ${file.starts.length === 0 ? 'binds nothing of this run; nothing started' : 'handed on'}`,
             ...file.starts.flatMap(start => [
               ...startLines(start).map(line => `    ${line}`),
-              `    See it: archon trigger inspect ${start.receiptId}`,
+              ...seeIt(start).map(line => `    ${line}`),
             ]),
           ];
         case 'replay':
@@ -98,64 +47,11 @@ function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): stri
   ];
 }
 
-/** Where one start stands, a sentence per binding, and why it was not started when it was not. */
-function startLines(start: AttentionStart): string[] {
-  return [
-    ...(start.outcome === 'unmatched' && start.reason !== undefined
-      ? [`Not started: ${start.reason}`]
-      : []),
-    ...start.bindings.map(binding => bindingLine(start.receiptId, binding)),
-    ...(start.unread === undefined
-      ? []
-      : [`Where the start stands could not be read: ${start.unread}.`]),
-  ];
-}
-
-/**
- * Where one binding's start stands, as its receipt records it and no further. The switches
- * have no default, so a new preparation status or disposition fails the type-check until it
- * has its sentence.
- */
-function bindingLine(receiptId: string, binding: AttentionStart['bindings'][number]): string {
-  const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
-  switch (binding.status) {
-    case 'complete':
-      return binding.withdrawn
-        ? `${subject} was ${binding.refusal === null ? '' : 'refused, then '}withdrawn before it ran.`
-        : admissionLine(subject, receiptId, binding.disposition);
-    case 'pending':
-    case 'failed':
-      if (binding.error !== null)
-        return `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`;
-      return binding.hostId === null
-        ? `${subject} waits to be prepared, but its binding names no host.`
-        : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
-    case 'preparing':
-      return `${subject} is being prepared.`;
-    case 'rejected':
-      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)}` : ''}.`;
-    case 'unmatched':
-      return `${subject} was not started: no binding matched.`;
-  }
-}
-
-/**
- * A prepared start, by what admission decided: preparing a start is not running it, and an
- * admitted run has not necessarily started.
- */
-function admissionLine(
-  subject: string,
-  receiptId: string,
-  disposition: AttentionStart['bindings'][number]['disposition']
-): string {
-  if (disposition === null)
-    return `${subject} was prepared, but its start request does not read; archon trigger inspect ${receiptId} shows it.`;
-  switch (disposition.status) {
-    case 'admitted':
-      return `${subject} was admitted as run ${disposition.runId}, which has not necessarily started yet; archon workflow get ${disposition.runId} shows it.`;
-    case 'queued':
-      return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
-    case 'skipped':
-      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
-  }
+/** How to read each start `start` made; the receipt when a file bound none. */
+function seeIt({ receiptId, bindings }: AttentionStart): string[] {
+  const names =
+    bindings.length === 0
+      ? [{ startId: null, receiptId }]
+      : bindings.map(b => ({ ...b, receiptId }));
+  return names.map(name => `See it: ${inspectStartCommand(name)}`);
 }

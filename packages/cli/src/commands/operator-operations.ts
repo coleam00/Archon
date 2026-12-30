@@ -18,10 +18,7 @@ import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import {
-  queuedStartDrainOf,
-  type QueuedStartDrain,
-} from '@archon/core/operations/queued-start-drain';
+import { reportedDrain, type QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import {
   homeBackupInstall,
@@ -47,7 +44,8 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
+import { handOffRetryDeps } from '@archon/core/operations/hand-off-retry';
+import { startRetryDeps } from '@archon/core/operations/start-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import {
   runStartDeps,
@@ -75,6 +73,7 @@ import {
   ATTENTION_OPERATION_TEXT,
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
+import { START_OPERATION_TEXT } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -107,7 +106,11 @@ export type OperationFlags = Record<string, unknown>;
 /** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
+  | 'getWorkflowRun'
+  | 'findChildRuns'
+  | 'listQueuedStartsOffHosts'
+  | 'getProjectByKey'
+  | QueuedStartRead
 >;
 
 /**
@@ -161,6 +164,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
+  ...START_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
@@ -492,7 +496,8 @@ async function refuseQueuedStart(
     ok: false,
     refusal: {
       code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn${left}`,
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. It was withdrawn${left}`,
+      startId: start.startId,
       receiptId: start.receiptId,
       reason,
     },
@@ -513,20 +518,23 @@ function refuseOnFileStore(capability: string): () => Promise<never> {
 /**
  * Drain every host this install covers (`installHosts`), after a hold withdrawal or allow or a
  * capacity change opened room, each failure as the operator reads it. Preparing a binding
- * start reads the trusted forge env, so the drain builds its own executing host.
+ * start reads the trusted forge env, so the drain builds its own executing host. Only such a
+ * host loads the GitHub App settings, so bad ones first throw here, after the write.
  */
-async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
-  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../utils/spawn-admitted'),
-    import('../utils/install-hosts'),
-  ]);
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  return queuedStartDrainOf(
-    await drainInstallHosts(host, {
+function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
+  return reportedDrain(async () => {
+    const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all(
+      [
+        import('../utils/workflow-host'),
+        import('../utils/spawn-admitted'),
+        import('../utils/install-hosts'),
+      ]
+    );
+    const host = await createCliWorkflowHost({ forgeTrustedEnv });
+    return drainInstallHosts(host, {
       dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
-    })
-  );
+    });
+  });
 }
 
 /**
@@ -576,7 +584,11 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
-    events: { bundled: bundledSourcePlugins, codebases: host.records.codebases },
+    events: {
+      bundled: bundledSourcePlugins,
+      codebases: host.records.codebases,
+      store: host.deps.store,
+    },
     endTurns: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
@@ -597,7 +609,7 @@ export async function cliOperatorDeps(
     capacity: { store: host.deps.store },
     endedRuns: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
-    triggerRepairs: { store: host.deps.store },
+    startRepairs: { store: host.deps.store },
     holds: {
       store: host.deps.store,
       codebases: host.records.codebases,
@@ -615,7 +627,8 @@ export async function cliOperatorDeps(
     oauthGrants,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
-    ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
+    ...startRetryDeps(host, bundledSourcePlugins, startedHere(host, 'start_retry')),
+    ...handOffRetryDeps(host, startedHere(host, 'trigger_retry_hand_off')),
     // A restart is recorded on the install's trigger host, which every CLI drain covers, and
     // prepared here, its run detached, before the operation reads it back, as a retry's
     // starts are.

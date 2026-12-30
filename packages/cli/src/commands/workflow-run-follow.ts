@@ -39,12 +39,13 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
-import { capacityWaitLines, readCapacityWaitNow } from './capacity-wait-text';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { endedStartText } from './run-target';
@@ -80,23 +81,17 @@ function pause(signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Says, as each poll reads the start, that a drain sent it back from the queue, and the id it is
- * queued under next: the id the operator knows it by, first `queuedAs`, is then gone. On stderr:
- * stdout carries the transcript.
+ * Says, as each poll reads the start, that a drain sent it back from the queue: it keeps its id
+ * and waits longer. On stderr: stdout carries the transcript.
  */
-function sayReturns(queuedAs: string | null): (state: StartState) => void {
-  let known = queuedAs;
-  let last = queuedAs;
+function sayReturns(queued: boolean): (state: StartState) => void {
+  let wasQueued = queued;
   return state => {
-    const now = state.status === 'queued' ? state.requestId : null;
-    if (known !== null && now !== last)
+    if (wasQueued && state.status === 'pending')
       console.error(
-        now === null
-          ? `Start ${known} was sent back from the queue to be prepared again; still following it.`
-          : `Start ${known} is queued again as ${now}.`
+        'The start was sent back from the queue to be prepared again; still following it.'
       );
-    known = now ?? known;
-    last = now;
+    wasQueued = state.status === 'queued';
   };
 }
 
@@ -117,8 +112,8 @@ function sayProblems(): (state: StartState) => void {
 
 /**
  * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
- * for a slot, and a drain can send it back from the queue to be prepared again under a new id.
- * Each poll reads its receipt, which knows it whatever its id. When `signal` stops the wait, where
+ * for a slot, and a drain can send it back from the queue to be prepared again.
+ * Each poll reads its receipt. When `signal` stops the wait, where
  * the start last stood. An operator's start has the one binding, `OPERATOR_START_BINDING_ID`.
  */
 async function awaitStart(
@@ -126,7 +121,7 @@ async function awaitStart(
   start: RunStarted,
   signal: AbortSignal
 ): Promise<StartState> {
-  const say = sayReturns(start.status === 'queued' ? start.runId : null);
+  const say = sayReturns(start.status === 'queued');
   const sayProblem = sayProblems();
   for (;;) {
     const receipt = await host.deps.store.getStartReceipt(start.receiptId);
@@ -350,12 +345,12 @@ export async function followStartedRun(
     switch (state.status) {
       case 'pending':
         console.error(
-          `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
+          `Stopped following; the start keeps waiting for its host. Inspect it: ${inspectStartCommand(start)}, or withdraw it with: ${withdrawCommand(start)}`
         );
         return OPERATION_EXITS.runStart.interrupted.code;
       case 'queued':
         console.error(
-          `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
+          `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand({ startId: state.requestId })}`
         );
         return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':

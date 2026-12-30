@@ -16,6 +16,7 @@ export {
 } from './checkout-keys';
 import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
 import { AdmissionMetadataError, readAdmissionCheckoutGuard } from './schemas/resource-start';
+import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
 import { readStartProviders } from './schemas/prepared-launch';
 import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-usage-limits';
@@ -25,7 +26,7 @@ export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/r
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { BindingSource, StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause, RefusedMessages } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { HeldStart, Hold } from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
@@ -36,6 +37,7 @@ import type {
   ResourceStartBindingIntent,
   ResourceStartDisposition,
   ResourceStartIntent,
+  ResourceStartRunMetadata,
   SourceReceiptInput,
   SourceReceiptAcceptance,
   startBindingInspectionSchema,
@@ -129,15 +131,43 @@ export type ResourceCapacityOverride = (resource: string) => Promise<number | un
  */
 export const DIRECT_START_HOST_ID = 'direct-start';
 
+/**
+ * The id a start is printed and named by: its current request's, which is its run's too, else the
+ * one recorded with it. They differ only when an older binary prepared it, under an id of its own.
+ * Null for a start an older binary recorded that has no request, and for a binding that matched
+ * nothing, which made no start.
+ */
+export function startIdOf({
+  requestId,
+  recordedId,
+}: {
+  requestId: string | null;
+  recordedId: string | null;
+}): string | null {
+  return requestId ?? recordedId;
+}
+
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> &
   StartWithdrawn & {
+    /** The start's id (`startIdOf`). */
+    startId: string | null;
+    /**
+     * The project recorded with the start, or null: its folder gave none, an older binary recorded
+     * it, or the file store holds it, which keeps no items to place it on.
+     */
+    codebaseId: string | null;
     /** The request that is its one disposition now, never one sent back to preparation. Not stored. */
     requestId: string | null;
     requestStatus: ResourceStartRequestInspection['status'] | null;
     disposition: ResourceStartDisposition | null;
     /** Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn since. */
     refusal?: BindingRefusal;
-    /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
+    /**
+     * Set while the message this refusal is of is kept, so a retry maps it again. Not stored on
+     * the binding (`keptMessage`).
+     */
+    messageKept?: true;
+    /** The receipt that retried this binding's refusal (`start retry`), or null. Not stored. */
     retriedBy: string | null;
   };
 
@@ -150,7 +180,7 @@ export interface StartReceiptInspection {
   occurredAt: string | null;
   sourceActor: SourceReceiptInput['sourceActor'];
   itemKey: string | null;
-  /** The refused receipt this one retries (`archon trigger retry`), or null. */
+  /** The refused receipt this one retries (`archon start retry`), or null. */
   retries: string | null;
   /** The file `archon trigger fire --binding` fired for this receipt, or null. */
   firedSource: BindingSource | null;
@@ -158,7 +188,7 @@ export interface StartReceiptInspection {
   reason: string | null;
   bindings: StartBindingInspection[];
   /** Bindings that do not read, never prepared or run; `error` is text, as inspect prints JSON. */
-  damagedBindings: { bindingId: string; error: string }[];
+  damagedBindings: { bindingId: string; startId: string | null; error: string }[];
 }
 
 export interface ResourceStartRequestInspection {
@@ -192,11 +222,13 @@ export type { HeldStart } from './schemas/hold';
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
  * another item, or on this one when its stop no longer shows it or the binding cannot start;
- * one on no item (`itemKey` null) is its binding's newest start, or any operator's start. Its
- * `codebase` is the project its checkout is registered as or, when that no longer resolves or was
- * never recorded, the project of the run that caused it; `item` is the item its key names there.
+ * one on no item (`itemKey` null) is its binding's newest start, any operator's start, or the
+ * newest of the messages a rule refused for one fault (`messages`). Its
+ * `codebase` is the project recorded with it or its checkout is registered as or, when neither
+ * resolves, the project of the run that caused it; `item` is the item its key names there.
  */
 export interface RefusedStart {
+  startId: string | null;
   receiptId: string;
   bindingId: string;
   hostId: string | null;
@@ -204,10 +236,12 @@ export interface RefusedStart {
   itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
+  /** Set when this entry stands for every message of a source that failed its rule the same way. */
+  messages: RefusedMessages | null;
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
-  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
+  /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;
   item: WorkflowItem | null;
@@ -217,9 +251,10 @@ export interface RefusedStart {
  * A binding preparation a process claimed and has not finished: the binding is `preparing`.
  * `preparer` is the process that claimed it, or null when an older binary claimed it or the
  * record does not read; only with it can a reader prove the preparer gone. `codebase` is the
- * project its checkout is registered as, and `item` the item it starts on once that exists.
+ * project it is in, and `item` the item it starts on once that exists.
  */
 export interface PreparingStart {
+  startId: string | null;
   receiptId: string;
   bindingId: string;
   hostId: string | null;
@@ -329,7 +364,7 @@ export interface StartExecutorObserver {
  * claimed it. Normally that lasts while the executor boots and prepares. If the process
  * that admitted it died before it handed the start over, or the executor died before its
  * claim, it stays so until an operator runs it once with
- * `archon trigger execute <requestId> --host <hostId>`; the observer tells the two apart
+ * `archon start execute <requestId> --host <hostId>`; the observer tells the two apart
  * where it can prove which (`StartExecutorState`). Without an observer the state is `unknown`,
  * never `unowned`: a reader that cannot look never reports the executor absent. A hand
  * start's request is claimed by the process that made it, so it is never this.
@@ -352,8 +387,10 @@ export async function awaitingExecution(
 }
 
 export function validateStartReceiptLimit(limit = 50): number {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
-    throw new Error('Receipt limit must be an integer from 1 to 1000.');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LISTED_START_RECEIPTS)
+    throw new Error(
+      `Receipt limit must be an integer from 1 to ${String(MAX_LISTED_START_RECEIPTS)}.`
+    );
   return limit;
 }
 
@@ -554,6 +591,8 @@ export type QueuedResourceStartInspection =
  * unset only for a file-store receipt document whose own fields do not read. */
 export interface DamagedStartReceipt {
   document: string;
+  /** The start's id, when the damage is one binding's and it has one. */
+  startId?: string | null;
   receiptId?: string;
   bindingId?: string;
   error: Error;
@@ -563,6 +602,7 @@ export type PendingStartBindingInspection = StartBindingInspection | DamagedStar
 
 /** A start that waits after a fault stopped its last preparation. */
 export interface StartNotPrepared {
+  startId: string | null;
   receiptId: string;
   bindingId: string;
   hostId: string;
@@ -595,7 +635,7 @@ export interface IResourceStartStore
   /**
    * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
    * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
-   * while the run is the item's newest step, unless the binding itself cannot start. A store
+   * while that stop is listed, unless the binding itself cannot start. A store
    * without items has none. One on no item is listed as `listStoredRefusedStarts` decides.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
@@ -641,6 +681,12 @@ export interface IResourceStartStore
    */
   hasStartReceiptForDelivery(sourceInstanceId: string, deliveryId: string): Promise<boolean>;
   getStartReceipt(id: string): Promise<StartReceiptInspection | null>;
+  /**
+   * The binding that is the start `id` names: by the id recorded with it, else as the start a
+   * request with this id was written for, which finds one an older binary prepared under an id of
+   * its own. Null when no start of a receipt has the id.
+   */
+  findStart(id: string): Promise<ResourceStartRunMetadata | null>;
   listStartReceipts(
     limit?: number
   ): Promise<
@@ -732,6 +778,8 @@ export interface IResourceStartStore
     bindingId: string;
     ownerId: string;
     error: string;
+    /** The project preparation resolved, when it got that far; recorded with the start. */
+    codebaseId?: string;
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**

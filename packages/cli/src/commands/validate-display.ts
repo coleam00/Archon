@@ -28,24 +28,16 @@ export function displayDeclarationIssues(
 
 /**
  * `results` with each stage's display issues added to its workflow's own result, so a stage
- * reads as one entry. A stage with no result of its own gets one, unless `name` filters it out.
+ * reads as one entry. A stage with no result is one this call does not report.
  */
 export function withDisplayIssues(
   results: WorkflowValidationResult[],
-  byStage: ReadonlyMap<string, ValidationIssue[]>,
-  name: string | undefined
+  byStage: ReadonlyMap<string, ValidationIssue[]>
 ): WorkflowValidationResult[] {
-  const merged = results.map(result => {
+  return results.map(result => {
     const issues = byStage.get(result.workflowName);
     return issues === undefined
       ? result
       : makeWorkflowResult(result.workflowName, [...result.issues, ...issues], result.filename);
   });
-  for (const [stage, issues] of byStage)
-    if (
-      !results.some(result => result.workflowName === stage) &&
-      (name === undefined || name === stage)
-    )
-      merged.push(makeWorkflowResult(stage, issues));
-  return merged;
 }

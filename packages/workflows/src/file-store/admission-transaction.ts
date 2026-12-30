@@ -50,6 +50,7 @@ import {
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
+import type { ResourceCapacitySource } from '../schemas/resource-slot';
 import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
 import { liveUsageLimits, NO_STORED_CREDENTIALS } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
@@ -103,8 +104,8 @@ export interface AdmissionTransaction {
   live(resource: string): Promise<Slot>;
   /** The runs a run hold keeps (`setRunHold`): they occupy as live runs do after they ended. */
   heldRuns(): Promise<ReadonlySet<string>>;
-  /** The runs among `runs` that wait for a slot of `resource` (`capacityWaiters`), in order. */
-  waiters(resource: string, runs: readonly WorkflowRun[]): Promise<CapacityWaiter[]>;
+  /** What decides who may take a slot of `resource`; `runs` is every run. */
+  slotRoom(resource: string, runs: readonly WorkflowRun[]): Promise<SlotRoom>;
   occupancy(resource: string, launch?: Request['launch']): Promise<ResourceSlotOccupancy>;
   admit(
     intent: ResourceStartIntent,
@@ -129,6 +130,12 @@ export interface AdmissionTransaction {
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
+
+/** A slot's capacity now and where it comes from, its live holders and the runs waiting for it. */
+type SlotRoom = Pick<ResourceSlotOccupancy, 'capacity' | 'waiters'> & {
+  source: ResourceCapacitySource;
+  holders: Slot['holders'];
+};
 
 /** A live or held run as `occupancy` reads it: whether a run hold keeps it, and whether it waits. */
 type OccupyingRun = WorkflowRun & { held: boolean; waiting: boolean };
@@ -244,6 +251,17 @@ export function createAdmissionTransaction(
       !(await hasSlotMembership(id, resource))
     );
   }
+  async function slotRoom(resource: string, runs: readonly WorkflowRun[]): Promise<SlotRoom> {
+    const row = await live(resource);
+    const { limit, source } = admissionCapacity(await resourceCapacity(resource), row.capacity);
+    return {
+      capacity: limit,
+      source,
+      holders: row.holders,
+      waiters: await waiters(resource, runs),
+    };
+  }
+  /** The runs among `runs` that wait for a slot of `resource` (`capacityWaiters`), in order. */
   async function waiters(
     resource: string,
     runs: readonly WorkflowRun[]
@@ -408,7 +426,7 @@ export function createAdmissionTransaction(
     );
     let unknownForeignCheckoutHolder: string | undefined;
     const kept = await heldRuns();
-    const waiting = await waiters(resource, runs);
+    const { capacity, holders, waiters: waiting } = await slotRoom(resource, runs);
     for (const run of runs) {
       // An ended run occupies while a run hold keeps it, as a live one does.
       if (isTerminalRunStatus(run.status) && !kept.has(run.id)) continue;
@@ -435,9 +453,9 @@ export function createAdmissionTransaction(
       !(besideSharers && launch) ||
       !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
-      capacity: admissionCapacity(await resourceCapacity(resource), row.capacity).limit,
+      capacity,
       reusableCheckouts: reusable,
-      holders: row.holders,
+      holders,
       waiters: waiting,
       ...queued,
       heldCheckouts: heldCheckouts(possiblyLocal.filter(keepsOut), reusable),
@@ -494,7 +512,10 @@ export function createAdmissionTransaction(
   ): Promise<ResourceStartDisposition> {
     const resource = await slot(intent.resource, intent.capacity);
     const previous = await request(intent.launch.run.id);
-    if (previous) return disposition(previous);
+    // A start prepared again after a drain sent it back: its earlier request, withdrawn and no
+    // longer its binding's, has the start's id too and is replaced.
+    if (previous && !(intent.receipt && previous.status === 'withdrawn'))
+      return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
     const held = decideStart({
       resource: {
@@ -700,7 +721,7 @@ export function createAdmissionTransaction(
     receiptDocument,
     slot,
     live,
-    waiters,
+    slotRoom,
     occupancy,
     admit,
     admitExisting,

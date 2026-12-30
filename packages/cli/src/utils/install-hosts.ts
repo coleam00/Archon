@@ -1,7 +1,7 @@
 /**
  * How a CLI process drains the hosts this install covers (`installHosts` in core: the
  * install's trigger host, its adopted ids and every host its trigger files and the bindings of
- * its observing event sources have named, plus the `--host` of a `trigger execute` process at
+ * its observing event sources have named, plus the `--host` of a `start execute` process at
  * its run end). A host known only from the store
  * belongs to another machine and is left to its drain. A run end, each `workflow wake` pass,
  * `archon update` and a hold withdrawal or allow all drain through here. `trigger drain`, given
@@ -13,10 +13,7 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { HoldDeps } from '@archon/core/operations/hold-operations';
-import {
-  queuedStartDrainOf,
-  type QueuedStartDrain,
-} from '@archon/core/operations/queued-start-drain';
+import { reportedDrain, type QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { cliPullRequestReader } from './command-host';
 import { engineChangedSinceLoad } from './engine-fingerprint';
@@ -113,8 +110,8 @@ export async function drainInstallHosts(
  * drain after the withdrawal, once the code changed, leaves a failed preparation for a process
  * on the new code. Each admitted start runs `archon`, the updated CLI, not this process's own
  * file, which the move may have removed. The drain runs after the hold is withdrawn, so a
- * throw from it is returned as a failure: the update reports the hold withdrawn and what to
- * run, instead of failing at a withdrawal that already happened.
+ * throw from it is a reported failure (`reportedDrain`): the update reports the hold withdrawn
+ * and what to run, instead of failing at a withdrawal that already happened.
  */
 export async function installUpdateHoldDeps(
   forgeTrustedEnv: NodeJS.ProcessEnv,
@@ -131,11 +128,11 @@ export async function installUpdateHoldDeps(
       codebases: host.records.codebases,
       readPullRequest: cliPullRequestReader(forgeTrustedEnv),
     },
-    drainQueuedStarts: async () =>
-      queuedStartDrainOf(
-        await drainInstallHosts(host, {
+    drainQueuedStarts: () =>
+      reportedDrain(() =>
+        drainInstallHosts(host, {
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
-        }).catch((error: unknown) => ({ hostIds: [], refusedStarts: [], failures: [{ error }] }))
+        })
       ),
   };
 }
@@ -159,10 +156,12 @@ export function queuedStartDrainLines(
 ): string[] {
   return [
     ...refusedStarts.map(({ lines }) => `${done}, but ${lines.join('\n  ')}`),
-    ...failures.map(({ hostId, error }) =>
-      hostId === undefined
+    ...failures.map(({ hostId, notRun, error }) => {
+      if (notRun)
+        return `${done}, but the drain after it could not run, so no waiting start was drained. Once its cause is fixed, run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.\n  The cause: ${error}`;
+      return hostId === undefined
         ? `${done}, but a trigger file did not read. Fix it, then run archon trigger drain --host <host> for the host it names.\n  The cause: ${error}`
-        : `${done}, but draining host ${hostId} failed. Once its cause is fixed, retry with: archon trigger drain --host ${hostId}\n  The cause: ${error}`
-    ),
+        : `${done}, but draining host ${hostId} failed. Once its cause is fixed, retry with: archon trigger drain --host ${hostId}\n  The cause: ${error}`;
+    }),
   ];
 }

@@ -18,7 +18,8 @@ import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import { runStartDeps } from '@archon/core/operations/run-start-operation';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
+import { handOffRetryDeps } from '@archon/core/operations/hand-off-retry';
+import { startRetryDeps } from '@archon/core/operations/start-retry';
 import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
@@ -81,7 +82,8 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
-    ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
+    ...startRetryDeps({ deps: createWorkflowDeps(), records }, bundledSourcePlugins),
+    ...handOffRetryDeps({ deps: createWorkflowDeps(), records }),
     // A restart is recorded on the install's trigger host, whose drain prepares and admits
     // it before the operation reads it back, so the answer names the new run.
     ...runRestartDeps(
@@ -121,7 +123,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       },
     },
     runTargets: { store, codebases: records.codebases },
-    events: { bundled: bundledSourcePlugins, codebases: records.codebases },
+    events: { bundled: bundledSourcePlugins, codebases: records.codebases, store },
     endTurns: { store },
     nodeSessions: {
       store,
@@ -137,7 +139,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     capacity: { store },
     endedRuns: { store },
     runCleanup: { store },
-    triggerRepairs: { store },
+    startRepairs: { store },
     itemConfig: { store },
     items: { store },
     itemRecords: { store },

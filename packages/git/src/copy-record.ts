@@ -54,9 +54,9 @@ export async function recordUntrackedCopies(
   destinations: readonly string[]
 ): Promise<void> {
   if (destinations.length === 0) return;
-  // The copy resolves each destination with `join(worktree, destination)`, so `/a` and
-  // `./a` name `a`; Git reads a leading `/` as outside the repository. `:(literal)` keeps
-  // an entry with glob characters from matching other paths.
+  // Normalize relative paths (such as `./a`) the way `join(worktree, destination)`
+  // resolves them and use `/` separators for Git pathspecs. `:(literal)` keeps an
+  // entry with glob characters from matching other paths.
   const pathspecs = destinations.map(destination => {
     const path = relative(worktreePath, join(worktreePath, destination)).split(sep).join('/');
     return `:(literal)${path || '.'}`;

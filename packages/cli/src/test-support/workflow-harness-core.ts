@@ -25,13 +25,6 @@ mock.module('@archon/core/config/run-config', () => ({
   },
 }));
 mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
-mock.module('@archon/core/workflows/branch-launch-source', () => ({
-  withBranchLaunchSource: async (
-    _repo: string,
-    _branch: string,
-    prepare: (path: string) => Promise<unknown>
-  ) => prepare('/adopted/snapshot'),
-}));
 
 /**
  * The base-branch composition, faked: the checkout is passed through as the composed root.

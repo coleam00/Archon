@@ -54,9 +54,9 @@ import {
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
- * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`. A run without arguments, whole or
- * one `ARCHON_TEST_PART`, leaves the scheduled-only files out and prints how many; a requested
- * run selects them like any other file.
+ * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`, one group at a time. A run
+ * without arguments, whole or one `ARCHON_TEST_PART`, leaves the scheduled-only files out and
+ * prints how many; a requested run selects them like any other file.
  */
 
 const packageDir = process.cwd();
@@ -126,7 +126,9 @@ const groups =
   partitionTestGroups(normalGroups(), weights[packageName] ?? {}, part?.count ?? 1)[
     (part?.index ?? 1) - 1
   ];
-const concurrency = resolvePackageTestConcurrency(manifest);
+// A scheduled-only file is marked because it is heavy. Beside another, it starves that one past
+// its time limits, so the set runs one group at a time whatever the package allows.
+const concurrency = testSet === 'scheduled' ? 1 : resolvePackageTestConcurrency(manifest);
 if (testSet !== undefined && groups.length === 0) {
   console.log(`${packageName}: no file in the ${testSet} set`);
 }

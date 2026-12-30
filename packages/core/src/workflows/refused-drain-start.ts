@@ -29,13 +29,14 @@ export function refusedStartOf(
   const { intent, refusal } = binding;
   const cause = startCause(receipt);
   return refusedStartFields({
+    startId: binding.startId,
     receiptId: receipt.id,
     bindingId,
     hostId: binding.hostId,
     workflow: intent?.launch.workflowName ?? null,
     itemKey: intent?.itemKey ?? receipt.itemKey,
     refusal,
-    // Naming the causing run takes another read; `trigger inspect`, which the lines name, shows it.
+    // Naming the causing run takes another read; `start inspect`, which the lines name, shows it.
     causedBy: null,
     restartOf: cause.kind === 'restart' ? cause.runId : null,
     retryable: refusedStartRetryable(intent, refusal),

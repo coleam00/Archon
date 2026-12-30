@@ -3,7 +3,7 @@
  * the error has one. A refusal at a bare stage also stores the error's text as `problem`, as an
  * operator may see it (`storedProblem`: masked and cut), so the operator can tell what to fix
  * without the server's log.
- * `preparation_error` keeps only the stage, which `trigger fire` and older binaries read.
+ * `preparation_error` keeps only the stage, which older binaries read.
  */
 import { IsolationFailure } from '@archon/isolation';
 import { checkoutHeldBy, PromisedCheckoutError } from '@archon/isolation/types';
@@ -27,10 +27,7 @@ export function preparationStageFailure(stage: PreparationStage): `${Preparation
   return `${stage}_failed`;
 }
 
-/**
- * Whether a binding's stored error is the stage its preparation failed at. `trigger fire`
- * reads it so a binding another process failed to prepare fails the fire as its own would.
- */
+/** Whether a binding's stored error is the stage its preparation failed at, not a detail. */
 export function isPreparationStageFailure(error: string | null): boolean {
   return PREPARATION_STAGES.some(stage => error === preparationStageFailure(stage));
 }

@@ -1,4 +1,5 @@
 import { restartReplacing } from '../lib/open-restart';
+import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -148,7 +149,9 @@ function useRunDetailData(runId: string | undefined) {
     runId !== undefined ? K.run(runId) : 'noop:no-run-id',
     () => (runId !== undefined ? skill.getRun(runId) : Promise.resolve(null))
   );
-  const detail = detailRead.data;
+  const withQuiet = useWithQuietElsewhere();
+  const read = detailRead.data;
+  const detail = read ? { ...read, run: withQuiet(read.run) } : read;
   const projectId = detail?.run.projectId ?? undefined;
   const projectRead = useEntity<Project | null>(
     projectId !== undefined ? K.project(projectId) : 'noop:no-project-id',
@@ -216,7 +219,7 @@ function useRunDetailData(runId: string | undefined) {
 
   const stuck = useStuckRun(detail?.run);
 
-  return { detailRead, projectId, projectRead, messages, artifactFiles, stuck };
+  return { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck };
 }
 
 function JumpToBottom({
@@ -361,9 +364,9 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detailRead, projectId, projectRead, messages, artifactFiles, stuck } =
+  const { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck } =
     useRunDetailData(runId);
-  const { data: detail, error: detailError, refetch: retryRun } = detailRead;
+  const { error: detailError, refetch: retryRun } = detailRead;
 
   // Distinct nodes drive the node-filter dropdown — derived from the same fold
   // the stream renders, so the options match the dividers exactly.

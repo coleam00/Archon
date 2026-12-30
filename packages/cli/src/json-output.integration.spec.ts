@@ -14,6 +14,7 @@ import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getProjectStoragePaths } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { declaredPaths } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { helpEntries } from './help';
 import { captureCli } from './test-support/command';
@@ -157,7 +158,7 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
   'trigger schedule': () => [{ argv: ['trigger', 'schedule', 'status', '--binding', TRIGGER] }],
   'trigger fire': () => [{ argv: ['trigger', 'fire', '--binding', TRIGGER] }],
   'trigger list': () => [{ argv: ['trigger', 'list'] }],
-  'trigger inspect': () => [{ argv: ['trigger', 'inspect', receiptId] }],
+  'start inspect': () => [{ argv: ['start', 'inspect', receiptId] }],
   'trigger drain': () => [{ argv: ['trigger', 'drain', '--host', 'host'] }],
   'trigger remove': () => [{ argv: ['trigger', 'remove', 'nightly'] }],
   'trigger whoami': () => [{ argv: ['trigger', 'whoami'] }],
@@ -220,6 +221,7 @@ nodes:
   file('plugin/archon-plugin.json', {
     schemaVersion: 1,
     kind: 'workflow-pack',
+    owner: 'acme',
     name: 'fixture',
     description: 'd',
     entrypoints: { probe: 'probe/probe.yaml' },
@@ -277,8 +279,13 @@ afterAll(async () => {
 /** The help entry paths of the commands outside the operator table that accept `--json`. */
 const accepting = helpEntries.flatMap(({ kind, command, subcommand }) => {
   if (kind !== 'command') return [];
-  const path = command === 'forge' ? [command] : [command, ...(subcommand?.split(' ') ?? [])];
-  return rejectFlags(path, { json: true }) === undefined ? [path.join(' ')] : [];
+  const entry = command === 'forge' ? command : [command, subcommand ?? []].flat().join(' ');
+  const accepts = declaredPaths().some(
+    path =>
+      (path === entry || path.startsWith(`${entry} `)) &&
+      rejectFlags(path.split(' '), { json: true }) === undefined
+  );
+  return accepts ? [entry] : [];
 });
 
 it('has a case, or the test that proves it, for every command that accepts --json', () => {

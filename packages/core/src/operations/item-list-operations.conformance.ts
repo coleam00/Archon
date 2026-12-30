@@ -152,11 +152,13 @@ export function itemListConformance(host: ConformanceHost): void {
             },
           ],
         });
+        const receipt = await host.store.getStartReceipt(receiptId);
+        const startId = receipt?.bindings[0]?.startId ?? '';
         expect((await list({})).items.find(entry => entry.item.key === key)).toMatchObject({
           standing: { runId: null, state: 'queued' },
           run: null,
           waitsOn: [
-            { on: 'start', state: 'held', id: receiptId, workflow: 'build' },
+            { on: 'start', state: 'held', id: startId, workflow: 'build' },
             { on: 'hold', id: hold.id, target: hold.target },
           ],
         });

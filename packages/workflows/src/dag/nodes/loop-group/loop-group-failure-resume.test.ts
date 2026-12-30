@@ -8,6 +8,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '../../../failed-run-resume';
 import { readNodeRecordEvent } from '../../../node-record-reader';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import {
@@ -267,9 +268,24 @@ test('a group stopped after it ran out of rounds keeps its last structured outpu
     expect(result.readerOutput).toEqual(["result='checked-2'"]);
   }));
 
-test('a group that ran out of rounds fails again on resume without a new round', () =>
+/** What attention says of a resume of the run as its first pass left it. */
+function refusalAfterFirstRun() {
+  const read: { refusal?: Awaited<ReturnType<typeof readFailedResume>>['resumeRefusal'] } = {};
+  const afterFirstRun: Scenario['afterFirstRun'] = async (store, _root, runId) => {
+    const run = await store.getWorkflowRun(runId);
+    if (!run) throw new Error('Missing run');
+    const events = await store.listEventsForRuns([runId], FAILED_RUN_EVENT_TYPES);
+    const resume = await readFailedResume(store, run, events.get(runId) ?? []);
+    read.refusal = resume.resumeRefusal;
+  };
+  return { read, afterFirstRun };
+}
+
+test('a group that ran out of rounds fails again on resume without a new round, so attention offers none', () =>
   inTempRoot(async root => {
-    const result = await stopThenResume(root, { group: {}, failOnce: false });
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const result = await stopThenResume(root, { group: {}, failOnce: false, afterFirstRun });
+    expect(read.refusal).toBe('max_iterations');
     expect(result.counterAfterFirstRun).toBe('3');
     expect(result.status).toBe('failed');
     expect(result.counter).toBe('3');
@@ -280,9 +296,77 @@ test('a group that ran out of rounds fails again on resume without a new round',
     );
   }));
 
+test('a group inside another that ran out of rounds is refused too: the outer round stops at it again', () =>
+  inTempRoot(async root => {
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const inner = roundsGroup({}, false);
+    const outer = { id: 'outer', loop_group: { max_iterations: 2, until_bash: 'exit 1' } };
+    const result = await stopThenResume(root, {
+      group: {},
+      failOnce: false,
+      nodes: [{ ...outer, loop_group: { ...outer.loop_group, nodes: [inner] } }],
+      afterFirstRun,
+    });
+    expect(read.refusal).toBe('max_iterations');
+    expect(result.status).toBe('failed');
+    expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
+  }));
+
+/** A workflow file `name` in the project at `root`, for a list to include. */
+async function writeBlock(root: string, name: string, nodes: unknown[]): Promise<void> {
+  const directory = join(root, '.archon', 'workflows');
+  await mkdir(directory, { recursive: true });
+  const inputs = { part: { required: true } };
+  const block = { name, description: name, mutates_checkout: false, inputs, nodes };
+  await writeFile(join(directory, `${name}.yaml`), JSON.stringify(block));
+}
+
+const listOf = (block: string, join: 'all_success' | 'all_done') => ({
+  id: `each-${block}`,
+  include: block,
+  fan_out: { items: '["a"]', as: 'part', join },
+});
+
+test.each([
+  ['a list that needs every item', 'all_success', 'all_success', 'max_iterations'],
+  ['an inner list that took the failure', 'all_success', 'all_done', null],
+  ['an outer list that took the failure', 'all_done', 'all_success', null],
+] as const)(
+  'a group out of rounds in %s: attention offers the resume only when it can get past the group',
+  (_name, outer, inner, refusal) =>
+    inTempRoot(async root => {
+      const { read, afterFirstRun } = refusalAfterFirstRun();
+      const fixed = { id: 'fixed', bash: 'test -f fixed' };
+      await writeBlock(root, 'rounds-block', [roundsGroup({}, false)]);
+      await writeBlock(root, 'inner-list', [
+        listOf('rounds-block', inner),
+        { ...fixed, depends_on: ['each-rounds-block'] },
+      ]);
+      const result = await stopThenResume(root, {
+        group: {},
+        failOnce: false,
+        nodes: [
+          listOf('inner-list', outer),
+          { ...fixed, id: 'last', depends_on: ['each-inner-list'] },
+        ],
+        afterFirstRun: async (...ran) => {
+          await afterFirstRun(...ran);
+          await writeFile(join(root, 'fixed'), '');
+        },
+      });
+      expect(read.refusal).toBe(refusal);
+      expect(result.status).toBe(refusal === null ? 'completed' : 'failed');
+      // No resume gives the group another round.
+      expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
+    })
+);
+
 test('a group that failed mid-round runs out of rounds at max_iterations across the resume', () =>
   inTempRoot(async root => {
-    const result = await stopThenResume(root, { group: {}, failOnce: true });
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const result = await stopThenResume(root, { group: {}, failOnce: true, afterFirstRun });
+    // Its resume has rounds left, so attention offers it.
+    expect(read.refusal).toBeNull();
     expect(result.counterAfterFirstRun).toBe('2');
     expect(result.status).toBe('failed');
     // Rounds 2 and 3 only: round one's use still counts against max_iterations: 3.
@@ -420,7 +504,12 @@ test('a body node killed mid-round gets its scratch back on the re-run, which re
  * which authorizes round two. The wait is skipped in round two, so a round two that runs
  * to the end meets the exhausted limit instead of pausing.
  */
-async function answeredPastLimit(root: string, group: Record<string, unknown>, failOnce: boolean) {
+async function answeredPastLimit(
+  root: string,
+  group: Record<string, unknown>,
+  failOnce: boolean,
+  close: 'answer' | 'expire' = 'answer'
+) {
   const store = await createFileWorkflowStore({ root: join(root, 'store') });
   const created = await store.createWorkflowRun({ workflow_name: 'rounds', user_message: '' });
   const run = await store.claimPendingWorkflowRun(created.id, root);
@@ -432,7 +521,10 @@ async function answeredPastLimit(root: string, group: Record<string, unknown>, f
     id: 'pause',
     depends_on: ['check'],
     when: "$check.output != 'checked-2'",
-    wait: { attention: 'Continue?' },
+    wait:
+      close === 'answer'
+        ? { attention: 'Continue?' }
+        : { attention: 'Continue?', form: 'approval', deadline_ms: 1 },
   });
   const platform = createMockPlatform();
   const options = {
@@ -458,12 +550,17 @@ async function answeredPastLimit(root: string, group: Record<string, unknown>, f
   const wait = paused?.metadata.wait;
   if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
     throw new Error('Missing attention wait');
-  await store.answerAttentionWait(run.id, {
-    pauseId: wait.pauseId,
-    answer: { text: 'continue' },
-    answeredVia: 'web',
-    answeredAt: new Date().toISOString(),
-  });
+  if (close === 'expire')
+    expect(
+      await store.expireAttentionWait(run.id, wait.pauseId, new Date(Date.now() + 1000))
+    ).toEqual({ expired: true });
+  else
+    await store.answerAttentionWait(run.id, {
+      pauseId: wait.pauseId,
+      answer: { text: 'continue' },
+      answeredVia: 'web',
+      answeredAt: new Date().toISOString(),
+    });
   return {
     store,
     run,
@@ -491,6 +588,14 @@ test('a round an attention answer authorized past max_iterations re-runs when it
     expect(await t.counter()).toBe('3');
     expect(await t.iterations()).toEqual([1, 2, 2]);
     expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('paused');
+  }));
+
+test('an expiry authorizes no round past max_iterations', () =>
+  inTempRoot(async root => {
+    const t = await answeredPastLimit(root, { on_exhausted: 'complete' }, false, 'expire');
+    await t.resume();
+    expect(await t.iterations()).toEqual([1]);
+    expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('completed');
   }));
 
 test('a finished answered round does not authorize another, and the limit reported is its round', () =>

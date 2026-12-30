@@ -60,10 +60,11 @@ function restorationError(
 }
 
 /**
- * The round a failed or interrupted run stopped in: the highest iteration of THIS group
- * invocation that has any body row, and whether every body node finished in it (its
- * latest row there is completed or skipped). Undefined when no body row was written. `rounds`
- * holds the records of every round up to it, which the owner sessions are restored from.
+ * The round a failed, interrupted or operator-paused run stopped in: the highest iteration
+ * of THIS group invocation that has any body row, and whether every body node finished in it
+ * (its latest row there is completed or skipped). Undefined when no body row was written.
+ * `rounds` holds the records of every round up to it, which the owner sessions are restored
+ * from.
  *
  * Only rows after the group execution `invocationId` first started count. A retry of that
  * execution reuses its id, so its earlier rounds stay; an earlier execution of the group
@@ -72,7 +73,7 @@ function restorationError(
 export async function findInterruptedIteration(
   run: Omit<PreviousIterationRun, 'resume'>,
   invocationId: string
-): Promise<Omit<InterruptedIteration, 'exhausted'> | undefined> {
+): Promise<Omit<InterruptedIteration, 'checked' | 'session'> | undefined> {
   const runId = run.ctx.workflowRun.id;
   const events = await run.ctx.deps.store.listEventsForRuns([runId], NODE_STATE_EVENT_TYPES);
   const rows = events.get(runId) ?? [];

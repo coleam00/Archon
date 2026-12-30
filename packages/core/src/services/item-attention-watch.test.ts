@@ -14,11 +14,12 @@ const store = {
     Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
   getResourceStartRequest: (async id =>
     requests.get(id) ?? null) as IWorkflowStore['getResourceStartRequest'],
+  findStart: async (id: string) => (requests.has(id) ? ORIGIN : null),
   getStartReceipt: (async (id: string) => ({
     id,
     reason: null,
     damagedBindings: [],
-    bindings: [{ bindingId: ORIGIN.bindingId, ...binding }],
+    bindings: [{ startId: NEXT, bindingId: ORIGIN.bindingId, ...binding }],
   })) as unknown as IWorkflowStore['getStartReceipt'],
 };
 /** The item's work as a re-read returns it: runs in start order, and starts with no run yet. */
@@ -29,6 +30,8 @@ const reread = async (): Promise<ItemWork> => ({
   runs: itemRunIds.flatMap(id => rows.get(id) ?? []),
 });
 
+/** The id of the start under test, which its run gets. */
+const NEXT = '11111111-1111-4111-8111-111111111111';
 const ORIGIN = { receiptId: '22222222-2222-4222-8222-222222222222', bindingId: 'build' };
 /** The start requests by id, and the receipt binding (`ORIGIN`) that made them. */
 const requests = new Map<string, unknown>();
@@ -36,6 +39,12 @@ let binding: Record<string, unknown> = {};
 
 /** List a queued start on the item, or change where its request stands. */
 function putRequest(id: string, status = 'queued'): void {
+  binding = {
+    status: 'complete',
+    withdrawn: status === 'withdrawn',
+    requestId: id,
+    disposition: { status, requestId: id, runId: id },
+  };
   requests.set(id, { id, status, launch: { run: { metadata: { resource_start: ORIGIN } } } });
   itemStarts =
     status === 'queued'
@@ -375,41 +384,39 @@ describe('waitForItemAttention', () => {
 
   test('a queued start is waited for until it is admitted, then its run is reported', async () => {
     putRun('old', { status: 'completed', completed_at: new Date() });
-    putRequest('next');
+    putRequest(NEXT);
     const announced: ItemStartWait[] = [];
     const waiting = waitOnItem(3000, start => announced.push(start));
     await Bun.sleep(20);
-    const run = admit('next');
+    const run = admit(NEXT);
     await Bun.sleep(20);
     run.status = 'completed';
 
-    expect(summary(await waiting)).toEqual([['next', 'attention']]);
-    expect(announced.map(({ runId, state }) => [runId, state.status])).toEqual([
-      ['next', 'queued'],
-    ]);
+    expect(summary(await waiting)).toEqual([[NEXT, 'attention']]);
+    expect(announced.map(({ runId, state }) => [runId, state.status])).toEqual([[NEXT, 'queued']]);
   });
 
   test('a run that was admitted and ended between the call-time reads is reported, not history', async () => {
-    putRequest('next');
+    putRequest(NEXT);
     const { starts } = await reread();
-    admit('next', { status: 'completed', completed_at: new Date() });
+    admit(NEXT, { status: 'completed', completed_at: new Date() });
     putRun('old', { status: 'completed', completed_at: new Date() });
     const { runs } = await reread();
 
     const waits = await waitForItemAttention(store, { starts, runs }, reread, { deadlineMs: 3000 });
-    expect(summary(waits)).toEqual([['next', 'attention']]);
+    expect(summary(waits)).toEqual([[NEXT, 'attention']]);
   });
 
   test('at the deadline a start still queued is reported, however short the deadline', async () => {
-    putRequest('next');
+    putRequest(NEXT);
     for (const deadlineMs of [0, 40])
       expect(await waitOnItem(deadlineMs)).toEqual([
         {
           start: {
             ...ORIGIN,
-            runId: 'next',
+            runId: NEXT,
             workflow: 'demo',
-            state: { status: 'queued', requestId: 'next' },
+            state: { status: 'queued', requestId: NEXT },
           },
         },
       ]);
@@ -417,38 +424,35 @@ describe('waitForItemAttention', () => {
 
   test('a withdrawn start ends the wait when nothing else is left, and only then', async () => {
     const live = putRun('live');
-    putRequest('next');
+    putRequest(NEXT);
     const beside = waitOnItem();
     await Bun.sleep(20);
-    binding = { status: 'complete', withdrawn: true, requestId: 'next' };
-    putRequest('next', 'withdrawn');
+    putRequest(NEXT, 'withdrawn');
     await Bun.sleep(20);
     live.status = 'completed';
     live.completed_at = new Date();
     expect(summary(await beside)).toEqual([
       ['live', 'attention'],
-      ['next', 'withdrawn'],
+      [NEXT, 'withdrawn'],
     ]);
 
-    putRequest('next');
+    putRequest(NEXT);
     const alone = waitOnItem();
     await Bun.sleep(20);
-    putRequest('next', 'withdrawn');
-    expect(summary(await alone)).toEqual([['next', 'withdrawn']]);
+    putRequest(NEXT, 'withdrawn');
+    expect(summary(await alone)).toEqual([[NEXT, 'withdrawn']]);
   });
 
-  test('a start sent back and queued again under a new id is one start', async () => {
-    putRequest('first');
+  test('a start sent back and queued again is one start, announced once', async () => {
+    putRequest(NEXT);
     const announced: ItemStartWait[] = [];
     const waiting = waitOnItem(150, start => announced.push(start));
     await Bun.sleep(20);
     binding = { status: 'pending' };
-    putRequest('first', 'withdrawn');
     await Bun.sleep(20);
-    binding = { status: 'complete', disposition: { status: 'queued', requestId: 'second' } };
-    putRequest('second');
+    putRequest(NEXT);
 
-    expect(summary(await waiting)).toEqual([['second', 'queued']]);
+    expect(summary(await waiting)).toEqual([[NEXT, 'queued']]);
     expect(announced).toHaveLength(1);
   });
 

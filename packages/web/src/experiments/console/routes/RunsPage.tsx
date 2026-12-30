@@ -9,6 +9,7 @@ import { RunsViewControls } from '../components/RunsViewControls';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { useKeptResults } from '../lib/action-results';
 import { useBrowserPreference } from '../lib/browser-preference';
+import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { waitingCount } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
@@ -90,7 +91,8 @@ export function RunsPage(): ReactElement {
     () => (scope === 'all' ? Promise.resolve(null) : skill.getProject(scope))
   );
 
-  const allRuns = useMemo(() => data?.runs ?? [], [data]);
+  const withQuiet = useWithQuietElsewhere();
+  const allRuns = useMemo(() => (data?.runs ?? []).map(withQuiet), [data, withQuiet]);
   useRunsRefresh(
     scope,
     allRuns.some(run => run.status === 'running')

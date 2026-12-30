@@ -6,11 +6,11 @@ import {
   runAttentionLines,
   runStopRecordLines,
   stopCause,
+  refusalReasonText,
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
-import { reportOpenRestart } from './schemas/start-acceptance';
 
 const CHAT = {};
 const ID = 'run-1';
@@ -88,7 +88,7 @@ describe('runAttentionLines', () => {
       metadata: { operator_pause: operatorPause },
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
-      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes finish',
+      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes, loop rounds and list items finish',
     ]);
   });
 
@@ -249,8 +249,8 @@ describe('a stopped refusal with a reason a newer binary wrote', () => {
     expect(lines[0]).toBe(
       "the start of review (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: a reason this version of Archon does not know ('reason_from_a_newer_archon')"
     );
-    expect(lines.some(line => line.includes('archon trigger retry'))).toBe(true);
-    expect(lines.at(-1)).toBe('see the refusal: archon trigger inspect r-1');
+    expect(lines.some(line => line.includes('archon start retry'))).toBe(true);
+    expect(lines.at(-1)).toBe('see the refusal: archon start inspect r-1');
   });
 
   test('reads as a stopped attention item, as the attention feed parses it', () => {
@@ -291,8 +291,8 @@ describe('a stopped refusal whose inputs were refused while mapped', () => {
     expect(lines.slice(1)).toEqual([
       'its binding is .archon/triggers/review.yaml',
       'fix: archon trigger remove b-1',
-      'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
-      'see the refusal: archon trigger inspect r-1',
+      'archon start retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
+      'see the refusal: archon start inspect r-1',
     ]);
   });
 });
@@ -310,7 +310,7 @@ describe('a stopped refusal made after its start was recorded, with no start kep
       },
     ]);
     expect(lines).toContain(
-      'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+      'archon start retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
     );
   });
 });
@@ -329,12 +329,12 @@ describe('a stopped wake refused while it mapped', () => {
       },
     ]);
     expect(lines.slice(1, -1)).toEqual([
-      "archon trigger retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
+      "archon start retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
     ]);
   });
 });
 
-describe('a failed run whose stop reason asks for a fix and a resume', () => {
+describe('how a failed run goes on', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
   const stopped = (
@@ -359,83 +359,158 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     failedIn: { runId: 'run-9', workflow: 'build' },
     failed,
     restart,
-    resumable: true,
   });
-  /** Resume is offered, and before every restart line. */
-  const leadsWithResume = (lines: string[]): void => {
-    const resume = lines.findIndex(line => line.includes('archon workflow resume --run run-9'));
-    expect(resume).toBeGreaterThan(0);
-    const restarts = lines.flatMap((line, index) =>
-      line.includes('restart --run') || line.includes('a new event its binding matches')
-        ? [index]
-        : []
-    );
-    expect(restarts.length).toBeGreaterThan(0);
-    for (const restart of restarts) expect(resume).toBeLessThan(restart);
-  };
-  const error =
-    "Workflow 'build' ended, and its worktree is on 'other'. Nothing was moved: put the work on 'feat', switch the worktree at '/w' back to it, then resume the run.";
+  const resume =
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9';
+  const fromRecord =
+    'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
+  const fromBinding =
+    "start it again with a new event its binding matches, which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
+  const otherInputs =
+    'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>';
+  const abandonIt = 'or abandon it: archon workflow abandon --run run-9';
 
-  test('a stopped entry leads with resume under the error that names the fix', () => {
-    const lines = attentionItemWithoutRunLines(stopped({ error, resumeAfterFix: true }));
-    expect(lines[0]).toContain('then resume the run.');
-    leadsWithResume(lines);
-    const resume = lines.findIndex(line => line.includes('fix what its error names'));
-    const end = lines.findIndex(line => line.includes('or end the item, which closes this:'));
-    expect(end).toBeGreaterThan(resume);
-  });
-
-  test('a run_failed entry leads with resume, from its record or its binding', () => {
-    for (const restart of ['record', 'binding'] as const)
-      leadsWithResume(
-        attentionItemWithoutRunLines(runFailed({ error, resumeAfterFix: true }, restart))
-      );
-  });
-
-  test('while a restart is open, abandon says it leaves that restart to run', () => {
-    const abandon =
-      'or abandon the failed run, which clears this and leaves that restart to run: archon workflow abandon --run run-9';
-    const lines = (status: 'pending' | 'queued' | 'admitted') =>
-      attentionItemWithoutRunLines({
-        ...runFailed({ error: 'boom' }, 'record'),
-        openRestart: reportOpenRestart({
-          receiptId: 'receipt-1',
-          status,
-          runId: status === 'pending' ? null : 'run-10',
-        }),
-      }).slice(2, -2);
-    expect(lines('pending')).toEqual([
-      'a restart of it is recorded as receipt receipt-1 and waits for its host to prepare it: archon trigger inspect receipt-1',
-      'to drop that restart: archon trigger withdraw --request receipt-1',
-      abandon,
-    ]);
-    expect(lines('queued')).toEqual([
-      'a restart of it is queued as run-10, which clears this once it starts: archon workflow get run-10',
-      'to drop that restart: archon trigger withdraw --request run-10',
-      abandon,
-    ]);
-    expect(lines('admitted')).toEqual([
-      'a restart of it is running as run-10: archon workflow get run-10',
-      abandon,
-    ]);
-  });
-
-  test('any other failure renders as before: restart first', () => {
-    expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
+  test('one that can be resumed leads with the resume, and its restart says it repeats steps', () => {
+    const failed = { error: 'boom', resumeRefusal: null };
+    expect(attentionItemWithoutRunLines(stopped(failed))).toEqual([
       'build failed: boom',
-      'start it again from its record, which closes this: archon workflow restart --run run-9',
-      'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
+      resume,
+      `or ${fromRecord}`,
+      otherInputs,
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
+      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
-    expect(attentionItemWithoutRunLines(runFailed({ error: 'boom' }, 'record'))).toEqual([
-      'build failed: boom',
-      'no stop on the item shows this failure, and no other step on it clears it',
-      'to clear this, start it again from its record: archon workflow restart --run run-9',
-      'or resume it: archon workflow resume --run run-9, or abandon it: archon workflow abandon --run run-9',
+    for (const [restart, again] of [
+      ['record', fromRecord],
+      ['binding', fromBinding],
+    ] as const)
+      expect(attentionItemWithoutRunLines(runFailed(failed, restart))).toEqual([
+        'build failed: boom',
+        'no stop on the item shows this failure; a later step on it that completes clears it',
+        resume,
+        `or ${again}`,
+        abandonIt,
+        'show the run: archon workflow get run-9',
+        'read the item: archon workflow runs --item-of run-9',
+      ]);
+  });
+
+  test.each([
+    ['files_retired', 'run-file retention removed its files', ''],
+    ['source_unavailable', 'its workflow source is gone or could not be used', ''],
+    ['no_checkout', 'it failed before its checkout was prepared', ''],
+    ['checkout_released', 'its worktree was removed or is being removed', ''],
+    [
+      'checkout_missing',
+      'its working directory does not exist on this host; if another host has it, resume it there',
+      '',
+    ],
+    [
+      'budget_refused',
+      'its run budget refuses more work, and a resume keeps that budget and what the run used',
+      'raise or change the budget in the workflow, then ',
+    ],
+    [
+      'max_iterations',
+      'a loop_group in it used all its max_iterations, and a resume starts no other round',
+      'raise max_iterations in the workflow, then ',
+    ],
+    [
+      'child_limit',
+      'that workflow is in an installed pack, and a resume keeps the pack as it was when the run started',
+      '',
+    ],
+  ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why, first) => {
+    const failed = { error: 'boom', resumeRefusal };
+    for (const [lines, others] of [
+      [attentionItemWithoutRunLines(stopped(failed)), otherInputs],
+      [attentionItemWithoutRunLines(runFailed(failed, 'record')), abandonIt],
+    ] as const) {
+      const refused = lines.indexOf(`it cannot be resumed: ${why}`);
+      expect(refused).toBeGreaterThan(0);
+      expect(lines.slice(refused + 1, refused + 3)).toEqual([
+        `to clear this, ${first}${fromRecord}`,
+        others,
+      ]);
+      expect(lines.join('\n')).not.toContain('workflow resume');
+    }
+  });
+
+  test('limits its children used up are raised first, whichever command follows', () => {
+    const childLimits = [
+      { workflow: 'review', limit: 'max_iterations', checkout: '/work/run-9' },
+      { workflow: 'deploy', limit: 'budget_refused' },
+    ] as const;
+    const lines = (resumeRefusal: 'checkout_released' | null) =>
+      attentionItemWithoutRunLines(
+        runFailed({ error: 'boom', resumeRefusal, childLimits: [...childLimits] }, 'record')
+      );
+    const limits = [
+      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      'the limit is in deploy, which it started: its run budget refuses more work',
+    ];
+    const restart = `raise max_iterations in review in the project and raise or change the budget in deploy, then ${fromRecord}`;
+    const open = lines(null);
+    const at = open.indexOf(limits[0]);
+    expect(open.slice(at, at + 2)).toEqual(limits);
+    expect(open[at + 2]).toStartWith(
+      "to clear this, raise max_iterations in review in this run's checkout (/work/run-9) and raise or change the budget in deploy, then resume it;"
+    );
+    expect(open[at + 3]).toBe(`or ${restart}`);
+    const refused = lines('checkout_released');
+    expect(refused.slice(at, at + 4)).toEqual([
+      ...limits,
+      'it cannot be resumed: its worktree was removed or is being removed',
+      `to clear this, ${restart}`,
+    ]);
+  });
+
+  test("a timer's entry says how often it failed and since when, advises on its newest run, and one abandon closes all", () => {
+    const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal: null }, 'record');
+    const timer = {
+      sourceInstanceId: 'reports',
+      bindingId: 'nightly',
+      firstFailedAt: '2026-12-01T10:00:00.000Z',
+      lastFailedAt: '2026-12-03T10:00:00.000Z',
+    };
+    expect(attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 3 } })).toEqual([
+      'build failed 3 times since 2026-12-01T10:00:00.000Z, last: boom',
+      "timer nightly started it on no item, so nothing else shows this failure; the timer's next run that completes clears it",
+      resume.replace('resume it;', 'resume the newest run;'),
+      `or ${fromRecord.replace('start it', 'start the newest run')}`,
+      'or abandon the newest run, which closes all 3 failures: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
-      'read the item: archon workflow runs --item-of run-9',
+    ]);
+    const once = attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 1 } });
+    expect(once[0]).toBe('build failed: boom');
+    expect(once.slice(2, 5)).toEqual([resume, `or ${fromRecord}`, abandonIt]);
+  });
+
+  test('a run on no item says no other run clears it, and offers no new event as a way to', () => {
+    const lines = (resumeRefusal: 'checkout_released' | null) => {
+      const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal }, 'binding');
+      return attentionItemWithoutRunLines(entry);
+    };
+    const [separate, show] = [
+      "it ran on a pull request's head, which a restart from its record cannot read; a new event its binding matches does its work again and leaves this listed",
+      'show the run: archon workflow get run-9',
+    ];
+    expect(lines(null)).toEqual([
+      'build failed: boom',
+      'it ran on no item, so nothing else shows this failure and no other run of its workflow clears it',
+      resume,
+      abandonIt,
+      separate,
+      show,
+    ]);
+    // With no way to go on, the abandon is what clears it.
+    expect(lines('checkout_released').slice(2)).toEqual([
+      'it cannot be resumed: its worktree was removed or is being removed',
+      abandonIt.replace('or ', 'to clear this, '),
+      separate,
+      show,
     ]);
   });
 });
@@ -519,9 +594,9 @@ describe('a start refused at its used limit', () => {
     workflow: 'build',
   };
   const granted =
-    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding b-1 --grant";
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon start retry --start r-1 --binding b-1 --grant";
   const plainRetry = (lines: string[]) =>
-    lines.filter(line => line.includes('archon trigger retry') && !line.includes('--grant'));
+    lines.filter(line => line.includes('archon start retry') && !line.includes('--grant'));
 
   test('on its causing run, offers an answer or a granted retry, and no plain retry', () => {
     const lines = attentionItemWithoutRunLines({
@@ -544,6 +619,7 @@ describe('a start refused at its used limit', () => {
       ref: 'refused:r-1:b-1',
       item,
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'b-1',
         hostId: null,
@@ -579,12 +655,81 @@ test("a run's stop record shows the way past its limit, as attention does", () =
     workflow: 'review',
   };
   const recorded = runStopRecordLines(ID, { limit: { ...limit, receiptId: 'r-1' } }).join('\n');
-  expect(recorded).toContain('archon trigger inspect r-1');
-  expect(recorded).toContain('archon trigger retry --receipt r-1 --binding b-1 --grant');
+  expect(recorded).toContain('archon start inspect r-1');
+  expect(recorded).toContain('archon start retry --start r-1 --binding b-1 --grant');
   // An older stop names no receipt to retry: the by-hand route instead.
   const older = runStopRecordLines(ID, { limit }).join('\n');
   expect(older).toContain('or a start of review by hand');
   expect(older).not.toContain('--grant');
+});
+
+describe('messages a rule refused for the same fault', () => {
+  type Item = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
+  const linesFor = (
+    count: number,
+    {
+      fault = { kind: 'input', input: 'service', field: '/service', problem: 'missing' },
+      route,
+    }: Pick<Item['start'], 'fault' | 'route'> = { route: { kind: 'resend', messageId: 'm-9' } }
+  ) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused-messages:k',
+      start: {
+        startId: null,
+        receiptId: 'r-9',
+        bindingId: 'alerts',
+        hostId: null,
+        workflow: 'incident',
+        itemKey: null,
+        reason: 'rejected_by_source',
+        fault,
+        reasonText: refusalReasonText({ reason: 'rejected_by_source', fault }),
+        retryable: false,
+        route,
+      },
+      messages: {
+        source: 'pager',
+        count,
+        kept: 0,
+        firstReceivedAt: '2026-12-01T10:00:00.000Z',
+        lastReceivedAt: '2026-12-02T10:00:00.000Z',
+      },
+    });
+
+  test('several say how many, which rule, why, when, and the one withdrawal', () => {
+    const lines = linesFor(3);
+    expect(lines[0]).toBe(
+      "3 messages to binding alerts of source pager started nothing (it starts incident): the event was rejected before a start was recorded: input 'service' reads /service, which the message does not have"
+    );
+    expect(lines[1]).toBe(
+      'the first came 2026-12-01T10:00:00.000Z, the last 2026-12-02T10:00:00.000Z'
+    );
+    expect(lines.join('\n')).toContain('when its sender sends it again with the same id and body');
+    expect(lines.join('\n')).toContain(
+      'archon start withdraw --start r-9 --binding alerts --same-fault'
+    );
+    // The entry is no binding's newest start: another start of the binding clears nothing.
+    expect(lines.join('\n')).not.toContain('it clears when the binding next starts');
+  });
+
+  test('one message, whose source named no field and no route', () => {
+    const lines = linesFor(1, { fault: { kind: 'unnamed' } });
+    expect(lines[0]).toStartWith('1 message to binding alerts');
+    expect(lines[0]).toContain('the source did not say which field');
+    expect(lines.join('\n')).toContain('when its source delivers it again');
+  });
+
+  test('a refused label add says it stays until it is withdrawn', () => {
+    expect(linesFor(1, { route: { kind: 'readd_label', label: 'triage' } }).join('\n')).toContain(
+      "remove label 'triage' and add it again; each add is its own event, so the refused one stays"
+    );
+  });
 });
 
 describe('a start its source rejected, listed on its item', () => {
@@ -601,6 +746,7 @@ describe('a start its source rejected, listed on its item', () => {
       ref: 'refused:r-1:b-1',
       item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
       start: {
+        startId: null,
         receiptId: 'r-1',
         bindingId: 'b-1',
         hostId: null,

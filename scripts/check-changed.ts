@@ -6,6 +6,7 @@ import type { PackageManifest } from './check-package-edges';
 import { LINT_CHECKS, type LintStep, lintSteps } from './lint';
 import { withScratchArchonHome } from './scratch-home';
 import {
+  markdownNamedByTests,
   namedFiles,
   packRunnerInputs,
   rootScriptImports,
@@ -56,6 +57,7 @@ export interface WorkspaceGraph {
 export interface ClassifierInputs {
   packRunner: ReadonlySet<string>;
   workspaceTest: ReadonlySet<string>;
+  testPages: ReadonlySet<string>;
   /** Changed files outside `packages/` that a workspace package ships, to the packages that do. */
   shipped: ReadonlyMap<string, ReadonlySet<string>>;
 }
@@ -66,7 +68,7 @@ export interface ScopedChange {
   packages: Map<string, string>;
   rootScripts: boolean;
   pack: boolean;
-  /** Files CI's classifier treats as prose or inert: nothing checks them. */
+  /** Files CI's classifier treats as prose or inert: no type-check or test covers them. */
   unchecked: string[];
 }
 
@@ -145,9 +147,9 @@ function classify(file: string, graph: WorkspaceGraph, inputs: ClassifierInputs)
   // checks the site. Here a package's code selects that package, so only Markdown defers to it.
   const inPackage = packageScope(file, graph);
   if (inPackage !== undefined && !/\.mdx?$/.test(file)) return inPackage;
-  if (!shouldRunTestSuite([file])) return { kind: 'unchecked' };
+  if (!shouldRunTestSuite([file], inputs.testPages)) return { kind: 'unchecked' };
   if (inPackage !== undefined) return inPackage;
-  if (shouldRunEveryJob([file], inputs.packRunner)) {
+  if (shouldRunEveryJob([file], inputs.packRunner, inputs.testPages)) {
     return { kind: 'everything', because: `${file} makes CI run every job` };
   }
   if (file.startsWith('scripts/')) {
@@ -209,7 +211,7 @@ export function changeScope(
     kind: 'scoped',
     packages: new Map(),
     rootScripts: false,
-    pack: shouldRunPackTests(files, inputs.packRunner),
+    pack: shouldRunPackTests(files, inputs.packRunner, inputs.testPages),
     unchecked: [],
   };
   for (const file of files) {
@@ -368,7 +370,7 @@ function printScope(scope: ChangeScope, graph: WorkspaceGraph, lint: LintPlan): 
   console.log(`Root scripts (scripts/): ${scope.rootScripts ? 'checked' : 'skipped'}`);
   console.log(`Pack (.archon/workflows): ${scope.pack ? 'checked' : 'skipped'}`);
   if (scope.unchecked.length > 0) {
-    console.log('Prose and inert files, which nothing checks:');
+    console.log('Prose and inert files, which no type-check or test covers:');
     for (const file of scope.unchecked) console.log(`  ${file}`);
   }
   printLint(lint);
@@ -477,6 +479,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const scope = changeScope(files, graph, {
     packRunner: packRunnerInputs(REPO_ROOT, files),
     workspaceTest: workspaceTestInputs(REPO_ROOT, files),
+    testPages: markdownNamedByTests(REPO_ROOT, files),
     shipped: packageShippedInputs(REPO_ROOT, graph.directories, files),
   });
   const lint = lintPlan(scope, files, graph, lintInputs(REPO_ROOT, files));

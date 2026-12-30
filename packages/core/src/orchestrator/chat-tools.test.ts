@@ -261,3 +261,27 @@ test('an include-only block is refused and nothing is queued', async () => {
   expect(out).toMatch(/session input 'implementor'.*must be included/);
   expect(launches).toEqual([]);
 });
+
+test('the prompt fills the message input: only the given inputs are queued, and giving both is refused', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'fix',
+        inputs: { task: { required: true, from: 'message' }, style: {} },
+      }),
+    ],
+    listCodebaseClaims: () => Promise.resolve([makeCodebase('my-app')]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
+  });
+  const call = { workflow: 'fix', project: 'my-app', prompt: 'the bug' };
+  expect(await tool.handler({ ...call, inputs: '{"task":"other"}' })).toContain('gives both');
+  expect(launches).toEqual([]);
+  // The dispatch sends the prompt as the message beside these, so `task` must not be here.
+  await tool.handler({ ...call, inputs: '{"style":"terse"}' });
+  expect(launches[0]).toMatchObject({ prompt: 'the bug', inputs: { style: 'terse' } });
+  expect(launches[0]?.inputs).not.toHaveProperty('task');
+});

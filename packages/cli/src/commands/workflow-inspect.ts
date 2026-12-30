@@ -34,7 +34,12 @@ import {
   stalledCallLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
+import {
+  firstFailedNodeState,
+  terminalReason,
+  type getTerminalRecord,
+} from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type {
   WorkflowRun,
   WorkflowRunStatus,
@@ -42,6 +47,8 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
+import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
@@ -49,15 +56,11 @@ import {
   type MissingTarget,
   missingRunLines,
   missingStartFields,
-  type ReturnedStart,
-  type WaitingTarget,
+  type WaitingStart,
 } from './run-target';
-import {
-  describeUnqueuedStart,
-  describeWaitingStart,
-  unqueuedStartName,
-} from './queued-start-text';
-import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
+import { describeWaitingStart, startLabel } from './queued-start-text';
+import type { CapacityWait } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
 import { printDefinitions } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
@@ -160,11 +163,12 @@ async function stallMessageStatusLines(
 
 /**
  * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
- * run, with how its start ended when it had one. `runId` is null for a start that was never queued.
+ * run, with how its start ended when it had one. `runId` is null for a start an
+ * older binary recorded without an id.
  */
 export type WaitOutcome =
   | Exclude<RunWaitResult, { kind: 'not_found' }>
-  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingTarget['kind'] }
+  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingStart['kind'] }
   | { kind: 'not_found'; runId: string | null; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
@@ -179,7 +183,7 @@ export async function writeWaitOutcome(
 
 /**
  * The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it,
- * null for a start on an item that was never queued.
+ * null for a start on an item that an older binary recorded without an id.
  */
 export function waitOutcomePayload(
   runId: string | null,
@@ -200,15 +204,14 @@ export function waitOutcomePayload(
     runId: resolvedId,
     result: result.kind,
     ...(result.kind === 'attention' ? { attention: result.attention } : {}),
-    ...(result.kind === 'deadline' || result.kind === 'owner_lost'
-      ? { observedStatus: result.observedStatus }
-      : {}),
+    ...('observedStatus' in result ? { observedStatus: result.observedStatus } : {}),
+    ...(result.kind === 'owner_elsewhere' ? { elsewhere: result.elsewhere } : {}),
   } as const;
 }
 
 /**
  * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
- * was waited on when it has no run id (`unqueuedStartName`).
+ * was waited on when it has no run id (`startLabel`).
  */
 export function formatWaitOutcome(
   watchedRunId: string | null,
@@ -232,6 +235,8 @@ export function formatWaitOutcome(
         'The run was not changed. After verifying its work has stopped, run: ' +
         spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
       );
+    case 'owner_elsewhere':
+      return waitedElsewhereText(watchedRunId, result.elsewhere);
     case 'attention':
       break;
   }
@@ -300,32 +305,27 @@ export function announceWaitAttached(
   });
 }
 
-/** Say on stderr that the wait is waiting for a start that was never queued, so it has no run id. */
-export function announceWaitUnqueued(
-  workflow: string | null,
-  start: ReturnedStart['start'],
-  json?: boolean
-): Promise<void> {
-  const { lines, json: fields } = describeUnqueuedStart(workflow, start);
-  const text = `\n${lines.join('\n')}`;
-  const name = unqueuedStartName(workflow, start.receiptId);
-  return announceWaiting({ runId: null, name }, 'pending', json, text, { start: fields });
-}
-
 /** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
 export async function announceWaitStart(
   store: Parameters<typeof describeWaitingStart>[0],
-  target: WaitingTarget,
+  waiting: WaitingStart,
   json?: boolean
 ): Promise<void> {
-  const start = await describeWaitingStart(store, target);
+  const start = await describeWaitingStart(store, waiting);
   const text = `\n${start.lines.join('\n')}`;
-  return announceWaiting(target.request.id, target.kind, json, text, { start: start.json });
+  const waited =
+    waiting.kind === 'queued'
+      ? waiting.request.id
+      : (waiting.startId ?? {
+          runId: null,
+          name: startLabel(waiting.workflow, { ...waiting.start, startId: null }),
+        });
+  return announceWaiting(waited, waiting.kind, json, text, { start: start.json });
 }
 
 function announceWaiting(
   waited: string | { runId: null; name: string },
-  observedStatus: WorkflowRunStatus | WaitingTarget['kind'],
+  observedStatus: WorkflowRunStatus | WaitingStart['kind'],
   json: boolean | undefined,
   text: string,
   fields: Record<string, unknown>
@@ -585,6 +585,8 @@ export function printRunDetail(
     limit?: LimitFailure;
     /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
     capacityWait?: CapacityWait;
+    /** The unfinished sub-runs of a run paused on them; none for any other run. */
+    subRuns: readonly UnfinishedSubRun[];
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -616,6 +618,7 @@ export function printRunDetail(
   if (runError) {
     console.log(`  Error:  ${runError}`);
   }
+  printFailedNodeError(terminalRecord, runError);
   printTerminalRecord(terminalRecord);
   if (leaveBehind) printLeaveBehind(leaveBehind);
   if (verbose) {
@@ -635,6 +638,18 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 }
 
 /**
+ * The whole error of the node the reason is taken from, where the reason shortened it and the
+ * run's own error does not hold it, such as on a run an older version recorded.
+ */
+function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): void {
+  if (terminalRecord?.status !== 'failed') return;
+  const failed = firstFailedNodeState(terminalRecord);
+  if (failed?.error === undefined || runError.includes(failed.error)) return;
+  if (shortError(failed.error, terminalRecord.run_id) === failed.error) return;
+  console.log(`  Error of node '${failed.node_id}': ${failed.error}`);
+}
+
+/**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
  * resume. A run ready to continue while other runs keep it out of its resource is past its wait,
@@ -642,13 +657,16 @@ function printReason(terminalRecord: TerminalRecord | null): void {
  */
 function printRunPauseLines(
   run: WorkflowRun,
-  { limit, capacityWait }: { limit?: LimitFailure; capacityWait?: CapacityWait }
+  { limit, capacityWait, subRuns }: Parameters<typeof printRunDetail>[1]
 ): void {
   if (capacityWait) {
     for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
     return;
   }
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
+  const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit, block =>
+    blockedParentLines(block, subRuns)
+  );
+  for (const line of lines) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);

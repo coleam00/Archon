@@ -1,4 +1,6 @@
 /** `archon validate workflows`: a project's pack settings, in this checkout and as a run reads them. */
+import { access } from 'node:fs/promises';
+import { join } from 'node:path';
 import { loadConfig } from '@archon/core';
 import type { BindingDefinitionsDeps } from '@archon/core/workflows/definition-source';
 import {
@@ -40,12 +42,59 @@ export async function packSettingsIssues(
 }
 
 /**
+ * One result per settings file: what the project's own file gets wrong for a pack whose
+ * workflows are not reported (`unreported`), then what a run would read instead
+ * (`runSettingsResults`). `carried` holds the messages reported workflows already give.
+ */
+export async function packSettingsResults(
+  cwd: string,
+  source: string | undefined,
+  projectOf: BindingDefinitionsDeps['projectOf'],
+  groups: ReadonlyMap<string, readonly WorkflowWithSource[]>,
+  unreported: readonly WorkflowWithSource[],
+  carried: ReadonlySet<string>
+): Promise<WorkflowValidationResult[]> {
+  const byFile = await unreportedSettingsIssues(cwd, unreported, carried);
+  for (const { workflowName, issues } of await runSettingsResults(cwd, source, projectOf, groups))
+    byFile.set(workflowName, [...(byFile.get(workflowName) ?? []), ...issues]);
+  return [...byFile].map(([file, issues]) => makeWorkflowResult(file, issues));
+}
+
+/**
+ * `packSettingsIssues` of packs whose workflows are not reported, each message once, by
+ * settings file. The file is the project's even when the pack is not. An error counts only
+ * when the project holds the file: a pack's own default is not the project's fault.
+ */
+async function unreportedSettingsIssues(
+  cwd: string,
+  entries: readonly WorkflowWithSource[],
+  carried: ReadonlySet<string>
+): Promise<Map<string, ValidationIssue[]>> {
+  const byFile = new Map<string, ValidationIssue[]>();
+  const seen = new Set(carried);
+  for (const { workflow } of entries) {
+    if (workflow.pack === undefined) continue;
+    const file = packSettingsFile(workflow.pack);
+    const held = await access(join(cwd, file)).then(
+      () => true,
+      () => false
+    );
+    for (const issue of await packSettingsIssues(cwd, workflow)) {
+      if ((issue.level === 'error' && !held) || seen.has(issue.message)) continue;
+      seen.add(issue.message);
+      byFile.set(file, [...(byFile.get(file) ?? []), issue]);
+    }
+  }
+  return byFile;
+}
+
+/**
  * The settings a run in a worktree would use, one result per pack whose run's side has a
  * problem or differs from this checkout: a run reads them from the base branch, not from the
  * branch checked out here. Warnings, so a branch that repairs a broken settings file passes.
  * Nothing is fetched when no workflow that gets a worktree declares settings.
  */
-export async function runSettingsResults(
+async function runSettingsResults(
   cwd: string,
   source: string | undefined,
   projectOf: BindingDefinitionsDeps['projectOf'],

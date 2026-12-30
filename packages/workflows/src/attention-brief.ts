@@ -11,6 +11,7 @@ import {
 import { usageLimitName } from './attention-queue-item';
 import { attentionItemWithoutRunLines, stalledLines, unreadableRunLines } from './attention-text';
 import { CLI_WORKFLOW_SURFACE } from './deps';
+import { ownerElsewhereLines } from './owner-elsewhere-text';
 
 const BRIEF_LENGTH = 200;
 
@@ -41,6 +42,8 @@ export function heldItemLead(item: RunAttentionQueueItem): string {
       return `${item.run.node}: ${usageLimitItemName(item)} reached; tries again by itself at ${item.resetAt}`;
     case 'stalled':
       return stalledLines(item)[0] ?? '';
+    case 'owner_elsewhere':
+      return ownerElsewhereLines(item)[0] ?? '';
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: item.run.id })[0] ?? '';
     case 'stopping':

@@ -445,3 +445,102 @@ test('a conformance call made while another still runs gets its own result', asy
   expect(left).toEqual({ ok: true, result: { value: 'left' } });
   expect(next).toEqual({ ok: true, result: { value: 'next' } });
 });
+
+/** GitHub settings that only a host that executes workflows loads, and refuses: App and PAT mode. */
+const CONFLICTING_GITHUB = { GITHUB_APP_ID: '1', GH_TOKEN: 'fake-token-value', GITHUB_TOKEN: '' };
+
+/** A home with one folder project, `repo`, and the CLI on it, with `env` over quiet settings. */
+async function repoInstall() {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-')));
+  const quiet = { ARCHON_HOME: home, ARCHON_USER_ID: 'operator', ARCHON_TRIGGER_HOST: 'host' };
+  const cli = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+    captureCli([...args, '--cwd', home], { ...quiet, GITHUB_APP_ID: '', GH_TOKEN: '', ...env });
+  const folder = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-repo-')));
+  const added = await cli(['project', 'add', '--path', folder, '--folder', '--name', 'repo']);
+  expect(added.status).toBe(0);
+  return { home, cli };
+}
+
+/** Each write a drain follows: what it needs set first, and what shows it was made. */
+const DRAINED_WRITES = [
+  {
+    write: ['hold', 'withdraw', '--project', 'repo', '--item', 'my item'],
+    first: ['hold', 'set', '--project', 'repo', '--item', 'my item'],
+    says: ['Withdrew the hold on item my item', 'The hold is withdrawn, but the drain after it'],
+    result: { withdrawn: 'hold' },
+    read: ['hold', 'list'],
+    shows: 'No hold is set.',
+  },
+  {
+    write: ['hold', 'allow', '--project', 'repo', '--item', 'other'],
+    first: ['hold', 'set', '--project', 'repo'],
+    says: ['item other in project repo is allowed', 'The allow is set, but the drain after it'],
+    result: { alreadySet: false },
+    read: ['hold', 'list'],
+    shows: 'Allowed: item other in project repo',
+  },
+  {
+    write: ['capacity', 'set', '--resource', 'foo', '--limit', '3'],
+    first: undefined,
+    says: ['Set foo to 3 runs at once', 'foo is set to 3, but the drain after it'],
+    result: { resource: 'foo', limit: 3 },
+    read: ['capacity', 'list'],
+    shows: 'foo: 0 of 3 held',
+  },
+];
+
+for (const { write, first, says, result, read, shows } of DRAINED_WRITES) {
+  const command = write.slice(0, 2).join(' ');
+
+  test(`${command} says the change stands when the drain after it cannot run`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli(write, CONFLICTING_GITHUB);
+    for (const text of says) expect(stdout).toContain(text);
+    expect(stdout).toContain('The cause: GitHub adapter misconfigured');
+    expect(stdout).toContain('archon trigger drain --host <host>');
+    expect(stdout).not.toContain('a trigger file did not read');
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+
+  test(`${command} --json returns its result with the drain's cause in failures`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli([...write, '--json'], CONFLICTING_GITHUB);
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: true,
+      ...result,
+      drainedHosts: [],
+      failures: [{ notRun: true, error: expect.stringContaining('GitHub adapter misconfigured') }],
+    });
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+}
+
+test('a drain that cannot run reports its cause with credentials masked', async () => {
+  const { home, cli } = await repoInstall();
+  // The parse error repeats what the file holds, which is a secret-named variable's value.
+  await writeFile(join(home, 'trigger-host.json'), 'scratchsecretvalue');
+  const { stdout, stderr } = await cli(['capacity', 'set', '--resource', 'foo', '--limit', '3'], {
+    ARCHON_TRIGGER_HOST: '',
+    SCRATCH_TOKEN: 'scratchsecretvalue',
+  });
+  expect(stdout).toContain('foo is set to 3, but the drain after it could not run');
+  expect(stdout).toContain('[REDACTED]');
+  expect(stdout + stderr).not.toContain('scratchsecretvalue');
+});
+
+test('withdrawing a hold that is not set is refused, also when a drain could not run', async () => {
+  const { cli } = await repoInstall();
+  const withdrawn = await cli(
+    ['hold', 'withdraw', '--project', 'repo', '--item', 'never held', '--json'],
+    CONFLICTING_GITHUB
+  );
+  expect(JSON.parse(withdrawn.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'nothing_to_withdraw' },
+  });
+  expect(withdrawn.status).toBe(2);
+});

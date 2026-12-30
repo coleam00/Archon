@@ -37,7 +37,7 @@ inputs:
     result_of: sdlc-triage
     description: What triage concluded about the item.
 
-returns: { node: build, outcome: outcome, asks: asks, summary: summary }
+returns: { node: build, outcome: outcome, asks: asks, stops: [ask], summary: summary }
 
 nodes:
   # The first build and every later fix are this one node on purpose. `context: same`

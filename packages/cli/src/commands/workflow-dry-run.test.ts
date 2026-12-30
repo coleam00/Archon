@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { missingInputsText } from '@archon/workflows/workflow-inputs';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
 import { workflowDryRunCommand } from './workflow-run-owned';
@@ -475,6 +476,10 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
           },
           'project'
         ),
+        makeTestWorkflowWithSource(
+          { name: 'fix', inputs: { task: { required: true, from: 'message' } } },
+          'project'
+        ),
       ],
       errors: [],
     });
@@ -508,6 +513,24 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
       dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {})
     ).rejects.toThrow(/requires input 'diff'/);
 
+    expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('gives the message to the input it fills', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await dryRunOn(createTestWorkflowHost(), '/repo/root', 'fix', 'the bug', {});
+    expect((dryRun.dryRunWorkflow as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({
+      inputs: { task: 'the bug' },
+    });
+  });
+
+  it('refuses a workflow that needs a message without one, like a real run', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await expect(dryRunOn(createTestWorkflowHost(), '/repo/root', 'fix', ' ', {})).rejects.toThrow(
+      missingInputsText({ name: 'fix', inputs: { task: { from: 'message' } } }, ['task'], () => '')
+    );
     expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
   });
 

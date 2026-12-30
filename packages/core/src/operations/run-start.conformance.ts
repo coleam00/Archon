@@ -12,6 +12,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { missingInputsText } from '@archon/workflows/workflow-inputs';
 import {
   CONFORMANCE_OPERATOR,
   type ConformanceHost,
@@ -40,6 +41,16 @@ nodes:
     output_format: { type: object, properties: {} }
 `;
 
+/** A workflow whose required input the message fills. */
+const NEEDS_MESSAGE = (name: string) => `name: ${name}
+description: start probe that needs a message
+inputs:
+  task: { required: true, from: message, description: The bug to fix }
+nodes:
+  - id: hold
+    wait: { attention: hold, form: approval }
+`;
+
 const PROJECT = 'start-conformance';
 /** A workflow that declares no `resource:`, as no bundled workflow does. */
 const WORKFLOW = 'start-probe';
@@ -47,6 +58,8 @@ const WORKFLOW = 'start-probe';
 const SLOTTED = 'start-slotted';
 /** A workflow that runs on an item. */
 const ON_ITEM = 'start-on-item';
+/** A workflow that needs a message. */
+const MESSAGE = 'start-message';
 
 /** The start operation's fixtures, over the install `host` opens. */
 export function runStartConformance(host: ConformanceHost): void {
@@ -69,6 +82,7 @@ export function runStartConformance(host: ConformanceHost): void {
           PROBE(SLOTTED, 'resource: start-slot\n')
         );
         await writeFile(join(workflows, `${ON_ITEM}.yaml`), ASKS(ON_ITEM));
+        await writeFile(join(workflows, `${MESSAGE}.yaml`), NEEDS_MESSAGE(MESSAGE));
         const git = (...args: string[]) =>
           execFileSync('git', [
             '-C',
@@ -115,6 +129,7 @@ export function runStartConformance(host: ConformanceHost): void {
     const startedAs = (workflowName: string, status: 'admitted' | 'queued'): SurfaceOutcome => ({
       ok: true,
       result: {
+        startId: expect.any(String),
         receiptId: expect.any(String),
         workflowName,
         status,
@@ -217,11 +232,17 @@ export function runStartConformance(host: ConformanceHost): void {
       const before = await host.store.getStartReceipt(receiptId);
       const bindingId = before?.bindings[0]?.bindingId ?? '';
 
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId })).toEqual({
         ok: true,
-        result: { receiptId, bindingId, source: 'not_captured', from: 'unprepared' },
+        result: {
+          startId: before?.bindings[0]?.startId,
+          receiptId,
+          bindingId,
+          source: 'not_captured',
+          from: 'unprepared',
+        },
       });
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId })).toEqual({
         ok: false,
         refusal: {
           code: 'not_queued',
@@ -289,7 +310,7 @@ export function runStartConformance(host: ConformanceHost): void {
     test('a workflow the project does not have is refused unknown_workflow', async () => {
       await project();
       expect(await call('runStart', { workflow: 'no-such-workflow', project: PROJECT })).toEqual(
-        refused('unknown_workflow', { receiptId: expect.any(String) })
+        refused('unknown_workflow', { startId: expect.any(String), receiptId: expect.any(String) })
       );
     });
 
@@ -297,14 +318,79 @@ export function runStartConformance(host: ConformanceHost): void {
       await project();
       const workflow = WORKFLOW;
       expect(await call('runStart', { workflow, project: PROJECT })).toEqual(
-        refused('missing_inputs', { receiptId: expect.any(String), inputs: ['note'] })
+        refused('missing_inputs', {
+          startId: expect.any(String),
+          receiptId: expect.any(String),
+          inputs: ['note'],
+        })
       );
+    });
+
+    /** How many runs of `workflow` exist, in any status. */
+    async function runsOf(workflow: string): Promise<number> {
+      const { getDatabase } = await import('../db/connection');
+      const runs = await getDatabase().query(
+        'SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = $1',
+        [workflow]
+      );
+      return runs.rows.length;
+    }
+
+    test('a workflow that needs a message is refused without one, naming how to give it, and no run exists', async () => {
+      await project();
+      const start = { workflow: MESSAGE, project: PROJECT };
+      const text = missingInputsText(
+        { name: MESSAGE, inputs: { task: { from: 'message', description: 'The bug to fix' } } },
+        ['task'],
+        () => ''
+      );
+      for (const given of [{}, { message: '' }, { message: ' \n ' }, { inputs: { task: ' ' } }])
+        expect(await call('runStart', { ...start, ...given })).toEqual(
+          refused('missing_inputs', {
+            startId: expect.any(String),
+            receiptId: expect.any(String),
+            inputs: ['task'],
+            message: text,
+          })
+        );
+      expect(
+        await call('runStart', { ...start, message: 'a', inputs: { task: 'b' } })
+      ).toMatchObject({
+        refusal: { code: 'refused', reason: expect.stringContaining('not both') },
+      });
+      expect(await runsOf(MESSAGE)).toBe(0);
+    });
+
+    test('a workflow that needs a message starts with one, or with its input given directly', async () => {
+      await project();
+      const start = { workflow: MESSAGE, project: PROJECT };
+      for (const given of [{ message: 'the bug' }, { inputs: { task: 'the bug' } }]) {
+        const outcome = await call('runStart', { ...start, ...given });
+        expect(outcome).toEqual(startedAs(MESSAGE, 'admitted'));
+        const { run } = await admitted(outcome);
+        expect(run?.user_message).toBe(given.message ?? '');
+        expect(run?.metadata).toMatchObject({ inputs: { task: 'the bug' } });
+        await release(outcome);
+      }
+    });
+
+    test('a workflow that asks for no message starts with an empty one', async () => {
+      await project();
+      const outcome = await call('runStart', {
+        workflow: WORKFLOW,
+        project: PROJECT,
+        message: '',
+        inputs: { note: 'x' },
+      });
+      expect(outcome).toEqual(startedAs(WORKFLOW, 'admitted'));
+      await release(outcome);
     });
 
     test('a start with no item of a workflow that runs on one is refused item_missing, and no run exists', async () => {
       await project();
       expect(await call('runStart', { workflow: ON_ITEM, project: PROJECT })).toEqual(
         refused('refused', {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           // The next step is the start as given, never a partial command; the cause comes last.
           message: expect.stringMatching(
@@ -316,12 +402,7 @@ export function runStartConformance(host: ConformanceHost): void {
           refusal: expect.objectContaining({ reason: 'item_missing' }),
         })
       );
-      const { getDatabase } = await import('../db/connection');
-      const runs = await getDatabase().query(
-        'SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = $1',
-        [ON_ITEM]
-      );
-      expect(runs.rows).toEqual([]);
+      expect(await runsOf(ON_ITEM)).toBe(0);
     });
 
     test('a project that names nothing, or several, is refused before anything is written', async () => {
@@ -353,6 +434,7 @@ export function runStartConformance(host: ConformanceHost): void {
       });
       expect(outcome).toEqual(
         refused('refused', {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           reason: expect.stringContaining('Container isolation is for folder projects'),
           refusal: expect.objectContaining({ reason: 'launch_preparation_failed' }),

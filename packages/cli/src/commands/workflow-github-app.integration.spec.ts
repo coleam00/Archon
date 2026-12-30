@@ -7,9 +7,9 @@
  * `git http-backend`, so a run's push goes through Archon's helper and the CLI process's
  * credential source as it does against GitHub. Its tokens expire inside the refresh margin,
  * so every resolution mints again and a refreshed token is visible as a new one. Commands run
- * in this process, and so does the `trigger execute` of every start they hand off
+ * in this process, and so does the `start execute` of every start they hand off
  * (`in-process-executor`). Two cases keep a child process because the child's own App
- * bootstrap is what they prove: a cold `trigger execute` child, and the wake watcher.
+ * bootstrap is what they prove: a cold `start execute` child, and the wake watcher.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
@@ -42,6 +42,7 @@ import { loadWorkflowCommands } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
+import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
 import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
@@ -75,7 +76,7 @@ afterEach(async () => {
 async function answerGitHub(request: Request): Promise<Response> {
   const f = current;
   const path = new URL(request.url).pathname;
-  if (f && path.startsWith(`${GIT_REPOSITORY}/`)) return await answerGit(f, request, path);
+  if (f && path.startsWith(`${GIT_REPOSITORY}/`)) return await answerGit(f, request);
   if (!f || !request.headers.get('authorization')?.toLowerCase().startsWith('bearer '))
     return Response.json({ message: 'Unexpected GitHub request' }, { status: 401 });
   if (
@@ -123,48 +124,16 @@ function lines(file: string): string[] {
  * challenge unless the request carries a token the stub minted, then `git http-backend`
  * over the bare repository, recording the token each request used.
  */
-async function answerGit(f: Fixture, request: Request, path: string): Promise<Response> {
-  const basic = /^basic (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
-  const [user, token] = basic ? atob(basic).split(':') : [];
+async function answerGit(f: Fixture, request: Request): Promise<Response> {
+  const { user, password: token } = basicLogin(request);
   if (user !== 'x-access-token' || !token || !mintedTokens(f).includes(token))
-    return new Response('Unauthorized', {
-      status: 401,
-      headers: { 'WWW-Authenticate': 'Basic realm="fixture"' },
-    });
+    return loginRequired();
   appendFileSync(join(f.root, 'git-tokens'), `${token}\n`);
-  const body = new Uint8Array(await request.arrayBuffer());
-  const backend = Bun.spawn(['git', 'http-backend'], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: f.root,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_PROJECT_ROOT: join(f.root, 'github'),
-      GIT_HTTP_EXPORT_ALL: '1',
-      // http-backend enables receive-pack only for an authenticated user.
-      REMOTE_USER: user,
-      PATH_INFO: path,
-      QUERY_STRING: new URL(request.url).search.slice(1),
-      REQUEST_METHOD: request.method,
-      CONTENT_TYPE: request.headers.get('content-type') ?? '',
-      CONTENT_LENGTH: String(body.length),
-      HTTP_CONTENT_ENCODING: request.headers.get('content-encoding') ?? '',
-    },
-    stdin: body,
-    stdout: 'pipe',
-    stderr: 'ignore',
+  return await answerGitHttp(request, {
+    projectRoot: join(f.root, 'github'),
+    home: f.root,
+    user,
   });
-  const output = Buffer.from(await new Response(backend.stdout).arrayBuffer());
-  await backend.exited;
-  const split = output.indexOf('\r\n\r\n');
-  const headers = new Headers();
-  let status = 200;
-  for (const line of output.subarray(0, split).toString('latin1').split('\r\n')) {
-    const colon = line.indexOf(':');
-    const [name, value] = [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
-    if (name.toLowerCase() === 'status') status = Number.parseInt(value, 10);
-    else headers.append(name, value);
-  }
-  return new Response(output.subarray(split + 4), { status, headers });
 }
 
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -925,11 +894,11 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
       [],
       { config },
       {
-        // The cold `trigger execute` child is the subject, so it is spawned as a process of
+        // The cold `start execute` child is the subject, so it is spawned as a process of
         // its own: nothing of this process's App bootstrap reaches it.
         dispatch: async (requestId, hostId) => {
           const child = Bun.spawn(
-            [process.execPath, CLI_ENTRY, 'trigger', 'execute', requestId, '--host', hostId],
+            [process.execPath, CLI_ENTRY, 'start', 'execute', requestId, '--host', hostId],
             {
               cwd: f.project,
               env: { ...process.env, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },

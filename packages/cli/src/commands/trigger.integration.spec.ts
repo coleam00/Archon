@@ -2,7 +2,7 @@
 /**
  * Which item and run a trigger start lands on, its refusals, inputs, de-duplication and
  * landing branch, against a real SQLite store. Every command runs in this process, and an
- * admitted start runs here as its `trigger execute` owner would; what needs a real process
+ * admitted start runs here as its `start execute` owner would; what needs a real process
  * is proved in trigger-process.integration.spec.ts.
  */
 import { describe, expect, test } from 'bun:test';

@@ -33,16 +33,13 @@ import {
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/wait-node';
+import { stageAskOptions } from '@archon/workflows/schemas/ask-option';
 import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartsOnSettle } from '../db/item-asks';
-import {
-  discoverBindingWorkflows,
-  type BindingCheck,
-  type BindingDefinitionsDeps,
-} from './definition-source';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
   bindingReceipt,
@@ -401,10 +398,11 @@ async function withWorktree(
  * `checkout: "asking-run"`, neither workflow may be pinned in place.
  */
 export async function asksSettledBindingCheck(
-  { binding, asksSettled }: AsksSettledBinding,
+  file: AsksSettledBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, asksSettled } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
@@ -465,23 +463,19 @@ function askingWorkflowProblems(
 /**
  * A binding's `option` that no ask of the asking workflow can offer, when the workflow
  * declares its options: no answer would ever choose it, so the binding never starts.
- * Every ask also offers the reserved `other`. Without declared options, each ask carries
- * the options its run wrote, so there is nothing to check against.
+ * Without declared options, each ask carries the options its run wrote, so there is nothing
+ * to check against.
  */
 function undeclaredOptionProblems(
   asksSettled: AsksSettledTrigger,
   asking: ResolvedWorkflow
 ): string[] {
   const option = asksSettled.option;
-  const options = asking.result?.options;
-  if (option === undefined || options === undefined || option === OTHER_ATTENTION_OPTION.id)
-    return [];
-  const ids = options.map(declared => declared.id);
-  return ids.includes(option)
-    ? []
-    : [
-        `option '${option}' is not one workflow '${asking.name}' declares in returns.options (declared: ${ids.join(', ')}), so no answer starts this binding`,
-      ];
+  const offered = stageAskOptions(asking.result)?.map(({ id }) => id);
+  if (option === undefined || offered === undefined || offered.includes(option)) return [];
+  return [
+    `option '${option}' is not one the asks of workflow '${asking.name}' offer (offered: ${offered.join(', ')}), so no answer starts this binding`,
+  ];
 }
 
 /**
@@ -501,12 +495,9 @@ export async function asksSettledTriggerCheck(
   const projects: (string | null)[] = [];
   for (const candidate of bindings) {
     const { binding } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      checks.push({
-        problems: [
-          `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-        ],
-      });
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       stages.push([]);
       projects.push(null);
       continue;

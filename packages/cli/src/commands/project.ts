@@ -17,15 +17,15 @@ export interface ProjectCommandOptions {
 /**
  * `archon project config <id|name>`, the one project command that is not an operator
  * operation. Listing, registering, renaming, changing and removing a project are, routed from
- * the table.
+ * the table. `args` are the words after `config`.
  */
 export async function projectCommand(
   args: string[],
   opts: ProjectCommandOptions
 ): Promise<PlainExit> {
   const { json } = opts;
-  const [subcommand, operand] = args;
-  if (subcommand !== 'config' || args.length !== 2 || !operand) return await refuse(USAGE, json);
+  const [operand] = args;
+  if (args.length !== 1 || !operand) return await refuse(USAGE, json);
   const { createCliCommandHost } = await import('../utils/command-host');
   const host = await createCliCommandHost();
   return projectConfigCommand(host.records.codebases, operand, { json });

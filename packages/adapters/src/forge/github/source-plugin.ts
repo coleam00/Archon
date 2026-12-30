@@ -4,7 +4,6 @@ import {
   type ForgeEvent,
   isObservedOnlyEvent,
   eventRepo,
-  eventSubject,
   mapForgeInputs,
   matchForgeEvent,
   readForgeEventField,
@@ -17,6 +16,7 @@ import {
   readDecides,
   readServing,
 } from './binding-reads';
+import { wakeOf } from './event-wake';
 import { normalizeGitHubWebhook } from './normalize-event';
 import {
   branchCheckEvents,
@@ -28,11 +28,11 @@ import {
 export { githubSourceCapabilities as capabilities } from './normalize-event';
 export { splitSourceConfig as splitConfig } from './source-config';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
 import { sameWaitAbout } from '@archon/workflows/schemas/item-wait';
 import {
   mappedItemKey,
   resourceStartBindingIntentSchema,
-  type BindingWake,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
@@ -51,35 +51,6 @@ type EvaluatedBinding = NonNullable<
   Extract<WebhookSourceResult, { status: 'received' }>['acceptance']['evaluatedBindings']
 >[number];
 
-/**
- * The wake a binding hands the engine as configured, with its `about` field's value, the issue or
- * pull request the event names, if any, and the event's repository with GitHub's declared remote
- * aliases. A wake about `branch.name` is about that branch (`{ branch }`) and meets only a wait
- * about it; any other field, `pr.head.branch` included, stays text. The plugin compares nothing:
- * whether the wake meets a wait, and what the waiting run carries, is the engine's to resolve.
- */
-function wakeOf(
-  wake: NonNullable<GitHubSourceBinding['wake']>,
-  event: ForgeEvent
-): { wake: BindingWake } | { reason: string } {
-  const { workflow, about: aboutField, ...carried } = wake;
-  const about = readForgeEventField(event, aboutField.field);
-  const subject = eventSubject(event);
-  if (typeof about === 'string' && about !== '')
-    return {
-      wake: {
-        ...carried,
-        workflowName: workflow,
-        about: aboutField.field === 'branch.name' ? { branch: about } : about,
-        repo: eventRepo(event),
-        remoteAliases: Object.fromEntries(githubRemoteAliases),
-        ...(subject && { subject }),
-      },
-    };
-  const state = about === undefined || about === null || about === '' ? 'missing' : 'not text';
-  return { reason: `Wake: field '${aboutField.field}' is ${state}` };
-}
-
 const bindingRevisionOf = (binding: GitHubSourceBinding): string =>
   createHash('sha256').update(JSON.stringify(binding)).digest('hex');
 
@@ -91,27 +62,47 @@ function evaluateBinding(
   const bindingRevision = bindingRevisionOf(binding);
   const { selector, inputMapping, item, wake, checkout, ...intent } = binding;
   // The item is mapped first, so a refusal past it says which item it was for.
-  const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
+  const itemKey = item && {
+    field: item.field,
+    ...mappedItemKey(item, readForgeEventField(event, item.field)),
+  };
   // The binding as configured, no event input: a rejection keeps it to name and place it.
   const template = resourceStartBindingIntentSchema.parse({ ...intent, bindingRevision });
-  const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
+  const skipped = (
+    why:
+      | { status: 'unmatched'; reason: string }
+      | { status: 'rejected'; reason: string; fault: MappingFault }
+  ) => ({
     skipped: {
       bindingId: binding.bindingId,
       bindingRevision,
-      status,
-      reason,
+      ...why,
       ...(itemKey?.ok === true ? { itemKey: itemKey.key } : {}),
-      ...(status === 'rejected' ? { intent: template } : {}),
+      ...(why.status === 'rejected' ? { intent: template } : {}),
     },
   });
-  if (!matchForgeEvent(selector, event)) return skipped('unmatched', 'selector_did_not_match');
-  if (itemKey && !itemKey.ok) return skipped('rejected', `Item: ${itemKey.reason}`);
+  const rejected = (reason: string, fault: MappingFault) =>
+    skipped({ status: 'rejected', reason, fault });
+  if (!matchForgeEvent(selector, event))
+    return skipped({ status: 'unmatched', reason: 'selector_did_not_match' });
+  if (itemKey && !itemKey.ok)
+    return rejected(`Item: ${itemKey.reason}`, {
+      kind: 'item',
+      field: itemKey.field,
+      problem: itemKey.problem,
+    });
   const mapped = mapForgeInputs(inputMapping, event);
-  if (!mapped.ok) return skipped('rejected', `Input '${mapped.input}': ${mapped.reason}`);
+  if (!mapped.ok)
+    return rejected(`Input '${mapped.input}': ${mapped.reason}`, {
+      kind: 'input',
+      input: mapped.input,
+      field: mapped.field,
+      problem: 'missing',
+    });
   const woken = wake ? wakeOf(wake, event) : undefined;
-  if (woken && 'reason' in woken) return skipped('rejected', woken.reason);
+  if (woken && 'reason' in woken) return rejected(woken.reason, woken.fault);
   const prHead = prHeadCheckout(checkout, event);
-  if ('reason' in prHead) return skipped('rejected', prHead.reason);
+  if ('reason' in prHead) return rejected(prHead.reason, { kind: 'checkout' });
   // Field mappings carry event content; literal mappings are the operator's own values.
   const literalInputs: Record<string, JsonValue> = {};
   const eventInputs: Record<string, JsonValue> = {};

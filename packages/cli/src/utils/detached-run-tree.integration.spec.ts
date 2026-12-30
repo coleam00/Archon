@@ -593,7 +593,7 @@ describe('detached run tree stop', () => {
         // operator's call.
 
         const { runId, dir, marker, store } = await startWindowsRunOwner(mode);
-        // The child's owner is the executor its start was handed to (`trigger execute`), whose
+        // The child's owner is the executor its start was handed to (`start execute`), whose
         // command line names no fixture path, or a resume's owner. It is tracked by PID until
         // the test stops it, so the marker lookup and cleanup cannot miss it.
         let childOwnerPid: number | undefined;

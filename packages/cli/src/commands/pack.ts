@@ -38,6 +38,8 @@ import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin'
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -429,14 +431,14 @@ interface DeclaredPack {
   workflowNames: readonly string[];
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
-  /** The installed copy's commit; undefined for a pack read from a folder. */
+  /** The installed copy's commit; undefined for a pack read or installed from a folder. */
   version?: string;
 }
 
 /**
  * The commit of the installed copy the bindings were read from. A folder copy (project,
- * global, bundled, or `--workflow-source`) has no recorded commit, and more than one loaded
- * copy names no single one.
+ * global, bundled, or `--workflow-source`) and a pack installed from a folder have no recorded
+ * commit, and more than one loaded copy names no single one.
  */
 async function installedVersion(
   cwd: string,
@@ -445,7 +447,8 @@ async function installedVersion(
   const [copy, ...others] = loaded;
   if (copy === undefined || others.length > 0 || copy.source !== 'installed') return undefined;
   const { packs } = await listInstalledPacks(liveSourceRoots(cwd).installed);
-  return packs.find(pack => pack.key === copy.key)?.record?.commit;
+  const record = packs.find(pack => pack.key === copy.key)?.record;
+  return record && 'commit' in record ? record.commit : undefined;
 }
 
 async function findPack(
@@ -745,6 +748,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
       triggersDirectory: getTriggersPath,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
+      isKnownUser: knownUserIn({ getUserById }),
       githubDeps: createCliGithubDeps,
     },
     workflowSource === undefined ? {} : { workflowSource }

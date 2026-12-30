@@ -17,7 +17,8 @@ import {
   heldRunOf,
 } from './attention-queue';
 import { emitWorkflowNotice } from './workflow-notice';
-import { pauseAtAttention, stalledCall } from './store-conformance/fixtures';
+import { waitedOnElsewhere } from './owner-observation';
+import { blockOnChildren, pauseAtAttention, stalledCall } from './store-conformance/fixtures';
 import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
@@ -1309,6 +1310,110 @@ describe('watchAttentionQueue', () => {
     await stream.close();
   });
 
+  test('a sub-run on another host opens as time passes, outlasts its own events and closes when seen', async () => {
+    const store = await makeStore();
+    const parentId = await running(store);
+    const child = await store.createWorkflowRun({
+      workflow_name: 'item',
+      user_message: '',
+      parent_run_id: parentId,
+    });
+    await store.claimPendingWorkflowRun(child.id);
+    await store.updateWorkflowRun(child.id, {
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    });
+    await blockOnChildren(store, parentId, [child.id]);
+    await store.recordOwnerSeen(child.id);
+    let passed = 0;
+    const stream = await watch(
+      store,
+      {},
+      {
+        ...host,
+        ownerElsewhere: {
+          runs: () => store.listUnfinishedRuns(),
+          elsewhere: (run, now) => waitedOnElsewhere(store, run, now + passed),
+        },
+      }
+    );
+    try {
+      await stream.next(line => line.type === 'ready');
+      await Bun.sleep(30);
+      expect(stream.lines.some(line => line.type === 'attention')).toBe(false);
+
+      passed = 10 * 60_000;
+      expect(await stream.next(attentionOf(child.id))).toMatchObject({
+        snapshot: false,
+        parentRunId: parentId,
+        item: { kind: 'owner_elsewhere', owner: { host: 'other-host', pid: 7 } },
+      });
+      // An event of the run says nothing about its process.
+      await emitWorkflowNotice(store, {
+        runId: child.id,
+        node: 'work',
+        text: 'still building',
+        labels: {},
+      });
+      await stream.next(ofRun(child.id, 'notice'));
+      await Bun.sleep(30);
+      expect(stream.lines.filter(attentionOf(child.id))).toHaveLength(1);
+      expect(stream.lines.some(ofRun(child.id, 'resolved'))).toBe(false);
+
+      passed = 0;
+      expect(await stream.next(ofRun(child.id, 'resolved'))).toMatchObject({ ref: child.id });
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a stall gives way to its quiet process on another host, and comes back when that is seen', async () => {
+    const store = await makeStore();
+    const parentId = await running(store);
+    const child = await store.createWorkflowRun({
+      workflow_name: 'item',
+      user_message: '',
+      parent_run_id: parentId,
+    });
+    await store.claimPendingWorkflowRun(child.id);
+    await store.updateWorkflowRun(child.id, {
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    });
+    await blockOnChildren(store, parentId, [child.id]);
+    await store.recordOwnerSeen(child.id);
+    await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
+    let passed = 0;
+    const quietHost: AttentionWatchHost = {
+      ...host,
+      ownerElsewhere: {
+        runs: () => store.listUnfinishedRuns(),
+        elsewhere: (run, now) => waitedOnElsewhere(store, run, now + passed),
+      },
+    };
+    /** The kinds a reader of `lines` holds open. */
+    const held = (lines: readonly AttentionStreamLine[]): string[] => {
+      const open = new Map<string, string>();
+      for (const line of lines)
+        if (line.type === 'attention') open.set(line.item.ref, line.item.kind);
+        else if (line.type === 'resolved') open.delete(line.ref);
+      return [...open.values()];
+    };
+    const stream = await watch(store, {}, quietHost);
+    const holds = (kind: string) =>
+      stream.next(() => isDeepStrictEqual(held(stream.lines), [kind]));
+    try {
+      await holds('stalled');
+      passed = 10 * 60_000;
+      await holds('owner_elsewhere');
+      const joined = await watch(store, {}, quietHost);
+      await joined.close();
+      expect(held(joined.lines)).toEqual(['owner_elsewhere']);
+      passed = 0;
+      await holds('stalled');
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('terminal and owner_lost reach a label-filtered stream for every run in scope', async () => {
     const store = await makeStore();
     const orphan = await running(store);
@@ -2192,6 +2297,37 @@ describe('items runs stopped', () => {
       expect(source.scopes).toHaveLength(3);
     } finally {
       await stream.close();
+    }
+  });
+
+  test('with an attention signal, a stop its move did not name shows at the sweep, with no other move', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      // As a withdrawn restart does: the move is read by a scope that does not cover the stop.
+      source.stops = [stop('r1')];
+      move();
+      await ticks(source.scopes, 1);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      setSystemTime(new Date(start + 30_000));
+      await stream.next(about('stopped:r1', 'attention'));
+      // The sweep owes nothing, so a quiet install is not read again.
+      const read = source.scopes.length;
+      setSystemTime(new Date(start + 90_000));
+      await Bun.sleep(50);
+      expect(source.scopes).toHaveLength(read);
+    } finally {
+      await stream.close();
+      setSystemTime();
     }
   });
 

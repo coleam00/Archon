@@ -4,6 +4,7 @@ import { loadConfig, type CloneOptions, type ConversationLockManager } from '@ar
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import { assertAbsoluteDefaultCwd } from '@archon/core/db/codebase-path';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import { changeMergeState, viewWorkItem } from '@archon/adapters/forge-host';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
@@ -160,6 +161,7 @@ export function registerApiRoutes(
     triggersDirectory: getTriggersPath,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
+    isKnownUser: knownUserIn(stores.records.users),
     githubDeps: stores.githubDeps,
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).
     discover: packDiscovery,

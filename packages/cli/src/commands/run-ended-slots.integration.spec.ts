@@ -152,7 +152,7 @@ describe('a run end on a trigger host', () => {
     // The failed drain marks nothing: the start waits, queued, for the next drain.
     expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
     const drainWith = `archon trigger drain --host ${HOST}`;
-    const withdraw = `withdraw it: archon trigger withdraw --request ${queued.id}`;
+    const withdraw = `withdraw it: archon start withdraw --start ${queued.id}`;
     // One fault, one item: the unreadable start carries its host's failed drain, so the host
     // lists no drain_failed of its own.
     expect(await listed(fixture, 'drain_failed')).toEqual([]);
@@ -432,6 +432,7 @@ describe('a start limit', () => {
           used: 2,
           bindingId: 'check-again',
           workflow: 'check',
+          startId: expect.any(String),
           receiptId: expect.any(String),
         },
       }),

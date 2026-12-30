@@ -15,6 +15,16 @@ const installed: InstalledPlugins = {
       archon: null,
       executable: 'archon-forge-x',
     },
+    {
+      id: 'acme/kit',
+      kind: 'workflow-pack',
+      name: 'kit',
+      tag: null,
+      commit: null,
+      folder: { path: '/packs/kit', digest: 'b'.repeat(40) },
+      archon: null,
+      update: { state: 'available', folder: '/packs/kit' },
+    },
   ],
   broken: [{ id: 'acme/old', state: 'unreadable', message: 'Repair it' }],
   configured: [
@@ -38,7 +48,7 @@ test('the installed plugins are served without the commands that run them', asyn
   expect(response.status).toBe(200);
   const body = await response.text();
   expect(JSON.parse(body)).toMatchObject({
-    plugins: [{ id: 'acme/tools', tag: 'v1' }],
+    plugins: [{ id: 'acme/tools', tag: 'v1' }, installed.plugins[1]],
     broken: installed.broken,
     configured: [{ plugin: 'mine' }, { problem: 'bad block' }],
   });

@@ -179,28 +179,6 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * The longest command prefix `positionals` begin with that declared operations extend, and the
- * words they take next, for the usage of words only operations serve (`archon hold` or
- * `archon operator token` with no or an unknown next word). Undefined when no operation's
- * command begins with the first positional.
- */
-export function operationSubcommands(
-  declarations: Declarations,
-  positionals: readonly string[]
-): { prefix: readonly string[]; next: string[] } | undefined {
-  const commands = Object.values(declarations).map(({ cli }) => cli.command);
-  for (let length = positionals.length; length >= 1; length -= 1) {
-    const prefix = positionals.slice(0, length);
-    const below = commands.filter(
-      command => command.length > length && prefix.every((word, index) => command[index] === word)
-    );
-    if (below.length > 0)
-      return { prefix, next: [...new Set(below.map(command => command[length] ?? ''))] };
-  }
-  return undefined;
-}
-
-/**
  * Why `cli`'s command refuses these positionals, if it does: an operation reads none past its
  * command, and one would be dropped. Its flags were checked before dispatch (`modeOf`).
  */

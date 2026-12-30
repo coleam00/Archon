@@ -1696,7 +1696,7 @@ if (sub === 'resolve') {
       const runId = (await bindingOf('first')).disposition?.requestId;
       expect(line).toMatchObject({
         runId,
-        recoveryCommand: `archon trigger inspect ${runId ?? ''}`,
+        recoveryCommand: `archon start inspect ${runId ?? ''}`,
       });
     } finally {
       logged.restore();
@@ -1863,7 +1863,10 @@ async function expectRefusalShown(runId: string, message: string): Promise<void>
   const { deps, records } = createSqlWorkflowHost();
   const items = await listAttentionQueue(attentionQueueSource(deps.store, records.isolation));
   expect(items).toContainEqual(
-    expect.objectContaining({ ref: runFailedRef(runId), failed: { error: message } })
+    expect.objectContaining({
+      ref: runFailedRef(runId),
+      failed: expect.objectContaining({ error: message }),
+    })
   );
 }
 

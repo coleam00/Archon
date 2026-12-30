@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ONLY_SKIPPED_INPUT } from './should-run-test-suite';
 
 /**
  * Decides the `Test Suite` aggregate check in `.github/workflows/test.yml` from the results of
@@ -13,8 +14,9 @@ import { resolve } from 'node:path';
  * Which jobs are gated, and on which output, is read from the workflow file itself, so a new job
  * cannot be judged by a stale list. A job is gated on outputs `k1`, `k2`, ... when its `if` is
  * `STAGE_RULE` and then exactly `needs.changes.outputs.<k1> == 'true'`, or several of those joined
- * by ` || ` in parentheses; every output that gates a job must be "true" or "false". Any other
- * `if` leaves the job ungated, so it must succeed.
+ * by ` || ` in parentheses; every output that gates a job must be "true" or "false". A job whose
+ * `if` is `STATIC_RULE` starts beside `changes` and is gated on `run-static`. Any other `if` leaves
+ * the job ungated, so it must succeed.
  *
  * On a pull request a failed job keeps the later stages from starting. Their jobs are then
  * reported as not run, apart from the failure that stopped them.
@@ -27,6 +29,10 @@ const DECISION_JOB = 'changes';
 /** How every staged job's `if` in the workflow begins; the workflow says why it reads so. */
 const STAGE_RULE = "!cancelled() && (github.event_name != 'pull_request' || !failure()) && ";
 
+/** The `if` of `static`, which reads the input of a call itself instead of waiting for `changes`. */
+const STATIC_RULE = `\${{ !github.event.pull_request.draft && !inputs.${ONLY_SKIPPED_INPUT} }}`;
+const STATIC_OUTPUT = 'run-static';
+
 /** One entry of the Actions `needs` context. */
 export interface NeedResult {
   result: string;
@@ -37,15 +43,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The terms of the gate in a staged job's `if`; undefined when it is not `STAGE_RULE` and a gate. */
-function gateTerms(condition: unknown): string[] | undefined {
+/**
+ * The outputs that gate a job, from its `if`; undefined when that is neither `STATIC_RULE` nor
+ * `STAGE_RULE` and a gate. `outputOf` maps each term a gate may hold to its output.
+ */
+function gateOutputs(
+  condition: unknown,
+  outputOf: ReadonlyMap<string, string>
+): readonly string[] | undefined {
+  if (condition === STATIC_RULE) return [STATIC_OUTPUT];
   if (typeof condition !== 'string') return undefined;
   const expression = /^\$\{\{ (.+) \}\}$/.exec(condition)?.[1];
   if (!expression?.startsWith(STAGE_RULE)) return undefined;
-  return expression
+  const outputs = expression
     .slice(STAGE_RULE.length)
     .replace(/^\((.+)\)$/, '$1')
-    .split(' || ');
+    .split(' || ')
+    .map(term => outputOf.get(term));
+  return outputs.every(output => output !== undefined) ? outputs : undefined;
 }
 
 /** Each job the aggregate needs that runs only when a `changes` output says so, to those outputs. */
@@ -63,8 +78,8 @@ export function jobGates(workflowYaml: string): Map<string, readonly string[]> {
   const gates = new Map<string, readonly string[]>();
   for (const id of needs) {
     const job = typeof id === 'string' ? jobs[id] : undefined;
-    const gate = isRecord(job) ? gateTerms(job.if)?.map(term => outputOf.get(term)) : undefined;
-    if (gate?.every((output): output is string => output !== undefined)) gates.set(id, gate);
+    const gate = isRecord(job) ? gateOutputs(job.if, outputOf) : undefined;
+    if (gate !== undefined) gates.set(id, gate);
   }
   return gates;
 }
@@ -111,7 +126,10 @@ function main(): void {
     process.exitCode = 1;
     return;
   }
-  console.log('Every test-suite job finished as expected.');
+  const skipped = Object.keys(needs).filter(job => needs[job].result === 'skipped');
+  console.log(
+    `Every test-suite job finished as expected. Not run: ${skipped.join(', ') || 'none'}.`
+  );
 }
 
 if (import.meta.main) main();

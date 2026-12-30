@@ -58,7 +58,13 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 `returns:` tells Archon how to read a stage's result. From `sdlc-triage`:
 
 ```yaml
-returns: { node: triage, outcome: outcome, asks: asks, ends: [questions, blocked, close], summary: summary }
+returns:
+  node: triage
+  outcome: outcome
+  asks: asks
+  ends: [questions, blocked, close]
+  stops: [ask, not_triaged]
+  summary: summary
 
 nodes:
   - id: triage
@@ -78,19 +84,20 @@ nodes:
 - `node` is the node whose output is the run's result.
 - `outcome` names a required property of it, an `enum` or a boolean. A run cannot complete with a value the workflow did not declare.
 - `ends` lists the outcomes that finish the item.
+- `stops` lists the outcomes you mean to stop it. `archon validate workflows` then warns only about an outcome you forgot. A run still stops the item, and attention and `archon trigger check` still list it.
 - `summary` is the text an operator sees when the item stops.
-- `asks` and `waits` name where the stage puts questions and events to wait for. Both are below. Archon adds their shape to `output_format`, so do not declare them there.
+- `asks` and `waits` name where the stage puts questions and events to wait for. See [asks](/guides/asks/) and [waits](#wait-for-something-outside). Archon adds their shape to `output_format`, so do not declare them there.
 
 When a stage completes, one of these holds:
 
 1. A rule starts the next stage.
 2. The outcome is in `ends`. The item is finished.
 3. The stage left a question or a wait.
-4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`.
+4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`. A stage that failed stays listed [until a later one completes](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 A failed or cancelled run has no outcome, so it starts no next stage, and its item stops too.
 
-A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item.
+A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item. One that fails is listed as [`run_failed`](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 ## Rules connect the stages
 
@@ -132,22 +139,11 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `{ result: "" }`, `{ result: /head }` | The result of that run, whole or one part by JSON Pointer |
 | `{ item: answers }` | Every answer and ruling on the item so far, oldest first |
 | `{ item: key }` | The item's key. Only in `run_ended` |
-| `{ answers: true }` | The answers just given, in the shape below. Only in `asks_settled` |
+| `{ answers: true }` | The [answers just given](/guides/asks/#read-the-answers). Only in `asks_settled` |
 | `{ event: subject.number }` | A field of the event |
 | `{ repo: host }`, `{ repo: path }` | The repository the rules were registered for |
 
 The values are fixed at the moment it happens. A later answer is not in them.
-
-`{ answers: true }` is a list with one entry per question:
-
-```json
-[{ "question": "Delete the old exports?", "closedAs": "answered",
-   "answer": { "decision": "keep", "text": "Until June." },
-   "option": { "id": "keep", "does": "Changes nothing." },
-   "by": { "declared": "alice" }, "via": "cli", "at": "2027-03-01T08:00:00.000Z" }]
-```
-
-When `closedAs` is `withdrawn`, `answer` and `option` are `null`. `{ item: answers }` has these entries with a `workflowName`, and others with a `kind`, such as `ruling`.
 
 ### Keep the change on one branch
 
@@ -175,70 +171,11 @@ Review can return a change to build, and build starts review again. A limit ends
       returned: { result: "" }
 ```
 
-The fourth return on one item starts nothing, and the item stops with the reason. A completed run of `sdlc-plan` starts the count again. To allow one more round, an admin runs the `archon trigger retry` command with `--grant` that attention prints. A pack can also let an answer allow it: an `asks_settled` binding with `grants: build-after-review`.
+The fourth return on one item starts nothing, and the item stops with the reason. A completed run of `sdlc-plan` starts the count again. To allow one more round, an admin runs the `archon start retry` command with `--grant` that attention prints. A pack can also let an answer allow it: an `asks_settled` binding with `grants: build-after-review`.
 
 ## Ask without waiting
 
-When a stage needs a decision that is not its own, it finishes, puts the question in its `asks` and ends. Archon tells the agent their shape. The questions open on the item when the run completes, and a failed run opens none.
-
-A stage that ends in a `bash:` or `script:` node prints that shape itself:
-
-```json
-{
-  "outcome": "ask",
-  "asks": [
-    {
-      "question": "Delete the old exports?",
-      "context": "They are 40 GB, and nothing has read them since May.",
-      "options": [
-        { "id": "delete", "does": "Deletes the exports.", "cost": "They cannot be restored." },
-        { "id": "keep", "does": "Changes nothing.", "cost": "40 GB of disk." }
-      ],
-      "recommendation": { "option": "keep", "why": "The disk is not full." },
-      "artifacts": []
-    }
-  ]
-}
-```
-
-All five fields are required, and no others are allowed. To recommend nothing, set `option` to null and say why. Leave `options` out only when the workflow declares them, as below.
-
-```bash
-archon workflow attention
-archon workflow answer --ref ask:<id> --choose send-back --text "Fix the null check first"
-archon workflow answer --ref ask:<id> --choose other --text "Split it in two"
-archon workflow withdraw --ref ask:<id>
-```
-
-When every question of that run is answered or withdrawn, the `asks_settled` rules start the next stage with the answers. If a newer run of the same stage completes first, its questions replace the open ones.
-
-When the answer decides what happens next, the workflow fixes the options, so the agent can recommend one but not invent one. From `sdlc-review`:
-
-```yaml
-returns:
-  node: verdict
-  outcome: outcome
-  asks: asks
-  summary: summary
-  options:
-    - { id: send-back, does: 'The builder continues the change.', cost: 'One more build and review round.' }
-    - { id: take-as-is, does: 'The change goes to the land stage as it is.', cost: 'The findings stay in the change.' }
-    - { id: stop, does: 'Nothing more runs.', cost: 'The item stops here.' }
-```
-
-Each option can have a rule:
-
-```yaml
-  land-after-review-answers:
-    workflow: sdlc-land
-    resource: sdlc-land
-    overlap: queue
-    asks_settled: { workflow: sdlc-review, settled: answered, option: take-as-is, checkout: asking-run }
-```
-
-With `option`, the rule starts only when every answered question of the set chose it. No rule names `stop`, so that answer starts nothing, and the reply to the answer says so. A stage that must start again whatever was chosen leaves `option` out.
-
-To ask in the middle of a run, use a [wait](/guides/waits/). Prefer an ask.
+When a stage needs a decision that is not its own, it finishes, puts the question in its `asks` and ends. When every question of the run is answered or withdrawn, the `asks_settled` rules start the next stage with the answers. [Ask at the end of a stage](/guides/asks/) shows the question's shape, options with a rule each, names for questions, and what the next stage receives.
 
 ## Wait for something outside
 
@@ -301,7 +238,7 @@ inputs:
 ```
 
 - `result_of` is the result of the latest completed run of that workflow on the item, or `null` when there is none.
-- `history_of` is every completed run, oldest first, as `{ run_id, completed_at, result, asks }`. Each of `asks` has the `question`, and an `answer` of `{ option, text }`, or `null` when nobody answered. `reset_on` starts the list again after a new plan.
+- `history_of` is every completed run, oldest first, as `{ run_id, completed_at, result, asks }`. Each of `asks` has the `question`, its `name` when it has one, and an `answer` of `{ option, text }`, or `null` when nobody answered. `reset_on` starts the list again after a new plan.
 - `result_of` with `at: checkout` gives `{ commit, result }` only for a result that is true for the commit this run started on. Use it before a merge, and merge that `commit`, not whatever `HEAD` is by then.
 
 For a result to count for a commit, its stage must have a clean checkout at its `returns` node, and that node must be alone in its layer.
@@ -344,7 +281,7 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 ## Check a pack
 
 ```bash
-archon validate workflows          # warns [stops] for each outcome that no rule follows
+archon validate workflows          # warns [stops] for each outcome that no rule follows and `stops` does not list, of a stage a rule starts; an installed pack needs --all
 archon pack graph <pack>           # stages, outcomes, and which arrows are registered here
 archon pack bindings <pack> --repo <host>/<owner>/<name>   # checks every rule, registers none
 archon trigger check               # the registered rules

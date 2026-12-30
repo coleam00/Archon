@@ -35,6 +35,10 @@ Choose one:
 
 When several are set, `ANTHROPIC_API_KEY` wins, then `CLAUDE_CODE_OAUTH_TOKEN`, then `CLAUDE_API_KEY`, then the login. **A stray `ANTHROPIC_API_KEY` in your shell bills the API instead of your subscription.** A key in a repository's own `.env` does not reach Archon.
 
+### Do not run Archon as root
+
+Claude Code refuses to work without permission prompts as root, so Archon refuses to start a Claude node when it runs as root. Run Archon as another user. Only in a container or VM that is itself the sandbox, set `IS_SANDBOX=1` in Archon's environment to allow it.
+
 ### Settings
 
 ```yaml

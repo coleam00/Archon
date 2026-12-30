@@ -49,7 +49,8 @@ const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { followOwner } = await import('./workflow-follow-owner');
-const { capacityWaitLines, readCapacityWaitNow } = await import('./capacity-wait-text');
+const { readCapacityWaitNow } = await import('@archon/workflows/capacity-wait');
+const { capacityWaitLines } = await import('./capacity-wait-text');
 const { pendingDurableWait } = await import('./workflow-wait-continuation');
 
 const track = trackTempRoots();
@@ -98,6 +99,7 @@ async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
+    startId: 'request-1',
     receiptId: 'receipt-1',
     workflowName: run.workflow_name,
     status: 'queued',
@@ -563,6 +565,7 @@ async function followReceipts(
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
+    startId: 'request-1',
     receiptId: 'receipt-1',
     workflowName: 'slotted',
     ...standing,
@@ -580,15 +583,15 @@ test.each<[string, Standing]>([
   expect(await followReceipts(standing, [queuedAs('request-1')], interrupt)).toEqual({
     code: 130,
     lines: [
-      'Stopped following; start request-1 is still queued. Withdraw it with: archon trigger withdraw --request request-1',
+      'Stopped following; start request-1 is still queued. Withdraw it with: archon start withdraw --start request-1',
     ],
   });
 });
 
 const KEEPS_WAITING =
-  'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1, or withdraw it with: archon trigger withdraw --request receipt-1';
+  'Stopped following; the start keeps waiting for its host. Inspect it: archon start inspect request-1, or withdraw it with: archon start withdraw --start request-1';
 const SENT_BACK =
-  'Start request-1 was sent back from the queue to be prepared again; still following it.';
+  'The start was sent back from the queue to be prepared again; still following it.';
 
 test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow', async () => {
   const pending = { status: 'pending', runId: null } as const;
@@ -600,7 +603,7 @@ test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow'
 
 test('follows a start sent back to preparation to the run it becomes, and exits with its result', async () => {
   const run = makeContinuationRun({
-    id: 'request-2',
+    id: 'request-1',
     status: 'failed',
     output_root: join(home, 'workspaces', 'acme', 'web'),
   });
@@ -608,34 +611,18 @@ test('follows a start sent back to preparation to the run it becomes, and exits 
     queuedAs('request-1'),
     NOT_PREPARED,
     NOT_PREPARED,
-    queuedAs('request-2'),
-    queuedAs('request-2'),
-    admittedAs('request-2'),
+    queuedAs('request-1'),
+    queuedAs('request-1'),
+    admittedAs('request-1'),
   ];
   const getWorkflowRun = async (id: string) => (id === run.id ? run : null);
   expect(await followReceipts(QUEUED, receipts, undefined, { getWorkflowRun })).toEqual({
     code: 1,
-    lines: [
-      SENT_BACK,
-      'Start request-1 is queued again as request-2.',
-      'Workflow run request-2 failed. Inspect it: archon workflow get request-2',
-    ],
+    lines: [SENT_BACK, 'Workflow run request-1 failed. Inspect it: archon workflow get request-1'],
   });
 });
 
-test('names the new id when a start was sent back and queued again between two polls', async () => {
-  const { lines } = await followReceipts(
-    QUEUED,
-    [queuedAs('request-1'), queuedAs('request-2')],
-    interrupt
-  );
-  expect(lines).toEqual([
-    'Start request-1 is queued again as request-2.',
-    expect.stringContaining('start request-2 is still queued'),
-  ]);
-});
-
-test('names the receipt when Ctrl-C stops the follow of a start that was sent back', async () => {
+test('names the start when Ctrl-C stops the follow of a start that was sent back', async () => {
   expect(await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED], interrupt)).toEqual({
     code: 130,
     lines: [SENT_BACK, KEEPS_WAITING],
@@ -974,22 +961,23 @@ async function followRefusedTwice(slots: IWorkflowStore['listResourceSlots']) {
   return lines;
 }
 
-const waitingUntil = (retryAt: string): string[] => [
+const WAITING = [
   "Waiting for resource 'plan-slot': 1 of 1 held by",
   '  run holder (plan)',
-  `The run is ready to continue and needs no answer. The first wake pass after ${retryAt} tries it again.`,
+  'The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
 ];
 
 test('says once which full resource a refused run waits for, and reads it once', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(FIRST_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
   expect(slots).toHaveBeenCalledTimes(1);
 });
 
 test('says it after the next refusal when the first read of the resource failed', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
   slots.mockRejectedValueOnce(new Error('database is locked'));
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(SECOND_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
+  expect(slots).toHaveBeenCalledTimes(2);
 });
 
 test('keeps following in silence when the resource cannot be read, once per refusal', async () => {
@@ -1034,15 +1022,12 @@ test('a run the store refused for capacity waits for the holder, then for the ru
     const holder = await admit();
     expect(await waitNow(waiter)).toBeNull();
 
-    const retryAt = new Date(Date.now() + 60_000).toISOString();
     for (const id of [waiter, later]) {
       await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow();
-      await store.deferWorkflowContinuation(id, retryAt, cursor);
       await Bun.sleep(2);
     }
     const wait = await waitNow(waiter);
     expect(wait).toMatchObject({
-      retryAt,
       slot: {
         resource: 'resource',
         limit: 1,

@@ -18,6 +18,7 @@ import {
   isChatReceipt,
   pluginReceiptSchema,
   type ProviderManifest,
+  type BinaryReceipt,
   type PluginReceipt,
 } from '@archon/plugin-manifest';
 import {
@@ -254,7 +255,7 @@ export async function installBinaryPlugin(
   source: ResolvedBinarySource,
   receipts: PluginReceipt[],
   broken: readonly BrokenReceipt[],
-  previous: PluginReceipt | undefined,
+  previous: BinaryReceipt | undefined,
   env: PluginEnvironment,
   acquire: () => Promise<BinaryPluginArtifact[]>,
   expectedChatDescriptor?: ChatPluginDescriptor
@@ -320,10 +321,7 @@ export async function installBinaryPlugin(
       stagedReceipt,
       receiptFile,
       staged,
-      previousFiles:
-        previous && isBinaryReceipt(previous)
-          ? previous.files.map(file => join(env.pluginsDir, file.path))
-          : [],
+      previousFiles: (previous?.files ?? []).map(file => join(env.pluginsDir, file.path)),
     });
   } catch (error) {
     // Cleanup runs only on failure: success renamed every staged file away.

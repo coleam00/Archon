@@ -250,7 +250,7 @@ describe("an item's later starts", () => {
       ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
     ]);
     expect(fired.exitCode, fired.stderr).toBe(0);
-    expect(fired.stderr).toContain('as the binding file, as an installed timer writes it');
+    expect(fired.stderr).toContain("as the binding file, as an installed timer's job names it");
     await fixture.settle();
     const [run] = completedRuns(fixture, 1);
     expect(runConfig(run)).toMatchObject({ source: { label: 'declared.yaml' } });

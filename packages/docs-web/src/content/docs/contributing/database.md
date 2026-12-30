@@ -53,7 +53,8 @@ The engine-written records read this way:
 - the refusal reason: the `reason` of each `refused` entry in `metadata.item_stopped` and
   of a binding row's `refusal`. A reason code the reader does not know reads as that code,
   shows as a reason this version does not know, quoting the code, and leaves the start
-  refused. A stop writer patches the stored `item_stopped` object: it changes only the part
+  refused. A `fault` of a kind it does not know reads as one its source did not name. A stop
+  writer patches the stored `item_stopped` object: it changes only the part
   it means to change (the limit, one refused entry, or the hand-off files) and writes every
   other top-level key, limit field, entry and value back as stored.
 

@@ -20,7 +20,7 @@ import {
   readAsksCheckout,
 } from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import { retryLine } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, retryLine, type StartName } from '@archon/workflows/start-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { runContinuationText } from './continuation-text';
@@ -134,9 +134,13 @@ export async function startsText(
     return await describeStarts(result, store, readServed);
   } catch (error) {
     // The close has committed: a failure to read what to say about its starts is reported
-    // beside the recorded answer, naming the receipts, and never fails the command.
-    const receiptIds = result.starts.map(start => start.receiptId);
-    return `\n\u26a0\ufe0f The settlement recorded ${String(receiptIds.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. archon trigger inspect <receipt> shows each: ${receiptIds.join(', ')}.`;
+    // beside the recorded answer, naming the starts, and never fails the command.
+    const starts = result.starts.flatMap<StartName>(({ receiptId, bindings }) =>
+      bindings.length === 0
+        ? [{ startId: null, receiptId }]
+        : bindings.map(({ startId, bindingId }) => ({ startId, receiptId, bindingId }))
+    );
+    return `\n\u26a0\ufe0f The settlement recorded ${String(starts.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. See each: ${starts.map(start => inspectStartCommand(start)).join('; ')}.`;
   }
 }
 
@@ -166,6 +170,7 @@ async function describeStarts(
     (
       start
     ): {
+      startId: string | null;
       receiptId: string;
       bindingId?: string;
       reason: string;
@@ -178,12 +183,14 @@ async function describeStarts(
           ? []
           : [
               {
+                startId: null,
                 receiptId: start.receiptId,
                 reason: start.reason ?? 'its binding was rejected',
                 retryable: false,
               },
             ];
       return refused.map(binding => ({
+        startId: binding.startId,
         receiptId: start.receiptId,
         bindingId: binding.bindingId,
         reason:
@@ -204,25 +211,24 @@ async function describeStarts(
         ]
       : []),
     ...withdrawn.map(
-      ({ receiptId }) =>
-        `\nA bound stage start was withdrawn before it ran. Receipt ${receiptId} records it.`
+      start => `\nA bound stage start was withdrawn before it ran (${inspectStartCommand(start)}).`
     ),
-    ...waiting.map(({ receiptId, hostId }) =>
+    ...waiting.map(({ hostId, ...start }) =>
       hostId === null
-        ? `\nA bound stage waits, but its binding names no host; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
-        : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
+        ? `\nA bound stage waits, but its binding names no host (${inspectStartCommand(start)}).`
+        : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)} (${inspectStartCommand(start)}).`
     ),
     ...notStarted.map(
-      ({ receiptId, bindingId, reason, retryable, refusal }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ reason, retryable, refusal, ...start }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. ${inspectStartCommand(start)} shows it${retryable ? `; ${retryLine(start, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
     ...stopped.map(
-      ({ receiptId, error }) =>
-        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
+      ({ error, ...start }) =>
+        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again (${inspectStartCommand(start)}).`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
-        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. archon trigger inspect ${receiptId} shows it.`
+        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. ${inspectStartCommand({ startId: null, receiptId })} shows it.`
     ),
   ].join('');
 }

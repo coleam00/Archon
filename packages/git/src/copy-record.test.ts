@@ -112,11 +112,11 @@ describe('the copy record', () => {
     expect(await read(fixture)).toBe('status');
   });
 
-  test('a destination written as an absolute or ./ path is recorded as the copy made it', async () => {
+  test('a destination written as a ./ path is recorded as the copy made it', async () => {
     const fixture = copiedWorktree();
-    // `copyWorktreeFile` joins each entry onto the worktree root, so these name the same files.
+    // `copyWorktreeFile` joins each entry onto the worktree root, so `./` names the same path.
     await recordUntrackedCopies(toWorktreePath(fixture.worktree), fixture.repo, [
-      '/settings.json',
+      './settings.json',
       './conf',
     ]);
 

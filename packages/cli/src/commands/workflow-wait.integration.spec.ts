@@ -262,7 +262,7 @@ function startArgs(workflow: string, item?: string): string[] {
  * Start a run that this process does not follow and return its id.
  *
  * The process spawned here records the start (`runStart`) and hands it to a detached
- * `trigger execute` owner, then exits 0 with `--no-follow`. A caller therefore gets a run id
+ * `start execute` owner, then exits 0 with `--no-follow`. A caller therefore gets a run id
  * and no owner handle, which is why the boot waits on these runs pass no `owner` — see
  * `waitForRunBoot`.
  */

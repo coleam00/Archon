@@ -363,6 +363,7 @@ describe('GitHub source plugin', () => {
         bindingRevision: expect.any(String),
         status: 'rejected',
         reason: "Item: field 'check.result' is missing",
+        fault: { kind: 'item', field: 'check.result', problem: 'missing' },
         intent: expect.objectContaining({ bindingId: 'needs-result' }),
       },
     ]);
@@ -490,6 +491,7 @@ describe('GitHub source plugin', () => {
           bindingId: 'requires-result',
           status: 'rejected',
           reason: "Input 'result': Required event field check.result is unavailable",
+          fault: { kind: 'input', input: 'result', field: 'check.result', problem: 'missing' },
         },
       ],
     });
@@ -621,6 +623,7 @@ describe('GitHub source plugin', () => {
           bindingId: 'pushed',
           status: 'rejected',
           reason: "Wake: field 'pr.head.objectId' is missing",
+          fault: { kind: 'wake', field: 'pr.head.objectId', problem: 'missing' },
         },
       ],
     });

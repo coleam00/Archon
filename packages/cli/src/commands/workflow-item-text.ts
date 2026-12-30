@@ -32,9 +32,17 @@ import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schema
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { runStopRecordLines } from '@archon/workflows/attention-text';
-import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
+import {
+  executeStartCommand,
+  inspectStartCommand,
+  recoverPreparationCommand,
+  startText,
+  withdrawCommand,
+} from '@archon/workflows/start-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
+import { isAttentionExpiry } from '@archon/workflows/schemas/run-wait';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
+import { capacityWaitLines } from './capacity-wait-text';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
 /** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
@@ -63,6 +71,8 @@ function answeredText(
   subject: string
 ): string {
   if (answer.answer === null) return `${subject}answered (answer not recorded)`;
+  if (isAttentionExpiry({ answer: answer.answer, answeredVia: answer.via }))
+    return `${subject}expired, nobody answered in time`;
   const chosen =
     'decisions' in answer.answer
       ? answer.answer.decisions.join(', ')
@@ -128,12 +138,12 @@ function awaitingExecutionText(waiting: NonNullable<ItemRun['awaitingExecution']
       // The owner endpoint proves it; the recorded pid is only who it was handed to.
       return 'admitted, starting';
     case 'unowned':
-      return `admitted, not started, and no process is running it. Start it: archon trigger execute ${waiting.requestId} --host ${waiting.hostId}`;
+      return `admitted, not started, and no process is running it. Start it: ${executeStartCommand(waiting.requestId, waiting.hostId)}`;
     case 'unknown': {
       const where = executor
         ? ` (handed to process ${String(executor.pid)} on ${executor.host})`
         : '';
-      return `admitted, not started; this process cannot confirm its executor${where}. Inspect it: archon trigger inspect ${waiting.requestId}`;
+      return `admitted, not started; this process cannot confirm its executor${where}. Inspect it: ${inspectStartCommand({ startId: waiting.requestId })}`;
     }
   }
 }
@@ -208,7 +218,7 @@ export function admittedByText(hostId: string, served: ReadonlySet<string>): str
 
 /**
  * One start waiting for capacity. The request id prints in full: it is what
- * `archon trigger inspect` and `archon trigger withdraw --request` take. Under the install hold
+ * `archon start inspect` and `archon start withdraw --start` take. Under the install hold
  * nothing is admitted, which the section already says, so no admitter is named.
  */
 function queuedLines(
@@ -230,7 +240,7 @@ function queuedLines(
   // Admission keeps queue order: nothing admits it while an unreadable request is ahead.
   if (start.blockedBy !== null)
     lines.push(
-      `            not admitted while request ${start.blockedBy} ahead of it cannot be read; withdraw that one: ${withdrawCommand(start.blockedBy)}`
+      `            not admitted while start ${start.blockedBy} ahead of it cannot be read; withdraw that one: ${withdrawCommand({ startId: start.blockedBy })}`
     );
   else if (!held) lines.push(`            ${admittedByText(start.hostId, served)}`);
   return lines;
@@ -238,10 +248,10 @@ function queuedLines(
 
 /** A start not yet prepared: kept by the install hold, or waiting for its host's drain. */
 function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: boolean): string[] {
-  const head = `  receipt ${start.receiptId}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
+  const head = `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
   if (held) return [`${head}, waits for the holds above`];
   if (start.hostId === null)
-    return [`${head}, names no host; archon trigger inspect ${start.receiptId} shows it`];
+    return [`${head}, names no host; ${inspectStartCommand(start)} shows it`];
   return [
     `${head}, waits to be prepared on host ${start.hostId}`,
     `            ${admittedByText(start.hostId, served)}`,
@@ -254,8 +264,8 @@ function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: bool
  */
 function preparingLines(start: ItemPreparingStart): string[] {
   return [
-    `  receipt ${start.receiptId}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
-    `            If that process has stopped: ${recoverPreparationCommand({ receipt: start.receiptId, binding: start.bindingId, owner: start.ownerId })}, then drain the host.`,
+    `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
+    `            If that process has stopped: ${recoverPreparationCommand(start, start.ownerId)}, then drain the host.`,
   ];
 }
 
@@ -282,7 +292,7 @@ function startSectionLines(read: WindowItem, served: ReadonlySet<string>): strin
   );
   for (const start of unplaced)
     lines.push(
-      `  ${start.workflow ?? 'A trigger start'} (receipt ${start.receiptId}) names this item's key, but its project is unknown: ${start.message}`
+      `  ${start.workflow ?? 'A trigger start'} (${startText(start)}) names this item's key, but its project is unknown: ${start.message}`
     );
   if (
     read.queued.length === 0 &&
@@ -307,7 +317,7 @@ function optionalSection(title: string, lines: string[]): string[] {
 
 /** A start withdrawn before it ran. */
 function withdrawnLine(start: WindowItem['withdrawn'][number]): string {
-  return `  receipt ${start.receiptId}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
+  return `  ${startText(start)}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
 }
 
 /** One binding's start limit on the item; at 0 left its next start is refused. */
@@ -361,8 +371,9 @@ export function openConditionText(
 
 /**
  * What the item waits for: the events its runs wait for, each with when it falls due, then the
- * conditions that hold it, its own and those of the items it is part of. A hold only a person
- * ends waits for nothing; the item's facts name it.
+ * conditions that hold it, its own and those of the items it is part of, then each run that is
+ * ready to continue but kept out of its resource. A hold only a person ends waits for nothing; the
+ * item's facts name it.
  */
 function waitLines(read: WindowItem): string[] {
   const events = read.waits.map(
@@ -372,7 +383,15 @@ function waitLines(read: WindowItem): string[] {
   const conditions = read.holds.flatMap(hold =>
     hold.until === null ? [] : [`  ${openConditionText(hold, hold.until)}`]
   );
-  const lines = [...events, ...conditions];
+  const runs = read.runs.flatMap(({ id, workflow, capacityWait }) =>
+    capacityWait
+      ? [
+          `  run ${id.slice(0, 8)} (${workflow})`,
+          ...capacityWaitLines(capacityWait).map(line => `    ${line}`),
+        ]
+      : []
+  );
+  const lines = [...events, ...conditions, ...runs];
   return lines.length === 0 ? ['  none'] : lines;
 }
 

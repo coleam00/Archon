@@ -5,6 +5,8 @@ import { heldStartReads } from './held-item-starts';
 describe('heldStartReads', () => {
   const start = (receiptId: string, cwd: string) => ({
     kind: 'trigger' as const,
+    startId: `start-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b',
     hostId: null,
@@ -18,8 +20,8 @@ describe('heldStartReads', () => {
   const readsWith = (fail: (cwd: string) => Error) =>
     heldStartReads({
       listHeldStarts: async () => starts,
-      projectKeyOf: async cwd => {
-        if (cwd === '/ambiguous') throw fail(cwd);
+      projectKeys: () => async place => {
+        if (place.cwd === '/ambiguous') throw fail(place.cwd);
         return 'project';
       },
     });
@@ -39,23 +41,24 @@ describe('heldStartReads', () => {
     );
   });
 
-  test('one read resolves each checkout once, the listing included, and the next read again', async () => {
-    const resolved: string[] = [];
+  test('one read uses one resolver, the listing included, and the next read a new one', async () => {
+    let made = 0;
     const { all } = heldStartReads({
       // As the store's listing does, for the holds on each start.
       listHeldStarts: async projectKeyOf => {
-        await Promise.all(starts.map(({ cwd }) => projectKeyOf(cwd)));
+        await Promise.all(starts.map(projectKeyOf));
         return starts;
       },
-      projectKeyOf: async cwd => {
-        resolved.push(cwd);
-        return 'project';
+      // A resolver remembers what it resolved, so one per read reads each checkout once.
+      projectKeys: () => {
+        made += 1;
+        return async () => 'project';
       },
     });
     expect(await all()).toHaveLength(starts.length);
-    expect(resolved).toEqual(['/clear', '/ambiguous']);
+    expect(made).toBe(1);
     await all();
-    expect(resolved).toHaveLength(4);
+    expect(made).toBe(2);
   });
 
   test("one item's read still fails on the ambiguity, and any other failure fails both", async () => {

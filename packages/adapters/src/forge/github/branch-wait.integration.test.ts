@@ -149,7 +149,11 @@ async function landObserver(forge: SourceForgeReader) {
   execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
   const directory = await eventFiles(root, [devGreen('dev-green', checkout)]);
   const sources = await loadTestSourceHost(directory, {
-    acceptReceipt: input => acceptStartReceipt(input, () => projectKey(harness)),
+    acceptReceipt: input =>
+      acceptStartReceipt(input, async () => ({
+        id: CONFORMANCE_CODEBASE_ID,
+        key: await projectKey(harness),
+      })),
     isKnownUser: async () => true,
     hasDeliveryReceipt: (source, delivery) =>
       harness.store.hasStartReceiptForDelivery(source, delivery),
@@ -294,7 +298,7 @@ async function observeTwoProjects(
       "INSERT INTO remote_agent_codebases (id, name, repository_url, default_cwd) VALUES ($1, 'acme/gadgets', $2, $3)",
       [GADGETS_CODEBASE_ID, remotes.gadgets.origin, cwd.gadgets]
     );
-    const projects = new Map<string, string>();
+    const projects = new Map<string, { id: string; key: string }>();
     for (const [project, codebaseId] of [
       [cwd.widgets, CONFORMANCE_CODEBASE_ID],
       [cwd.gadgets, GADGETS_CODEBASE_ID],
@@ -312,7 +316,7 @@ async function observeTwoProjects(
       const [wait] = (await harness.store.listOpenItemWaits()).filter(w => w.runId === run.id);
       const item = wait && (await harness.store.getItem(wait.itemId));
       if (!item) throw new Error('The run left no wait');
-      projects.set(project, item.projectKey);
+      projects.set(project, { id: codebaseId, key: item.projectKey });
     }
     const sources = await loadTestSourceHost(await eventFiles(root, bindings(cwd)), {
       acceptReceipt: input => acceptStartReceipt(input, async at => projects.get(at) ?? null),

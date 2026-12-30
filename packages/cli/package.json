@@ -186,6 +186,7 @@
     ],
     [
       "src/cli.test.ts",
+      "src/dispatch-guards.test.ts",
       "src/workflow-scope-boot.test.ts",
       "src/help.test.ts",
       "src/default-cwd-canonicalization.test.ts",
@@ -244,6 +245,7 @@
     [
       "src/commands/plugin.test.ts",
       "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-private.test.ts",
       "src/commands/plugin-bundled-copy.test.ts",
       "src/commands/plugin-search.test.ts"
     ],

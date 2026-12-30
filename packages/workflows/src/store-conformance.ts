@@ -15,6 +15,7 @@ import { describeAdmissionConformance } from './store-conformance/admission';
 import { describeAttentionConformance } from './store-conformance/attention';
 import { describeCapacityConformance } from './store-conformance/capacity';
 import { describeCheckoutConformance } from './store-conformance/checkout';
+import { describeElsewhereAttentionConformance } from './store-conformance/elsewhere-attention';
 import { describeStalledAttentionConformance } from './store-conformance/stalled-attention';
 import { describeEventFeedConformance } from './store-conformance/event-feed';
 import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-conformance/fixtures';
@@ -40,6 +41,8 @@ export interface WorkflowStoreHarness {
   seedPersistedWait(runId: string, wait: Record<string, unknown>): Promise<void>;
   /** Make the stored binding's intent unreadable to this binary; its receipt and sibling bindings still read. */
   damageStartBinding(receiptId: string, bindingId: string): Promise<void>;
+  /** Drop the id the start was recorded with, as an older binary's record has none. */
+  forgetStartId(receiptId: string, bindingId: string): Promise<void>;
   backdate(
     runId: string,
     dates: {
@@ -89,6 +92,7 @@ export function describeWorkflowStoreConformance(
     describeOperatorPauseConformance(() => harness.store);
     describeAttentionConformance(current);
     describeStalledAttentionConformance(current);
+    describeElsewhereAttentionConformance(current);
     describeGatesAndTerminalsConformance(current);
     describeResumeReductionConformance(current);
     describeListingConformance(current);

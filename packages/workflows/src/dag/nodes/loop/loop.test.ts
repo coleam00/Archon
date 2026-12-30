@@ -178,7 +178,6 @@ describe('loop node execution', () => {
         const snapshot = await foldDagResumeSnapshot(events, runId);
         expect(snapshot.failedNodes.size).toBe(0);
         expect(snapshot.completedNodeOutputs.size).toBe(0);
-        expect(snapshot.unresolvedNodeStarts.has('my-loop')).toBe(true);
       }
     );
   }
@@ -257,7 +256,7 @@ describe('loop node execution', () => {
           });
           const snapshot = await foldDagResumeSnapshot(rows, 'loop-parent-status');
           expect(snapshot.failedNodes.has('my-loop')).toBe(false);
-          expect(snapshot.unresolvedNodeStarts.has('my-loop')).toBe(true);
+          expect(snapshot.completedNodeOutputs.has('my-loop')).toBe(false);
           expect(snapshot.costUsd).toBeCloseTo(0.02);
           return;
         }

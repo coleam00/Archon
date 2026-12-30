@@ -10,7 +10,7 @@ import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
 /**
- * Hand one admitted request to a detached `trigger execute` process with its own log, and
+ * Hand one admitted request to a detached `start execute` process with its own log, and
  * name that process when it started here. Through a Windows run's broker the pid is not
  * reported, so it resolves null and nothing is recorded. A plain rejection means nothing
  * started (`handOffAdmitted` records it as a failed hand-off); a broker relay that failed

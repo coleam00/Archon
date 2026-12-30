@@ -25,6 +25,7 @@ import {
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -306,14 +307,15 @@ export const attentionStartSchema = z.object({
   reason: z.string().optional(),
   bindings: z.array(
     z.object({
+      startId: startIdSchema,
       bindingId: z.string(),
       hostId: z.string().nullable(),
       workflow: z.string().nullable(),
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused, recorded its start and no
-       * retry has taken it on yet (`refusedBindingRetryable`).
+       * `archon start retry` can start it again: it was refused, recorded its start or
+       * has its message kept, and no retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
       /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */
@@ -325,7 +327,7 @@ export const attentionStartSchema = z.object({
        * when its request does not read.
        */
       disposition: resourceStartDispositionSchema.nullable(),
-      /** The start was withdrawn before it ran (`archon trigger withdraw`). */
+      /** The start was withdrawn before it ran (`archon start withdraw`). */
       withdrawn: z.boolean(),
     })
   ),

@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { hostname } from 'node:os';
+import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
@@ -86,23 +89,23 @@ test('an abandon names the restart it leaves in place of the offer of one', asyn
   const receiptId = 'receipt-1';
   for (const [open, lines] of [
     [
-      { receiptId, status: 'pending', runId: null },
+      { startId: 'run-2', receiptId, status: 'pending', runId: null },
       [
-        'Its restart is recorded as receipt receipt-1 and waits for its host to prepare it. Abandoning this run does not stop it.',
-        'Inspect it: archon trigger inspect receipt-1',
-        'Withdraw it: archon trigger withdraw --request receipt-1',
+        'Its restart is recorded as start run-2 and waits for its host to prepare it. Abandoning this run does not stop it.',
+        'Inspect it: archon start inspect run-2',
+        'Withdraw it: archon start withdraw --start run-2',
       ],
     ],
     [
-      { receiptId, status: 'queued', runId: 'run-2' },
+      { startId: 'run-2', receiptId, status: 'queued', runId: 'run-2' },
       [
         'Its restart is queued as run-2. Abandoning this run does not stop it.',
         'Inspect it: archon workflow get run-2',
-        'Withdraw it: archon trigger withdraw --request run-2',
+        'Withdraw it: archon start withdraw --start run-2',
       ],
     ],
     [
-      { receiptId, status: 'admitted', runId: 'run-2' },
+      { startId: 'run-2', receiptId, status: 'admitted', runId: 'run-2' },
       [
         'Its restart is running as run-2. Abandoning this run does not stop it.',
         'Inspect it: archon workflow get run-2',
@@ -129,6 +132,7 @@ async function queuedTexts(
       {
         kind: 'queued',
         holds: [...holds],
+        startId: request.id,
         requestId: request.id,
         hostId: request.hostId,
         resource: request.resource,
@@ -142,6 +146,7 @@ async function queuedTexts(
     outcome: 'matched' as const,
     bindings: [
       {
+        startId: newRunId,
         bindingId: 'b',
         hostId: 'host',
         workflow: 'plan',
@@ -160,6 +165,7 @@ async function queuedTexts(
   };
   const common = {
     workflowName: 'plan',
+    startId: newRunId,
     receiptId: 'receipt',
     status: 'queued' as const,
     start,
@@ -190,7 +196,7 @@ test('a repeated restart starts nothing and names the first, with commands that 
   expect(queued).toStartWith(
     `Nothing was started: workflow run stopped is already being restarted as ${newRunId}, which is queued.`
   );
-  expect(queued).toContain(`Withdraw this start: archon trigger withdraw --request ${newRunId}`);
+  expect(queued).toContain(`Withdraw this start: archon start withdraw --start ${newRunId}`);
   expect(queued).toEndWith(`Inspect it: archon workflow get ${newRunId}`);
 
   const text = (status: 'admitted' | 'pending', id: string | null) =>
@@ -200,6 +206,7 @@ test('a repeated restart starts nothing and names the first, with commands that 
           {
             runId: 'stopped',
             workflowName: 'plan',
+            startId: null,
             receiptId: 'receipt',
             status,
             newRunId: id,
@@ -220,10 +227,10 @@ test('a repeated restart starts nothing and names the first, with commands that 
   );
   expect(await text('pending', null)).toBe(
     [
-      'Nothing was started: workflow run stopped is already being restarted, as receipt receipt, which waits for its host to prepare it.',
+      'Nothing was started: workflow run stopped is already being restarted, as the start of receipt receipt, which waits for its host to prepare it.',
       'Workflow: plan',
-      'Inspect it: archon trigger inspect receipt',
-      'Withdraw it: archon trigger withdraw --request receipt',
+      'Inspect it: archon start inspect receipt',
+      'Withdraw it: archon start withdraw --start receipt',
     ].join('\n')
   );
 });
@@ -305,4 +312,41 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     expect(text).not.toContain('elsewhere');
   }
   expect(queuedStartJson({ ...queued, runHolds: [runHold] }).run_holds).toEqual([runHold]);
+});
+
+test('a resume names each sub-run on another host it waits for, and what to do about a quiet one', async () => {
+  const old = new Date(Date.now() - 60 * 60_000);
+  const subRun = (id: string, host: string, seen: Date): WorkflowRun => ({
+    ...mockWorkflowRun,
+    id,
+    status: 'running',
+    parent_run_id: 'parent',
+    started_at: old,
+    last_activity_at: old,
+    owner_seen_at: seen,
+    metadata: { execution_owner: { host, pid: 7 } },
+  });
+  const children = [
+    subRun('quiet', 'other-host', old),
+    subRun('healthy', 'third-host', new Date()),
+    subRun('here', hostname(), old),
+  ];
+  const text = await RUN_OPERATION_TEXT.runResume.text(
+    { runs: [{ runId: 'parent', workflowName: 'list', from: 'paused' }] },
+    operationTextStore({
+      // The resume cleared the wait the parent was paused on.
+      getWorkflowRun: async id =>
+        id === 'parent' ? { ...mockWorkflowRun, id, parent_run_id: null, status: 'running' } : null,
+      findChildRuns: async id => (id === 'parent' ? children : []),
+    })
+  );
+  expect(text).toContain('Resuming workflow run: parent');
+  expect(text).toContain('on other-host: archon workflow resume --run quiet');
+  expect(text).toContain(
+    'archon workflow abandon --run quiet, then archon workflow resume --run parent'
+  );
+  // A healthy one is a fact with its host, and one of this machine is not said at all.
+  expect(text).toContain('third-host');
+  expect(text).not.toContain('--run healthy');
+  expect(text).not.toContain('here  ');
 });

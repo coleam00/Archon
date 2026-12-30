@@ -39,10 +39,11 @@ import { drainResourceStartHost, startReceiptBindings } from './resource-start-h
 import { writeEventFiles } from './event-files.test-fixture';
 import { ResourceStartDrainError, unrecordedFaults } from './resource-start-drain-error';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
-import { startOfRequest } from './start-state';
+import { startNamed } from './start-state';
 import { drainedHosts } from './trigger-host';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -372,6 +373,7 @@ for (const damage of ['malformed', 'retyped'] as const) {
         starts: [
           {
             kind: 'trigger',
+            startId: expect.any(String),
             receiptId: damaged,
             bindingId: 'stage-b',
             workflow: null,
@@ -543,15 +545,13 @@ test("a queued start whose trigger file changed leaves the queue and starts once
   const run = await setupped.store.getWorkflowRun(String(runs[0]));
   const sealed = readWorkflowRunConfigMetadata(run?.metadata);
   expect(sealed && unsealWorkflowRunConfig(sealed).docsPath).toBe('docs/stage');
-  // The request it left stays inspectable, and its id still says what the start became.
-  const left = await setupped.store.getResourceStartRequest(requestId);
-  if (!left) throw new Error('request missing');
-  expect(left.status).toBe('withdrawn');
-  expect(await startOfRequest(setupped.store.getStartReceipt, left)).toEqual({
+  // The start kept its id through the send-back, and its run has it.
+  expect(String(runs[0])).toBe(requestId);
+  expect(await startNamed(setupped.store, requestId)).toMatchObject({
+    startId: requestId,
     receiptId,
     bindingId: 'stage-b',
-    start: { status: 'admitted', runId: String(runs[0]) },
-    sentBack: true,
+    start: { status: 'admitted', runId: requestId },
   });
 });
 
@@ -592,6 +592,13 @@ test('a queued start runs as prepared, on its captured source, when only its wor
 const requestOf = async ({ store }: Setup, receiptId: string) =>
   (await store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.requestId;
 
+/** Where the source its queued request runs was captured, which each preparation does anew. */
+const captureOf = async ({ store }: Setup, receiptId: string) => {
+  const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+  const request = await store.getResourceStartRequest(String(binding?.requestId));
+  return (request?.launch.run.metadata.workflow_source as { root: string } | undefined)?.root;
+};
+
 const unrevised = (receiptId: string) => setRevision(receiptId, null);
 
 test.each([
@@ -600,12 +607,16 @@ test.each([
 ])('a queued start recorded with %s is rebuilt once, then kept', async (_case, revision) => {
   const setupped = await setup();
   const { receiptId, release, requestId } = await queueB(setupped);
+  const captured = await captureOf(setupped, receiptId);
   await revision(receiptId);
   await setupped.pass();
-  const rebuilt = await requestOf(setupped, receiptId);
-  expect(rebuilt).not.toBe(requestId);
+  const rebuilt = await captureOf(setupped, receiptId);
+  expect(rebuilt).toBeString();
+  expect(rebuilt).not.toBe(captured);
   await setupped.pass();
-  expect(await requestOf(setupped, receiptId)).toBe(rebuilt);
+  expect(await captureOf(setupped, receiptId)).toBe(rebuilt);
+  // Prepared again, it is the same start.
+  expect(await requestOf(setupped, receiptId)).toBe(requestId);
 
   await release();
   await setupped.pass();
@@ -613,7 +624,7 @@ test.each([
     status: 'admitted',
     inputs: { issue: 'Fix the login page' },
   });
-  expect(setupped.started).toEqual([String(rebuilt)]);
+  expect(setupped.started).toEqual([requestId]);
 });
 
 test.each([
@@ -639,6 +650,7 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   const setupped = await setup();
   // The run was given its item's key, so mapping the key instead maps the same value.
   const { receiptId, release, requestId } = await queueB(setupped, {}, 'issue-1');
+  const captured = await captureOf(setupped, receiptId);
   await trigger(afterA({ issue: { item: 'key' } }), 1);
   await release();
   await setupped.pass();
@@ -647,8 +659,11 @@ test('a queued start whose file changed is prepared again, even when its inputs 
     status: 'admitted',
     inputs: { issue: 'issue-1' },
   });
-  expect(setupped.started).not.toEqual([requestId]);
-  expect(setupped.started).toHaveLength(1);
+  // The capture it was sent back with is released; its run reads the one it was prepared with.
+  const kept = await captureOf(setupped, receiptId);
+  expect(kept).not.toBe(captured);
+  expect([captured, kept].map(root => existsSync(String(root)))).toEqual([false, true]);
+  expect(setupped.started).toEqual([requestId]);
 });
 
 test.each([
@@ -789,7 +804,9 @@ test('a pending start whose trigger file was removed is refused on its item', as
   await expectRemovedRefusal(setupped, receiptId);
   // The retry the stop offers starts it once the binding is registered again unchanged.
   await trigger(afterA({ issue: { input: 'issue' } }));
-  expect(await retryRefusedStart(setupped.host, receiptId)).toMatchObject({ kind: 'retried' });
+  expect(
+    await retryRefusedStart(setupped.host, keptMessageRetry(setupped.host, {}), receiptId)
+  ).toMatchObject({ kind: 'retried' });
 });
 
 /**
