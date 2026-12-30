@@ -199,14 +199,21 @@ Messages that one binding refused for the same fault are one entry. It names the
 
 To start the messages:
 
-1. Fix the binding. The running watcher uses it on its next pass, and the command below uses it at once.
+1. Fix the binding. The running watcher uses it on its next pass, and the command below uses it at once. If it says `overlap: skip`, change that to `queue` first. With `skip`, only a message that finds a free slot starts, and the others are gone for good.
 2. Run the command the entry prints:
 
 ```bash
 archon trigger retry --receipt <receipt-id> --binding <binding-id> --same-fault
 ```
 
-It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, and works however long ago the messages came. It prints how many started, how many did not, and why, and exits with 1 when any did not. A message that still does not fit stays in attention with its current reason, under a new receipt id, so take the next command from attention. Without `--same-fault`, it starts only the message it names.
+It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, and works however long ago the messages came. Without `--same-fault`, it starts only the message it names.
+
+It prints how many started, how many did not, and why, and exits with 1 when any did not. What to do depends on the reason:
+
+- **The message still does not fit.** It stays in attention with its current reason, under a new receipt id, so take the next command from attention.
+- **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows only the binding's newest refused start. Fix the cause, then run the command that the output names for each start: `archon trigger retry --receipt <its-new-receipt> --binding <binding-id>`. If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
+- **The start did not begin**, because a fault stopped its preparation. Do not start it again. Run the `archon trigger drain` command that the output names.
+- **The start was skipped**, because the binding says `overlap: skip` and its resource was full. Neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs that `archon trigger inspect <its-new-receipt>` shows, or have the sender send it as a new message with a new `webhook-id`.
 
 A message that its sender sends again after the fix, with the same `webhook-id` and body, starts too. The command and a resend together start a message once.
 
@@ -214,7 +221,7 @@ A message that its sender sends again after the fix, with the same `webhook-id` 
 
 Archon keeps the body and the headers that its source needs to map it again. For a Standard Webhooks source, that is `webhook-id`. It keeps a message only after its signature was verified, and never keeps the signature.
 
-- The content stays in Archon's database until every binding that refused the message has started it or you have withdrawn it. Then it is deleted. There is no time limit, and a body can be 32 MiB.
+- The content stays in Archon's database until, for every binding that refused the message, the message fits and Archon has recorded its start, or you have withdrawn it. Then it is deleted, also when that start is then refused or skipped: the start keeps the inputs that the binding mapped. There is no time limit, and a body can be 32 MiB.
 - A database backup made in the meantime contains it.
 - Attention, logs and `archon trigger inspect` do not show it. As with any start, an input that a binding maps is recorded with the start.
 - The record of the delivery stays, so the same message is still recognised when it is sent again.

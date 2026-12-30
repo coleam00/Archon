@@ -1216,7 +1216,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
 -- The content of a message a binding refused, so `archon trigger retry` can start it once the
 -- binding is right. receipt_id is the message's first receipt. headers is a JSON object of the
 -- request headers its source plugin named, never a signature. The row is removed when every
--- binding that refused the message started it or had it withdrawn; the receipt stays, so a
+-- binding that refused the message recorded its start or had it withdrawn; the receipt stays, so a
 -- repeated delivery is still recognised.
 CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
   receipt_id UUID PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,

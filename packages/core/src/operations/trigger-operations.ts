@@ -11,7 +11,11 @@
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
-import { refusalRetryCommand, retryCommand } from '@archon/workflows/trigger-commands';
+import {
+  latestReceiptsCommand,
+  refusalRetryCommand,
+  retryCommand,
+} from '@archon/workflows/trigger-commands';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -31,13 +35,13 @@ import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   answerStart,
-  readStart,
   startsOf,
   notBegunRefusalSchemas,
   startUnreadableRefusalSchema,
   notBegunRefusals,
   startUnreadableRefusals,
 } from './start-read-back';
+import { startRetrierText } from './start-retrier';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
@@ -222,7 +226,10 @@ const receiptRetryResultSchema = z.object({
  * What a `sameFault` retry did with each message of the entry, oldest first. `started`: `retries`
  * is the message's refused receipt, `receiptId` the retry's, and `replay` says that a resend or
  * another retry had started it meanwhile. `notStarted`: the message's refused receipt, and why
- * its start does not run, never in words that may quote the message.
+ * its start does not run, never in words that may quote the message. Its `start` is set when one
+ * was recorded, which attention may not list: the receipt that holds it now, and the CLI command
+ * to go on with, which retries a refused one, prepares one that did not begin, and shows the
+ * inputs of one skipped for good.
  */
 const messagesRetryResultSchema = z.object({
   bindingId: z.string(),
@@ -234,7 +241,13 @@ const messagesRetryResultSchema = z.object({
       start: attentionStartSchema,
     })
   ),
-  notStarted: z.array(z.object({ receiptId: z.string(), reason: z.string() })),
+  notStarted: z.array(
+    z.object({
+      receiptId: z.string(),
+      reason: z.string(),
+      start: z.object({ receiptId: z.string(), command: z.string() }).optional(),
+    })
+  ),
 });
 type MessagesRetryResult = z.infer<typeof messagesRetryResultSchema>;
 
@@ -375,7 +388,7 @@ async function retryMessagesOf(
   if (messages.length === 0)
     return refuse({
       code: 'not_refused',
-      message: `No message that binding ${bindingId} refused for this fault up to receipt ${receipt} is left to start: each was started, refused again or withdrawn. What is still refused is in attention, which names its command (on the CLI: archon workflow attention).`,
+      message: `No message that binding ${bindingId} refused for this fault up to receipt ${receipt} is left to start: each was started, refused again or withdrawn. A message that still does not fit is in attention, which names its command (on the CLI: archon workflow attention). A message that fitted is a start of its own, and attention may not list it when that was refused: ${latestReceiptsCommand()} does, with the command that retries it.`,
     });
   const answer: MessagesRetryResult = { bindingId, started: [], notStarted: [] };
   for (const message of messages) {
@@ -386,7 +399,7 @@ async function retryMessagesOf(
   return { ok: true as const, result: answer };
 }
 
-/** Where one retried message stands: its start, or why none runs. */
+/** Where one retried message stands: its start, or why none runs, judged as the single retry's is. */
 async function messageRead(
   deps: TriggerRetryDeps,
   message: MessageRetry,
@@ -394,26 +407,46 @@ async function messageRead(
 ): Promise<MessagesRetryResult['started'][number] | MessagesRetryResult['notStarted'][number]> {
   const { receiptId: retries } = message;
   if ('notStarted' in message) return { receiptId: retries, reason: message.notStarted };
-  const { receiptId, replay } = message.retried;
-  const inspected = await deps.triggerRetry.getStartReceipt(receiptId);
-  const state = startStateOf(inspected, bindingId);
-  const none = (reason: string) => ({ receiptId: retries, reason });
+  const { receiptId, replay, acceptance } = message.retried;
+  const none = (reason: string, command?: string) => ({
+    receiptId: retries,
+    reason,
+    ...(command === undefined ? {} : { start: { receiptId, command } }),
+  });
+  const read = await answerStart(deps, deps.triggerRetry, receiptId, acceptance);
+  if ('notBegun' in read) {
+    const { notBegun } = read;
+    return notBegun.code === 'start_not_prepared'
+      ? none(
+          `its start is recorded but did not begin. ${startRetrierText(notBegun.retry)} The cause: ${notBegun.reason}`,
+          notBegun.retry.command
+        )
+      : none(notBegun.message);
+  }
+  const state = startStateOf(read.inspected, bindingId);
   switch (state.status) {
-    case 'refused':
-      return none(state.refused.reason);
+    case 'refused': {
+      const { reason, refusal } = state.refused;
+      // One that still does not fit is in attention, whose entry names one command for them all.
+      return refusal?.fault === undefined
+        ? none(reason, refusalRetryCommand({ receipt: receiptId, binding: bindingId }, refusal))
+        : none(reason);
+    }
     case 'unmatched':
       return none(state.reason ?? 'its binding matched nothing to start');
     case 'withdrawn':
       return none('its start was withdrawn');
     case 'skipped':
-      return none('its resource was full and its binding skips rather than queues');
+      return none(
+        'its resource was full and its binding says `overlap: skip`, so its start is gone for good: neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs the start recorded, or have the sender send it as a new message, with a new id',
+        `archon trigger inspect ${receiptId}`
+      );
     case 'unreadable':
-      return none(`it is recorded as receipt ${receiptId}, which does not read: ${state.error}`);
+      return none(state.error);
     case 'pending':
     case 'queued':
     case 'admitted':
-      if (inspected === null) throw new Error(`Receipt ${receiptId} is gone`);
-      return { receiptId, retries, replay, start: readStart(inspected) };
+      return { receiptId, retries, replay, start: read.start };
   }
 }
 

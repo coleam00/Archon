@@ -36,16 +36,6 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
   }));
 }
 
-/** A start as its receipt reads now. */
-export function readStart(inspected: StartReceiptInspection): AttentionStart {
-  return {
-    receiptId: inspected.id,
-    outcome: inspected.outcome,
-    ...(inspected.reason === null ? {} : { reason: inspected.reason }),
-    bindings: startBindingsOf(inspected),
-  };
-}
-
 /** Why the bindings of a start that do not read do not, or undefined when each reads. */
 function unreadBindings({ damagedBindings }: StartReceiptInspection): string | undefined {
   return damagedBindings.length === 0
@@ -226,7 +216,12 @@ async function readBack(
       },
     };
   }
-  const start = readStart(inspected);
+  const start = {
+    receiptId,
+    outcome: inspected.outcome,
+    ...(inspected.reason === null ? {} : { reason: inspected.reason }),
+    bindings: startBindingsOf(inspected),
+  };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
   // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
   const withdrawn = inspected.bindings.some(binding => binding.withdrawn);

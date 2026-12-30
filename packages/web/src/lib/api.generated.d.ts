@@ -15215,6 +15215,10 @@ export interface components {
           notStarted: {
             receiptId: string;
             reason: string;
+            start?: {
+              receiptId: string;
+              command: string;
+            };
           }[];
         }
       | {

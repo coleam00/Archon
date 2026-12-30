@@ -78,16 +78,30 @@ function messagesText({
   started,
   notStarted,
 }: Extract<TriggerRetryResult, { notStarted: unknown }>): string[] {
-  const reasons = new Map<string, number>();
-  for (const { reason } of notStarted) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  const recorded = notStarted.flatMap(({ start }) => start ?? []).length;
   return [
     `Of the messages binding ${bindingId} refused for this fault, ${String(started.length)} started and ${String(notStarted.length)} did not.`,
     ...started.flatMap(({ receiptId, retries, replay, start }) => [
       `Message ${retries} ${replay ? 'had already started' : 'started'} as receipt ${receiptId}:`,
       ...startLines(start).map(line => `  ${line}`),
     ]),
-    ...[...reasons].map(([reason, count]) => `Not started (${String(count)}): ${reason}`),
-    ...(notStarted.length === 0 ? [] : ['See what is still refused: archon workflow attention']),
+    ...[...new Set(notStarted.map(({ reason }) => reason))].flatMap(reason => {
+      const same = notStarted.filter(message => message.reason === reason);
+      return [
+        `Not started (${String(same.length)}): ${reason}`,
+        ...same.flatMap(({ receiptId, start }) =>
+          start === undefined
+            ? []
+            : [`  message ${receiptId}, its start now receipt ${start.receiptId}: ${start.command}`]
+        ),
+      ];
+    }),
+    ...(recorded === 0 ? [] : ['Attention may not list a start named above, so keep its command.']),
+    ...(recorded === notStarted.length
+      ? []
+      : [
+          'A message with no command above stays in attention while it is refused: archon workflow attention',
+        ]),
   ];
 }
 
@@ -188,6 +202,6 @@ function admissionLine(
     case 'queued':
       return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
     case 'skipped':
-      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Once the resource is free, fire its binding again, or start its workflow by hand with the inputs archon trigger inspect ${receiptId} shows.`;
   }
 }
