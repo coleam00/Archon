@@ -252,6 +252,72 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
 };
 
 /**
+ * The command modes, as `modeOf` names them, that code a dry run or a fixture executes may call:
+ * each changes nothing in the install, or acts on the dry run's own store. A path missing here is
+ * refused there (`rejectInDryRun`), so a new command is refused until someone adds it. A command
+ * that changes the install in one of its uses is left out whole. Operator operations are not
+ * listed: their `readOnly` decides.
+ */
+export const DRY_RUN_COMMANDS: readonly string[] = [
+  // Act on the dry run's own store.
+  'state',
+  'state get --raw',
+  'trigger fire',
+  'workflow notice',
+  // Read the install.
+  'ai alias list',
+  'ai capacity',
+  'ai capacity list',
+  'ai tier list',
+  'doctor',
+  'home backup-schedule status',
+  'home status',
+  'isolation cleanup schedule status',
+  'metrics',
+  'pack graph',
+  'plugin check',
+  'plugin list',
+  'plugin search',
+  'project config',
+  'telemetry status',
+  'trigger check',
+  'trigger inspect',
+  'trigger list',
+  'trigger schedule status',
+  'trigger whoami',
+  'user list',
+  'workflow artifacts',
+  'workflow attention',
+  'workflow attention --watch',
+  'workflow get',
+  'workflow items',
+  'workflow list',
+  'workflow logs',
+  'workflow result',
+  'workflow runs',
+  'workflow status',
+  'workflow wait',
+  'workflow wake schedule status',
+  // Read or write only a checkout or a folder the call names.
+  'continue',
+  'docs',
+  'help',
+  'plugin copy',
+  'script preload',
+  'script types',
+  'skill add',
+  'skill export',
+  'validate commands',
+  'validate workflows',
+  'version',
+  'workflow dry-run',
+  'workflow test',
+  'workflow types',
+  // Acts on the forge, not on the install.
+  'forge',
+];
+
+/**
  * Command paths that call an operator operation as their own work, and so read its flags
  * besides theirs: `workflow try` is `runStart` on a local checkout.
  */
@@ -315,7 +381,13 @@ export function declaredCommand(
  */
 export type CommandMode =
   | { kind: 'command'; path: string; flags: ReadonlySet<string> }
-  | { kind: 'operation'; path: string; cli: CliAddress; flags: ReadonlySet<string> };
+  | {
+      kind: 'operation';
+      path: string;
+      cli: CliAddress;
+      readOnly: boolean;
+      flags: ReadonlySet<string>;
+    };
 
 /** An operation its path runs when no flag selects another: `workflow run` is `runStart`. */
 function isPathDefault(cli: CliAddress): boolean {
@@ -340,7 +412,8 @@ export function modeOf(
   const command = positionals.slice(0, 2).join(' ');
   const flagMode = Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined;
   const operation = operationOf(declarations, positionals, values);
-  const cli = operation === undefined ? undefined : declarations[operation].cli;
+  const declaration = operation === undefined ? undefined : declarations[operation];
+  const cli = declaration?.cli;
   // A flag-selected operation outranks a flag mode; a flag mode outranks the path's default.
   if (
     flagMode !== undefined &&
@@ -352,10 +425,11 @@ export function modeOf(
       path: `${command} --${flagMode.selectedBy}`,
       flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
     };
-  if (cli !== undefined) {
+  if (declaration !== undefined) {
+    const { cli, readOnly } = declaration;
     // Every operation prints its result or its refusal as JSON, as its usage says (`operationSpec`).
     const flags = new Set([...GLOBAL_FLAGS, 'json', ...operationFlags(cli)]);
-    return { kind: 'operation', path: cli.command.join(' '), cli, flags };
+    return { kind: 'operation', path: cli.command.join(' '), cli, readOnly, flags };
   }
   const declared = declaredCommand(positionals, declarations);
   const [first] = declared.path;

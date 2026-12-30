@@ -5,7 +5,7 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { availableWords, rejectFlags, rejectWords } from './dispatch-guards';
+import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './dispatch-guards';
 import { declaredCommand } from './accepted-flags';
 import {
   commandExit,
@@ -389,6 +389,22 @@ function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string 
   );
 }
 
+/**
+ * Why whoever makes this call may not run its command, or undefined when they may: a chat member
+ * (`memberRefusal`), or code that a dry run or a fixture executes (`rejectInDryRun`).
+ */
+async function callerRefusal(
+  operations: CliOperations,
+  ctx: CliRouteContext
+): Promise<string | undefined> {
+  const refusal = memberRefusal(operations, ctx);
+  if (refusal !== undefined || !process.env.ARCHON_NODE_EXECUTION) return refusal;
+  // Imported here: the CLI startup import boundary keeps `@archon/core` out of startup.
+  const { readCallingSimulation } = await import('./utils/calling-node');
+  if (readCallingSimulation(process.env) === undefined) return undefined;
+  return rejectInDryRun(ctx.positionals, ctx.values, operations.declarations);
+}
+
 async function reportCommandError(err: Error, json: boolean | undefined): Promise<RunFailedExit> {
   // A detached child reports its run's own failure with a reserved status so its
   // launcher can tell that apart from a child that died before the run started.
@@ -428,8 +444,8 @@ async function assertFileStoreIfNeeded({
 /** Routes the commands that run before the project gate, then gates and routes the rest. */
 async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<CliExit> {
   const { command, subcommand } = ctx;
-  // First: every route below, the early ones included, is one a member may not reach.
-  const refusal = memberRefusal(operations, ctx);
+  // First: every route below, the early ones included, is one some callers may not reach.
+  const refusal = await callerRefusal(operations, ctx);
   if (refusal !== undefined) return await fail(ctx.json, refusal);
   await assertFileStoreIfNeeded(ctx);
 
