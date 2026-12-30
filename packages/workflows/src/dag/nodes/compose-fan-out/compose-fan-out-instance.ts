@@ -19,20 +19,16 @@ import {
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError } from '../../../node-event-write';
 import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import type { DagResumeSnapshot, DagUsageEventRow, PersistedNodeOutput } from '../../../store';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { TerminalStatusWriteError } from '../../../terminal-status-write';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { logWorkflowEvent } from '../../../logger';
 import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
-import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
-import { RunSourceUnreadableError } from '../../node-source';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
@@ -297,62 +293,10 @@ async function readOpenInstanceUsage(
   };
 }
 
-function isLifecycleWriteError(error: unknown): boolean {
-  return error instanceof NodeEventWriteError || error instanceof TerminalStatusWriteError;
-}
-
-/**
- * Close an instance whose body could not read its source. Without a terminal record the
- * resumed fan-out would find this instance started and never finished, and refuse to
- * replay it.
- */
-async function releaseSourceUnreadableInstance(
-  instance: InstanceRun,
-  error: RunSourceUnreadableError
-): Promise<void> {
-  const { ctx } = instance.scope;
-  const parentRunId = ctx.workflowRun.id;
-  const { snapshot, execution, scopeName } = instance;
-  let releasedRecord = finishNodeExecution(
-    execution,
-    { status: 'failed', error: error.message, failureKind: 'child_failed' },
-    { output: { text: '' } }
-  );
-  try {
-    const usage = await readOpenInstanceUsage(instance);
-    releasedRecord = finishNodeExecution(
-      execution,
-      { status: 'failed', error: error.message, failureKind: 'child_failed' },
-      {
-        costUsd: usage.costUsd,
-        costPartial: usage.costPartial,
-        tokens: usage.tokens,
-        tokensUnknown: usage.tokensUnknown,
-        output: { text: '' },
-        diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
-      }
-    );
-    await ctx.deps.store.persistWorkflowEvent(serializeNodeStateRecord(releasedRecord));
-  } catch (closureError) {
-    if (isLifecycleWriteError(closureError)) throw closureError;
-    // The terminal owns the scope's spend. If accounting cannot be read, recovery
-    // must retain the open start rather than close it with incomplete usage.
-    throw new NodeEventWriteError(serializeNodeStateRecord(releasedRecord), closureError);
-  }
-  try {
-    await deriveInstanceSinks(ctx, releasedRecord);
-  } catch (cleanupError) {
-    if (isLifecycleWriteError(cleanupError)) throw cleanupError;
-    getLog().error(
-      { err: cleanupError, parentRunId, instance: scopeName },
-      'workflow.compose_fan_out_release_sinks_failed'
-    );
-  }
-}
-
 /**
  * Store the instance's terminal record. An outcome whose record cannot be stored is
- * ambiguous: resume would find the instance started and never finished.
+ * ambiguous: the row still reads started, so a resume runs the instance again and reuses the
+ * inner nodes that finished.
  */
 async function recordInstanceTerminal(
   instance: InstanceRun,
@@ -466,7 +410,7 @@ async function settleInstance(
       ...instanceUsage,
       error:
         `composed instance ${instance.snapshot.identity} stopped without a terminal state; ` +
-        'automatic replay is unsafe',
+        'resuming the run runs the instance again',
     };
   }
   const outcome: ComposeInstanceOutcome = {
@@ -607,13 +551,6 @@ export async function runComposeInstance(
   if (notStarted !== undefined) return notStarted;
 
   const instanceCtx = instanceRunContext(instance, expanded.nodes, threaded);
-  try {
-    await runLayers(instanceCtx);
-  } catch (error) {
-    if (error instanceof RunSourceUnreadableError) {
-      await releaseSourceUnreadableInstance(instance, error);
-    }
-    throw error;
-  }
+  await runLayers(instanceCtx);
   return settleInstance(instance, instanceCtx, expanded.primarySink);
 }

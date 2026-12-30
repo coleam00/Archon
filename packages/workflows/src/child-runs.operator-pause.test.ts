@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { makeDeps, makePlatform } from './child-runs/test-utils';
+import { goneOwner, makeDeps, makePlatform } from './child-runs/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -8,6 +8,8 @@ import { join } from 'path';
 import { executeWorkflow } from './executor';
 import { createFileWorkflowStore } from './file-store/store';
 import { hydrateResumableRun } from './run-resume';
+import { ownerlessResumeCursor } from './store';
+import { testRunOwnerLease } from './store-conformance/fixtures';
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { operatorPause, type OperatorPauseRecord } from './schemas/operator-pause';
 import { isWorkflowWaitContext } from './schemas/workflow-run';
@@ -47,8 +49,14 @@ describe('an operator pause inside a fan-out', () => {
     else process.env.ARCHON_HOME = originalArchonHome;
   });
 
-  /** A store over this test's files that asks for the pause once `pauseAfter` items started. */
-  async function openStore(pauseAfter?: number): Promise<FileStore> {
+  /**
+   * A store over this test's files that asks for the pause once `pauseAfter` items started. With
+   * `crash`, the pass stops for good at that item start, as when its process is killed.
+   */
+  async function openStore(
+    pauseAfter?: number,
+    crash?: { atStart: number; onCrash: () => void }
+  ): Promise<FileStore> {
     const opened = await createFileWorkflowStore({ root: join(cwd, 'store') });
     let started = 0;
     const count = async (event: {
@@ -57,7 +65,12 @@ describe('an operator pause inside a fan-out', () => {
       step_name?: string;
     }) => {
       if (event.event_type !== 'node_started' || !event.step_name?.endsWith('item')) return;
-      if (++started !== pauseAfter) return;
+      started++;
+      if (started === crash?.atStart) {
+        crash.onCrash();
+        await new Promise<never>(() => {});
+      }
+      if (started !== pauseAfter) return;
       const { parent_run_id: parent } = (await opened.getWorkflowRun(event.workflow_run_id)) ?? {};
       await opened.updateWorkflowRunMetadataIfRunning(parent ?? event.workflow_run_id, {
         operator_pause: request,
@@ -91,12 +104,21 @@ describe('an operator pause inside a fan-out', () => {
       conversationId: 'conv-db',
     });
 
-  async function resume(runId: string, workflow: string, pauseAfter?: number): Promise<void> {
-    store = await openStore(pauseAfter);
+  async function resume(
+    runId: string,
+    workflow: string,
+    ...opened: Parameters<typeof openStore>
+  ): Promise<void> {
+    store = await openStore(...opened);
     const candidate = await store.getWorkflowRun(runId);
     if (!candidate) throw new Error('Missing run');
     const deps = makeDeps(store);
-    const hydrated = await hydrateResumableRun(deps, candidate);
+    // A run left `running` by a crash is claimed as a resume by hand claims it.
+    const cursor =
+      candidate.status === 'running'
+        ? ownerlessResumeCursor(candidate, testRunOwnerLease(runId))
+        : undefined;
+    const hydrated = await hydrateResumableRun(deps, candidate, cursor);
     await executeWorkflow(
       deps,
       makePlatform(),
@@ -204,6 +226,35 @@ describe('an operator pause inside a fan-out', () => {
       expect(await aggregate(paused.id)).toEqual([
         expect.objectContaining({ archon_failed: true, status: 'failed' }),
         'did:b',
+      ]);
+    });
+
+    it(`${kind}: a resume after the pause continues the list, one after a crash recovers it`, async () => {
+      await writeList(kind, ['boom', 'b', 'c', 'd'], 1);
+      store = await openStore(1);
+      await launch();
+      const { id } = await unfinishedRun('list');
+      expect(await ran()).toEqual(['boom']);
+
+      // Continued: the failed item is kept and b runs. The process dies as c starts.
+      await new Promise<void>((onCrash, reject) => {
+        resume(id, 'list', undefined, { atStart: 2, onCrash }).catch(reject);
+      });
+      expect(await ran()).toEqual(['boom', 'b']);
+      store = await openStore();
+      for (const child of await store.findChildRuns(id))
+        if (child.status === 'running')
+          await store.updateWorkflowRun(child.id, { metadata: { execution_owner: goneOwner() } });
+
+      // Recovered: the failed item runs again, as after any crash, and the finished one does not.
+      await resume(id, 'list');
+      expect((await store.getWorkflowRun(id))?.status).toBe('completed');
+      expect(await ran()).toEqual(['boom', 'b', 'boom', 'c', 'd']);
+      expect(await aggregate(id)).toEqual([
+        expect.objectContaining({ archon_failed: true, status: 'failed' }),
+        'did:b',
+        'did:c',
+        'did:d',
       ]);
     });
 

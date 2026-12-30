@@ -619,8 +619,8 @@ describe('workflow result contract: returns.options', () => {
     expect(declared[0]?.label).toBe('sent back');
     const resolved = resolveWorkflow(workflow);
     expect(validateWorkflowResultContract(resolved)).toBeNull();
-    expect(itemAsksJsonSchema(declared)).toEqual(
-      itemAsksJsonSchema(declared.map(({ label: _label, ...option }) => option))
+    expect(itemAsksJsonSchema({ options: declared })).toEqual(
+      itemAsksJsonSchema({ options: declared.map(({ label: _label, ...option }) => option) })
     );
   });
 
@@ -661,7 +661,7 @@ nodes:
     expect(validateWorkflowResultContract(resolved)).toBeNull();
     const schema = resolved.nodes.find(node => node.id === 'decide')?.output_format;
     if (schema === undefined) throw new Error('Expected an output_format');
-    expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema(declared))).toEqual([]);
+    expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema({ options: declared }))).toEqual([]);
 
     const check = (asks: unknown[]) => validateStructuredOutput({ summary: 's', asks }, schema);
     const errors = (asks: unknown[]) => {
@@ -680,9 +680,118 @@ nodes:
       expect(errors([{ ...ask, recommendation, options: declared }])).toEqual([namesDeclaredIds]);
 
     // At run end each ask gets the declared options, with does and cost from the YAML.
-    expect(parseItemAsks([ask], declared)).toEqual({
+    expect(parseItemAsks([ask], { options: declared })).toEqual({
       asks: [{ ...ask, options: declared }],
     });
+  });
+
+  it('names each ask from the declared list, and closes `other`, in the schema the model gets', () => {
+    const { workflow, error } = parse(
+      `{ node: decide, asks: asks, names: [route, scope], options: ${OPTIONS}, other: false }`
+    );
+    expect(error).toBeNull();
+    if (workflow?.result === undefined) throw new Error('Expected the workflow to load');
+    const declaration = workflow.result;
+    const resolved = resolveWorkflow(workflow);
+    expect(validateWorkflowResultContract(resolved)).toBeNull();
+    const schema = resolved.nodes.find(node => node.id === 'decide')?.output_format;
+    if (schema === undefined) throw new Error('Expected an output_format');
+    expect(schema.properties).toHaveProperty('asks', itemAsksJsonSchema(declaration));
+    for (const { names, options, other } of [
+      declaration,
+      { ...declaration, names: undefined },
+      { names: declaration.names },
+      { names: true as const },
+    ])
+      expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema({ names, options, other }))).toEqual(
+        []
+      );
+    // The model is not told that an operator may say something else, or may answer `other`.
+    const openText = 'or saying what to do instead';
+    expect(JSON.stringify(schema)).not.toContain(openText);
+    expect(JSON.stringify(schema)).toContain('and no other answer');
+    expect(JSON.stringify(itemAsksJsonSchema({ ...declaration, other: true }))).toContain(openText);
+
+    const valid = (asks: unknown[]) =>
+      validateStructuredOutput({ summary: 's', asks }, schema).valid;
+    expect(valid([{ ...ask, name: 'route' }])).toBe(true);
+    expect(valid([{ ...ask, name: null }])).toBe(true);
+    expect(valid([{ ...ask, name: 'budget' }])).toBe(false);
+    expect(valid([ask])).toBe(false);
+
+    // The opened ask carries both facts; two decisions no name covers are both kept.
+    const { options = [] } = declaration;
+    const opened = parseItemAsks(
+      [
+        { ...ask, name: 'route' },
+        { ...ask, name: null },
+        { ...ask, name: null },
+      ],
+      declaration
+    );
+    const unnamed = { ...ask, options, other: false as const };
+    expect(opened).toEqual({ asks: [{ ...unnamed, name: 'route' }, unnamed, unnamed] });
+    if ('problem' in opened) throw new Error(opened.problem);
+    expect(storedItemAskSchema.parse(opened.asks[0])).toEqual(opened.asks[0]);
+  });
+
+  it('takes a name the run chooses with `names: true`: one line of text, or null', () => {
+    const { workflow, error } = parse('{ node: decide, asks: asks, names: true }');
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const schema = resolveWorkflow(workflow).nodes.find(
+      node => node.id === 'decide'
+    )?.output_format;
+    if (schema === undefined) throw new Error('Expected an output_format');
+    const asked = (name: unknown) => ({
+      ...ask,
+      options: [
+        { id: 'send-back', does: 'd', cost: 'c' },
+        { id: 'take-as-is', does: 'd', cost: 'c' },
+      ],
+      name,
+    });
+    const long = 'a'.repeat(200);
+    for (const [name, ok] of [
+      ['@scope/pkg', true],
+      [long, true],
+      [null, true],
+      [`${long}a`, false],
+      ['', false],
+      ['  ', false],
+      ['two\nlines', false],
+    ] as const) {
+      // The node's own output is refused, so an agent is asked again, and so is the parse.
+      const written = { summary: 's', asks: [asked(name)] };
+      expect([name, validateStructuredOutput(written, schema).valid]).toEqual([name, ok]);
+      expect([name, 'asks' in parseItemAsks([asked(name)], { names: true })]).toEqual([name, ok]);
+    }
+    expect(parseItemAsks([asked('@scope/pkg'), asked('@scope/pkg')], { names: true })).toEqual({
+      problem: "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+    });
+  });
+
+  it('refuses two asks with one name, naming it', () => {
+    const named = { ...ask, name: 'route' };
+    const options = [
+      { id: 'send-back', does: 'd', cost: 'c' },
+      { id: 'take-as-is', does: 'd', cost: 'c' },
+    ];
+    expect(parseItemAsks([named, named], { names: ['route'], options })).toEqual({
+      problem: "[1].name 'route' is already the name of another ask; each name is used once",
+    });
+  });
+
+  it.each([
+    ['names without asks', '{ node: decide, names: [route] }', 'returns.names'],
+    ['a name twice', '{ node: decide, asks: asks, names: [route, route] }', "'route'"],
+    ['no names', '{ node: decide, asks: asks, names: [] }', 'names'],
+    ['names: false', '{ node: decide, asks: asks, names: false }', 'names'],
+    ['other without options', '{ node: decide, asks: asks, other: false }', 'returns.other'],
+  ])('refuses %s', (_case, returns, named) => {
+    const { workflow, error } = parse(returns);
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain(named);
   });
 
   it.each([
@@ -757,7 +866,7 @@ nodes:${nodes}
     if (schema === undefined) throw new Error('Expected an output_format');
     expect(schema.properties).toEqual({
       verdict: { type: 'string' },
-      asks: itemAsksJsonSchema(declared),
+      asks: itemAsksJsonSchema({ options: declared }),
     });
     expect(schema.required).toEqual(['verdict', 'asks']);
 
@@ -793,7 +902,7 @@ nodes:${nodes}
     const body = group.loop_group.nodes.find(node => node.id === 'judge');
     expect(body?.output_format?.properties).toHaveProperty(
       'asks',
-      itemAsksJsonSchema(workflow.result?.options)
+      itemAsksJsonSchema(workflow.result)
     );
   });
 

@@ -467,7 +467,7 @@ describe('archon update on a source install', () => {
     expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
     expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
     // The checkout is validated in itself, each pack source in its binding's project.
-    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --all --json']).toBe(CHECKOUT);
     expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
       '/projects/site'
     );
@@ -628,7 +628,7 @@ describe('archon update on a source install', () => {
       { argv: [process.execPath, 'install', '--frozen-lockfile'], cwd: CHECKOUT },
       cli('doctor'),
       cli('trigger', 'check', '--json'),
-      cli('validate', 'workflows', '--json'),
+      cli('validate', 'workflows', '--all', '--json'),
       {
         argv: [
           'bun',

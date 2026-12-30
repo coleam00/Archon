@@ -59,7 +59,7 @@ export const runDeclarations = declareOperations({
         },
         model: {
           kind: 'pairs',
-          value: '<tier|@alias=model>',
+          value: '<tier|@alias>=<provider>/<model>',
           description: 'Rebind a tier or @alias for this run; repeatable',
         },
         configFromRun: {

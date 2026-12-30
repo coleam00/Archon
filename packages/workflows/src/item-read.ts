@@ -87,6 +87,7 @@ import {
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
+import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
@@ -141,6 +142,12 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
    */
   heldBehind: itemHeldBehindSchema.nullable(),
+  /**
+   * The resource a paused run that is ready to continue waits for, with the runs that hold it or
+   * the paused run that goes first. Null for a run no other run keeps out, and absent when it
+   * could not be read.
+   */
+  capacityWait: capacityWaitSchema.nullable().optional(),
   /**
    * An operator's pause: requested on a running run, which pauses once what it runs now
    * finishes, or the pause a paused run is in. Null otherwise.
@@ -348,6 +355,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listWithdrawnItemStarts'
       | 'readItemStartLimits'
       | 'listHolds'
+      | 'listResourceSlots'
       | 'holdsKeeping'
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
@@ -411,6 +419,7 @@ async function itemRun(
       outputTokens: usage.tokens?.output ?? null,
     },
     heldBehind,
+    capacityWait: await readCapacityWaitNow(source.store, run),
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
     changeSize: readChangeSize(run),

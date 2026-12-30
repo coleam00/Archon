@@ -226,7 +226,7 @@ async function readParentStatus(
  * Resume keys on CONTENT-hash identity (`fan-out-identity.ts`) from the first durable
  * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded, and
  * after an operator's pause (`continuesFanOut`) failed instance outcomes too;
- * a started instance with no terminal row is ambiguous and never replayed automatically.
+ * an instance that started and has no terminal row runs again, as an interrupted node does.
  */
 export async function executeComposeFanOutNode(
   node: ComposeFanOutNode,
@@ -361,22 +361,6 @@ export async function executeComposeFanOutNode(
   if (snapshots.length === 0) {
     getLog().info({ parentRunId: parentRun.id, nodeId: node.id }, 'workflow.compose_fan_out_empty');
     return writeCompleted('[]', undefined, undefined, []);
-  }
-
-  const ambiguousIdentity = snapshots.find(snapshot =>
-    resumeSnapshot.unresolvedNodeStarts.has(`${fanOutScopeName}__${snapshot.identity}`)
-  );
-  if (ambiguousIdentity !== undefined) {
-    return failWith(
-      blocked(
-        node,
-        `composed fan-out node '${node.id}' has instance '${ambiguousIdentity.identity}' with ` +
-          'a durable start but no terminal event. It may still be running or may have completed ' +
-          'before its result was stored. Archon will not replay it automatically; inspect the ' +
-          'run and deliberately abandon it or start a new run.',
-        'unknown'
-      )
-    );
   }
 
   // Execute incomplete identities through a bounded sliding window.

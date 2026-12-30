@@ -4,7 +4,7 @@ import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
 import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
-import { declaredAskOptionsSchema } from '../schemas/ask-option';
+import { askDeclarationFields } from '../schemas/ask-option';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
 import {
   resourceNameSchema,
@@ -370,7 +370,7 @@ const returnsObjectSchema = z.strictObject({
   node: z.string().trim().min(1),
   outcome: z.string().trim().min(1).optional(),
   asks: z.string().trim().min(1).optional(),
-  options: declaredAskOptionsSchema.optional(),
+  ...askDeclarationFields,
   waits: z.string().trim().min(1).optional(),
   ends: z.array(z.string().trim().min(1)).min(1).optional(),
   summary: z.string().trim().min(1).optional(),
@@ -378,7 +378,7 @@ const returnsObjectSchema = z.strictObject({
 
 /**
  * Parse optional returns: the node id whose output IS this workflow's result (#2470),
- * as `returns: <id>` or `returns: { node: <id>, outcome?, asks?, options?, waits?, ends?, summary? }`. Every part the
+ * as `returns: <id>` or `returns: { node: <id>, outcome?, asks?, options?, names?, other?, waits?, ends?, summary? }`. Every part the
  * engine reads from that output is a key of the object form, never a sibling field and
  * never inferred from a name. An unknown key is refused rather than dropped: dropping
  * one would silently ignore a declared contract. A present but invalid value is refused
@@ -405,10 +405,10 @@ export function parseReturns(
   if (!parsed.success) {
     getLog().debug({ filename, value: raw }, 'invalid_workflow_returns_value_rejected');
     return {
-      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], waits?: <field>, ends?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
+      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], names?: [<name>] | true, other?: <boolean>, waits?: <field>, ends?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
     };
   }
-  const { node, outcome, asks, options, waits, ends, summary } = parsed.data;
+  const { node, outcome, asks, options, names, other, waits, ends, summary } = parsed.data;
   if (!dagNodes.some(n => n.id === node)) {
     return {
       error: `Workflow declares returns: '${node}' but no top-level node has that id`,
@@ -418,6 +418,8 @@ export function parseReturns(
     ...(outcome === undefined ? {} : { outcome }),
     ...(asks === undefined ? {} : { asks }),
     ...(options === undefined ? {} : { options }),
+    ...(names === undefined ? {} : { names }),
+    ...(other === undefined ? {} : { other }),
     ...(waits === undefined ? {} : { waits }),
     ...(ends === undefined ? {} : { ends }),
     ...(summary === undefined ? {} : { summary }),

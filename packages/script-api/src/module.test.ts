@@ -279,6 +279,17 @@ test('trigger.fire names the item, declines one, or leaves the host to inherit i
   expect(sent({})).toEqual(binding);
 });
 
+test('trigger.fire names a rule in place of a file, and asks for priority', () => {
+  trigger.fire({ rule: 'sweep' }, {}, { item: 'item-2', priority: true });
+  expect(JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'))).toEqual([
+    '--rule',
+    'sweep',
+    '--priority',
+    '--item',
+    'item-2',
+  ]);
+});
+
 test('trigger.fire passes the config layer and the model rebindings it was given', () => {
   const sent = (options: Parameters<typeof trigger.fire>[2]): unknown => {
     trigger.fire('/bindings/next.json', {}, options);

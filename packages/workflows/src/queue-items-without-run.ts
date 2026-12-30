@@ -74,7 +74,7 @@ import {
 } from './unknown-outcome';
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
-import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
+import { askOffersOther, offeredAskOptions } from './schemas/ask-option';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
@@ -106,9 +106,9 @@ function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd 
 }
 
 /**
- * The queue item an ask is: a `select` question with the reserved `other` option, held by
- * no run. Its project is the run's that left it, by the rule every item uses, or, once
- * that run is gone, the item's (`itemProject`).
+ * The queue item an ask is: a `select` question held by no run, with the reserved `other`
+ * option unless the ask's workflow closed it. Its project is the run's that left it, by the
+ * rule every item uses, or, once that run is gone, the item's (`itemProject`).
  */
 export async function askQueueItem(
   store: Omit<AskItemStore, 'listOpenItemAsks'>,
@@ -129,17 +129,18 @@ export async function askQueueItem(
     labels: {},
     pausedAt: ask.openedAt,
     message: ask.ask.question,
+    ...(ask.ask.name === undefined ? {} : { name: ask.ask.name }),
     form: 'select',
-    options: [
-      ...ask.ask.options.map(option => ({
+    options: offeredAskOptions({
+      options: ask.ask.options.map(option => ({
         id: option.id,
         ...(option.label === undefined ? {} : { label: option.label }),
         does: option.does,
         cost: option.cost,
       })),
-      OTHER_ATTENTION_OPTION,
-    ],
-    other: true,
+      other: ask.ask.other,
+    }),
+    ...(askOffersOther(ask.ask) ? { other: true as const } : {}),
     ...(ask.ask.recommendation === null
       ? ask.ask.no_recommendation === undefined
         ? {}
