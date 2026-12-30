@@ -96,7 +96,7 @@ nodes:
   - id: reply
     depends_on: [ask]
     loop_group:
-      max_iterations: 48
+      max_iterations: 49          # now, then every half hour until a day has passed
       until_bash: 'answered=$look.output.answered; [ "$answered" = true ]'
       nodes:
         - id: look
@@ -122,7 +122,7 @@ nodes:
     bash: cat "$ARTIFACTS_DIR/reply.txt"
 ```
 
-It needs a [waker](/guides/starts/#who-starts-the-work). Without a reply, the run fails after the last round. If another program sees the reply, let it [signal the run](/guides/waits/#wait-for-an-event) instead of looking. A message is [untrusted text](/guides/event-sources/#event-text-is-untrusted), and a sender's address can be forged.
+It needs a [waker](/guides/starts/#who-starts-the-work). The last look comes a day after the question, or a little later. Without a reply by then, the run fails after one more wait. If another program sees the reply, let it [signal the run](/guides/waits/#wait-for-an-event) instead of looking. A message is [untrusted text](/guides/event-sources/#event-text-is-untrusted), and a sender's address can be forged.
 
 ## Notices from your own workflows
 
