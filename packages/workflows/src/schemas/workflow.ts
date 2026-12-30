@@ -20,7 +20,7 @@ import { workflowResourceSchema } from './resource-name';
 import { rejectRetiredThinking, type EffortLevel } from './effort';
 import { modelRefSchema, type WorkflowModelRef } from './model-binding';
 import type { WorkflowPackMember } from './pack-settings';
-import { declaredAskOptionsSchema } from './ask-option';
+import { askDeclarationFields } from './ask-option';
 import { workflowDisplaySchema } from './display';
 
 // ---------------------------------------------------------------------------
@@ -309,13 +309,8 @@ export const workflowResultContractSchema = z.strictObject({
    * the write that completes it. A workflow that declares it runs on an item.
    */
   asks: z.string().trim().min(1).optional(),
-  /**
-   * The one set of options every ask of the workflow offers, with `asks`. An answer's option
-   * id routes what starts next, so the workflow owns the ids, what each does and what it
-   * costs; the model writes no options and recommends a declared id or none
-   * (`schemas/item-ask.ts`). Without it, each ask carries the options the model wrote.
-   */
-  options: declaredAskOptionsSchema.optional(),
+  /** What every ask of the workflow is, with `asks`: `options`, `names` and `other`. */
+  ...askDeclarationFields,
   /**
    * A property of the returns node's output that holds what the run's item now waits for
    * outside Archon. The engine defines its schema (`schemas/item-wait.ts`) and adds it to
@@ -601,6 +596,8 @@ export interface NodeLoadProblem {
 
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /** The scope the error came from, which discovery sets. In-process only: the API omits it. */
+  readonly source?: WorkflowSource;
   /**
    * The per-node problems `error` reports, when the failing check knows its node: node
    * schema validation and an empty command file. Other load errors name no node.

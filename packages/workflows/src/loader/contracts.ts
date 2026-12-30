@@ -35,6 +35,10 @@ type ContractWorkflow = Pick<WorkflowDefinition, 'name' | 'returns' | 'result' |
 export function validateWorkflowResultContract(workflow: ContractWorkflow): string | null {
   if (workflow.result?.options !== undefined && workflow.result.asks === undefined)
     return 'Workflow returns.options declares the options of asks; declare returns.asks too';
+  if (workflow.result?.names !== undefined && workflow.result.asks === undefined)
+    return 'Workflow returns.names says that asks carry names; declare returns.asks too';
+  if (workflow.result?.other !== undefined && workflow.result.options === undefined)
+    return 'Workflow returns.other says whether asks also offer an answer outside returns.options; declare returns.options too';
   const declared = declaredResultFields(workflow.result);
   for (const key of OUTCOME_LISTS) {
     if (workflow.result?.[key] === undefined) continue;
@@ -117,14 +121,12 @@ interface DeclaredResultField {
 function declaredResultFields(result: WorkflowDefinition['result']): DeclaredResultField[] {
   const fields: DeclaredResultField[] = [];
   if (result?.outcome !== undefined) fields.push({ key: 'outcome', field: result.outcome });
-  if (result?.asks !== undefined) {
-    const options = result.options;
+  if (result?.asks !== undefined)
     fields.push({
       key: 'asks',
       field: result.asks,
-      engineSchema: () => itemAsksJsonSchema(options),
+      engineSchema: () => itemAsksJsonSchema(result),
     });
-  }
   if (result?.waits !== undefined)
     fields.push({ key: 'waits', field: result.waits, engineSchema: itemWaitsJsonSchema });
   if (result?.summary !== undefined) fields.push({ key: 'summary', field: result.summary });

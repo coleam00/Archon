@@ -559,7 +559,9 @@ const sameLink = (a: PackGraphLink | null, b: PackGraphLink | null): boolean =>
     ? a === b
     : a.kind === b.kind && a.holder === b.holder && a.items === b.items;
 
-function declaredArrows(input: GraphInput): DeclaredArrow[] {
+function declaredArrows(
+  input: Pick<GraphInput, 'packKey' | 'stages' | 'declared'>
+): DeclaredArrow[] {
   const names = input.stages.map(stage => stage.name);
   return Object.entries(input.declared ?? {}).flatMap(([id, binding]): DeclaredArrow[] => {
     const kinded = kindedPackBinding(binding);
@@ -693,17 +695,23 @@ function graphStage(
     observes: observesItem(stage),
     asks: stage.result?.asks !== undefined,
     waits: stage.result?.waits !== undefined,
-    options: stageAskOptions(stage.result?.options),
+    options: stageAskOptions(stage.result),
     nodes: stageNodes(stage),
     ...stageDisplay(stage.display),
   };
 }
 
+/** The stages `bindings` start, in declaration order. */
+function startedStages(stages: readonly Stage[], bindings: readonly PackBinding[]): string[] {
+  const names = stages.map(stage => stage.name);
+  return bindings.flatMap(binding => packWorkflowName(names, binding.workflow) ?? []);
+}
+
 /** The stages a timer, event or fire binding of the pack starts, in declaration order. */
 function entryStages(input: GraphInput): string[] {
-  const names = input.stages.map(stage => stage.name);
-  return Object.values(input.declared ?? {}).flatMap(binding =>
-    declaredFrom(binding) === undefined ? (packWorkflowName(names, binding.workflow) ?? []) : []
+  return startedStages(
+    input.stages,
+    Object.values(input.declared ?? {}).filter(binding => declaredFrom(binding) === undefined)
   );
 }
 
@@ -818,11 +826,10 @@ export interface DeclaredStop {
 }
 
 /**
- * The outcomes of `stages` that stop their item when only the bindings declared beside them
- * start stages (`declaredItemFate`), less those stated in `returns.stops`: what `archon validate
- * workflows` reports before anything is installed. A declared binding counts when its stages
- * loaded and it starts a step on the ended run's own item, as the pack graph counts an installed
- * one; a workflow outside a pack declares none. `archon trigger check` reads installed files.
+ * The outcomes that stop their item, of the stages a declared binding starts, when only the
+ * bindings declared beside them do (`declaredItemFate`), less those stated in `returns.stops`: what
+ * `archon validate workflows` reports. A binding moves the item on when its stages loaded and it
+ * starts a step on the ended run's own item; `archon trigger check` reads the installed ones.
  */
 export function declaredStops(
   packKey: string,
@@ -832,20 +839,14 @@ export function declaredStops(
   // A declaration names a stage of the pack, or a workflow outside it, taken to be a step.
   const observing = new Set(stages.filter(observesItem).map(stage => stage.name));
   const bound = itemStepStarts(
-    declaredArrows({
-      packKey,
-      stages,
-      declared,
-      installed: [],
-      workflows: [],
-      discoveryErrors: [],
-    })
+    declaredArrows({ packKey, stages, declared })
       .filter(arrow => arrow.binding.problems.length === 0)
       .map(arrow => ({ ...arrow, startsStep: !observing.has(arrow.to) }))
   );
+  const started = new Set(startedStages(stages, Object.values(declared ?? {})));
   return stages.flatMap(stage => {
     const outcome = declaredOutcome(stage);
-    if (outcome === undefined) return [];
+    if (outcome === undefined || !started.has(stage.name)) return [];
     const unless = [
       ...(stage.result?.asks !== undefined ? (['asks'] as const) : []),
       ...(stage.result?.waits !== undefined ? (['waits'] as const) : []),

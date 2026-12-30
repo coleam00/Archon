@@ -124,7 +124,7 @@ From a clone of the repository the pack works on. If you are an agent doing this
 ```bash
 archon ai default claude      # or codex, or pi: the agent that runs the stages
 archon doctor
-archon validate workflows
+archon validate workflows --all    # --all: the pack is bundled with Archon
 ```
 
 A forge plugin serves the repository's host. For github.com:

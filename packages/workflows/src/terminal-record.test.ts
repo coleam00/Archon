@@ -1020,16 +1020,31 @@ describe('why a run that ended needs a look', () => {
       status: 'failed',
       error: 'run stopped',
       first_failed_node: 'build',
-      nodes: [{ node_id: 'build', state: 'failed', error: 'exit 2: tsc failed\nstack…' }],
+      nodes: [
+        { node_id: 'build', state: 'failed', error: 'exit 2: tsc failed\nstack…\nrun bun install' },
+      ],
     });
-    expect(terminalReason(failed)).toEqual(['exit 2: tsc failed']);
+    expect(terminalReason(failed)).toEqual(['exit 2: tsc failed stack… run bun install']);
     expect(terminalReason({ ...failed!, nodes: [] })).toEqual(['run stopped']);
     // The node's recorded kind leads its reason: the name a retry policy targets.
     const kinded = {
       ...failed!,
       nodes: [{ ...failed!.nodes[0]!, failure_kind: 'schema_unmet' as const }],
     };
-    expect(terminalReason(kinded)).toEqual(['(schema_unmet) exit 2: tsc failed']);
+    expect(terminalReason(kinded)).toEqual([
+      '(schema_unmet) exit 2: tsc failed stack… run bun install',
+    ]);
+  });
+
+  it('a long error keeps its start and its end, and says how to read what is left out', () => {
+    const failedWith = (error: string) => terminalReason(record({ status: 'failed', error }));
+    const atLimit = `${'s'.repeat(300)}${'e'.repeat(300)}`;
+    expect(failedWith(atLimit)).toEqual([atLimit]);
+    const long = `${'s'.repeat(200)}${'m'.repeat(733)}${'e'.repeat(400)}`;
+    expect(failedWith(long)).toEqual([
+      `${'s'.repeat(200)} …[733 characters left out; all of it: archon workflow get run-1]… ${'e'.repeat(400)}`,
+    ]);
+    expect(failedWith(' \n ')).toEqual([]);
   });
 
   it('a run that needs no look, and a run with no record, give none', () => {

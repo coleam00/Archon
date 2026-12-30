@@ -1,3 +1,4 @@
+import { waitQuestionTokens, type WaitQuestionValues } from '../../../workflow-variables';
 import { inputRefToken, substituteTemplate } from '../../../output-ref';
 import {
   readWorkflowWaitContext,
@@ -12,6 +13,14 @@ import { loopScopeTokens } from '../../loop-scope';
 interface WaitMessageRenderer {
   render: (text: string) => string;
   pauseFields: Pick<WorkflowAttentionWaitContext, 'loopQuestionReferences'>;
+}
+
+function questionValues(ctx: RunLayersContext): WaitQuestionValues {
+  return {
+    workflowId: ctx.workflowRun.id,
+    artifactsDir: ctx.artifactsDir,
+    stateDir: ctx.stateDir,
+  };
 }
 
 /** Freeze only loop references: current upstream outputs must still be observed on resume. */
@@ -51,6 +60,7 @@ function attentionMessageRenderer(
             }));
       return substituteTemplate(text, [
         ...loopTokens,
+        ...waitQuestionTokens(questionValues(ctx)),
         inputRefToken(resolveRunInputs(ctx.workflowRun)),
         ...after,
       ]);
@@ -63,9 +73,11 @@ export function waitMessageRenderer(
   node: WaitNode,
   owner: WaitLoopOwner | undefined
 ): WaitMessageRenderer {
-  if (owner === undefined || waitCondition(node.wait).kind !== 'attention') {
+  const isQuestion = waitCondition(node.wait).kind === 'attention';
+  if (owner === undefined || !isQuestion) {
+    const values = isQuestion ? questionValues(ctx) : undefined;
     return {
-      render: text => substituteWaitMessage(text, ctx, resolveRunInputs(ctx.workflowRun)),
+      render: text => substituteWaitMessage(text, ctx, resolveRunInputs(ctx.workflowRun), values),
       pauseFields: {},
     };
   }

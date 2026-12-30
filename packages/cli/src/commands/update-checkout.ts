@@ -290,8 +290,8 @@ export class CheckoutMove implements Move {
     return [
       {
         name: 'validate',
-        summary: 'archon validate workflows, in the checkout',
-        args: ['validate', 'workflows', '--json'],
+        summary: 'archon validate workflows --all, in the checkout',
+        args: ['validate', 'workflows', '--all', '--json'],
         cwd: this.checkout,
       },
     ];

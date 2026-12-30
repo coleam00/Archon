@@ -51,7 +51,7 @@ export async function remoteReadIdentity(
  * Why the remote could not be read, with the connect step when it was read with the scrub.
  * Git does not say whether the missing credential is the cause, so the step is conditional.
  * It comes before `reason`, on one line: a stored refusal is cut from its end, and a run's
- * short reason is its first line.
+ * shortened error always keeps its start.
  */
 export function unreadableRemoteText(
   identity: RemoteReadIdentity | undefined,

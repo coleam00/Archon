@@ -1,5 +1,5 @@
 import {
-  noDefaultProviderMessage,
+  NO_PROVIDER_INSTALLED_MESSAGE,
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
   type ProviderRegistry,
@@ -60,7 +60,7 @@ export async function checkInstalledProviders(
       label,
       status,
       message: [
-        installed.length > 0 ? lines.join(', ') : noDefaultProviderMessage(registry),
+        installed.length > 0 ? lines.join(', ') : NO_PROVIDER_INSTALLED_MESSAGE,
         ...unavailable,
         ...(installed.length > 0 && unavailable.length === 0
           ? []

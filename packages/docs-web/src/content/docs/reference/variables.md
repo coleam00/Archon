@@ -32,9 +32,10 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$TYPED_ARTIFACTS_FILE` | A JSON file that lists every output with an `output_type` |
 | `$NODE_OUTCOMES_FILE` | A JSON file that lists what each node did; see [below](#report-what-other-nodes-did) |
 
-Three things to know:
+Four things to know:
 
 - A text is replaced once. When a message or an output itself contains `$plan.output`, it stays as written.
+- The question of a [wait](/guides/waits/) and its labels fill only `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR` of the run's variables, beside node outputs, `$LOOP_PREV` and `$INPUTS`. Every run has these three and a resume keeps them, so the question does not change while it waits. `archon validate workflows` warns about each other one.
 - There is no `$1` to `$9`. Declare inputs instead.
 - When a run has issue text and the prompt does not name `$CONTEXT`, Archon adds the text at the end of the prompt.
 

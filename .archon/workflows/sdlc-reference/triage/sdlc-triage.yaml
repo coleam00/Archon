@@ -11,8 +11,9 @@ description: |
 # alias, otherwise whatever the `medium` tier runs on. The pack never names a model.
 model: ['@triage', medium]
 
-# Triage reads the checkout and changes nothing in it. Saying so lets it run beside other
-# runs, and the engine fails a run that moves the checkout to another commit anyway.
+# Triage reads the checkout and changes nothing in it. Here, on the workflow, the field is a
+# promise that lets the run work beside other runs, and the engine does not check it. On a node
+# the same field is a check: the node fails when the checkout changes while it runs.
 mutates_checkout: false
 
 # Inputs come from the binding that started the run, or from `--input` by hand.
