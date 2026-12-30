@@ -252,16 +252,18 @@ async function triggerFire(
     target.kind === 'file'
       ? target.file
       : await registeredRuleFile(host, target, firing, schedules);
+  const config = await loadFireConfig(file);
+  const byTimer = target.kind === 'file' && target.asTimer && config.schedule !== undefined;
   const receipt = await fireBinding(host, {
     file,
-    config: await loadFireConfig(file),
+    config,
     eventInputs,
     item: options.item,
     noItem: options.noItem,
     priority: options.priority,
     deliveryId: options.deliveryId,
     startOverrides: recorded => fireStartOverrides(options, layer, recorded),
-    caller: firing?.node ?? null,
+    caller: firing ? { kind: 'run', ...firing.node } : byTimer ? { kind: 'timer' } : null,
   });
   await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);

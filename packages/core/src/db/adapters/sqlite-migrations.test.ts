@@ -663,7 +663,10 @@ describe('item run index', () => {
       expect(scoped).not.toMatch(/^SCAN (r|l)\b/m);
       // Both reads of failures take each item's open ones from the index that holds only those.
       const failures = (
-        raw_query(path, `EXPLAIN QUERY PLAN ${runFailuresSql([], { runs: ids, items: ids })}`) as {
+        raw_query(
+          path,
+          `EXPLAIN QUERY PLAN ${runFailuresSql([], ['held'], { runs: ids, items: ids })}`
+        ) as {
           detail: string;
         }[]
       )
@@ -673,8 +676,23 @@ describe('item run index', () => {
         expect(read).toContain('SEARCH f USING INDEX idx_workflow_runs_open_failures (item_id=?)');
         expect(read).not.toMatch(/^SCAN (f|r)\b/m);
       }
+      // And each named run's timer takes its open ones from the index over those on no item.
+      expect(failures).toContain(
+        'SEARCH f USING INDEX idx_workflow_runs_open_failures_no_item (<expr>=? AND <expr>=?)'
+      );
       expect(failures).not.toContain('idx_workflow_runs_status');
     }
+
+    // The whole read of failures visits open failures only, and a timer's end its own.
+    const wholeFailures = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${runFailuresSql([])}`) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(wholeFailures).toContain('USING INDEX idx_workflow_runs_open_failures_no_item');
+    expect(wholeFailures).toMatch(/USING INDEX idx_workflow_runs_open_failures(\s|$)/m);
+    expect(wholeFailures).not.toContain('idx_workflow_runs_status');
+    expect(wholeFailures).not.toMatch(/^SCAN r$/m);
 
     // Which items a change reaches is read from active links only: the database this fixture
     // made before the to-side index existed gains it, and each side seeks its partial index,
@@ -721,6 +739,7 @@ test('an upgrade ends the failures the earlier rule had closed for good, once', 
           raw.run("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
         await new SqliteAdapter(path).close();
         expect(raw_indexes(path)).toContain('idx_workflow_runs_open_failures');
+        expect(raw_indexes(path)).toContain('idx_workflow_runs_open_failures_no_item');
       },
     });
   } finally {

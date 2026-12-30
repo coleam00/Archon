@@ -55,8 +55,8 @@ export function observesItemRecorded(metadata: unknown): boolean {
  * `false`: the failure has ended, and nothing lists it again. It is stored in the write that ends
  * it: a later step on the item completed, another run of the same failure (a restart of the run, a
  * run that supersedes it, or one of theirs) completed or failed (a failed one carries the failure
- * on), or a person abandoned the run or ended its item. On no
- * item, the deletion of the later run that closed it stores it.
+ * on), a later run of the same timer (`RUN_TIMER_METADATA_KEY`) completed, or a person abandoned
+ * the run, closed its timer's entry or ended its item.
  *
  * Absent: a step's failure that has not ended, or a run that is not failed: a resume removes the
  * key. A run that observes its item or is on none and failed before this key existed has none
@@ -72,6 +72,26 @@ export const RUN_FAILED_METADATA_KEY = 'run_failed';
  * binary ended that step. The item then stands at its newest step, as it did before this key.
  */
 export const OUTLASTED_BY_METADATA_KEY = 'outlasted_by';
+
+/**
+ * The timer whose work a run is, set by the store when it creates the run (`newRunMetadata`) and
+ * never changed: a timer's tick started the run, or it restarts or supersedes a run with one.
+ * Absent on a run anything else started, on a sub-run, and on one an older binary created. On no
+ * item, a timer's failures are one attention entry, and its next run that completes ends them all.
+ */
+export const RUN_TIMER_METADATA_KEY = 'timer';
+
+/** A timer, by the pair that names its installed job: unique in the install. */
+export const runTimerSchema = z.object({
+  sourceInstanceId: z.string().min(1),
+  bindingId: z.string().min(1),
+});
+export type RunTimer = z.infer<typeof runTimerSchema>;
+
+/** The timer whose work a run is, from its metadata, or undefined for none. */
+export function readRunTimer(metadata: Record<string, unknown>): RunTimer | undefined {
+  return runTimerSchema.safeParse(metadata[RUN_TIMER_METADATA_KEY]).data;
+}
 
 /** What a failing run's write adds to its metadata: the fact above, or nothing. */
 export function runFailedMetadata(run: {

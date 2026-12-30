@@ -203,11 +203,12 @@ async function isListedStop(
 ): Promise<boolean> {
   if (run.item_id === null) return false;
   const scope = { runs: [run.id], items: [] };
-  const listed = [
-    ...(await store.listStoppedItemRuns(scope)),
-    ...(await store.listRunFailures(scope)),
-  ];
-  return listed.some(entry => !('type' in entry) && entry.id === run.id);
+  const stops = await store.listStoppedItemRuns(scope);
+  const failures = await store.listRunFailures(scope);
+  return (
+    stops.some(entry => !('type' in entry) && entry.id === run.id) ||
+    failures.some(entry => !('type' in entry) && entry.run.id === run.id)
+  );
 }
 
 /** The engine's refusal of `actor` restarting `run`, or undefined when they may. */

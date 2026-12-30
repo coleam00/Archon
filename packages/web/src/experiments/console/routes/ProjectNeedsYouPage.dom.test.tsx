@@ -318,7 +318,7 @@ function runFailed(
     failedIn: { runId, workflow },
     resumable,
     restart,
-    openRestart: undefined,
+    timer: undefined,
   };
 }
 
@@ -415,87 +415,30 @@ test("a failed run prints the server's lines, links the run and offers what the 
   expect(buttons(retired)).toEqual(['Abandon']);
 });
 
-test('a failed run whose restart is queued says so on a fresh page, and offers Restart again once it is withdrawn', async () => {
-  // As the attention endpoint sends it, so the page reads the restart from the response alone.
-  const queued = 'a restart of it is queued as queued-1: archon workflow get queued-1';
-  const offered = 'to clear this, start it again from its record';
-  const withdraw = 'archon trigger withdraw --request queued-1';
-  const item = (openRestart?: object) => ({
-    kind: 'run_failed',
-    ref: 'run-failed:run-6',
-    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
-    priority: false,
-    revision: 1,
-    labels: {},
-    pausedAt: null,
-    failedIn: { runId: 'run-6', workflow: 'inspect' },
-    failed: { error: 'boom' },
-    restart: 'record',
-    resumable: true,
-    ...(openRestart === undefined ? {} : { openRestart }),
-  });
-  const listed = (entry: ReturnType<typeof item>, line: string) => ({
-    runs: [],
-    items: [entry],
-    answerRefusals: {},
-    lines: { [entry.ref]: [line] },
-  });
-  const open_restart = {
-    receiptId: 'receipt-1',
-    status: 'queued',
-    runId: 'queued-1',
-    withdrawCommand: withdraw,
-  } as const;
-  let response = listed(item(open_restart), queued);
-  const originalFetch = globalThis.fetch;
-  const originalConfirm = globalThis.confirm;
-  globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL) =>
-      Response.json(
-        String(input).startsWith('/api/runs/attention')
-          ? response
-          : String(input) === '/api/workflows/runs/run-6'
-            ? { ...detailFixture, run: { ...detailFixture.run, open_restart } }
-            : {}
-      ),
-    { preconnect: originalFetch.preconnect }
-  );
-  try {
-    const root = await mount('/console/p/web/needs-you', []);
-    const reread = () =>
-      act(async () => {
-        invalidate(K.projectAttention('web'));
-        await new Promise(resolve => setTimeout(resolve, 10));
-      });
-    const buttons = () =>
-      [...root.querySelectorAll('[data-attention-entry="run-failed:run-6"] button')].map(
-        button => button.textContent
-      );
-    await reread();
-    expect(entryLines(root, 'run-failed:run-6')).toEqual([queued]);
-    expect(buttons()).toEqual(['Abandon']);
-    const questions: (string | undefined)[] = [];
-    globalThis.confirm = question => {
-      questions.push(question);
-      return false;
-    };
-    await act(async () =>
-      root
-        .querySelector<HTMLButtonElement>('[data-attention-entry="run-failed:run-6"] button')
-        ?.click()
-    );
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(questions).toEqual([
-      `Abandon the inspect run? It is cancelled and cannot be resumed. Its restart (queued-1) still waits to start and will run. To drop it: ${withdraw}`,
-    ]);
-    response = listed(item(), offered);
-    await reread();
-    expect(entryLines(root, 'run-failed:run-6')).toEqual([offered]);
-    expect(buttons()).toEqual(['Resume', 'Restart', 'Abandon']);
-  } finally {
-    globalThis.confirm = originalConfirm;
-    globalThis.fetch = originalFetch;
-  }
+test('a timer that failed more than once is one card that says how often', async () => {
+  const timer = {
+    sourceInstanceId: 'reports',
+    bindingId: 'nightly',
+    count: 3,
+    firstFailedAt: '2026-12-01T10:00:00.000Z',
+    lastFailedAt: '2026-12-03T10:00:00.000Z',
+  };
+  const entry = {
+    ...runFailed('run-8', 'nightly', true, ['nightly failed 3 times since 2026-12-01']),
+    ref: 'run-failed:timer:reports:nightly',
+    item: undefined,
+    timer,
+  };
+  const once = {
+    ...runFailed('run-9', 'hourly', true, ['hourly failed']),
+    timer: { ...timer, count: 1 },
+  };
+  const root = await mount('/console/p/web/needs-you', undefined, [entry, once]);
+  const heading = (ref: string) =>
+    root.querySelector(`[data-attention-entry="${ref}"]`)?.textContent;
+  expect(heading(entry.ref)).toContain('Run failed 3 times');
+  expect(heading(once.ref)).toStartWith('Run failedhourly');
+  expect(entryLines(root, entry.ref)).toEqual(entry.lines);
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {

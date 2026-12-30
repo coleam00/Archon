@@ -19,6 +19,8 @@ interface SeededRun {
   metadata?: Record<string, unknown>;
   /** Seconds after the first run; runs of one second are told apart by the insertion or id order. */
   at?: number;
+  /** In a project of its own; every other run is in none. */
+  elsewhere?: true;
 }
 
 const observes = { observes_item: true };
@@ -84,6 +86,44 @@ const CASES: Record<
   },
 };
 
+const failedOffItem: SeededRun = { metadata: { run_failed: true } };
+const nextOffItem: SeededRun = { status: 'running', at: 5 };
+
+/** As `CASES`, for a failed run on no item. Each case has a workflow of its own. */
+const NO_ITEM_CASES: Record<string, Pick<(typeof CASES)[string], 'failed' | 'after' | 'ends'>> = {
+  'a run on no item its workflow ran again after': {
+    failed: failedOffItem,
+    after: nextOffItem,
+    ends: true,
+  },
+  'a run on no item one in the same second followed': {
+    failed: failedOffItem,
+    after: { ...nextOffItem, at: 0 },
+    ends: true,
+  },
+  'a launch failure on no item its workflow ran again after': {
+    failed: launchFailed,
+    after: nextOffItem,
+    ends: true,
+  },
+  'a run on no item nothing followed': { failed: failedOffItem, ends: false },
+  'a run on no item another workflow followed': {
+    failed: failedOffItem,
+    after: { ...nextOffItem, workflow: 'other' },
+    ends: false,
+  },
+  'a run on no item its workflow ran in another project after': {
+    failed: failedOffItem,
+    after: { ...nextOffItem, elsewhere: true },
+    ends: false,
+  },
+  'an unknown outcome on no item its workflow ran again after': {
+    failed: { metadata: { run_failed: true, stop_reason: { reason: 'outcome_unknown' } } },
+    after: nextOffItem,
+    ends: false,
+  },
+};
+
 export async function expectOpenFailuresUpgrade(db: UpgradeDatabase): Promise<void> {
   const second = (at: number): string => new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString();
   const conversation = crypto.randomUUID();
@@ -91,21 +131,26 @@ export async function expectOpenFailuresUpgrade(db: UpgradeDatabase): Promise<vo
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
      VALUES ('${conversation}', 'test', 'open-failures-upgrade')`
   );
+  const project = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO remote_agent_codebases (id, name, default_cwd)
+     VALUES ('${project}', 'open-failures-upgrade', '/open-failures-upgrade')`
+  );
   // Ids rise in insertion order, so a tie within a second breaks the same way on both databases.
   let runs = 0;
-  const insertRun = async (itemId: string, run: SeededRun): Promise<string> => {
+  const insertRun = async (itemId: string | null, run: SeededRun): Promise<string> => {
     runs += 1;
     const id = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
     await db.query(
       `INSERT INTO remote_agent_workflow_runs
-         (id, conversation_id, workflow_name, user_message, status, item_id, metadata, started_at)
-       VALUES ('${id}', '${conversation}', '${run.workflow ?? 'build'}', '',
-         '${run.status ?? 'failed'}', '${itemId}', '${JSON.stringify(run.metadata ?? {})}',
+         (id, conversation_id, codebase_id, workflow_name, user_message, status, item_id, metadata, started_at)
+       VALUES ('${id}', '${conversation}', ${run.elsewhere ? `'${project}'` : 'NULL'}, '${run.workflow ?? 'build'}', '',
+         '${run.status ?? 'failed'}', ${itemId === null ? 'NULL' : `'${itemId}'`}, '${JSON.stringify(run.metadata ?? {})}',
          '${second(run.at ?? 0)}')`
     );
     return id;
   };
-  const seeded = new Map<string, { runId: string; itemId: string }>();
+  const seeded = new Map<string, { runId: string; itemId: string | null }>();
   for (const [name, { failed, after, deletedAt, endSaw }] of Object.entries(CASES)) {
     const itemId = crypto.randomUUID();
     await db.query(
@@ -126,6 +171,13 @@ export async function expectOpenFailuresUpgrade(db: UpgradeDatabase): Promise<vo
     }
     if (after !== undefined) await insertRun(itemId, after);
   }
+  for (const [workflow, { failed, after }] of Object.entries(NO_ITEM_CASES)) {
+    seeded.set(workflow, {
+      runId: await insertRun(null, { workflow, ...failed }),
+      itemId: null,
+    });
+    if (after !== undefined) await insertRun(null, { workflow, ...after });
+  }
   const ended = async (): Promise<string[]> => {
     const rows = await db.query('SELECT id, metadata FROM remote_agent_workflow_runs');
     const marked = new Set(
@@ -140,13 +192,16 @@ export async function expectOpenFailuresUpgrade(db: UpgradeDatabase): Promise<vo
     return [...seeded].flatMap(([name, { runId }]) => (marked.has(runId) ? [name] : []));
   };
 
-  const expected = Object.keys(CASES).filter(name => CASES[name]?.ends);
+  const expected = Object.entries({ ...CASES, ...NO_ITEM_CASES }).flatMap(([name, { ends }]) =>
+    ends ? [name] : []
+  );
   await db.upgrade();
   expect(await ended()).toEqual(expected);
 
-  // A step that starts later ends nothing under the current rule, so a later upgrade marks nothing.
+  // A run that starts later ends nothing under the current rule, so a later upgrade marks nothing.
   const open = seeded.get('a step nothing followed');
   await insertRun(open?.itemId ?? '', { ...started, at: 9 });
+  await insertRun(null, { ...nextOffItem, workflow: 'a run on no item nothing followed', at: 9 });
   await db.upgrade();
   expect(await ended()).toEqual(expected);
 }
