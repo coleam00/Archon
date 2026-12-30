@@ -20,7 +20,7 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 ## Validate
 
-`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the [item](/guides/items-and-stages/) stopped.
+`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the item stopped, unless [`returns.stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) lists it.
 
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 

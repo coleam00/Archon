@@ -58,7 +58,13 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 `returns:` tells Archon how to read a stage's result. From `sdlc-triage`:
 
 ```yaml
-returns: { node: triage, outcome: outcome, asks: asks, ends: [questions, blocked, close], summary: summary }
+returns:
+  node: triage
+  outcome: outcome
+  asks: asks
+  ends: [questions, blocked, close]
+  stops: [ask, not_triaged]
+  summary: summary
 
 nodes:
   - id: triage
@@ -78,6 +84,7 @@ nodes:
 - `node` is the node whose output is the run's result.
 - `outcome` names a required property of it, an `enum` or a boolean. A run cannot complete with a value the workflow did not declare.
 - `ends` lists the outcomes that finish the item.
+- `stops` lists the outcomes you mean to stop it. `archon validate workflows` then warns only about an outcome you forgot. A run still stops the item, and attention and `archon trigger check` still list it.
 - `summary` is the text an operator sees when the item stops.
 - `asks` and `waits` name where the stage puts questions and events to wait for. Both are below. Archon adds their shape to `output_format`, so do not declare them there.
 
@@ -377,7 +384,7 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 ## Check a pack
 
 ```bash
-archon validate workflows          # warns [stops] for each outcome that no rule follows, of a stage a rule starts; an installed pack needs --all
+archon validate workflows          # warns [stops] for each outcome that no rule follows and `stops` does not list, of a stage a rule starts; an installed pack needs --all
 archon pack graph <pack>           # stages, outcomes, and which arrows are registered here
 archon pack bindings <pack> --repo <host>/<owner>/<name>   # checks every rule, registers none
 archon trigger check               # the registered rules

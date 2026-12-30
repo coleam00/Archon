@@ -52,6 +52,7 @@ import {
   unlabelled,
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
+import { includeIssues } from './validate-include';
 import { packBindingResults } from './validate-pack-bindings';
 import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
@@ -69,7 +70,7 @@ import type { PlainExit } from '../utils/exit-codes';
 // =============================================================================
 
 function formatIssue(issue: ValidationIssue, indent = '    '): string {
-  const prefix = issue.level === 'error' ? 'ERROR' : 'WARNING';
+  const prefix = issue.level.toUpperCase();
   const nodeStr = issue.nodeId ? ` Node '${issue.nodeId}':` : '';
   let line = `${indent}${prefix} [${issue.field}]${nodeStr} ${issue.message}`;
   if (issue.hint) {
@@ -311,7 +312,8 @@ async function collectWorkflowResults(
   const stops = stopIssues(workflowEntries);
   const wakeInputs = wakeInputIssues(workflowEntries);
   const cycles = workflowCycleIssues(catalog.map(entry => entry.workflow));
-  for (const { workflow, source, parseWarnings } of reported) {
+  for (const entry of reported) {
+    const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
       // Undefined without a source: the validator then reads commands and scripts from cwd.
@@ -334,6 +336,7 @@ async function collectWorkflowResults(
       }
     }
 
+    issues.push(...includeIssues(entry));
     for (const found of [cycles, stops, wakeInputs])
       issues.push(...(found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
@@ -385,8 +388,9 @@ const LEFT = { asks: 'ask', waits: 'wait' } as const;
 
 /**
  * Each outcome that stops its item, of a step workflow a binding its pack declares starts,
- * when only those bindings start stages, by workflow name (`declaredStops`). A warning: a deliberate stop is legal, and the attention queue lists the item when
- * it happens.
+ * when only those bindings start stages, by workflow name (`declaredStops`). A warning, and none
+ * for a stop the author stated in `returns.stops`: a deliberate stop is legal, and the attention
+ * queue lists the item when it happens.
  */
 function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
   const issues = new Map<string, ValidationIssue[]>();
@@ -406,7 +410,7 @@ function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, Validat
             unless.length === 0
               ? `outcome '${outcome}' starts no step on the item, leaves no ask or wait and ends nothing: a run that ends with it stops its item`
               : `outcome '${outcome}' starts no step on the item and ends nothing: a run that ends with it and leaves no ${unless.map(part => LEFT[part]).join(' or ')} stops its item`,
-          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), or declare observes: true when the workflow is not a step of its item. A stop is listed in `archon workflow attention`.',
+          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), declare observes: true when the workflow is not a step of its item, or list it in returns.stops when the stop is intended. A stop is listed in `archon workflow attention`.',
         },
       ]);
   }
