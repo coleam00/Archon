@@ -4,9 +4,9 @@
  * GitHub is the registry: a plugin is `owner/repo[/path]` (where its
  * `archon-plugin.json` lives) and a version is a tag. Resolution uses
  * `git ls-remote`, the `releases/latest` redirect, raw file downloads and
- * `git fetch`, never the GitHub API, so it needs no token and has no API rate
- * limit. Git's own credential setup applies to its calls; the raw manifest read
- * is unauthenticated, so a private repository cannot be installed.
+ * `git fetch`, never the GitHub API, so a public plugin needs no token and has no
+ * API rate limit. Git's own credential setup applies to its calls, so a workflow
+ * pack also installs from a private repository that the operator's git can read.
  *
  * - `kind: forge`, `provider`, or `chat`: the executable comes from the release assets and lands in
  *   the plugins directory (`plugin-binary.ts`). No `@tag` means the latest release.
@@ -75,10 +75,10 @@ export async function pluginCommand(
         break;
       case 'add':
       case 'update': {
-        const { kind } = await withPluginMutationLock(env.pluginsDir, () =>
+        const { kind, readAnonymously } = await withPluginMutationLock(env.pluginsDir, () =>
           installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)
         );
-        reportInstalled({ pluginId: ref.id, kind, action: subcommand }, env);
+        reportInstalled({ pluginId: ref.id, kind, action: subcommand, readAnonymously }, env);
         break;
       }
       default:

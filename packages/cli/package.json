@@ -244,6 +244,7 @@
     [
       "src/commands/plugin.test.ts",
       "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-private.test.ts",
       "src/commands/plugin-bundled-copy.test.ts",
       "src/commands/plugin-search.test.ts"
     ],

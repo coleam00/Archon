@@ -46,6 +46,8 @@ interface InstallResult {
   kind: PluginReceipt['manifest']['kind'];
   /** False when it replaced a copy already installed, also one whose receipt is broken. */
   added: boolean;
+  /** Whether the plugin was read without the operator's sign-in, so its id is public. */
+  readAnonymously: boolean;
 }
 
 export async function installPlugin(
@@ -87,7 +89,11 @@ export async function installPlugin(
       `  Replaced the ${brokenSelf.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${brokenSelf.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`
     );
   }
-  return { kind: source.kind, added: !previous && !brokenSelf };
+  return {
+    kind: source.kind,
+    added: !previous && !brokenSelf,
+    readAnonymously: source.readAnonymously,
+  };
 }
 
 export async function installPinnedPlugin(
