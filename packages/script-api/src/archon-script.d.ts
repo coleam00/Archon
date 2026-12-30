@@ -3804,6 +3804,7 @@ declare module 'archon:script' {
       readonly messages?: {
         readonly source: string;
         readonly count: number;
+        readonly kept: number;
         readonly firstReceivedAt: string;
         readonly lastReceivedAt: string;
       };
@@ -5599,6 +5600,7 @@ declare module 'archon:script' {
         readonly messages?: {
           readonly source: string;
           readonly count: number;
+          readonly kept: number;
           readonly firstReceivedAt: string;
           readonly lastReceivedAt: string;
         };

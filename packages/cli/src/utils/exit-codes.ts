@@ -65,6 +65,12 @@ export const OPERATION_EXITS = {
       means: 'Failed or used wrongly, or withdrawn with its captured source left on disk',
     },
   },
+  triggerRetry: {
+    messagesLeft: {
+      code: 1,
+      means: 'Failed or used wrongly, or with --same-fault: a message did not start',
+    },
+  },
   runRemoveOrphanFiles: { unchecked: UNCHECKED_EXIT },
   runRetireFiles: { unchecked: UNCHECKED_EXIT },
 } as const satisfies Partial<Record<OperatorOperationName, Exits>>;

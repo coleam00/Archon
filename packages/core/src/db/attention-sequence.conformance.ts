@@ -315,7 +315,8 @@ export function describeSqliteAttentionReadTablesConformance(
  * step, a failed run that observes its item, a start refused at its limit, a start a run's end
  * refused because its binding cannot start (listed on its item, with its standing there) and
  * a start queued behind a running one, and an item that waits for another one to land, whose
- * recorded change is then looked for. Returns the runs, for the watch's scoped read.
+ * recorded change is then looked for, and a message its rule refused, whose content may be kept.
+ * Returns the runs, for the watch's scoped read.
  */
 async function seedEveryReader(harness: Harness): Promise<string[]> {
   const { store } = harness;
@@ -394,6 +395,29 @@ async function seedEveryReader(harness: Harness): Promise<string[]> {
           reason: 'inputs_unmapped',
           binding: { file: 'next.json', reason: 'reads an undeclared input', fix: 'declare it' },
         },
+      },
+    ],
+  });
+  const message = randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: message,
+      sourceInstanceId: 'pager',
+      deliveryId: message,
+      contentDigest: message,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'unmatched',
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: 'alerts',
+        bindingRevision: null,
+        status: 'rejected',
+        reason: 'did not fit',
+        fault: { kind: 'unnamed' },
       },
     ],
   });

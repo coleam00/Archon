@@ -46,6 +46,7 @@ import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conforma
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
@@ -128,6 +129,7 @@ describeSqlUsageHistoryConformance(makeHarness);
 describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);
+describeKeptMessageConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 describeSqlAdmissionOrderConformance(makeHarness);

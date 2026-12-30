@@ -310,6 +310,7 @@ export function createFileAdmissionStore(
     listSkippedItemStarts: async () => [],
     listWithdrawnItemStarts: async () => [],
     refusedMessagesUpTo: async () => null,
+    keptMessage: async () => null,
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {

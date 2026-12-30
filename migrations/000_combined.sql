@@ -1221,6 +1221,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
 );
 
+-- The content of a message a binding refused, so `archon trigger retry` can start it once the
+-- binding is right. receipt_id is the message's first receipt. headers is a JSON object of the
+-- request headers its source plugin named, never a signature. The row is removed when every
+-- binding that refused the message recorded its start or had it withdrawn; the receipt stays, so a
+-- repeated delivery is still recognised.
+CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+  receipt_id UUID PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  headers TEXT NOT NULL,
+  kept_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
 -- An append-only fact beside the item, like a ruling: the primary key on item_id makes it
 -- recorded once, so a second report keeps the first. change is the forge's identity of

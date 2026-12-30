@@ -21,7 +21,12 @@ export const TRIGGER_OPERATION_TEXT: {
   [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name], Name>;
 } = {
   triggerRetry: {
-    text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
+    text: async result => retryText(result).join('\n'),
+    // A message that did not start needs the operator, so the command does not read as clean.
+    exitCode: result =>
+      'notStarted' in result && result.notStarted.length > 0
+        ? OPERATION_EXITS.triggerRetry.messagesLeft.code
+        : 0,
   },
   triggerWithdraw: {
     text: async result =>
@@ -60,6 +65,44 @@ function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: str
     case 'left':
       return `its source was not removed: ${result.problem}`;
   }
+}
+
+function retryText(result: TriggerRetryResult): string[] {
+  if ('ref' in result) return handOffText(result);
+  return 'notStarted' in result ? messagesText(result) : receiptText(result);
+}
+
+/** The messages of one entry: how many started and did not, each start, then each reason once. */
+function messagesText({
+  bindingId,
+  started,
+  notStarted,
+}: Extract<TriggerRetryResult, { notStarted: unknown }>): string[] {
+  const recorded = notStarted.flatMap(({ start }) => start ?? []).length;
+  return [
+    `Of the messages binding ${bindingId} refused for this fault, ${String(started.length)} started and ${String(notStarted.length)} did not.`,
+    ...started.flatMap(({ receiptId, retries, replay, start }) => [
+      `Message ${retries} ${replay ? 'had already started' : 'started'} as receipt ${receiptId}:`,
+      ...startLines(start).map(line => `  ${line}`),
+    ]),
+    ...[...new Set(notStarted.map(({ reason }) => reason))].flatMap(reason => {
+      const same = notStarted.filter(message => message.reason === reason);
+      return [
+        `Not started (${String(same.length)}): ${reason}`,
+        ...same.flatMap(({ receiptId, start }) =>
+          start === undefined
+            ? []
+            : [`  message ${receiptId}, its start now receipt ${start.receiptId}: ${start.command}`]
+        ),
+      ];
+    }),
+    ...(recorded === 0 ? [] : ['Attention may not list a start named above, so keep its command.']),
+    ...(recorded === notStarted.length
+      ? []
+      : [
+          'A message with no command above stays in attention while it is refused: archon workflow attention',
+        ]),
+  ];
 }
 
 /** A refused start started again: its new receipt and where its start stands. */
@@ -159,6 +202,6 @@ function admissionLine(
     case 'queued':
       return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
     case 'skipped':
-      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Once the resource is free, start its workflow by hand with the inputs archon trigger inspect ${receiptId} shows, or, if a trigger file made the start, fire that file again.`;
   }
 }

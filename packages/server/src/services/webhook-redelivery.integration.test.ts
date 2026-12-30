@@ -3,8 +3,9 @@
  * A webhook delivery whose binding was rejected before its start was recorded (by its source
  * while mapping the event, or while its wake was resolved) starts again when the delivery is
  * redelivered after the cause is fixed: through the real GitHub and Standard
- * Webhooks plugins, the real receive path and a real SQLite store. The engine keeps no event
- * content, so the redelivery is the only thing that can bring the event back.
+ * Webhooks plugins, the real receive path and a real SQLite store. The message of a source that
+ * can map it again, as Standard Webhooks can, is kept too, and `archon trigger retry` starts it
+ * without its sender; a GitHub delivery only its redelivery brings back.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -16,6 +17,11 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { sourceBells } from '@archon/core/db/source-bells';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { triggerOperationEntries } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
+import { sweepKeptMessages } from '@archon/core/db/kept-messages';
+import { keptMessageRetry } from '@archon/core/workflows/kept-message-retry';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import {
   loadTestSourceHost,
@@ -72,6 +78,12 @@ afterEach(async () => {
 
 const store = () => createWorkflowStore();
 
+/** `trigger retry` of one receipt, as the operation asks for it. */
+const retryAlone = (receiptId: string) => {
+  const host = createSqlWorkflowHost();
+  return retryRefusedStart(host, keptMessageRetry(host, bundledSourcePlugins), receiptId);
+};
+
 function binding(overrides: Record<string, JsonValue>) {
   return {
     bindingId: 'react',
@@ -99,7 +111,7 @@ const receiveHost = (overrides: Partial<WebhookSourceHostDependencies> = {}) =>
   loadTestSourceHost(
     getEventsPath(),
     {
-      acceptReceipt: input => store().acceptStartReceipt(input),
+      acceptReceipt: (input, keep) => store().acceptStartReceipt(input, keep),
       isKnownUser: async id => id === USER_ID,
       hasDeliveryReceipt: (source, delivery) =>
         store().hasStartReceiptForDelivery(source, delivery),
@@ -322,7 +334,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     expect(text).not.toContain('archon trigger retry --receipt');
     expect(text).not.toContain('fire the binding');
 
-    const retried = await retryRefusedStart(createSqlWorkflowHost(), refused?.id ?? '');
+    const retried = await retryAlone(refused?.id ?? '');
     expect(retried).toEqual({ kind: 'not_retryable', message: expect.stringContaining(route) });
     expect(await receipts()).toHaveLength(1);
   });
@@ -390,7 +402,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
         problem: expect.stringContaining('is in no registered project'),
       },
     });
-    const retried = await retryRefusedStart(createSqlWorkflowHost(), refusedId);
+    const retried = await retryAlone(refusedId);
     expect(retried).toEqual({
       kind: 'not_retryable',
       message: expect.stringContaining('is in no registered project'),
@@ -460,21 +472,28 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
 });
 
 describe('a Standard Webhooks message refused while its event was mapped', () => {
-  async function standard(pointer: string) {
+  /** The rule `react` maps input `name` from `pointer`; each of `others` is one more rule. */
+  async function standard(pointer: string, ...others: Record<string, JsonValue>[]) {
     await writeEventFiles([
       {
         sourceInstanceId: 'standard',
         module: 'archon:standard-webhooks',
         config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
-        bindings: [{ binding: binding({ inputMapping: { name: pointer } }) }],
+        bindings: [{ inputMapping: { name: pointer } }, ...others].map(fields => ({
+          binding: binding(fields),
+        })),
       },
     ]);
     return receiveHost();
   }
 
-  function message(id: string, data: Record<string, JsonValue> = { name: 'build' }) {
+  function message(
+    id: string,
+    data: Record<string, JsonValue> = { name: 'build' },
+    sentAt = Date.now()
+  ) {
     const body = JSON.stringify({ data });
-    const timestamp = String(Math.floor(Date.now() / 1000));
+    const timestamp = String(Math.floor(sentAt / 1000));
     const key = Buffer.from(STANDARD_SECRET.slice('whsec_'.length), 'base64');
     const signature = createHmac('sha256', key)
       .update(`${id}.${timestamp}.${body}`)
@@ -486,7 +505,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
         'webhook-timestamp': timestamp,
         'webhook-signature': `v1,${signature}`,
       },
-      receivedAt: new Date().toISOString(),
+      receivedAt: new Date(sentAt).toISOString(),
     };
   }
 
@@ -529,7 +548,8 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
         bindingId: 'react',
         workflow: 'react',
         fault: { kind: 'input', input: 'name', field: '/data/service', problem: 'missing' },
-        retryable: false,
+        // Archon kept it, so a retry starts it.
+        retryable: true,
       },
     });
     const cameFirst = entry?.messages?.firstReceivedAt;
@@ -607,18 +627,289 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
         { sourceInstanceId: 'quoting', module, config: {}, bindings: [{ binding: binding({}) }] },
       ]);
       await (await receiveHost()).receive('quoting', message('q', { note: MARKER }));
+      await (await standard('/data/other')).receive('standard', message('n', { note: MARKER }));
       const items = await refusedStarts();
       const faults = items.flatMap(item =>
         item.kind === 'refused_start' ? [item.start.fault?.kind] : []
       );
-      expect(faults.sort()).toEqual(['input', 'unnamed']);
+      expect(faults.sort()).toEqual(['input', 'input', 'unnamed']);
       const shown = items.map(item => ('run' in item ? [] : attentionItemWithoutRunLines(item)));
       expect(JSON.stringify([items, shown])).not.toContain(MARKER);
+      // The retry's answer and the refused receipt, read again after it, quote nothing either.
+      const [refused] = await receipts();
+      const answer = await retrySameFault(refused?.id ?? '');
+      const inspected = await Promise.all((await receipts()).map(({ id }) => inspect(id)));
+      expect(answer).toMatchObject({ ok: true, result: { started: [], notStarted: [{}] } });
+      expect(JSON.stringify([answer, inspected])).not.toContain(MARKER);
     } finally {
       setLogLevel(previous);
       setLogSink(sink);
     }
     expect(logged).not.toEqual([]);
     expect(logged.join('')).not.toContain(MARKER);
+  });
+
+  const retrySameFault = async (receipt: string, bindingId?: string) =>
+    invokeOperation(
+      triggerOperationEntries.triggerRetry,
+      {
+        ...triggerRetryDeps(createSqlWorkflowHost(), bundledSourcePlugins),
+        hostWaking: 'wakes_none',
+        drainsHost: () => false,
+        userOf: async () => null,
+      },
+      { receipt, ...(bindingId === undefined ? {} : { binding: bindingId }), sameFault: true },
+      { kind: 'operator' },
+      'test'
+    );
+  /** What `trigger inspect` prints of a receipt whose refusal its source worded without the event. */
+  const inspect = async (id: string) => {
+    const receipt = await store().getStartReceipt(id);
+    return receipt?.sourceInstanceId === 'quoting' ? null : receipt;
+  };
+  const kept = async () =>
+    (
+      await getDatabase().query<{ receipt_id: string; body: string; headers: string }>(
+        'SELECT receipt_id, body, headers FROM remote_agent_kept_messages ORDER BY body'
+      )
+    ).rows;
+  const newest = async () => (await entries())[0]?.start.receiptId ?? '';
+  /** The inputs of every start waiting to be prepared, in the order they were recorded. */
+  const startedWith = async () => {
+    const read = await Promise.all((await receipts()).map(({ id }) => store().getStartReceipt(id)));
+    return read.flatMap(receipt =>
+      (receipt?.bindings ?? []).flatMap(({ status, bindingId, intent }) =>
+        status === 'pending' ? [[bindingId, intent?.eventInputs]] : []
+      )
+    );
+  };
+  const threeRefused = async () => {
+    const host = await standard('/data/service');
+    // Six minutes ago: a signature this old is no longer accepted.
+    const then = Date.now() - 6 * 60_000;
+    for (const [index, name] of ['one', 'two', 'three'].entries())
+      await host.receive('standard', message(`msg-${name}`, { name }, then + index));
+  };
+
+  test('one command starts every message of the entry with the corrected rule, each once, after their signatures expired', async () => {
+    await threeRefused();
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ messages: { count: 3, kept: 3 } });
+    const named = entry?.start.receiptId ?? '';
+    const shown = entry === undefined ? [] : attentionItemWithoutRunLines(entry);
+    expect(shown.join('\n')).toContain(
+      `archon trigger retry --receipt ${named} --binding react --same-fault`
+    );
+    expect((await kept()).map(({ headers }) => Object.keys(JSON.parse(headers)))).toEqual([
+      ['webhook-id'],
+      ['webhook-id'],
+      ['webhook-id'],
+    ]);
+
+    await standard('/data/name');
+    // The command needs no signing secret, and the resend of an old signature stays refused.
+    delete process.env.REDELIVERY_STANDARD;
+    const answer = await retrySameFault(named);
+    expect(answer).toMatchObject({
+      ok: true,
+      result: { bindingId: 'react', started: [{}, {}, {}], notStarted: [] },
+    });
+    expect(await startedWith()).toEqual([
+      ['react', { name: 'one' }],
+      ['react', { name: 'two' }],
+      ['react', { name: 'three' }],
+    ]);
+    expect(await entries()).toEqual([]);
+    expect(await kept()).toEqual([]);
+
+    expect(await retrySameFault(named)).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_refused' },
+    });
+    expect(await receipts()).toHaveLength(6);
+    process.env.REDELIVERY_STANDARD = STANDARD_SECRET;
+    const old = message('msg-new', { name: 'x' }, Date.now() - 6 * 60_000);
+    const late = { ...old, receivedAt: new Date().toISOString() };
+    expect(await (await receiveHost()).receive('standard', late)).toBe('unauthenticated');
+  });
+
+  test('one of three that still does not fit stays as an entry of one with its current reason, and the others start', async () => {
+    const broken = await standard('/data/service');
+    await broken.receive('standard', message('a', { title: 'a' }));
+    await broken.receive('standard', message('b', { other: 'b' }));
+    await broken.receive('standard', message('c', { title: 'c' }));
+    // Before the rule is corrected, each is refused again and still counts once.
+    expect(await retrySameFault(await newest())).toMatchObject({
+      result: { started: [], notStarted: [{}, {}, {}] },
+    });
+    expect(await entries()).toMatchObject([{ messages: { count: 3, kept: 3 } }]);
+
+    await standard('/data/title');
+    const answer = await retrySameFault(await newest());
+    expect(answer).toMatchObject({ result: { started: [{}, {}], notStarted: [{}] } });
+    expect(JSON.stringify(answer)).toContain('reads /data/title, which the message does not have');
+    expect(await startedWith()).toEqual([
+      ['react', { name: 'a' }],
+      ['react', { name: 'c' }],
+    ]);
+    expect(await entries()).toMatchObject([
+      {
+        messages: { count: 1, kept: 1 },
+        start: { fault: { kind: 'input', field: '/data/title', problem: 'missing' } },
+      },
+    ]);
+
+    await standard('/data/other');
+    expect(await retrySameFault(await newest())).toMatchObject({
+      result: { started: [{}], notStarted: [] },
+    });
+    expect(await entries()).toEqual([]);
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a message starts once, whether it is resent after the command, before it, or while it runs', async () => {
+    await threeRefused();
+    const named = await newest();
+    const fixed = await standard('/data/name');
+    const resend = (name: string) => fixed.receive('standard', message(`msg-${name}`, { name }));
+    await resend('one');
+    const [first, second] = await Promise.all([
+      retrySameFault(named),
+      retrySameFault(named),
+      resend('two'),
+    ]);
+    await resend('three');
+    for (const answer of [first, second])
+      if (answer.ok) expect(answer.result).toMatchObject({ notStarted: [] });
+      else expect(answer.refusal.code).toBe('not_refused');
+    expect((await startedWith()).map(([, inputs]) => inputs)).toHaveLength(3);
+    expect(await receipts()).toHaveLength(6);
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a message two rules refused starts for the corrected one alone, and is kept until the other is settled', async () => {
+    const other = (pointer: string) => ({ bindingId: 'other', inputMapping: { name: pointer } });
+    const broken = await standard('/data/service', other('/data/team'));
+    await broken.receive('standard', message('msg-1'));
+    const [refused] = await receipts();
+    const id = refused?.id ?? '';
+    // Both rules fit now, and only the one named starts.
+    await standard('/data/name', other('/data/name'));
+    expect(await retrySameFault(id)).toMatchObject({ refusal: { code: 'binding_required' } });
+    expect(await retrySameFault(id, 'react')).toMatchObject({ result: { started: [{}] } });
+    expect(await startedWith()).toEqual([['react', { name: 'build' }]]);
+    expect(await kept()).toHaveLength(1);
+    expect(
+      await withdrawSameFault(
+        store(),
+        { via: 'cli', by: null, byProof: null, fromRun: null },
+        id,
+        'other'
+      )
+    ).toMatchObject({ messages: 1 });
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a rule with an unknown run-as user starts nothing and says so', async () => {
+    await threeRefused();
+    const named = await newest();
+    const nobody = '99999999-9999-4999-8999-999999999999';
+    await standard('/data/name');
+    await writeEventFiles([
+      {
+        sourceInstanceId: 'standard',
+        module: 'archon:standard-webhooks',
+        config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
+        bindings: [
+          { binding: binding({ inputMapping: { name: '/data/name' }, runAsUserId: nobody }) },
+        ],
+      },
+    ]);
+    const reason = expect.stringContaining('unknown run-as user');
+    expect(await retrySameFault(named)).toMatchObject({
+      result: { started: [], notStarted: [{ reason }, { reason }, { reason }] },
+    });
+    expect(await receipts()).toHaveLength(3);
+    expect(await kept()).toHaveLength(3);
+  });
+
+  test('a message withdrawn while the command maps it starts nothing, and its content is gone', async () => {
+    await (await standard('/data/service')).receive('standard', message('msg-1'));
+    const [refused] = await receipts();
+    const id = refused?.id ?? '';
+    await standard('/data/name');
+    const host = createSqlWorkflowHost();
+    const read = host.deps.store.keptMessage;
+    // The withdrawal lands after the command read the message, before it records its retry.
+    host.deps.store.keptMessage = async receiptId => {
+      const message = await read(receiptId);
+      await withdraw(id);
+      return message;
+    };
+    expect(
+      await retryRefusedStart(host, keptMessageRetry(host, bundledSourcePlugins), id)
+    ).toMatchObject({ kind: 'not_refused' });
+    expect(await receipts()).toHaveLength(1);
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a message refused before Archon kept any names the resend, and is kept once it is refused again', async () => {
+    const broken = await standard('/data/service');
+    await broken.receive('standard', message('msg-1'));
+    await getDatabase().query('DELETE FROM remote_agent_kept_messages');
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ messages: { count: 1, kept: 0 }, start: { retryable: false } });
+    const shown = entry === undefined ? '' : attentionItemWithoutRunLines(entry).join('\n');
+    expect(shown).toContain('when its sender sends it again with the same id and body');
+    expect(shown).not.toContain('archon trigger retry --receipt');
+    expect(await retrySameFault(entry?.start.receiptId ?? '')).toMatchObject({
+      result: { started: [], notStarted: [{}] },
+    });
+
+    await broken.receive('standard', message('msg-1'));
+    expect(await entries()).toMatchObject([{ messages: { count: 1, kept: 1 } }]);
+    await standard('/data/name');
+    expect(await retryAlone(await newest())).toMatchObject({ kind: 'retried', replay: false });
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a plugin that throws the message back is reported without its words', async () => {
+    const logged: string[] = [];
+    const sink = setLogSink(line => logged.push(line));
+    try {
+      await (await standard('/data/service')).receive('standard', message('m', { note: MARKER }));
+      const module = join(root, 'throwing.mjs');
+      await writeFile(
+        module,
+        `export default ({ bindings }) => ({
+          bindings: [{ bindingId: 'react', event: 'x', workflow: 'react', cwd: ${JSON.stringify(root)}, reads: [], delivered: true, unserved: 'x' }],
+          receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+          kept: { headers: [], map: async ({ body }) => { throw new Error('cannot use ' + body); } },
+        });`
+      );
+      await writeEventFiles([
+        { sourceInstanceId: 'standard', module, config: {}, bindings: [{ binding: binding({}) }] },
+      ]);
+      const answer = await retrySameFault(await newest());
+      expect(answer).toMatchObject({ result: { started: [], notStarted: [{}] } });
+      expect(JSON.stringify(answer)).not.toContain(MARKER);
+      expect(await kept()).toHaveLength(1);
+    } finally {
+      setLogSink(sink);
+    }
+    expect(logged.join('')).toContain('map_kept');
+    expect(logged.join('')).not.toContain(MARKER);
+  });
+
+  test('the cleanup removes what an older Archon started without removing it', async () => {
+    await threeRefused();
+    const [one] = await receipts();
+    await getDatabase().query(
+      "UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete' WHERE receipt_id = $1",
+      [one?.id ?? '']
+    );
+    await sweepKeptMessages();
+    expect((await kept()).map(row => row.receipt_id)).not.toContain(one?.id);
+    expect(await kept()).toHaveLength(2);
   });
 });

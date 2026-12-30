@@ -52,6 +52,7 @@ import { drainHost, triggerCommand } from './trigger';
 import { awaitOthersPreparation, drainReceipt, PREPARATION_WAIT } from './trigger-receipt';
 import { followStartedRun } from './workflow-run-follow';
 import { answerStart } from '@archon/core/operations/start-read-back';
+import { keptMessageRetry } from '@archon/core/workflows/kept-message-retry';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { operatorOperationCommand } from './operator-operations';
 import { routeContext } from '../test-support/cli-route';
@@ -1160,7 +1161,7 @@ test('a binding that does not read is shown by inspect, refused by retry, and na
         error: expect.stringContaining(`Unreadable start binding 'damaged' of receipt '${id}'`),
       },
     ]);
-    expect(await retryRefusedStart(host, id, 'damaged')).toEqual({
+    expect(await retryRefusedStart(host, keptMessageRetry(host, {}), id, 'damaged')).toEqual({
       kind: 'not_refused',
       message: expect.stringContaining(`Binding damaged of receipt ${id} does not read:`),
     });

@@ -13,7 +13,7 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import type { BindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import {
   OWED_START_BINDING_STATUSES,
@@ -49,16 +49,24 @@ export type StartState =
   /** Its record is damaged or gone, so nothing runs it and where it stood is not known. */
   | { status: 'unreadable'; error: string };
 
-/** Why `rejected`, or the hand-off of `receipt` when no binding was, was refused. */
+/**
+ * Why `rejected`, or the hand-off of `receipt` when no binding was, was refused. A source's
+ * rejection of its event reads by its fault: its own words may quote the event
+ * (`withoutSourceText`).
+ */
 export function refusedStart(
   receipt: Pick<StartReceiptInspection, 'reason'>,
   rejected: Pick<StartBindingInspection, 'refusal' | 'error'> | undefined
 ): RefusedStart {
-  const { refusal, error = null } = rejected ?? {};
+  const { refusal: recorded, error = null } = rejected ?? {};
+  const refusal = recorded && withoutSourceText(recorded);
   // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
   // refusal in preparation stores only the stage there, and the typed refusal says it with
   // what failed (`problem`).
-  const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
+  const detail =
+    error === null || refusal?.fault !== undefined || isPreparationStageFailure(error)
+      ? undefined
+      : error;
   if (refusal === undefined)
     return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
   const text = bindingRefusalText(refusal);

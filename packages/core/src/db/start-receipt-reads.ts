@@ -6,7 +6,10 @@
  * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
-import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusalRedelivers,
+  storedBindingRefusalSchema,
+} from '@archon/workflows/schemas/binding-refusal';
 import {
   startWithdrawalSchema,
   startWithdrawn,
@@ -36,8 +39,10 @@ import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { actRead } from './item-act';
+import { isMessageKept } from './kept-messages';
 import { isNotAUuid } from './not-a-uuid';
 import { sqlInList } from './sql-in-list';
+import { retryingReceiptSql } from './retry-chain';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -203,17 +208,6 @@ function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   return refusal.success ? { refusal: refusal.data } : {};
 }
 
-/**
- * The receipt that retries binding `b`'s refusal: one whose `retries` names `b`'s receipt and
- * which carries `b`'s binding. The retry's once-key admits at most one. One text for the
- * receipt reads (`retriedBy`) and the refused-start listing, which lists a retried refusal as
- * its retry.
- */
-export const retryingReceiptSql = `SELECT CAST(rr.id AS TEXT) FROM remote_agent_start_receipts rr
-                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
-                         WHERE rr.retries_receipt_id = b.receipt_id
-                           AND rb.binding_id = b.binding_id`;
-
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
             r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind,
             (${retryingReceiptSql} LIMIT 1) AS retried_by
@@ -240,6 +234,16 @@ async function receiptRow(id: string): Promise<ReceiptRow | undefined> {
   }
 }
 
+/** Mark the refusals among `bindings` of receipt `id` that its message starts, while it is kept. */
+async function markMessageKept(id: string, bindings: StartBindingInspection[]): Promise<void> {
+  const fromMessage = bindings.filter(
+    entry => entry.status === 'rejected' && refusalRedelivers(entry.refusal)
+  );
+  if (fromMessage.length === 0) return;
+  if (await isMessageKept((sql, params) => getDatabase().query(sql, params), id))
+    for (const entry of fromMessage) entry.messageKept = true;
+}
+
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
   const row = await receiptRow(id);
   if (!row) return null;
@@ -251,6 +255,7 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
       damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
     else readable.push(entry);
   }
+  await markMessageKept(id, readable);
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
