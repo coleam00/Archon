@@ -94,9 +94,11 @@ async function readOpenRestarts(
  * linked, in either direction and through any number of runs, by a restart or by superseding one
  * another, where the superseded run is on no item or both are on the same one. So a run, its
  * restarts, their restarts and its resumes are one failure, and the run of them that ends last
- * says how it stands. A restart is read from its receipt, since one handed a checkout to continue
- * records the run that handed it on, not the run it restarts. A run that adopts another is work of
- * its own.
+ * says how it stands. For a run on an item, no run on another item is among them, even when both
+ * supersede one failed run on no item. That failed run, asked for itself, is one with both, so the
+ * relation is not symmetric. A restart is read from its receipt, since one handed a checkout to
+ * continue records the run that handed it on, not the run it restarts. A run that adopts another
+ * is work of its own.
  */
 export async function runsOfOneFailure(
   query: TransactionQuery,
@@ -146,16 +148,30 @@ export async function runsOfOneFailure(
       id => !visited.has(id)
     );
   }
-  return new Map(runIds.map(id => [id, linkedTo(id, links)]));
+  const params: unknown[] = [];
+  const { rows } = await query<{ id: string; item_id: string | null }>(
+    `SELECT CAST(id AS TEXT) AS id, CAST(item_id AS TEXT) AS item_id
+       FROM remote_agent_workflow_runs WHERE id IN (${sqlInList(params, [...visited])})`,
+    params
+  );
+  const items = new Map(rows.map(row => [row.id, row.item_id]));
+  return new Map(runIds.map(id => [id, linkedTo(id, links, items)]));
 }
 
-/** The runs `links` leads to from `runId`, itself included; a Set also visits what joins it. */
+/**
+ * The runs `links` leads to from `runId`, itself included; a Set also visits what joins it. From a
+ * run on an item (`items`), the walk never goes onto a run on another item, nor past one.
+ */
 function linkedTo(
   runId: string,
-  links: ReadonlyMap<string, ReadonlySet<string>>
+  links: ReadonlyMap<string, ReadonlySet<string>>,
+  items: ReadonlyMap<string, string | null>
 ): ReadonlySet<string> {
+  const item = items.get(runId) ?? null;
   const found = new Set([runId]);
-  for (const id of found) for (const other of links.get(id) ?? []) found.add(other);
+  for (const id of found)
+    for (const other of links.get(id) ?? [])
+      if (item === null || (items.get(other) ?? item) === item) found.add(other);
   return found;
 }
 
