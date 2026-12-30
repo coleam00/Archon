@@ -91,7 +91,7 @@ describe('work that waits for a waker while none passes', () => {
     );
     expect(unread).toMatchObject({ continuations: [], rules: [rule], starts: [] });
     expect(unread && attentionItemWithoutRunLines(unread)).toEqual([
-      '1 event rule is not read, because no waker runs on this install:',
+      '1 event or clock rule starts nothing, because no waker runs on this install:',
       '  ready  (source forge)',
       'start a waker: start a waker',
     ]);

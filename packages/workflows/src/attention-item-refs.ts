@@ -140,6 +140,9 @@ export const NO_WAKER_REF = 'no-waker';
 /** The ref of the install's one item of trigger files that do not read. */
 export const UNREAD_TRIGGER_FILES_REF = 'unread-trigger-files';
 
+/** The ref of the install's one item of clock times that passed without a start. */
+export const OVERDUE_CLOCK_REF = 'overdue-clock';
+
 /** The ref of the install's one item of event sources and bindings that do not load. */
 export const EVENT_SOURCES_REF = 'event-sources';
 
@@ -164,6 +167,7 @@ export function isItemWithoutRunRef(ref: string): boolean {
     (ref.startsWith(DRAIN_FAILED_REF_PREFIX) && ref.length > DRAIN_FAILED_REF_PREFIX.length) ||
     ref === NO_WAKER_REF ||
     ref === UNREAD_TRIGGER_FILES_REF ||
+    ref === OVERDUE_CLOCK_REF ||
     ref === EVENT_SOURCES_REF
   );
 }

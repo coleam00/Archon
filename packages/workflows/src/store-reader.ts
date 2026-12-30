@@ -35,6 +35,7 @@ export type WorkflowStoreReadMethod =
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunItemIds'
   | 'getWorkflowRunsByIds'
+  | 'hasStartReceiptForDelivery'
   | 'holdsKeeping'
   | 'listAllHeldItemStarts'
   | 'listAttentionClaims'

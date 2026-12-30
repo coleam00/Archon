@@ -10,6 +10,7 @@ import {
   runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
+import { clockTriggerSchema, refineClock } from './clock-trigger';
 import { itemLinkKindSchema } from './item-link';
 import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
@@ -73,7 +74,7 @@ export function readResourceStartReceiptId(
 export const RUN_SOURCE_ACTOR = 'archon-run';
 
 /**
- * `sourceActor.source` of a receipt a timer's tick caused: `id` is the timer's binding id. A
+ * `sourceActor.source` of a receipt a timer's tick or a rule's clock time caused: `id` is the binding id. A
  * binary from before it reads such a start as any other receipt's.
  */
 export const TIMER_SOURCE_ACTOR = 'archon-timer';
@@ -137,7 +138,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
-  /** A tick of the timer `sourceInstanceId` and the start's binding name together. */
+  /** A tick, or a clock time, of the rule `sourceInstanceId` and the start's binding name together. */
   z.object({ kind: z.literal('timer'), receiptId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
@@ -747,6 +748,7 @@ const triggerConfigShape = {
     .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
     .strict()
     .optional(),
+  clock: clockTriggerSchema.optional(),
   on: z
     .object({
       runEnded: runEndedTriggerSchema.optional(),
@@ -774,20 +776,17 @@ export function unknownTriggerKeys(value: unknown): string[] {
 }
 
 /**
- * A trigger file: the binding, and what starts it. With `schedule` a clock fires it; with
- * `on` the end of a run (`runEnded`) or the settling of a run's asks (`asksSettled`) does,
- * exactly one of them; with neither it is fire-only, and nothing but `trigger fire` starts
- * it. A `schedule` or `on` that is present must be complete, so a half-written one is
- * never fire-only. Unknown top-level keys are dropped (`unknownTriggerKeys`); everything
- * inside `binding`, `schedule` and `on` stays strict, because a key there may change what
- * a start does.
+ * A trigger file: the binding, and what starts it. `schedule` fires it on an interval, `clock` at
+ * times of day, and `on` when a run ends (`runEnded`), fails or has its asks settled: at most one of
+ * the three. With none it is fire-only, and nothing but `trigger fire` starts it. One that is present
+ * must be complete, so a half-written one is never fire-only. Unknown top-level keys are dropped
+ * (`unknownTriggerKeys`); everything inside `binding`, `schedule`, `clock` and `on` stays strict,
+ * because a key there may change what a start does.
  *
- * `item` names a fire-only binding's item from a field of the fire's `--inputs`. It sits
- * beside `binding`, not in it, because the launch intent is what the store persists. A
- * timer tick, a run's end and a settled set are about no event the file could map.
+ * `item` names a fire-only binding's item from a field of the fire's `--inputs`, beside `binding`
+ * because the launch intent is what the store persists. No other form has an event to map.
  *
- * `order` says an operator orders an item through the binding (`order-entry`). It needs `item`,
- * so only a fire-only binding has one.
+ * `order` says an operator orders an item through the binding (`order-entry`). It needs `item`.
  */
 export const triggerConfigSchema = z
   .object(triggerConfigShape)
@@ -804,6 +803,7 @@ export const triggerConfigSchema = z
     path: ['item'],
   })
   .superRefine(refineOrder)
+  .superRefine(refineClock)
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
