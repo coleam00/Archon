@@ -385,6 +385,7 @@ export function diagnoseWithSelectedModels(
     selection ??= checkWorkflows(repoPath);
     return checkProviderDiagnostics(id, {
       ...diagnosisFor((await selection).selection, id),
+      cwd: repoPath,
       load: () => loadMergedConfig(repoPath),
     });
   };

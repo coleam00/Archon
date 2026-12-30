@@ -1,4 +1,5 @@
 import {
+  consumesStoredCredential,
   NO_PROVIDER_INSTALLED_MESSAGE,
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
@@ -11,6 +12,10 @@ import { isProviderReceipt } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { getPluginsPath, BUNDLED_VERSION, BUNDLED_IS_BINARY } from '@archon/paths';
 import type { MergedConfig } from '@archon/core';
+import { selectRunCredential } from '@archon/core/credentials/run-credentials';
+import { assertCredentialStatus } from '@archon/workflows/run-preflight';
+import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
+import * as codebaseDb from '@archon/core/db/codebases';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
 
 async function loadInstalledProviderInventory() {
@@ -91,11 +96,18 @@ export async function checkProviderDiagnostics(
     unresolved = [],
     provider,
     load = () => loadMergedConfig(process.cwd()),
+    cwd = process.cwd(),
+    selectStoredCredential = async (vendor: string) => {
+      const codebase = await findCodebaseForCheckoutPath(cwd, codebaseDb);
+      return selectRunCredential(codebase?.id, vendor);
+    },
     signal = AbortSignal.timeout(20_000),
   }: {
     models?: Iterable<string>;
     unresolved?: readonly string[];
-    provider?: Pick<IAgentProvider, 'diagnose'>;
+    provider?: Pick<IAgentProvider, 'diagnose' | 'resolveCredentialModel'>;
+    cwd?: string;
+    selectStoredCredential?: (vendor: string) => ReturnType<typeof selectRunCredential>;
     load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
     signal?: AbortSignal;
   } = {}
@@ -112,12 +124,14 @@ export async function checkProviderDiagnostics(
         ];
   let diagnose: NonNullable<IAgentProvider['diagnose']>;
   let assistantConfig: Record<string, unknown> | undefined;
+  let resolveCredentialModel: IAgentProvider['resolveCredentialModel'];
   try {
     // The factory, not getAgentProvider: a diagnostic is not a run.
     provider ??= getRegistration(id).factory();
     if (!provider.diagnose)
       return [{ label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook' }];
     diagnose = provider.diagnose.bind(provider);
+    resolveCredentialModel = provider.resolveCredentialModel?.bind(provider);
     assistantConfig = (await load()).assistants[id];
   } catch (error) {
     return failed(`${id} diagnostics`, error);
@@ -138,11 +152,24 @@ export async function checkProviderDiagnostics(
           ...(model !== undefined ? { model } : {}),
           signal,
         });
-        return diagnostics.checks.map(
-          (check): CheckResult => ({
-            label: `${subject}: ${check.label}`,
-            status: check.status === 'ok' ? 'pass' : check.status,
-            message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
+        return await Promise.all(
+          diagnostics.checks.map(async (check): Promise<CheckResult> => {
+            if (id === 'pi' && check.id === 'pi-credentials') {
+              const stored = await checkStoredPiCredential({
+                label: `${subject}: ${check.label}`,
+                model,
+                cwd,
+                assistantConfig,
+                resolveCredentialModel,
+                selectStoredCredential,
+              });
+              if (stored) return stored;
+            }
+            return {
+              label: `${subject}: ${check.label}`,
+              status: check.status === 'ok' ? 'pass' : check.status,
+              message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
+            };
           })
         );
       } catch (error) {
@@ -151,6 +178,49 @@ export async function checkProviderDiagnostics(
     })
   );
   return rows.flat();
+}
+
+async function checkStoredPiCredential({
+  label,
+  model,
+  cwd,
+  assistantConfig,
+  resolveCredentialModel,
+  selectStoredCredential,
+}: {
+  label: string;
+  model: string | undefined;
+  cwd: string;
+  assistantConfig: Record<string, unknown> | undefined;
+  resolveCredentialModel: IAgentProvider['resolveCredentialModel'];
+  selectStoredCredential: (vendor: string) => ReturnType<typeof selectRunCredential>;
+}): Promise<CheckResult | undefined> {
+  const resolved = model ?? (await resolveCredentialModel?.({ cwd, assistantConfig }));
+  const catalog = getRegistration('pi').credentials;
+  const vendor = catalog.vendorFor(resolved);
+  if (!vendor) return undefined;
+  const selection = await selectStoredCredential(vendor);
+  if (selection.state === 'refused') return { label, status: 'fail', message: selection.message };
+  if (selection.state !== 'stored' || !consumesStoredCredential(catalog, vendor, selection.kind))
+    return undefined;
+  const status = await selection.getStatus();
+  try {
+    const inconclusive = assertCredentialStatus(
+      { provider: 'pi', vendor, model: resolved },
+      status
+    );
+    return {
+      label,
+      status: inconclusive ? 'warn' : 'pass',
+      message: `Stored credential '${selection.name}': ${status.state}${'evidence' in status ? `: ${status.evidence}` : ''}`,
+    };
+  } catch (error) {
+    return {
+      label,
+      status: 'fail',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 /** The row for a registered provider that nothing selects; its diagnostics do not run. */

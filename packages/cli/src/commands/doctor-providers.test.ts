@@ -129,3 +129,83 @@ it('rows name what selection could not read only when no model resolved', async 
     'pi: credentials'
   );
 });
+
+it('uses the selected stored Pi credential before native diagnostics', async () => {
+  const { clearRegistry } = await import('@archon/providers');
+  const { registerInProcessProviders } = await import('@archon/providers/in-process');
+  clearRegistry();
+  registerInProcessProviders();
+  const provider = {
+    diagnose: async () => ({
+      checks: [
+        {
+          id: 'pi-credentials',
+          label: 'credentials',
+          status: 'fail' as const,
+          message: 'no native login',
+          remedy: 'log in',
+        },
+      ],
+    }),
+    resolveCredentialModel: async () => 'google/native-default',
+  };
+  const load = async () => ({ assistants: { claude: {}, codex: {}, pi: {} } });
+  const stored = {
+    state: 'stored' as const,
+    name: 'work',
+    scope: 'install' as const,
+    kind: 'api_key' as const,
+    getStatus: async () => ({ state: 'usable' as const, source: 'archon' as const }),
+  };
+  try {
+    for (const models of [['google/gemini-2.5-pro'], []]) {
+      const checks = await checkProviderDiagnostics('pi', {
+        provider,
+        load,
+        models,
+        selectStoredCredential: async vendor => {
+          expect(vendor).toBe('google');
+          return stored;
+        },
+      });
+      expect(checks[0].status).toBe('pass');
+      expect(await doctorCommand({ checks: { pi: () => checks } })).toBe(0);
+    }
+    const missing = await checkProviderDiagnostics('pi', {
+      provider,
+      load,
+      models: ['google/gemini-2.5-pro'],
+      selectStoredCredential: async () => ({ state: 'native' }),
+    });
+    expect(missing[0].status).toBe('fail');
+    expect(missing[0].message).toContain('Remedy: log in');
+    const refused = await checkProviderDiagnostics('pi', {
+      provider: {
+        ...provider,
+        diagnose: async () => ({
+          checks: [
+            {
+              id: 'pi-credentials',
+              label: 'credentials',
+              status: 'ok' as const,
+              message: 'native works',
+            },
+          ],
+        }),
+      },
+      load,
+      models: ['google/gemini-2.5-pro'],
+      selectStoredCredential: async () => ({ state: 'refused', message: 'no default' }),
+    });
+    expect(refused[0]).toMatchObject({ status: 'fail', message: 'no default' });
+    const unsupported = await checkProviderDiagnostics('pi', {
+      provider,
+      load,
+      models: ['google/gemini-2.5-pro'],
+      selectStoredCredential: async () => ({ ...stored, kind: 'oauth' }),
+    });
+    expect(unsupported[0].status).toBe('fail');
+  } finally {
+    clearRegistry();
+  }
+});

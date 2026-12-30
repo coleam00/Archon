@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
 import { closeDatabase } from '@archon/core/db/connection';
 import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
-import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
+import { removeCredential, saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
@@ -60,7 +60,7 @@ mock.module('./doctor-providers', () => ({
   ) => {
     diagnosed.push(id);
     diagnosedWith.set(id, options);
-    return id === 'fixture-pi' ? checkProviderDiagnostics(id, options) : [];
+    return id === 'fixture-pi' || id === 'pi' ? checkProviderDiagnostics(id, options) : [];
   },
 }));
 const { readInstallUserAiPrefs } = await import('../utils/install-user-ai-prefs');
@@ -148,9 +148,9 @@ function registerFixtureProvider() {
  * `nativeDefault`, it resolves a node's missing model to that one, as Pi resolves its own CLI
  * default, and consumes a stored Google key.
  */
-function registerPiLikeProvider(nativeDefault?: string) {
+function registerPiLikeProvider(nativeDefault?: string, id = 'fixture-pi') {
   registerProvider({
-    id: 'fixture-pi',
+    id,
     displayName: 'Fixture Pi',
     builtIn: false,
     capabilities: descriptor.capabilities,
@@ -171,7 +171,7 @@ function registerPiLikeProvider(nativeDefault?: string) {
             : { state: 'usable', source: 'native' };
       },
       listModels: async () => ({ state: 'unsupported' }),
-      getType: () => 'fixture-pi',
+      getType: () => id,
       getCapabilities: () => descriptor.capabilities,
       diagnose: async request => {
         const model = request.model ?? request.assistantConfig?.model;
@@ -189,7 +189,15 @@ function registerPiLikeProvider(nativeDefault?: string) {
                   remedy: 'connect the backend credential',
                 } as const)
               : ({ status: 'ok', message: `usable for ${model}` } as const);
-        return { checks: [{ id: 'backend-credentials', label: 'backend credentials', ...result }] };
+        return {
+          checks: [
+            {
+              id: id === 'pi' ? 'pi-credentials' : 'backend-credentials',
+              label: 'backend credentials',
+              ...result,
+            },
+          ],
+        };
       },
       async *sendQuery() {
         throw new Error('unused');
@@ -767,4 +775,53 @@ test('a provider nothing selects is listed as unused and not diagnosed', async (
   expect(diagnosed).not.toContain('fixture-pi');
   expect(printed).toContain('○ fixture-pi diagnostics: present but unused');
   expect(exit).toBe(0);
+});
+
+test('doctor, setup and preflight agree on a stored Pi credential', async () => {
+  process.env.DATABASE_URL = '';
+  process.env.ARCHON_USER_ID = 'doctor-user';
+  clearRegistry();
+  registerFixtureProvider();
+  registerPiLikeProvider('google/native-default', 'pi');
+  await homeConfig('fixture');
+  await writeFile(
+    join(project, '.archon/config.yaml'),
+    `${configText}tiers:\n  large:\n    provider: pi\n    model: google/model\n`
+  );
+  await workflow('  - id: ai\n    model: large\n    prompt: hello\n');
+  await closeDatabase();
+  try {
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
+    await saveCredential({
+      vendor: 'google',
+      name: 'work',
+      kind: 'api_key',
+      apiKey: 'not-a-real-key',
+    });
+    await setDefault({ vendor: 'google', projectKey: null, name: 'work', setBy: 'operator' });
+    readPrefs = readInstallUserAiPrefs;
+    const deps = createWorkflowDeps();
+    const { workflows } = await discoverWorkflowsWithConfig(project, () => loadConfig(project));
+    const probe = workflows.find(({ workflow }) => workflow.name === 'probe');
+    if (!probe) throw new Error('probe did not load');
+    const prepared = await prepareRunAiConfiguration(deps, probe.workflow, project, {
+      userId: user.id,
+    });
+    expect((await assertRunCredentials(deps, prepared, { cwd: project })).credentials).toEqual([]);
+    expect((await focusedDoctor()).exit).toBe(0);
+    expect((await diagnoseWithSelectedModels(project)('pi'))[0].status).toBe('pass');
+    await writeFile(join(project, '.archon/config.yaml'), configText);
+    await workflow('  - id: ai\n    provider: pi\n    prompt: hello\n');
+    clearConfigCache();
+    const modelLess = await focusedDoctor();
+    expect(modelLess.exit).toBe(0);
+    expect(modelLess.printed).toContain(
+      "✓ pi: backend credentials: Stored credential 'work': usable"
+    );
+    await removeCredential('google', 'work');
+    expect((await focusedDoctor()).exit).toBe(1);
+    await expect(assertRunCredentials(deps, prepared, { cwd: project })).rejects.toThrow();
+  } finally {
+    await closeDatabase();
+  }
 });
