@@ -71,6 +71,7 @@ import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import { ClaudeProvider, shouldPassNoEnvFile } from './provider';
 import * as claudeModule from './provider';
+import * as rootUser from './root-user';
 import * as binaryResolver from './binary-resolver';
 import * as pluginsModule from './plugins';
 import { ClassifiedProviderError } from '../shared/failure';
@@ -263,11 +264,11 @@ describe('shouldPassNoEnvFile', () => {
 });
 
 describe('running as root', () => {
-  let uid: ReturnType<typeof spyOn<typeof claudeModule, 'getProcessUid'>>;
+  let uid: ReturnType<typeof spyOn<typeof rootUser, 'getProcessUid'>>;
   let binary: ReturnType<typeof spyOn<typeof binaryResolver, 'resolveClaudeBinaryWithSource'>>;
   const savedSandbox = process.env.IS_SANDBOX;
   beforeEach(() => {
-    uid = spyOn(claudeModule, 'getProcessUid').mockReturnValue(0);
+    uid = spyOn(rootUser, 'getProcessUid').mockReturnValue(0);
     binary = spyOn(binaryResolver, 'resolveClaudeBinaryWithSource').mockResolvedValue(undefined);
     delete process.env.IS_SANDBOX;
   });
@@ -299,6 +300,16 @@ describe('running as root', () => {
       ['Claude user', 'fail'],
       ['Claude binary', 'skip'],
     ]);
+  });
+
+  test('the credential check fails with the reason and starts no client', async () => {
+    const status = await new ClaudeProvider().checkCredential({
+      env: {},
+      signal: new AbortController().signal,
+    });
+    expect(status).toMatchObject({ state: 'check_failed', source: 'native' });
+    expect('evidence' in status && status.evidence).toContain('run Archon as another user');
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('IS_SANDBOX=1 lets the turn run and leaves no failed row', async () => {

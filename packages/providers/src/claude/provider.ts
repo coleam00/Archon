@@ -54,6 +54,7 @@ import { anthropicApiKeySource } from './credential-env';
 import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
+import { getProcessUid, rootRefusal } from './root-user';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
 import { createLogger } from '@archon/paths';
@@ -256,25 +257,6 @@ export async function* withFirstMessageTimeout<T>(
   if (firstValue.done) return;
   yield firstValue.value;
   yield* gen;
-}
-
-/**
- * Returns the current process UID, or undefined on platforms that don't support it.
- */
-export function getProcessUid(): number | undefined {
-  return typeof process.getuid === 'function' ? process.getuid() : undefined;
-}
-
-/**
- * Why a turn cannot run as this user, or undefined when it can. Every turn bypasses permission
- * prompts, which Claude Code refuses as root unless IS_SANDBOX=1 says it is contained.
- */
-function rootRefusal(): string | undefined {
-  if (getProcessUid() !== 0 || process.env.IS_SANDBOX === '1') return undefined;
-  return (
-    'Archon runs as root, and Claude Code refuses to work without permission prompts as root; ' +
-    'run Archon as another user, or set IS_SANDBOX=1 only where the container or VM is itself the sandbox.'
-  );
 }
 
 // ─── Base Options Builder ────────────────────────────────────────────────
@@ -665,6 +647,11 @@ export class ClaudeProvider implements IAgentProvider {
   async checkCredential(
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
+    // `check_failed`, because preflight lets it through: the turn then refuses with the reason. A
+    // missing login would stop the run first and never name root.
+    const refusal = rootRefusal();
+    if (refusal !== undefined)
+      return { state: 'check_failed', source: 'native', evidence: refusal };
     return checkClaudeNativeAuth(request, buildRequestSubprocessEnv(request));
   }
 
