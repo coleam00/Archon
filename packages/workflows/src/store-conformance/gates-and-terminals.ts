@@ -409,7 +409,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       ],
     });
     test.each(['operator', 'fan_out', 'reset'] as const)(
-      "%s cancellation commits the run's spend only when it wins, and a failed run keeps its total",
+      "%s cancellation commits the run's spend only when it wins, and a failed run keeps a total its rows do not exceed",
       async mode => {
         const cancel = async (id: string, usage: RunEndUsage): Promise<void> => {
           if (mode === 'operator') await store.cancelWorkflowRun(id, undefined, { usage });
@@ -443,14 +443,23 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
 
         const unread = await start(stale);
         await pauseAtAttention(store, unread);
-        await cancel(unread, { figures: { tokensUnknown: true }, rows: [] });
+        await cancel(unread, { rows: [] });
         expect(await totals(unread)).toEqual({ costUsd: undefined, tokensUnknown: true });
 
-        const total = await start(stale);
-        await store.failWorkflowRun(total, 'failed');
-        await cancel(total, spent(total, { costUsd: 0.03 }));
-        expect(await totals(total)).toEqual({ costUsd: 0.01, tokens: { input: 1, output: 1 } });
-        expect(await types(store, total)).toEqual(['workflow_failed', 'workflow_cancelled']);
+        // The rows hold less than the total this end stored, or could not be read.
+        for (const usage of [{ figures: { costUsd: 0.005 }, rows: [] }, { rows: [] }]) {
+          const total = await start(stale);
+          await store.failWorkflowRun(total, 'failed');
+          await cancel(total, usage);
+          expect(await totals(total)).toEqual({ costUsd: 0.01, tokens: { input: 1, output: 1 } });
+          expect(await types(store, total)).toEqual(['workflow_failed', 'workflow_cancelled']);
+        }
+
+        // The total is left from an earlier stop: the rows hold more.
+        const resumed = await start(stale);
+        await store.failWorkflowRun(resumed, 'failed');
+        await cancel(resumed, spent(resumed, { costUsd: 0.03 }));
+        expect((await totals(resumed)).costUsd).toBe(0.03);
 
         const none = await start({});
         await store.failWorkflowRun(none, 'failed');

@@ -1,5 +1,5 @@
 import { addUnreportedChildUsage } from './dag/child-usage';
-import { COST_TOLERANCE_USD } from './dag/usage';
+import { COST_TOLERANCE_USD, keptRunUsage } from './dag/usage';
 import {
   countedUsage,
   uncountedChildNodes,
@@ -593,12 +593,10 @@ function buildMetricEvidence(
       .filter(([, paths]) => ![...paths].every(path => reconciled.has(path)))
       .map(([childId]) => childId)
   );
+  const nodeOf = (path: string): UsageNodeIdentity => ({ runId: run.id, path });
   // One pass over the child reports, after attribution decides which are opaque.
   const population = uniqueNodes(
-    [...observations.map(observation => observation.path), ...unfinished.ai].map(path => ({
-      runId: run.id,
-      path,
-    }))
+    [...observations.map(observation => observation.path), ...unfinished.ai].map(nodeOf)
   );
   const gaps: EvidenceGap[] = [...evidence.gaps];
   const partialNodes: UsageNodeIdentity[] = [...evidence.partial];
@@ -628,7 +626,7 @@ function buildMetricEvidence(
   }
   gaps.push(
     ...[...unfinished.ai, ...unfinished.uncounted].map(path => ({
-      node: { runId: run.id, path },
+      node: nodeOf(path),
       reason: 'unfinished_execution' as const,
     }))
   );
@@ -720,24 +718,26 @@ export function unknownRunUsageEvidence(
   });
   return {
     runId: run.id,
-    figures: soFar ? {} : parseRunUsage(run.metadata),
+    figures: soFar ? (keptRunUsage(run, undefined) ?? {}) : parseRunUsage(run.metadata),
     totals,
     coverage: perMetric(metric),
   };
 }
 
-/** What the run's rows hold so far, plus what its unsettled children spent beyond it. */
+/** What the rows hold plus what unsettled children spent beyond it, or the total a failed run keeps. */
 function figuresSoFar(
+  run: ReportRun,
   fold: DagUsageFold,
   unsettledChildren: UsageSources['unsettledChildren']
 ): RunUsageFigures {
-  return addUnreportedChildUsage(
+  const recorded = addUnreportedChildUsage(
     countedUsage(fold),
     fold.reportedChildUsage,
     [...unsettledChildren].flatMap(([runId, child]) =>
       'evidence' in child ? [{ runId, usage: child.evidence.figures }] : []
     )
   );
+  return keptRunUsage(run, recorded) ?? recorded;
 }
 
 /**
@@ -758,7 +758,7 @@ export function collectRunUsageEvidence(
   };
   const soFar = sources.reading === 'so_far';
   const figures = soFar
-    ? figuresSoFar(fold, sources.unsettledChildren)
+    ? figuresSoFar(run, fold, sources.unsettledChildren)
     : parseRunUsage(run.metadata);
   const totals = soFar ? reportableTotals(figures) : storedTotals(run);
   // The same for every metric, so read once rather than once per metric.

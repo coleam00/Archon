@@ -48,11 +48,6 @@ export const runUsageTotalFields = {
 
 const storedFields = [...Object.values(fields), ...Object.values(tokenFields)];
 
-/** Whether the run's row holds a total, one that says its tokens are unknown included. */
-export function hasStoredRunUsage(metadata: WorkflowRun['metadata']): boolean {
-  return storedFields.some(field => metadata[field] != null);
-}
-
 /** {@link serializeRunUsage} as a patch that also clears each field a total stored before left. */
 export function serializeReplacedRunUsage(usage: RunUsageFigures): Record<string, unknown> {
   return {

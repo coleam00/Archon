@@ -329,3 +329,57 @@ it('a run stopped by its own process counts a child that had paused and left it'
   expect(cents(after)).toBe(2);
   expect(after.coverage.usd.gaps).toEqual([{ path: 'beside', reason: 'not_reported' }]);
 });
+
+it.each(['root', 'child'] as const)(
+  'a resumed %s that failed without a new total ends with what its rows recorded since',
+  async where => {
+    const steps = `nodes:
+  - id: before
+    prompt: work
+  - id: flaky
+    depends_on: [before]
+    bash: test -e "$ARTIFACTS_DIR/../resumed" || { touch "$ARTIFACTS_DIR/../resumed"; exit 1; }
+  - id: since
+    depends_on: [flaky]
+    prompt: work
+`;
+    const { store, byName, readRoot, cents, deps, cwd, root } = await runRoot(
+      where === 'root' ? { root: steps } : { steps, root: rootOver('steps') }
+    );
+    const name = where === 'root' ? 'root' : 'steps';
+    const { id, metadata } = byName(name)[0]!;
+    const first = metadata.total_cost_usd;
+    expect(first).toBe(0.01);
+    const resumed = await hydrateResumableRun(deps, byName('root')[0]!);
+    await executeWorkflow(deps, makePlatform(), 'test', cwd, root.workflow, 'goal', undefined, {
+      ...resumed,
+    });
+    expect(store.runs.get(id)?.metadata.total_cost_usd).toBe(0.02);
+    // As if a signal ended the process before it stored the second total and settled its node.
+    const row = store.runs.get(id)!;
+    row.status = 'failed';
+    row.metadata = {
+      ...row.metadata,
+      total_cost_usd: first,
+      total_tokens_in: 7,
+      total_tokens_out: 3,
+    };
+    if (where === 'child') {
+      const parent = store.runs.get(byName('root')[0]!.id)!;
+      parent.status = 'running';
+      parent.metadata = { total_cost_usd: 0.02 };
+      store.events = store.events.filter(
+        event =>
+          event.workflow_run_id !== parent.id ||
+          event.step_name !== 'next' ||
+          event.event_type === 'node_started'
+      );
+      await cancel(store, parent.id);
+    }
+    await cancel(store, id);
+    const ended = await readRoot();
+    expect(cents(ended)).toBe(where === 'root' ? 2 : 3);
+    expect(store.runs.get(id)?.metadata.total_tokens_in).toBe(14);
+    expect(ended.coverage.usd.state).toBe('complete');
+  }
+);

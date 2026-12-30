@@ -20,7 +20,6 @@ import {
   type RunEvidence,
   type RunUsageReadStore,
 } from './run-usage-read';
-import { hasStoredRunUsage } from './schemas/run-usage';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { RunEndUsage } from './store';
 
@@ -29,14 +28,13 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.run-end-usage'));
 }
 
-/** Stores no cost and says the tokens are unknown, so an older total never stands for the run. */
-const UNREADABLE: RunEndUsage = { figures: { tokensUnknown: true }, rows: [] };
+const UNREADABLE: RunEndUsage = { rows: [] };
 
 const NOT_APPLICABLE = { source: 'unavailable', reason: 'not_applicable' } as const;
 
-/** A run whose process died before it stored a total has failed, but only its rows know its spend. */
+/** A failed run's rows are read too: its process may have died before it stored what they say. */
 function endReading(run: WorkflowRun): UsageReading {
-  return run.status === 'failed' && !hasStoredRunUsage(run.metadata) ? 'so_far' : usageReading(run);
+  return run.status === 'failed' ? 'so_far' : usageReading(run);
 }
 
 /**
