@@ -312,6 +312,55 @@ test('a group inside another that ran out of rounds is refused too: the outer ro
     expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
   }));
 
+/** A workflow file `name` in the project at `root`, for a list to include. */
+async function writeBlock(root: string, name: string, nodes: unknown[]): Promise<void> {
+  const directory = join(root, '.archon', 'workflows');
+  await mkdir(directory, { recursive: true });
+  const inputs = { part: { required: true } };
+  const block = { name, description: name, mutates_checkout: false, inputs, nodes };
+  await writeFile(join(directory, `${name}.yaml`), JSON.stringify(block));
+}
+
+const listOf = (block: string, join: 'all_success' | 'all_done') => ({
+  id: `each-${block}`,
+  include: block,
+  fan_out: { items: '["a"]', as: 'part', join },
+});
+
+test.each([
+  ['a list that needs every item', 'all_success', 'all_success', 'max_iterations'],
+  ['an inner list that took the failure', 'all_success', 'all_done', null],
+  ['an outer list that took the failure', 'all_done', 'all_success', null],
+] as const)(
+  'a group out of rounds in %s: attention offers the resume only when it can get past the group',
+  (_name, outer, inner, refusal) =>
+    inTempRoot(async root => {
+      const { read, afterFirstRun } = refusalAfterFirstRun();
+      const fixed = { id: 'fixed', bash: 'test -f fixed' };
+      await writeBlock(root, 'rounds-block', [roundsGroup({}, false)]);
+      await writeBlock(root, 'inner-list', [
+        listOf('rounds-block', inner),
+        { ...fixed, depends_on: ['each-rounds-block'] },
+      ]);
+      const result = await stopThenResume(root, {
+        group: {},
+        failOnce: false,
+        nodes: [
+          listOf('inner-list', outer),
+          { ...fixed, id: 'last', depends_on: ['each-inner-list'] },
+        ],
+        afterFirstRun: async (...ran) => {
+          await afterFirstRun(...ran);
+          await writeFile(join(root, 'fixed'), '');
+        },
+      });
+      expect(read.refusal).toBe(refusal);
+      expect(result.status).toBe(refusal === null ? 'completed' : 'failed');
+      // No resume gives the group another round.
+      expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
+    })
+);
+
 test('a group that failed mid-round runs out of rounds at max_iterations across the resume', () =>
   inTempRoot(async root => {
     const { read, afterFirstRun } = refusalAfterFirstRun();

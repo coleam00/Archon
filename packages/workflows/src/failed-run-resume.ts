@@ -4,7 +4,9 @@
  * would fail at again. Also the limits its `workflow:` children used up (`failed.childLimits`),
  * which a resume gets past once they are raised.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
+import { composeFanOutScopeSegment } from './fan-out-identity';
 import { readNodeRow } from './node-record-reader';
 import {
   readRunDispatchMetadata,
@@ -34,41 +36,64 @@ export type FailedResumeStore = Pick<
 export const FAILED_RUN_EVENT_TYPES = ['workflow_failed', 'node_failed'] as const;
 
 /**
+ * The node failures of `run` that a resume meets again. One inside a composed fan-out counts only
+ * when each fan-out around it failed of its items too: the resume then runs the failed items
+ * again. A fan-out whose join took the failure completed, and a resume does not run it again.
+ */
+function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
+  const failures = events.flatMap(event => {
+    if (event.event_type !== 'node_failed') return [];
+    const read = readNodeRow(run.id, event);
+    return read.readable && read.record?.metadata !== undefined
+      ? [{ step: event.step_name, data: read.record.data, execution: read.record.metadata }]
+      : [];
+  });
+  const failedFanOuts = failures.flatMap(({ data, execution: { node, invocation } }) =>
+    node.kind === 'compose_fan_out' && data.failure_kind === 'child_failed'
+      ? [
+          {
+            segment: composeFanOutScopeSegment(node.id, invocation.loopPath),
+            around: invocation.fanOutPath ?? [],
+          },
+        ]
+      : []
+  );
+  return failures.filter(({ execution }) =>
+    (execution.invocation.fanOutPath ?? []).every((frame, depth, path) =>
+      failedFanOuts.some(
+        ({ segment, around }) =>
+          frame.scope.endsWith(segment) && isDeepStrictEqual(around, path.slice(0, depth))
+      )
+    )
+  );
+}
+
+/**
  * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
- * workflow it started with (a child's is read again when its parent resumes, `limitedChildren`). A run budget refuses on every pass, an unknown cost
- * included. A `loop_group` that ran out of rounds starts no other one, also inside another
- * group, whose round runs again up to it. A plain `loop` starts over from round one, so a
- * resume of it works. A group in a composed fan-out is left out: its join may absorb the failure.
+ * workflow it started with (a child's is read again when its parent resumes, `limitedChildren`).
+ * A run budget refuses on every pass, an unknown cost included. A `loop_group` that ran out of
+ * rounds starts no other one, also inside another group, whose round runs again up to it. A plain
+ * `loop` starts over from round one, so a resume of it works.
  */
 function usedUpLimit(
   run: WorkflowRun,
   events: readonly WorkflowEventRow[]
 ): ChildLimit['limit'] | undefined {
   if (readRunStopReason(run.metadata)?.reason === 'budget_refused') return 'budget_refused';
-  const outOfRounds = events.some(event => {
-    if (event.event_type !== 'node_failed') return false;
-    const read = readNodeRow(run.id, event);
-    if (!read.readable || read.record?.data.failure_kind !== 'max_iterations') return false;
-    const execution = read.record.metadata;
-    return (
-      execution?.node.kind === 'loop_group' && (execution.invocation.fanOutPath ?? []).length === 0
-    );
-  });
+  const outOfRounds = nodeFailures(run, events).some(
+    ({ data, execution }) =>
+      execution.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
+  );
   return outOfRounds ? 'max_iterations' : undefined;
 }
 
 /** The child runs whose failure failed `run`, as its nodes last recorded them. */
 function failedChildIds(run: WorkflowRun, events: readonly WorkflowEventRow[]): string[] {
   const byNode = new Map<string | null, string[]>();
-  for (const event of events) {
-    if (event.event_type !== 'node_failed') continue;
-    const read = readNodeRow(run.id, event);
-    if (!read.readable || read.record?.data.failure_kind !== 'child_failed') continue;
-    // A node in a composed fan-out is left out, as a group in one is: its join may absorb it.
-    if ((read.record.metadata?.invocation.fanOutPath ?? []).length > 0) continue;
+  for (const { step, data } of nodeFailures(run, events)) {
+    if (data.failure_kind !== 'child_failed') continue;
     // A child refused before it had a run is recorded with an empty id.
-    const ids = (read.record.data.child_usage ?? []).map(usage => usage.childRunId);
-    byNode.set(event.step_name, ids.filter(Boolean));
+    byNode.set(step, (data.child_usage ?? []).map(usage => usage.childRunId).filter(Boolean));
   }
   return [...byNode.values()].flat();
 }
