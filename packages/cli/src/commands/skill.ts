@@ -1,8 +1,7 @@
 /**
  * Skill command - Install an agent skill into a project
  *
- * Without `--pack`, writes the bundled `archon-cli` skill (core SKILL.md plus the
- * operate, setup and authoring reference folders) into
+ * Without `--pack`, writes the bundled `archon-cli` skill into
  * <targetPath>/.claude/skills/archon-cli/ (for Claude Code) and
  * <targetPath>/.agents/skills/archon-cli/ (the canonical Codex project-level skill
  * path) so both Claude Code and Codex pick them up. It removes the two retired
@@ -47,7 +46,7 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`: router + capability references) into
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`) into
  * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
  * wrote, in that order. A caller reports these rather than spelling the paths again.
  *

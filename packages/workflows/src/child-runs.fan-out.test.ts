@@ -1761,10 +1761,6 @@ nodes:
     };
   }
 
-  // #2469 (R1) — the 1:1 topology, not just fan-out. The fan-out `failResult` has
-  // carried a failed child's usage since #2224; the single-child one dropped it, so a
-  // parent with one ordinary `workflow:` node still reported zero for a child that
-  // burned tokens and then failed. That is the more common shape of the two.
   // A child whose first step fails completes nothing, so only its recorded error can say why.
   for (const [shape, fanOut] of [
     ['one child', ''],
@@ -1831,6 +1827,10 @@ nodes:
     });
   }
 
+  // #2469 (R1) — the 1:1 topology, not just fan-out. The fan-out `failResult` has
+  // carried a failed child's usage since #2224; the single-child one dropped it, so a
+  // parent with one ordinary `workflow:` node still reported zero for a child that
+  // burned tokens and then failed. That is the more common shape of the two.
   it("rolls up a failed 1:1 child's spend into the parent (no fan_out)", async () => {
     await writeWorkflow(
       'solo-child-doomed',

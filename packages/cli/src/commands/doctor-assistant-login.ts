@@ -1,3 +1,4 @@
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import {
   consumesStoredCredential,
   NoDefaultProviderError,
@@ -165,7 +166,8 @@ export async function loadAssistantLoginDeps(
 ): Promise<AssistantLoginDeps> {
   const config = await loadMergedConfig(process.cwd());
   const assistant = config.assistant;
-  if (assistant === undefined) throw new NoDefaultProviderError(providerRegistry);
+  if (assistant === undefined)
+    throw new NoDefaultProviderError(getArchonConfigPath(), providerRegistry);
   const registration = getRegistration(assistant);
   const { credentials } = registration;
   const rows = await storedCredentialRows(credentials);

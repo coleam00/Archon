@@ -39,7 +39,7 @@ archon workflow status --all  # live runs, and nodes that wait for a slot
 ## Too little runs
 
 - **A paused run keeps its place in `runs`** until it ends, also overnight. Answer it, or end it with `archon workflow cancel` or `archon workflow abandon`.
-- **It does not keep its place on a resource.** A run that waits for an answer, a time or an event gives its resource slot back, and takes one again when it continues, ahead of queued starts. The two limits differ on purpose: `runs` protects the machine from runs that all wake together.
+- **It does not keep its place on a resource.** A run that waits for an answer, a time or an event gives its resource slot back, and takes one again when it continues, ahead of queued starts. If the resource is full when it is ready, it continues within seconds once there is room. The two limits differ on purpose: `runs` protects the machine from runs that all wake together.
 - **A run whose process died still counts.** Archon cannot tell it from a slow one. Check that the process is gone, then `archon workflow abandon --run <id>`. That deletes uncommitted files in its worktree.
 - **A hold, not a limit, keeps the starts back.** See `archon hold list` and [starts](/guides/starts/).
 - **Nothing drains the queue.** Queued starts begin when a run ends, a server or wake job passes, or you raise the number with a command.

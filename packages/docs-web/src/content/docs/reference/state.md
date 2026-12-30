@@ -54,7 +54,7 @@ nodes:
       const write = state.patch('review/ledger', [
         { op: 'append', path: '/seen', value: input('pr') },
       ]);
-      if (!write.ok) refuse(`not saved: ${write.conflict.reason}`);
+      if (!write.ok) refuse(`not saved: ${write.conflict}`);
 ```
 
 A document that does not exist reads as `null` at revision 0. The first patch creates it.

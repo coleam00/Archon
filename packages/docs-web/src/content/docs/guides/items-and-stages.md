@@ -344,7 +344,7 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 ## Check a pack
 
 ```bash
-archon validate workflows          # warns [stops] for each outcome that no rule follows
+archon validate workflows          # warns [stops] for each outcome that no rule follows, of a stage a rule starts
 archon pack graph <pack>           # stages, outcomes, and which arrows are registered here
 archon pack bindings <pack> --repo <host>/<owner>/<name>   # checks every rule, registers none
 archon trigger check               # the registered rules

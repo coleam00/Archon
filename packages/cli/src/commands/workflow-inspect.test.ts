@@ -2389,14 +2389,13 @@ describe('workflowGetCommand', () => {
         [
           "  Waiting for resource 'plan-slot': 1 of 1 held by",
           '    run holder (plan)',
-          `  The run is ready to continue and needs no answer. The first wake pass after ${RETRY} tries it again.`,
+          '  The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
         ].join('\n')
       );
       expect(text).not.toContain(PAST);
       expect(json.capacity_wait).toEqual({
         resource: 'plan-slot',
         since: SINCE,
-        retry_at: RETRY,
         slot: {
           limit: 1,
           source: 'start',
@@ -2419,7 +2418,7 @@ describe('workflowGetCommand', () => {
         [
           "  Waiting for resource 'plan-slot': 0 of 1 held, but an earlier paused run goes first:",
           '    run first (plan)',
-          `  The run is ready to continue and needs no answer. The first wake pass after ${RETRY} tries it again.`,
+          '  The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
         ].join('\n')
       );
       expect(text).not.toContain(PAST);
