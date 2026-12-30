@@ -16,7 +16,7 @@ import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-sta
 import type { z } from '@hono/zod-openapi';
 
 // Poll-style `trigger fire` behavior, run in-process: an external poller re-runs `fire`, and
-// each admitted start runs as its detached `trigger execute` owner would.
+// each admitted start runs as its detached `start execute` owner would.
 
 const tempRoots = trackTempRoots();
 
@@ -84,7 +84,7 @@ async function orderFixture(inputs: Record<string, string>): Promise<{
 
 /**
  * Fires as an external poller re-running `trigger fire` would, then runs each admitted
- * start to completion as its detached `trigger execute` owner would.
+ * start to completion as its detached `start execute` owner would.
  */
 async function fireAndExecute(
   host: WorkflowHost,

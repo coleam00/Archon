@@ -1,8 +1,8 @@
 /**
- * How the CLI describes one start that waits: a run id whose run does not exist yet, queued, or
- * sent back from the queue to be prepared again (`pendingStartLines`), or a start that was never
- * queued and so has no run id (`describeUnqueuedStart`). `workflow restart`, `workflow run`, the
- * by-id reads (`run-target`) and `workflow wait --item` all read it here, so they say the same.
+ * How the CLI describes one start that waits, its id the one its run will have: queued
+ * (`queuedStartLines`) or to be prepared (`describeUnpreparedStart`). `workflow restart`,
+ * `workflow run`, the by-id reads (`run-target`) and `workflow wait --item` all read it here, so
+ * they say the same.
  * What holds the resource and which holds stand are read now; the blocker the request recorded
  * when it queued is never refreshed, so it is only what the start queued behind. The text names
  * what it finds and never concludes that nothing keeps the start: only admission decides that.
@@ -15,8 +15,8 @@ import type { ResourceStartRequestInspection } from '@archon/workflows/resource-
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
-import type { ReturnedStart, WaitingTarget } from './run-target';
+import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
+import type { UnpreparedStart, WaitingStart } from './run-target';
 
 /** The store reads that find a queued start and what it waits for. */
 export type QueuedStartRead =
@@ -91,7 +91,7 @@ export function queuedStartLines(queued: QueuedStart): string[] {
     ...runHoldLines(runHolds),
     ...holds.map(hold => holdLine('Held by', hold)),
     `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as a provider's usage limit, can keep it too.`,
-    `Withdraw this start: ${withdrawCommand(request.id)}`,
+    `Withdraw this start: ${withdrawCommand({ startId: request.id })}`,
   ];
 }
 
@@ -138,67 +138,49 @@ export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart)
   };
 }
 
-/** What a start waiting for preparation waits for, and the commands that read and withdraw it. */
-function preparationLines(start: ReturnedStart['start'], host: string): string[] {
+/** A start that waits to be prepared, in words and as `workflow get --json` prints it. */
+export function describeUnpreparedStart(waiting: UnpreparedStart) {
+  const { startId, workflow, hostId, codebaseId, start } = waiting;
   const { receiptId, bindingId, preparing, problem } = start;
-  return [
-    ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
-    preparing
-      ? 'A process is preparing it now.'
-      : `A drain of ${host} prepares it once no hold keeps it.`,
-    `Read where it stands: archon trigger inspect ${receiptId}`,
-    `Withdraw this start: ${withdrawCommand(receiptId, bindingId)}`,
-  ];
-}
-
-/** A start a drain sent back from the queue, which waits to be prepared again. */
-function pendingStartLines({ request, start }: ReturnedStart): string[] {
-  return [
-    `Workflow run ${namedId(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
-    ...preparationLines(start, `host ${request.hostId}`),
-  ];
-}
-
-/** The start waiting to be prepared again as `workflow get --json` prints it. */
-function pendingStartJson({ request, start }: ReturnedStart) {
+  const name = { startId, receiptId, bindingId };
   return {
-    id: request.id,
-    status: 'pending' as const,
-    workflow_name: request.launch.run.workflow_name,
-    codebase_id: request.launch.run.codebase_id,
-    host_id: request.hostId,
-    receipt_id: start.receiptId,
-    binding_id: start.bindingId,
-    problem: start.problem,
+    lines: [
+      `${capitalized(startLabel(workflow, name))} waits to be prepared and has not started.`,
+      ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
+      preparing
+        ? 'A process is preparing it now.'
+        : `A drain of ${hostId === null ? 'its host' : `host ${hostId}`} prepares it once no hold keeps it.`,
+      `Read where it stands: ${inspectStartCommand(name)}`,
+      `Withdraw this start: ${withdrawCommand(name)}`,
+    ],
+    json: {
+      id: startId,
+      status: 'pending' as const,
+      workflow_name: workflow,
+      codebase_id: codebaseId,
+      host_id: hostId,
+      receipt_id: receiptId,
+      binding_id: bindingId,
+      problem,
+    },
   };
 }
+
+const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A start that waits, in words and as `workflow get --json` prints it. */
 export async function describeWaitingStart(
   store: Parameters<typeof readQueuedStart>[0],
-  target: WaitingTarget
+  target: WaitingStart
 ) {
-  if (target.kind === 'pending')
-    return { lines: pendingStartLines(target), json: pendingStartJson(target) };
+  if (target.kind === 'pending') return describeUnpreparedStart(target);
   const queued = await readQueuedStart(store, target.request);
   return { lines: queuedStartLines(queued), json: queuedStartJson(queued) };
 }
 
-/** A start with no run id, as text names it. */
-export const unqueuedStartName = (workflow: string | null, receiptId: string | null): string =>
-  `the start of ${workflow ?? 'an unreadable workflow'} (receipt ${receiptId ?? 'unknown'})`;
-
-/** A start that waits to be prepared and was never queued, in words and as `--json` prints it. */
-export function describeUnqueuedStart(workflow: string | null, start: ReturnedStart['start']) {
-  return {
-    lines: preparationLines(start, 'its host'),
-    json: {
-      id: null,
-      status: 'pending' as const,
-      workflow_name: workflow,
-      receipt_id: start.receiptId,
-      binding_id: start.bindingId,
-      problem: start.problem,
-    },
-  };
-}
+/** A start as text names it: by its id, or by its receipt when an older binary recorded it. */
+export const startLabel = (
+  workflow: string | null,
+  { startId, receiptId }: { startId: string | null; receiptId: string | null }
+): string =>
+  `start ${startId ?? `of receipt ${receiptId ?? 'unknown'}`} (${workflow ?? 'an unreadable workflow'})`;

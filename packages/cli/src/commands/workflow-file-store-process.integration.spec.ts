@@ -327,7 +327,7 @@ try {await startServer();process.exit(1);}catch(error){console.log(error.name+':
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-test('a timer fire under files hands its admitted start to a detached trigger execute', async () => {
+test('a timer fire under files hands its admitted start to a detached start execute', async () => {
   const f = fixture();
   writeFileSync(
     join(f.project, '.archon/workflows/timer.yaml'),

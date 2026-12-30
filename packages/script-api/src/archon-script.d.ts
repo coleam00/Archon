@@ -2967,8 +2967,10 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
           readonly receiptId?: string;
+          readonly startId?: string;
         };
         readonly refused?: ReadonlyArray<{
+          readonly startId?: string;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
@@ -3038,6 +3040,7 @@ declare module 'archon:script' {
       } | null;
     }>;
     readonly withdrawn: ReadonlyArray<{
+      readonly startId: string | null;
       readonly receiptId: string;
       readonly bindingId: string;
       readonly workflow: string | null;
@@ -3105,6 +3108,7 @@ declare module 'archon:script' {
       } | null;
     }>;
     readonly held: ReadonlyArray<{
+      readonly startId: string | null;
       readonly receiptId: string;
       readonly bindingId: string;
       readonly hostId: string | null;
@@ -3112,6 +3116,7 @@ declare module 'archon:script' {
       readonly receivedAt: string;
     }>;
     readonly preparing: ReadonlyArray<{
+      readonly startId: string | null;
       readonly receiptId: string;
       readonly bindingId: string;
       readonly hostId: string | null;
@@ -3540,8 +3545,10 @@ declare module 'archon:script' {
         readonly bindingId: string;
         readonly workflow: string;
         readonly receiptId?: string;
+        readonly startId?: string;
       };
       readonly refused?: ReadonlyArray<{
+        readonly startId?: string;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
@@ -3585,6 +3592,7 @@ declare module 'archon:script' {
         readonly fix: string;
       }>;
       readonly refusedStarts?: ReadonlyArray<{
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -3599,6 +3607,7 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
           readonly receiptId?: string;
+          readonly startId?: string;
         };
         readonly fileSetting?: {
           readonly setting: string;
@@ -3729,6 +3738,7 @@ declare module 'archon:script' {
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
       readonly start: {
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -3743,6 +3753,7 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
           readonly receiptId?: string;
+          readonly startId?: string;
         };
         readonly fileSetting?: {
           readonly setting: string;
@@ -3827,6 +3838,7 @@ declare module 'archon:script' {
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
       readonly start: {
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -3996,6 +4008,7 @@ declare module 'archon:script' {
       };
       readonly starts: ReadonlyArray<{
         readonly kind: 'trigger';
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string | null;
@@ -4082,6 +4095,7 @@ declare module 'archon:script' {
       }>;
       readonly starts: ReadonlyArray<{
         readonly kind: 'trigger';
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string | null;
@@ -4489,6 +4503,7 @@ declare module 'archon:script' {
     } | {
       readonly type: 'degraded';
       readonly reason: 'held_start_unplaced';
+      readonly startId: string | null;
       readonly receiptId: string;
       readonly workflow: string | null;
       readonly message: string;
@@ -4763,8 +4778,10 @@ declare module 'archon:script' {
             readonly bindingId: string;
             readonly workflow: string;
             readonly receiptId?: string;
+            readonly startId?: string;
           };
           readonly refused?: ReadonlyArray<{
+            readonly startId?: string;
             readonly receiptId: string;
             readonly bindingId: string;
             readonly workflow: string;
@@ -4834,6 +4851,7 @@ declare module 'archon:script' {
         } | null;
       }>;
       readonly withdrawn: ReadonlyArray<{
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string | null;
@@ -4901,6 +4919,7 @@ declare module 'archon:script' {
         } | null;
       }>;
       readonly held: ReadonlyArray<{
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -4908,6 +4927,7 @@ declare module 'archon:script' {
         readonly receivedAt: string;
       }>;
       readonly preparing: ReadonlyArray<{
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -5336,8 +5356,10 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
           readonly receiptId?: string;
+          readonly startId?: string;
         };
         readonly refused?: ReadonlyArray<{
+          readonly startId?: string;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
@@ -5381,6 +5403,7 @@ declare module 'archon:script' {
           readonly fix: string;
         }>;
         readonly refusedStarts?: ReadonlyArray<{
+          readonly startId: string | null;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly hostId: string | null;
@@ -5395,6 +5418,7 @@ declare module 'archon:script' {
             readonly bindingId: string;
             readonly workflow: string;
             readonly receiptId?: string;
+            readonly startId?: string;
           };
           readonly fileSetting?: {
             readonly setting: string;
@@ -5525,6 +5549,7 @@ declare module 'archon:script' {
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
         readonly start: {
+          readonly startId: string | null;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly hostId: string | null;
@@ -5539,6 +5564,7 @@ declare module 'archon:script' {
             readonly bindingId: string;
             readonly workflow: string;
             readonly receiptId?: string;
+            readonly startId?: string;
           };
           readonly fileSetting?: {
             readonly setting: string;
@@ -5623,6 +5649,7 @@ declare module 'archon:script' {
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
         readonly start: {
+          readonly startId: string | null;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly hostId: string | null;
@@ -5792,6 +5819,7 @@ declare module 'archon:script' {
         };
         readonly starts: ReadonlyArray<{
           readonly kind: 'trigger';
+          readonly startId: string | null;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string | null;
@@ -5878,6 +5906,7 @@ declare module 'archon:script' {
         }>;
         readonly starts: ReadonlyArray<{
           readonly kind: 'trigger';
+          readonly startId: string | null;
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string | null;
@@ -6285,6 +6314,7 @@ declare module 'archon:script' {
       } | {
         readonly type: 'degraded';
         readonly reason: 'held_start_unplaced';
+        readonly startId: string | null;
         readonly receiptId: string;
         readonly workflow: string | null;
         readonly message: string;

@@ -16,6 +16,7 @@ import {
   type HoldAllow,
   type HoldUntil,
 } from '@archon/workflows/schemas/hold';
+import { startText } from '@archon/workflows/start-commands';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
@@ -67,7 +68,7 @@ function openedLines(
     ...result.stillHeld.map(
       start =>
         `Still held: ${start.workflow ?? '(unreadable)'} ${
-          start.kind === 'trigger' ? `receipt ${start.receiptId}` : `request ${start.requestId}`
+          start.kind === 'trigger' ? startText(start) : `start ${start.requestId}`
         }, by ${describeHolds(start.holds)}.`
     ),
   ];

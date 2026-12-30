@@ -13,6 +13,7 @@ import {
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import { executeStartCommand } from '@archon/workflows/start-commands';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
 import {
@@ -108,7 +109,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       if (item.start !== undefined)
         return [
           lead,
-          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+          `start it: ${executeStartCommand(item.start.requestId, item.start.hostId)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       return [lead, ownerLostMoves(run.id, item.observedStatus, item.stopRequested !== undefined)];
     }

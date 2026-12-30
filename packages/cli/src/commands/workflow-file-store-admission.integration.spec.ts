@@ -9,7 +9,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { triggerCommand } from './trigger';
+import { startCommand } from './start';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
   fixture,
@@ -75,13 +75,13 @@ test('a sub-run whose parent holds no slot on its resource waits for one', async
     return handed;
   };
   // Both are admitted: `orchestrate` declares no resource. Their executors then run side by
-  // side here, as two detached `trigger execute` processes would.
+  // side here, as two detached `start execute` processes would.
   const held = await start('held');
   const orchestrate = await start('orchestrate');
   let ranBeforeRelease = true;
   const result = await inProcess(async host => {
     const execute = ({ requestId, hostId }: { requestId: string; hostId: string }) =>
-      triggerCommand(host, 'execute', [requestId], { host: hostId });
+      startCommand(host, 'execute', [requestId], { host: hostId });
     const holding = execute(held);
     let orchestrated: Promise<unknown> | undefined;
     try {

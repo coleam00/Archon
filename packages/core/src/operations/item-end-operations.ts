@@ -19,6 +19,7 @@ import {
   type ItemEnd,
 } from '@archon/workflows/schemas/item-end';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -79,6 +80,7 @@ export const itemEndRefusals = refusalSet({
  */
 const endedRefusedStartSchema = z.object({
   ref: z.string(),
+  startId: startIdSchema,
   receiptId: z.string(),
   bindingId: z.string(),
   /** Null when its stored intent does not read. */
@@ -118,8 +120,9 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
     // After it, the store lists none, since the end holds over each of them.
     const refusedStarts = (await store.listRefusedStarts())
       .filter(start => start.item?.id === found.item.id)
-      .map(({ receiptId, bindingId, workflow, refusedAt }) => ({
+      .map(({ startId, receiptId, bindingId, workflow, refusedAt }) => ({
         ref: refusedStartRef(receiptId, bindingId),
+        startId,
         receiptId,
         bindingId,
         workflow,

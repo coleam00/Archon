@@ -41,7 +41,7 @@ export interface CliWorkflowExecution {
 }
 
 /**
- * `executorHost` is set only in a `trigger execute --host <hostId>` process: a drain of
+ * `executorHost` is set only in a `start execute --host <hostId>` process: a drain of
  * that host handed it its run, so its run end drains that host too, beside the hosts the
  * install covers (`installHosts`). No other process has a host of its own here.
  */
@@ -102,7 +102,7 @@ async function serveGitCredentials(
 /**
  * Start the starts this process wrote, each on the host its binding names, as `trigger fire`
  * starts its receipt: only these receipts are prepared, so other work on a host waits for its
- * drain. Each admitted run starts in its own detached `trigger execute` process. A failure on
+ * drain. Each admitted run starts in its own detached `start execute` process. A failure on
  * one host does not keep the others from starting; the runs started and the failures are returned.
  */
 export async function startWrittenStarts(
@@ -151,7 +151,7 @@ export async function startWrittenStarts(
  */
 export function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
+  operation: 'start_retry' | 'trigger_retry_hand_off' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const { failures } = await startWrittenStarts(host, written);
@@ -169,7 +169,7 @@ export function startedHere(
     const unrecorded = unrecordedFaults(failures);
     if (unrecorded.length > 0)
       throw new Error(
-        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon trigger inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
+        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon start inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
       );
   };
 }

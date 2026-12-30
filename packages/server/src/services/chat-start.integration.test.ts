@@ -208,7 +208,7 @@ test("a workflow committed only on the checkout's branch is refused, and the ref
   expect(refusal).toContain("workflow 'feat'");
   expect(refusal).toContain("base branch as fetched, with the checkout's uncommitted files on top");
   expect(refusal).toContain('a workflow committed only on another branch is not seen');
-  expect(refusal).toContain('archon trigger inspect');
+  expect(refusal).toContain('archon start inspect');
   expect(chat.started).toEqual([]);
   expect(await runsOf('feat')).toEqual([]);
 }, 60_000);

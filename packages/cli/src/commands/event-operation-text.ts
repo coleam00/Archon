@@ -54,7 +54,7 @@ function lastTimeText({ standing, recordedAt, receiptId }: ListedClockRule['last
   if (standing === 'owed') return 'not started';
   return recordedAt === null
     ? 'started by hand'
-    : `start recorded ${recordedAt} (archon trigger inspect ${receiptId})`;
+    : `start recorded ${recordedAt} (archon start inspect ${receiptId})`;
 }
 
 const clockLines = ({ bindingId, workflow, timeZone, next, last, file }: ListedClockRule) => [

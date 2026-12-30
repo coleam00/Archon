@@ -239,36 +239,9 @@ const triggerCommands: HelpEntry[] = [
       },
     ],
   },
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'inspect',
-    spec: 'trigger inspect <receipt-or-request-id> [--json]',
-    description: 'Show causal receipt, disposition, blockers, and recovery guidance',
-    prints: `${ONE_DOCUMENT} the receipt or the request with its run and what blocks it${ON_FAILURE}`,
-  },
   operationEntry(
-    'triggerRetry',
-    "Start a refused start again once its cause is fixed (--receipt), or every message a rule refused for one fault (--same-fault), or finish a stopped run's hand-off once its trigger files read (--ref)"
-  ),
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'execute',
-    spec: 'trigger execute <request-id> --host <host-id>',
-    description: 'Explicitly claim and execute an admitted pending request',
-    prints: 'the output of the run, until it ends',
-    scopedFlags: [
-      { spec: '--host <host-id>', description: "The request's execution host (required)" },
-    ],
-  },
-  operationEntry(
-    'triggerWithdraw',
-    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
-  ),
-  operationEntry(
-    'triggerRecoverPreparation',
-    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+    'triggerRetryHandOff',
+    "Finish a stopped run's hand-off once the trigger files it could not read when it completed read again"
   ),
   {
     kind: 'command',
@@ -291,6 +264,39 @@ const triggerCommands: HelpEntry[] = [
     description: 'Print the Archon user ID to use as a binding runAsUserId',
     prints: `${ONE_DOCUMENT} the user and the install's trigger host${ON_FAILURE}`,
   },
+];
+
+const startCommands: HelpEntry[] = [
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'inspect',
+    spec: 'start inspect <start-or-receipt-id> [--json]',
+    description:
+      'Show where a start stands, what it recorded, what blocks it and how to recover it',
+    prints: `${ONE_DOCUMENT} the start with its request and run, or the receipt with every start it made${ON_FAILURE}`,
+  },
+  operationEntry(
+    'startRetry',
+    'Start a refused start again once its cause is fixed, or every message a rule refused for one fault (--same-fault)'
+  ),
+  operationEntry(
+    'startWithdraw',
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
+  ),
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'execute',
+    spec: 'start execute <start-id> --host <host-id>',
+    description: 'Run an admitted start that no process runs',
+    prints: 'the output of the run, until it ends',
+    scopedFlags: [{ spec: '--host <host-id>', description: "The start's host (required)" }],
+  },
+  operationEntry(
+    'startRecoverPreparation',
+    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+  ),
 ];
 
 export const operatorHelp: HelpGroup = {
@@ -349,6 +355,7 @@ export const operatorHelp: HelpGroup = {
       'Start configured workflows and inspect durable resource admission',
       triggerCommands
     ),
+    groupEntry('start', 'Inspect, retry, withdraw or run one start by its id', startCommands),
     groupEntry(
       'event',
       'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
@@ -507,5 +514,5 @@ export const operatorHelp: HelpGroup = {
       ],
     },
   ],
-  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands],
+  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands, ...startCommands],
 };

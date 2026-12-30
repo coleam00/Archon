@@ -49,6 +49,7 @@ import { describeSqlItemStopPreservationConformance } from './item-stop-preserva
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
+import { describeSqlStartProjectConformance } from './start-project.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -567,6 +568,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopHandOffConformance(makeHarness);
   describeSqlRefusedRestartStopConformance(makeHarness);
   describeSqlFoldedRefusedStartConformance(makeHarness);
+  describeSqlStartProjectConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
@@ -1047,7 +1049,10 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         ]
       );
       const { acceptStartReceipt } = await import('./start-receipt-writes');
-      const accepted = acceptStartReceipt(redelivery, async () => project);
+      const accepted = acceptStartReceipt(redelivery, async () => ({
+        id: CONFORMANCE_CODEBASE_ID,
+        key: project,
+      }));
       for (let tries = 0; tries < 200; tries++) {
         const waiting = await harness.db.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM pg_stat_activity

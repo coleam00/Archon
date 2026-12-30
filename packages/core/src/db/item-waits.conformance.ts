@@ -149,9 +149,13 @@ export function wakeReceipt(
   };
 }
 
+/** The project a start's folder is in, as the receipt writes read it. */
+const projectAt = (key: string | null) =>
+  key === null ? null : { id: CONFORMANCE_CODEBASE_ID, key };
+
 async function acceptStartReceiptFor(receipt: SourceReceiptAcceptance, project: string | null) {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return acceptStartReceipt(receipt, async () => project);
+  return acceptStartReceipt(receipt, async () => projectAt(project));
 }
 
 export async function accept(
@@ -159,7 +163,7 @@ export async function accept(
   project: string | null
 ): Promise<string> {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return (await acceptStartReceipt(receipt, async () => project, wakes)).receiptId;
+  return (await acceptStartReceipt(receipt, async () => projectAt(project), wakes)).receiptId;
 }
 
 /**
@@ -363,7 +367,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(
         await acceptStartReceipt(
           { ...delivery, receipt: { ...delivery.receipt, id: randomUUID() } },
-          async () => project
+          async () => projectAt(project)
         )
       ).toEqual({ receiptId: id, replay: true });
       // Another delivery for the same wait finds the set met and starts nothing.

@@ -99,6 +99,7 @@ async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
+    startId: 'request-1',
     receiptId: 'receipt-1',
     workflowName: run.workflow_name,
     status: 'queued',
@@ -564,6 +565,7 @@ async function followReceipts(
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
+    startId: 'request-1',
     receiptId: 'receipt-1',
     workflowName: 'slotted',
     ...standing,
@@ -581,15 +583,15 @@ test.each<[string, Standing]>([
   expect(await followReceipts(standing, [queuedAs('request-1')], interrupt)).toEqual({
     code: 130,
     lines: [
-      'Stopped following; start request-1 is still queued. Withdraw it with: archon trigger withdraw --request request-1',
+      'Stopped following; start request-1 is still queued. Withdraw it with: archon start withdraw --start request-1',
     ],
   });
 });
 
 const KEEPS_WAITING =
-  'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1, or withdraw it with: archon trigger withdraw --request receipt-1';
+  'Stopped following; the start keeps waiting for its host. Inspect it: archon start inspect request-1, or withdraw it with: archon start withdraw --start request-1';
 const SENT_BACK =
-  'Start request-1 was sent back from the queue to be prepared again; still following it.';
+  'The start was sent back from the queue to be prepared again; still following it.';
 
 test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow', async () => {
   const pending = { status: 'pending', runId: null } as const;
@@ -601,7 +603,7 @@ test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow'
 
 test('follows a start sent back to preparation to the run it becomes, and exits with its result', async () => {
   const run = makeContinuationRun({
-    id: 'request-2',
+    id: 'request-1',
     status: 'failed',
     output_root: join(home, 'workspaces', 'acme', 'web'),
   });
@@ -609,34 +611,18 @@ test('follows a start sent back to preparation to the run it becomes, and exits 
     queuedAs('request-1'),
     NOT_PREPARED,
     NOT_PREPARED,
-    queuedAs('request-2'),
-    queuedAs('request-2'),
-    admittedAs('request-2'),
+    queuedAs('request-1'),
+    queuedAs('request-1'),
+    admittedAs('request-1'),
   ];
   const getWorkflowRun = async (id: string) => (id === run.id ? run : null);
   expect(await followReceipts(QUEUED, receipts, undefined, { getWorkflowRun })).toEqual({
     code: 1,
-    lines: [
-      SENT_BACK,
-      'Start request-1 is queued again as request-2.',
-      'Workflow run request-2 failed. Inspect it: archon workflow get request-2',
-    ],
+    lines: [SENT_BACK, 'Workflow run request-1 failed. Inspect it: archon workflow get request-1'],
   });
 });
 
-test('names the new id when a start was sent back and queued again between two polls', async () => {
-  const { lines } = await followReceipts(
-    QUEUED,
-    [queuedAs('request-1'), queuedAs('request-2')],
-    interrupt
-  );
-  expect(lines).toEqual([
-    'Start request-1 is queued again as request-2.',
-    expect.stringContaining('start request-2 is still queued'),
-  ]);
-});
-
-test('names the receipt when Ctrl-C stops the follow of a start that was sent back', async () => {
+test('names the start when Ctrl-C stops the follow of a start that was sent back', async () => {
   expect(await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED], interrupt)).toEqual({
     code: 130,
     lines: [SENT_BACK, KEEPS_WAITING],

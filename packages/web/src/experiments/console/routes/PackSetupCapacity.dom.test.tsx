@@ -228,6 +228,7 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     drainedHosts: [],
     refusedStarts: [
       {
+        startId: 'start-1',
         receiptId: 'r-1',
         bindingId: 'timer',
         hostId: 'server-host',

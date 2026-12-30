@@ -119,7 +119,8 @@ describe('a binding start fired from a scrubbed node', () => {
         default_branch: defaultBranch,
         repository_url: 'https://github.com/acme/project',
       } as Codebase,
-      onItem
+      onItem,
+      null
     ).then(captured => captured.source);
 
   const scrubCaller = (): void => {
@@ -374,6 +375,7 @@ describe('a binding start fired from a scrubbed node', () => {
         default_branch: 'missing',
         repository_url: null,
       } as Codebase,
+      null,
       null
     ).catch((caught: unknown) => caught);
 
@@ -435,6 +437,7 @@ describe('a binding start whose workflow pins itself in place on the base', () =
         default_branch: 'dev',
         repository_url: null,
       } as Codebase,
+      null,
       null
     );
 

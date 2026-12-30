@@ -162,6 +162,8 @@ export type ItemStart =
     }
   | {
       phase: 'unprepared';
+      /** The id it was recorded with; null for one an older binary recorded. */
+      startId: string | null;
       receiptId: string;
       bindingId: string;
       workflow: string | null;

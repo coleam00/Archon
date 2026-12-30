@@ -1651,6 +1651,7 @@ function refuseObservedStart(fault?: Error): void {
     refused = true;
     drained.startRefused?.(
       refusedStartFields({
+        startId: null,
         receiptId: 'woken',
         bindingId: 'build',
         hostId: 'build-host',
@@ -1686,7 +1687,7 @@ async function watchObservedStart(): Promise<void> {
   );
 }
 
-const RETRY_WOKEN = 'archon trigger retry --receipt woken --binding build';
+const RETRY_WOKEN = 'archon start retry --start woken --binding build';
 const drainLines = () => output.filter(line => 'drain' in (line as object));
 
 test('a start an observed host refused is reported with its retry, and its host is not drained again', async () => {

@@ -106,7 +106,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       if (refusal.problem !== undefined) expect(text).toContain(refusal.problem);
       expect(text).toContain('start it again here');
       expect(text).not.toContain('runStart');
-      expect(text).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+      expect(text).toContain(`archon start inspect ${String(written[0]?.receipt.id)}`);
       expect(options).toEqual({ segment: 'new' });
       expect(onRunStarted).not.toHaveBeenCalled();
     }
@@ -145,7 +145,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
 
     const text = String(platform.sendMessage.mock.calls[0]?.[1]);
     expect(text).toStartWith(problem);
-    expect(text).toContain('archon trigger inspect');
+    expect(text).toContain('archon start inspect');
     expect(text).not.toContain('Ask the assistant');
   });
 
@@ -155,7 +155,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     const [conversationId, notice, options] = platform.sendMessage.mock.calls[0] ?? [];
     expect(conversationId).toBe('conv-1');
     expect(notice).toContain('a hold may keep it');
-    expect(notice).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+    expect(notice).toContain(`archon start inspect ${String(written[0]?.receipt.id)}`);
     expect(options).toEqual({ segment: 'new' });
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('pending');
   });

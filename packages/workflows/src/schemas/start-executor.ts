@@ -6,7 +6,7 @@ import { z } from 'zod';
  * the only proof that a process is executing this start. `unowned`: the run is still
  * pending and nothing can be running it, because its hand-off recorded that it started
  * nothing or the process it was handed to no longer exists on this host;
- * `archon trigger execute <requestId> --host <hostId>` runs it once. `unknown`: this process
+ * `archon start execute <startId> --host <hostId>` runs it once. `unknown`: this process
  * cannot tell, because nothing was recorded yet, the recorded process is on another host or
  * user, or a process holds the recorded pid but does not answer as this run's owner (an
  * executor still booting, or another process that reused the pid). Elapsed time is never

@@ -1,5 +1,5 @@
 /**
- * `archon trigger retry` of an event its source refused while mapping it: the message Archon kept
+ * `archon start retry` of an event its source refused while mapping it: the message Archon kept
  * (`IStartWithdrawalStore.keptMessage`) is mapped again by its source and binding as their files
  * are now, and takes the way a redelivery takes (`redeliverMappingRefusals`), so a retry and a
  * resend of one message make one start between them. One message by its receipt, or with
@@ -173,7 +173,7 @@ async function withoutMessage(
 }
 
 /** What a retry did with one message of an entry. */
-export type MessageRetry = { receiptId: string } & (
+export type MessageRetry = { startId: string | null; receiptId: string } & (
   | { retried: RetriedStart }
   | { notStarted: string }
 );
@@ -196,17 +196,20 @@ export async function retrySameFault(
   const { bindingId, receiptIds } = entry;
   const messages: MessageRetry[] = [];
   for (const receiptId of receiptIds) {
+    let startId: string | null = null;
     try {
       const refused = await store.getStartReceipt(receiptId);
       if (refused === null) throw new Error('its receipt is gone');
+      startId = refused.bindings.find(entry => entry.bindingId === bindingId)?.startId ?? null;
       const result = await retryKept(refused, bindingId);
       messages.push({
+        startId,
         receiptId,
         ...(result.kind === 'retried' ? { retried: result } : { notStarted: notStarted(result) }),
       });
     } catch (error) {
       log.error({ err: error as Error, receiptId, bindingId }, 'kept_message_retry_failed');
-      messages.push({ receiptId, notStarted: (error as Error).message });
+      messages.push({ startId, receiptId, notStarted: (error as Error).message });
     }
   }
   return { bindingId, messages };

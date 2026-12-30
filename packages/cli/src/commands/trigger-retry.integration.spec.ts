@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry`, through the CLI's operation dispatch: a stage the answered asks
+ * `archon start retry`, through the CLI's operation dispatch: a stage the answered asks
  * would have started, refused at the hand-off because the asking run left its worktree on
  * another branch, is started again from its receipt once the branch is fixed, with the inputs
  * its binding maps. Real git and SQLite; every command and every start it hands off run in
@@ -22,6 +22,7 @@ import {
   type Fixture,
 } from '../test-support/checkout-handoff-fixture';
 import { route } from '../test-support/cli-route';
+import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
 
@@ -98,7 +99,7 @@ const requestLimits = (fixture: Fixture, receiptId: string) =>
 
 const retry = (fixture: Fixture, receipt: string, binding?: string) =>
   fixture.cli(route.retry, [
-    ...['trigger', 'retry', '--receipt', receipt],
+    ...['start', 'retry', '--start', receipt],
     ...(binding === undefined ? [] : ['--binding', binding]),
   ]);
 
@@ -154,7 +155,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     });
     expect(second.refusal).toContain('checkout_refused');
     expect(second.preparation_error).toContain("'astray'");
-    expect(again.stderr).toContain(`archon trigger retry --receipt ${second.id}`);
+    expect(again.stderr).toContain(`archon start retry --start ${startIdOf(fixture, second.id)}`);
     const stopped = metadata(runs(fixture)[0]).item_stopped as {
       refused: { receiptId: string }[];
     };
@@ -202,7 +203,9 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // One retry prepares at most one start: retrying the same receipt replays it.
     const replayed = await retry(fixture, second.id);
     expect(replayed.exitCode, replayed.stderr).toBe(0);
-    expect(replayed.stdout).toContain(`already started again as ${third?.id ?? ''}`);
+    expect(replayed.stdout).toContain(
+      `already started again as start ${startIdOf(fixture, third?.id)}`
+    );
     expect((await settledRuns(fixture, 3)).length).toBe(3);
     expect(receipts(fixture).length).toBe(3);
     // The refused receipts keep what they recorded.
@@ -387,9 +390,7 @@ describe('a receipt that refused several bindings', () => {
 
     const ambiguous = await retry(fixture, id);
     expect(ambiguous.exitCode).toBe(2);
-    expect(ambiguous.stderr).toContain(
-      `archon trigger retry --receipt ${id} --binding <binding-id>`
-    );
+    expect(ambiguous.stderr).toContain(`archon start retry --start ${id} --binding <binding-id>`);
     const unknown = await retry(fixture, id, 'b-3');
     expect(unknown.exitCode).toBe(2);
     expect(unknown.stderr).toContain('has no such binding');
@@ -404,7 +405,7 @@ describe('a receipt that refused several bindings', () => {
     expect(named.stderr).not.toContain('fire the binding');
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
     // The receipt is a flag: a positional is refused, not read as the receipt.
-    const positional = await fixture.cli(route.retry, ['trigger', 'retry', id]);
+    const positional = await fixture.cli(route.retry, ['start', 'retry', id]);
     expect(positional.exitCode).not.toBe(0);
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
   });

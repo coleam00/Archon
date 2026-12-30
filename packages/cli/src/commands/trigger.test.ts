@@ -75,6 +75,8 @@ describe('the item of a fire that has no install to read', () => {
 
 describe('the refused bindings trigger list offers a retry for', () => {
   const refused = (receiptId: string, retriedBy: string | null): StartBindingInspection => ({
+    startId: `start-of-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b-1',
     bindingRevision: 'rev',
@@ -101,16 +103,17 @@ describe('the refused bindings trigger list offers a retry for', () => {
   });
 
   test('offers no retry on a refusal a retry already took on, and names that retry', () => {
-    expect(refusedBindingsOf('r-1', [refused('r-1', 'r-2')])).toMatchObject([
+    expect(refusedBindingsOf([refused('r-1', 'r-2')])).toMatchObject([
       { bindingId: 'b-1', retry: null, retriedBy: 'r-2' },
     ]);
   });
 
   test('offers the retry on the newest refusal in the chain', () => {
-    expect(refusedBindingsOf('r-2', [refused('r-2', null)])).toMatchObject([
+    expect(refusedBindingsOf([refused('r-2', null)])).toMatchObject([
       {
+        startId: 'start-of-r-2',
         bindingId: 'b-1',
-        retry: 'archon trigger retry --receipt r-2 --binding b-1',
+        retry: 'archon start retry --start start-of-r-2',
         retriedBy: null,
       },
     ]);

@@ -244,11 +244,16 @@ describe('workflow run API wait metadata', () => {
       return workflowRunDetailSchema.parse(await response.json()).run.open_restart;
     };
     expect(await openRestartOf()).toBeUndefined();
-    const open = { receiptId: 'receipt-1', status: 'queued', runId: 'queued-1' } as const;
+    const open = {
+      startId: 'queued-1',
+      receiptId: 'receipt-1',
+      status: 'queued',
+      runId: 'queued-1',
+    } as const;
     mockOpenRestarts.mockImplementationOnce(async ids => new Map(ids.map(id => [id, open])));
     expect(await openRestartOf()).toEqual({
       ...open,
-      withdrawCommand: 'archon trigger withdraw --request queued-1',
+      withdrawCommand: 'archon start withdraw --start queued-1',
     });
   });
 

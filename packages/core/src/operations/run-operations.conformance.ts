@@ -10,7 +10,7 @@ import {
   CONTAINER_ISOLATION_MARKER,
   EXECUTION_OWNER_METADATA_KEY,
 } from '@archon/workflows/schemas/run-metadata';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawCommand } from '@archon/workflows/start-commands';
 import { type RunLiveOwner, startRunLiveOwner } from '../services/run-live-owner';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { invokeOperation } from './operation';
@@ -197,7 +197,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       await start();
       const queued = await start();
       const message = await messageOf(queued);
-      for (const said of ['is queued', 'triggerWithdraw', withdrawCommand(queued)])
+      for (const said of ['is queued', 'startWithdraw', withdrawCommand({ startId: queued })])
         expect(message).toContain(said);
       for (const unsaid of ['No run has id', 'queued-workflow', resource, 'conformance'])
         expect(message).not.toContain(unsaid);

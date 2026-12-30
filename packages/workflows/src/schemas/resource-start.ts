@@ -114,7 +114,7 @@ export const OPERATOR_START_BINDING_ID = 'operator-start';
 
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
- * start with one has a recorded run: `archon trigger retry` rebuilds it from its trigger file.
+ * start with one has a recorded run: `archon start retry` rebuilds it from its trigger file.
  */
 export function formOfSource(
   source: string | undefined
@@ -297,7 +297,7 @@ export const sourceReceiptInputSchema = z
     itemKey: itemKeySchema.optional(),
     /** Give `itemKey` priority when the receipt is first accepted (`trigger fire --priority`). */
     priority: z.literal(true).optional(),
-    /** The refused receipt this one retries (`archon trigger retry`). */
+    /** The refused receipt this one retries (`archon start retry`). */
     retries: z.string().uuid().optional(),
     /**
      * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one

@@ -44,6 +44,6 @@ export function mappingFaultText(fault: MappingFault): string {
     case 'checkout':
       return 'its checkout needs a pull request, and the message names none';
     case 'unnamed':
-      return 'the source did not say which field; read it with archon trigger inspect';
+      return 'the source did not say which field; read it with archon start inspect';
   }
 }

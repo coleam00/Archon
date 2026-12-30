@@ -17,6 +17,7 @@ import {
   readResourceStartOrigin,
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
+import type { StartPlace } from '../workflows/start-project';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { answererColumns } from './item-act';
@@ -191,39 +192,42 @@ export async function closeAbandonedFailures(
 }
 
 interface WithdrawnRow {
+  start_id: string | null;
   receipt_id: string;
   binding_id: string;
   received_at: string | Date;
 }
 
 /** Exported for the index test. */
-export const withdrawnBindingsSql = `SELECT CAST(b.receipt_id AS TEXT) AS receipt_id, b.binding_id, b.intent, r.received_at
+export const withdrawnBindingsSql = `SELECT CAST(b.receipt_id AS TEXT) AS receipt_id, b.binding_id, b.start_id, b.codebase_id, b.intent, r.received_at
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.withdrawn_at IS NOT NULL AND COALESCE(b.item_key, r.item_key) = $1`;
 
 /**
- * The withdrawn starts on item `itemId`, oldest first. One its binding records names only a key, so its
- * checkout says which project it was in (`projectKeyOf`, null when it has none), as for a held one.
+ * The withdrawn starts on item `itemId`, oldest first. One its binding records names only a key, so
+ * `projectKeyOf` says which project it was in (null when it has none), as for a held one.
  */
 async function listWithdrawnItemStarts(
   itemId: string,
-  projectKeyOf: (cwd: string) => Promise<string | null>
+  projectKeyOf: (place: StartPlace) => Promise<string | null>
 ): Promise<WithdrawnItemStart[]> {
   const item = await getItem(itemId);
   if (!item) return [];
   const db = getDatabase();
-  const onBindings = await db.query<WithdrawnRow & { intent: unknown }>(withdrawnBindingsSql, [
-    item.key,
-  ]);
+  const onBindings = await db.query<WithdrawnRow & { intent: unknown; codebase_id: string | null }>(
+    withdrawnBindingsSql,
+    [item.key]
+  );
   const queued = await db.query<WithdrawnRow & { launch: unknown }>(
-    `SELECT CAST(q.receipt_id AS TEXT) AS receipt_id, q.binding_id, q.launch, r.received_at
+    `SELECT CAST(q.id AS TEXT) AS start_id, CAST(q.receipt_id AS TEXT) AS receipt_id, q.binding_id, q.launch, r.received_at
        FROM remote_agent_resource_start_requests q
        JOIN remote_agent_start_receipts r ON r.id = q.receipt_id
       WHERE q.item_id = $1 AND q.status = 'withdrawn'`,
     [item.id]
   );
   const listed = (row: WithdrawnRow, workflow: string | null): WithdrawnItemStart => ({
+    startId: row.start_id,
     receiptId: row.receipt_id,
     bindingId: row.binding_id,
     workflow,
@@ -232,14 +236,15 @@ async function listWithdrawnItemStarts(
   const withdrawn = queued.rows.map(row => listed(row, storedWorkflowName(row.launch)));
   for (const row of onBindings.rows) {
     const intent = heldIntent(row.intent);
-    if (intent !== null && (await projectKeyOf(intent.cwd)) === item.projectKey)
-      withdrawn.push(listed(row, intent.workflow));
+    const place = { codebaseId: row.codebase_id, cwd: intent?.cwd ?? null };
+    if ((await projectKeyOf(place)) === item.projectKey)
+      withdrawn.push(listed(row, intent?.workflow ?? null));
   }
   return withdrawn.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
 }
 
 export const createStartWithdrawals = (
-  projectKeyOf: (cwd: string) => Promise<string | null>
+  projectKeyOf: (place: StartPlace) => Promise<string | null>
 ): IStartWithdrawalStore => ({
   withdrawQueuedResourceStart,
   withdrawStartBinding,

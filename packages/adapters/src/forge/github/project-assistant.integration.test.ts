@@ -643,5 +643,5 @@ test('a refused start keeps its cause and next step on a thread, without the ser
       'Cannot create worktree at [archon-home]/workspaces/wt: something already occupies this path'
     ),
   ]);
-  expect(posted[0]).toContain('archon trigger inspect');
+  expect(posted[0]).toContain('archon start inspect');
 });

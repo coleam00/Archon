@@ -1,6 +1,6 @@
 /**
  * An operator's grant of one more start past the start limit that refused a start
- * (`archon trigger retry --grant`), and what it needs: a refusal that still stops its item
+ * (`archon start retry --grant`), and what it needs: a refusal that still stops its item
  * (`RefusalStanding`, which the SQL store's `refusalStanding` decides).
  */
 import type { ItemAct } from './item-act';

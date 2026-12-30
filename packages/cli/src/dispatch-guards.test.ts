@@ -17,7 +17,7 @@ describe('rejectInDryRun', () => {
     'project add',
     'trigger add',
     'trigger drain',
-    'trigger execute',
+    'start execute',
     'trigger remove',
     'trigger schedule install',
     'trigger schedule remove',

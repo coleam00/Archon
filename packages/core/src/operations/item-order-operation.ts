@@ -8,7 +8,7 @@
  * receipt for the same file. Unlike a fire, an order refuses an item that is already in work.
  */
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { projectKeyForCodebase } from '@archon/paths';
+import { storageKeyToRecord } from '@archon/paths';
 import { type ItemReadSource, readItem } from '@archon/workflows/item-read';
 import { itemInWork, itemStandingSchema } from '@archon/workflows/item-standing';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -21,8 +21,9 @@ import {
   ItemStartsMovedError,
   startStandingSchema,
 } from '@archon/workflows/schemas/start-acceptance';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { Codebase } from '../schemas/codebase';
 import {
@@ -85,12 +86,14 @@ export const itemOrderRefusals = refusalSet({
       message: z.string(),
       item: itemRefSchema,
       standing: itemStandingSchema.nullable(),
+      startId: startIdSchema.optional(),
       receiptId: z.string().optional(),
     }),
     z.object({ code: z.literal('binding_unusable'), message: z.string() }),
     z.object({
       code: z.literal('refused'),
       message: z.string(),
+      startId: startIdSchema,
       receiptId: z.string(),
       reason: z.string(),
       refusal: bindingRefusalSchema.optional(),
@@ -132,7 +135,7 @@ export const itemOrderRefusals = refusalSet({
     item_open: {
       kind: 'conflict',
       meaning:
-        'The item is already in work. standing says where it stands, and receiptId names a start on it that still waits to be prepared. The message says what frees the item.',
+        'The item is already in work. standing says where it stands, and startId and receiptId name a start on it that still waits to be prepared. The message says what frees the item.',
     },
     binding_unusable: {
       kind: 'conflict',
@@ -167,12 +170,10 @@ async function openItem(
   );
   const preparing = (await source.store.listPreparingStarts()).find(
     ({ codebase, itemKey }) =>
-      itemKey === key &&
-      codebase !== null &&
-      projectKeyForCodebase(codebase, codebase.default_cwd) === projectKey
+      itemKey === key && codebase !== null && storageKeyToRecord(codebase) === projectKey
   );
   const read = await readItem(source, projectKey, key);
-  const waiting = (held ?? preparing)?.receiptId;
+  const waiting = held ?? preparing;
   return waiting !== undefined || (read !== null && itemInWork(read)) ? { read, waiting } : null;
 }
 
@@ -233,7 +234,9 @@ function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Ref
     message: itemOpenMessage({ item, project, cwd }, open),
     item,
     standing: open.read?.standing ?? null,
-    ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),
+    ...(open.waiting === undefined
+      ? {}
+      : { startId: open.waiting.startId, receiptId: open.waiting.receiptId }),
   };
 }
 
@@ -276,7 +279,11 @@ async function recordOrder(
 function refusalOfOrder(
   key: string,
   receiptId: string,
-  { start: { bindings }, refused }: { start: AttentionStart; refused?: RefusedStart }
+  {
+    startId,
+    start: { bindings },
+    refused,
+  }: { startId: string | null; start: AttentionStart; refused?: RefusedStart }
 ): Refusal | undefined {
   const [start] = bindings;
   const cause =
@@ -285,12 +292,13 @@ function refusalOfOrder(
       : refused;
   if (cause === undefined) return undefined;
   const again = start?.retryable
-    ? `retry it with ${operatorDeclarations.triggerRetry.name} (on the CLI: \`${refusalRetryCommand({ receipt: receiptId }, start.refusal)}\`)`
+    ? `retry it with ${operatorDeclarations.startRetry.name} (on the CLI: \`${refusalRetryCommand({ startId, receiptId }, start.refusal)}\`)`
     : 'order it again';
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
     message: `The order of item '${key}' was recorded and its start refused. Fix the cause, then ${again}. The cause: ${cause.reason}`,
+    startId,
     receiptId,
     ...cause,
   };

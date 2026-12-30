@@ -67,7 +67,7 @@ export type PrintedReceipt = {
     ownerId: string | null;
     requestStatus: string | null;
     disposition: { status: string; requestId: string } | null;
-    /** `trigger inspect` rejoins the fire's choices onto the intent it reads back. */
+    /** `start inspect` rejoins the fire's choices onto the intent it reads back. */
     intent?: { startOverrides?: unknown } | null;
   }[];
 };

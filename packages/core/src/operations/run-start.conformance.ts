@@ -129,6 +129,7 @@ export function runStartConformance(host: ConformanceHost): void {
     const startedAs = (workflowName: string, status: 'admitted' | 'queued'): SurfaceOutcome => ({
       ok: true,
       result: {
+        startId: expect.any(String),
         receiptId: expect.any(String),
         workflowName,
         status,
@@ -231,11 +232,17 @@ export function runStartConformance(host: ConformanceHost): void {
       const before = await host.store.getStartReceipt(receiptId);
       const bindingId = before?.bindings[0]?.bindingId ?? '';
 
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId })).toEqual({
         ok: true,
-        result: { receiptId, bindingId, source: 'not_captured', from: 'unprepared' },
+        result: {
+          startId: before?.bindings[0]?.startId,
+          receiptId,
+          bindingId,
+          source: 'not_captured',
+          from: 'unprepared',
+        },
       });
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      expect(await call('startWithdraw', { start: receiptId })).toEqual({
         ok: false,
         refusal: {
           code: 'not_queued',
@@ -303,7 +310,7 @@ export function runStartConformance(host: ConformanceHost): void {
     test('a workflow the project does not have is refused unknown_workflow', async () => {
       await project();
       expect(await call('runStart', { workflow: 'no-such-workflow', project: PROJECT })).toEqual(
-        refused('unknown_workflow', { receiptId: expect.any(String) })
+        refused('unknown_workflow', { startId: expect.any(String), receiptId: expect.any(String) })
       );
     });
 
@@ -311,7 +318,11 @@ export function runStartConformance(host: ConformanceHost): void {
       await project();
       const workflow = WORKFLOW;
       expect(await call('runStart', { workflow, project: PROJECT })).toEqual(
-        refused('missing_inputs', { receiptId: expect.any(String), inputs: ['note'] })
+        refused('missing_inputs', {
+          startId: expect.any(String),
+          receiptId: expect.any(String),
+          inputs: ['note'],
+        })
       );
     });
 
@@ -336,6 +347,7 @@ export function runStartConformance(host: ConformanceHost): void {
       for (const given of [{}, { message: '' }, { message: ' \n ' }, { inputs: { task: ' ' } }])
         expect(await call('runStart', { ...start, ...given })).toEqual(
           refused('missing_inputs', {
+            startId: expect.any(String),
             receiptId: expect.any(String),
             inputs: ['task'],
             message: text,
@@ -378,6 +390,7 @@ export function runStartConformance(host: ConformanceHost): void {
       await project();
       expect(await call('runStart', { workflow: ON_ITEM, project: PROJECT })).toEqual(
         refused('refused', {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           // The next step is the start as given, never a partial command; the cause comes last.
           message: expect.stringMatching(
@@ -421,6 +434,7 @@ export function runStartConformance(host: ConformanceHost): void {
       });
       expect(outcome).toEqual(
         refused('refused', {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           reason: expect.stringContaining('Container isolation is for folder projects'),
           refusal: expect.objectContaining({ reason: 'launch_preparation_failed' }),

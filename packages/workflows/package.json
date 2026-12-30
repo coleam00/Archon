@@ -45,6 +45,7 @@
     "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",
     "./attention-brief": "./src/attention-brief.ts",
+    "./start-commands": "./src/start-commands.ts",
     "./trigger-commands": "./src/trigger-commands.ts",
     "./failed-run-resume": "./src/failed-run-resume.ts",
     "./run-failed-text": "./src/run-failed-text.ts",

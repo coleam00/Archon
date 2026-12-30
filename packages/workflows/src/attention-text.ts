@@ -69,12 +69,13 @@ import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
 import { refusedMessagesLines } from './refused-messages-text';
 import {
-  drainCommand,
+  inspectStartCommand,
   recoverPreparationCommand,
-  retryCommand,
   retryLine,
+  type StartName,
   withdrawCommand,
-} from './trigger-commands';
+} from './start-commands';
+import { drainCommand, retryHandOffCommand } from './trigger-commands';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -194,7 +195,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
 
 /**
  * What starts refused before launch say, wherever they show: the causing stage's own output,
- * `workflow get`, the item read and attention. Each names its receipt for `trigger inspect`
+ * `workflow get`, the item read and attention. Each names its start for `start inspect`
  * and what moves it on (`retryOrRouteLine`); a restart's stop offers the restart.
  */
 export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
@@ -205,12 +206,11 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
     ...(isRestart(start)
       ? []
       : [retryOrRouteLine(start, start, start.retryable ?? refusalRecordsStart(start.reason))]),
-    inspectLine(start.receiptId),
+    inspectLine(start),
   ]);
 }
 
-const inspectLine = (receiptId: string): string =>
-  `see the refusal: archon trigger inspect ${receiptId}`;
+const inspectLine = (start: StartName): string => `see the refusal: ${inspectStartCommand(start)}`;
 
 /** The restart that answers a refused restart, on its stop or its own entry. */
 const restartAgainLine = (runId: string): string =>
@@ -221,7 +221,7 @@ const isRestart = (start: { bindingId: string }) => start.bindingId === RESTART_
 
 /**
  * Who held the checkout a start was refused, as it stood then, and how to release it: one text
- * for attention and `trigger inspect`.
+ * for attention and `start inspect`.
  */
 export function checkoutHeldText(held: CheckoutHeld): string {
   const release = checkoutRelease(held);
@@ -328,7 +328,7 @@ function refusedStartDetailLines(start: RefusedStart): string[] {
 /** A refused start on its item's stop, or as the drain that refused it reports it: its own lines, and where to see it. */
 export const refusedStartReportLines = (start: RefusedStart): string[] => [
   ...refusedStartDetailLines(start),
-  inspectLine(start.receiptId),
+  inspectLine(start),
 ];
 
 /** That a stop's hand-off may be incomplete, for `files.length` unread trigger files. */
@@ -364,7 +364,7 @@ export function stopCause({
 function oneMoreStartLine(limit: StoppedLimit): string {
   return limit.receiptId === undefined
     ? `one more start: an answer to an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`
-    : retryLine(limit.receiptId, limit.bindingId, { reason: 'start_limit', limit });
+    : retryLine({ ...limit, receiptId: limit.receiptId }, { reason: 'start_limit', limit });
 }
 
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
@@ -436,7 +436,7 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
   return [
     handOffIncompleteText(files),
     ...unreadTriggerFileLines(files),
-    `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
+    `once fixed, hand the run's end on to them: ${retryHandOffCommand(stoppedItemRef(runId))} (it starts what they bind as they read now, once)`,
   ];
 }
 
@@ -455,7 +455,9 @@ export function runStopRecordLines(
       ? []
       : [
           limitText(limit),
-          ...(limit.receiptId === undefined ? [] : [inspectLine(limit.receiptId)]),
+          ...(limit.receiptId === undefined
+            ? []
+            : [inspectLine({ startId: limit.startId, receiptId: limit.receiptId })]),
           oneMoreStartLine(limit),
         ]),
     ...refusedStartLines(refused),
@@ -672,7 +674,7 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const { start, messages } = item;
   if (messages !== undefined) return refusedMessagesLines(start, messages);
-  const { receiptId, workflow, itemKey, limit, causedBy, restartOf } = start;
+  const { workflow, itemKey, limit, causedBy, restartOf } = start;
   const lines = refusedStartDetailLines(start);
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
   // one there. Closing the causing run's own stop clears nothing.
@@ -684,7 +686,7 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
       `or when ${refusalStartsAgainText(start)}` +
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
-  lines.push(leavesAttentionLine(item), inspectLine(receiptId));
+  lines.push(leavesAttentionLine(item), inspectLine(start));
   return lines;
 }
 
@@ -696,7 +698,7 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
  */
 function leavesAttentionLine({ item, project, start }: RefusedStartQueueItem): string {
   return item === undefined
-    ? `or, when nobody wants this start any more, withdraw it, which starts nothing and takes it out of attention: ${withdrawCommand(start.receiptId, start.bindingId)}`
+    ? `or, when nobody wants this start any more, withdraw it, which starts nothing and takes it out of attention: ${withdrawCommand(start)}`
     : `or, when nothing more will happen on item ${item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item, project)}`;
 }
 
@@ -724,13 +726,13 @@ function refusalText(reason: string): string {
  * to pending so the next drain of its host prepares it again.
  */
 function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
-  const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread } = item.start;
+  const { bindingId, hostId, workflow, itemKey, ownerId, unread } = item.start;
   const on = itemKey === null ? '' : ` on item ${itemKey}`;
   return [
     `the start of ${workflow ?? 'its workflow'}${on} (binding ${bindingId}) is still preparing, and the process preparing it is gone${unread === undefined ? '' : `; its binding does not read, so repair it first: ${unread}`}`,
-    `return it to pending: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}`,
+    `return it to pending: ${recoverPreparationCommand(item.start, ownerId)}`,
     `then prepare it: ${drainCommand(hostId ?? '<host-id>')}`,
-    `show the receipt: archon trigger inspect ${receiptId}`,
+    `show the start: ${inspectStartCommand(item.start)}`,
   ];
 }
 
@@ -748,7 +750,7 @@ function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
     ...(failed
       ? [`the drain of host ${hostId} has failed since ${failed.failedAt}: ${failed.cause}`]
       : []),
-    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: ${drainCommand(hostId)}` : ''}`,
+    `withdraw it: ${withdrawCommand({ startId: requestId })}${failed ? `, then drain it again: ${drainCommand(hostId)}` : ''}`,
   ];
 }
 
@@ -758,7 +760,7 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
   const behind = blockerRunId === null ? '' : `; it was queued behind run ${blockerRunId}`;
   return [
     `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
-    `admit it: ${drainCommand(hostId)}; or withdraw it: ${withdrawCommand(requestId)}`,
+    `admit it: ${drainCommand(hostId)}; or withdraw it: ${withdrawCommand({ startId: requestId })}`,
   ];
 }
 
@@ -768,6 +770,6 @@ function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
   return [
     `${workflow} queued on ${resource} (host ${hostId}) waits for the ${usageLimitName(item)}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
     ...limitCredentialLines(item.credential, 'the next drain retries it'),
-    `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
+    `the first drain after the reset decides it again in queue order; show it: ${inspectStartCommand({ startId: requestId })}`,
   ];
 }

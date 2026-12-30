@@ -17,6 +17,7 @@ import {
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -245,10 +246,16 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
   notPermittedRefusalSchema,
-  z.object({ code: z.literal('unknown_workflow'), message: z.string(), receiptId: z.string() }),
+  z.object({
+    code: z.literal('unknown_workflow'),
+    message: z.string(),
+    startId: startIdSchema,
+    receiptId: z.string(),
+  }),
   z.object({
     code: z.literal('missing_inputs'),
     message: z.string(),
+    startId: startIdSchema,
     receiptId: z.string(),
     inputs: z.array(z.string()),
   }),
@@ -257,6 +264,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   z.object({
     code: z.literal('refused'),
     message: z.string(),
+    startId: startIdSchema,
     receiptId: z.string(),
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
@@ -517,7 +525,7 @@ async function resolveStart(
 function refusalOfStart(
   workflow: string,
   { projectName, discoveryCwd }: { projectName: string; discoveryCwd: string | undefined },
-  receiptId: string,
+  recorded: { startId: string | null; receiptId: string },
   { reason, refusal }: RefusedStart
 ): Refusal {
   if (refusal?.reason === 'workflow_unknown')
@@ -527,20 +535,20 @@ function refusalOfStart(
         discoveryCwd === undefined
           ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. A start reads workflows from the project's base branch as fetched, with the checkout's uncommitted files on top, so a workflow committed only on another branch is not seen: land it on the base branch, or leave it uncommitted while you try it. The project's workflow list (on the CLI: \`archon workflow list\`) reads the checkout as it is.`
           : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
-      receiptId,
+      ...recorded,
     };
   if (refusal?.reason === 'inputs_missing')
     return {
       code: 'missing_inputs',
       message: refusal.problem ?? reason,
-      receiptId,
+      ...recorded,
       inputs: refusal.inputs ?? [],
     };
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
     message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with ${operatorDeclarations.runStart.name} and the same input (on the CLI: \`archon ${operatorDeclarations.runStart.cli.command.join(' ')}\` with the same flags). The cause: ${reason}`,
-    receiptId,
+    ...recorded,
     reason,
     ...(refusal === undefined ? {} : { refusal }),
   };
@@ -586,7 +594,7 @@ const runStart = operation(operatorDeclarations.runStart, {
         refusalOfStart(
           input.workflow,
           { projectName, discoveryCwd: start.discoveryCwd },
-          receiptId,
+          { startId: read.startId, receiptId },
           read.refused
         )
       );

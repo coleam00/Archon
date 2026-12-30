@@ -1,13 +1,15 @@
 import { z } from 'zod';
-import { operatorStartCommand, withdrawCommand } from '../trigger-commands';
+import { operatorStartCommand, withdrawCommand } from '../start-commands';
 import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
+import { startIdSchema } from './start-id';
 
 /**
  * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
- * `runId` is the run it admitted or queued, else null.
+ * `runId` is the run it admitted or queued, else null: the start's id, which it has all along.
  */
 export const startStandingSchema = z.object({
+  startId: startIdSchema,
   status: z.enum(['admitted', 'queued', 'pending']),
   runId: z.string().nullable(),
 });
@@ -18,7 +20,9 @@ export type StartStanding = z.infer<typeof startStandingSchema>;
  * or the run it admitted is live. `receiptId` is the restart's. See
  * `IStartAcceptanceStore.openRestarts`.
  */
-export const openRestartSchema = startStandingSchema.extend({ receiptId: z.string() });
+export const openRestartSchema = startStandingSchema.extend({
+  receiptId: z.string(),
+});
 export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /**
@@ -30,11 +34,11 @@ export const reportedOpenRestartSchema = openRestartSchema.extend({
 });
 export type ReportedOpenRestart = z.infer<typeof reportedOpenRestartSchema>;
 
-/** The one place that decides whether an open restart can be withdrawn, and by which id. */
+/** The one place that decides whether an open restart can be withdrawn. */
 export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
   return restart.status === 'admitted'
     ? restart
-    : { ...restart, withdrawCommand: withdrawCommand(restart.runId ?? restart.receiptId) };
+    : { ...restart, withdrawCommand: withdrawCommand(restart) };
 }
 
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */

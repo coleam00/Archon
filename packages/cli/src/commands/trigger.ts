@@ -1,26 +1,13 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { toPersistedMessageMetadata } from '@archon/core/types';
-import { createLogger } from '@archon/paths';
 import { resolve } from 'node:path';
 import { assertKnownRunAsUser, fireBinding } from '@archon/core/workflows/fire-binding';
-import {
-  drainResourceStartHost,
-  startAdmittedResourceStart,
-} from '@archon/core/workflows/resource-start-host';
-import {
-  deliverSettled,
-  runConversationDestinations,
-  runResultConversationId,
-  type Delivered,
-} from '@archon/core/workflows/run-settled-delivery';
+import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { clockTimes } from '@archon/core/workflows/clock-times';
 import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
-import { startOfRequest } from '@archon/core/workflows/start-state';
 import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
-import { checkoutHeldText } from '@archon/workflows/attention-text';
-import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/start-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
 import {
@@ -39,14 +26,8 @@ import {
   readFire,
   type FireFlagOptions,
 } from './trigger-fire-flags';
-import { CLIAdapter } from '../adapters/cli-adapter';
 import { unservedCommand } from '../routes/context';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import {
-  claimDetachedRunProcessOwner,
-  DETACHED_RUN_OWNER_ENV,
-} from '../utils/detached-run-control';
-import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
@@ -57,7 +38,7 @@ import {
   readCallingPack,
   readCallingSimulation,
 } from '../utils/calling-node';
-import { requestedBy } from '../utils/requested-by';
+import { executeStart } from './start';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
 import { scheduleTimer } from './trigger-schedule';
@@ -65,18 +46,14 @@ import {
   answerFire,
   awaitOthersPreparation,
   drainReceipt,
-  inspectedRun,
   PREPARATION_WAIT,
   type PreparationWait,
   receiptHolds,
 } from './trigger-receipt';
-import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
-
-const log = createLogger('cli.trigger');
 
 /** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's faults. */
 export function drainHost(
@@ -93,8 +70,6 @@ export function drainHost(
 
 type TriggerOptions = FireFlagOptions & {
   host?: string;
-  owner?: string;
-  yes?: boolean;
   limit?: string;
   requireBindings?: boolean;
 };
@@ -121,8 +96,9 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * executor has claimed, each with what this process observes of its executor (`state`).
  * One reads `unowned` only when nothing can be running it: its hand-off recorded that it
  * started nothing, or the process it was handed to is gone from this host;
- * `archon trigger execute <requestId> --host <hostId>` runs it once.
- * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
+ * `archon start execute <startId> --host <hostId>` runs it once.
+ * And `refusedBindings`: its bindings whose preparation failed or was refused, each with its
+ * start's id,
  * the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
  * refusal of the pack's forge needs the reasons and remedies, `retry`, the command that
  * starts a refused one again when it recorded its start and no retry has taken it on yet
@@ -148,7 +124,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           ...receipt,
           damagedBindings: inspection?.damagedBindings ?? [],
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
-          refusedBindings: refusedBindingsOf(receipt.id, bindings),
+          refusedBindings: refusedBindingsOf(bindings),
           holds: receiptHolds(held, receipt.id, bindings),
           // The limit is read before the receipt, so a start a drain admitted in between is
           // still in `waiting`; only one that is still queued waits for it.
@@ -170,10 +146,8 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
  * (`refusedBindingRetryable`), and `retriedBy` the receipt that already retried it, where the
  * start moved on.
  */
-export function refusedBindingsOf(
-  receiptId: string,
-  bindings: readonly StartBindingInspection[]
-): {
+export function refusedBindingsOf(bindings: readonly StartBindingInspection[]): {
+  startId: string | null;
   bindingId: string;
   status: StartBindingInspection['status'];
   error: string | null;
@@ -185,13 +159,14 @@ export function refusedBindingsOf(
   return bindings
     .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
     .map(binding => ({
+      startId: binding.startId,
       bindingId: binding.bindingId,
       status: binding.status,
       error: binding.error,
       forgeRefusal: binding.forgeRefusal,
       refusal: binding.refusal ?? null,
       retry: refusedBindingRetryable(binding)
-        ? refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)
+        ? refusalRetryCommand(binding, binding.refusal)
         : null,
       retriedBy: binding.retriedBy,
     }));
@@ -301,178 +276,6 @@ async function triggerDrain(
   if (error !== undefined || refusedStarts.length > 0) return 1;
 }
 
-async function triggerExecute(
-  host: WorkflowHost,
-  args: string[],
-  options: TriggerOptions
-): Promise<void> {
-  if (!args[0] || !options.host)
-    throw new Error('Usage: archon trigger execute <admitted-request-id> --host <configured-host>');
-  // Read the marker `spawnAdmitted` sets, then clear it before any node subprocess
-  // can inherit it. Only a marked process that holds what `archon workflow cancel`
-  // terminates (its own process group, or on Windows its job object) registers its PID.
-  const detachedProcessOwner = process.env[DETACHED_RUN_OWNER_ENV] === '1';
-  if (detachedProcessOwner) {
-    Reflect.deleteProperty(process.env, DETACHED_RUN_OWNER_ENV);
-    await claimDetachedRunProcessOwner();
-  }
-  const { deps } = host;
-  let delivered: Delivered | undefined;
-  const settled = startAdmittedResourceStart({
-    requestId: args[0],
-    hostId: options.host,
-    host,
-    // The CLI's own drain prints to the terminal and keeps the run's messages in the
-    // conversation it names, whatever platform that conversation is on.
-    createDelivery: async (run, fallbackConversationId) => {
-      const resultOwnerId = runResultConversationId(run);
-      let resultPlatformType: string | undefined;
-      if (resultOwnerId) {
-        try {
-          const resultOwner = await host.records.conversations.getConversationById(resultOwnerId);
-          resultPlatformType = resultOwner?.platform_type;
-        } catch (error) {
-          log.warn(
-            { err: error as Error, runId: run.id, conversationId: resultOwnerId },
-            'cli.trigger.conversation_lookup_failed'
-          );
-          console.warn(
-            `Warning: could not look up conversation ${resultOwnerId}; ` +
-              `continuing run ${run.id} without posting a terminal result card.`
-          );
-        }
-      }
-      const { executionConversationId, resultConversationId } = runConversationDestinations(
-        run,
-        resultPlatformType
-      );
-      const platform = new CLIAdapter({
-        recordMessage: executionConversationId
-          ? async (targetConversationId, message, metadata): Promise<void> => {
-              await host.records.messages.addMessage(
-                targetConversationId,
-                'assistant',
-                message,
-                toPersistedMessageMetadata(metadata)
-              );
-            }
-          : undefined,
-      });
-      if (resultConversationId) {
-        delivered = {
-          run,
-          destination: { platform, resultConversationId },
-        };
-      }
-      return { platform, conversationId: executionConversationId ?? fallbackConversationId, run };
-    },
-    guardOwnedRun: owned =>
-      registerOwnedRunTermination({
-        store: deps.store,
-        ...owned,
-        logModule: 'cli.trigger',
-        detachedProcessOwner,
-      }),
-    ...(detachedProcessOwner ? { detachedProcessPid: process.pid } : {}),
-  });
-  const result = await deliverSettled(deps.store, settled, () => delivered);
-  if (!result.success) throw new Error(`Run ${args[0]} did not complete: ${result.error}`);
-}
-
-async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void> {
-  if (!args[0]) throw new Error('Usage: archon trigger inspect <receipt-or-request-id>');
-  const value =
-    (await host.deps.store.getStartReceipt(args[0])) ??
-    (await host.deps.store.getResourceStartRequest(args[0]));
-  if (!value) throw new Error('Trigger receipt or request not found.');
-  if (!('launch' in value)) {
-    await writeJsonLine({
-      ...value,
-      bindings: await Promise.all(
-        value.bindings.map(async binding => ({
-          ...binding,
-          ...(binding.refusal?.checkoutHeld
-            ? { refusedBecause: checkoutHeldText(binding.refusal.checkoutHeld) }
-            : {}),
-          run:
-            binding.disposition?.status === 'admitted'
-              ? inspectedRun(await host.deps.store.getWorkflowRun(binding.disposition.runId))
-              : null,
-        }))
-      ),
-    });
-    return;
-  }
-  const requestedStart = await startOfRequest(host.deps.store.getStartReceipt, value);
-  const ownRunId = requestedStart.start.status === 'admitted' ? requestedStart.start.runId : null;
-  const ownRun = ownRunId ? inspectedRun(await host.deps.store.getWorkflowRun(ownRunId)) : null;
-  const blockingRunId = value.blocker?.kind === 'run' ? value.blocker.id : null;
-  const abandonPrerequisite =
-    'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.';
-
-  await writeJsonLine({
-    ...value,
-    // Where the start stands now, which the request's own `status` does not say once a drain
-    // sent it back to preparation.
-    ...requestedStart,
-    requestedBy: await requestedBy(host, value.launch.run.metadata),
-    usageLimit: await heldForUsageLimit(host, value),
-    run: ownRunId
-      ? {
-          ...ownRun,
-          id: ownRunId,
-          status: ownRun?.status ?? null,
-          inspectCommand: `archon workflow get ${ownRunId}`,
-          recovery: {
-            ...(value.status === 'admitted' && ownRun?.status === 'pending'
-              ? {
-                  retryPendingArgv: [
-                    'archon',
-                    'trigger',
-                    'execute',
-                    value.id,
-                    '--host',
-                    value.hostId,
-                  ],
-                  // A retry runs in the foreground, not as a detached owner, so
-                  // `archon workflow cancel` can't reach it; its own signal handler can.
-                  retryStop:
-                    'The retry runs in the foreground. Stop it with Ctrl-C (SIGINT) in that terminal; it settles the run it owns.',
-                }
-              : {}),
-            prerequisite: abandonPrerequisite,
-            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', ownRunId),
-          },
-        }
-      : null,
-    blockingRun: blockingRunId
-      ? {
-          id: blockingRunId,
-          status: value.blockerRunStatus,
-          inspectCommand: `archon workflow get ${blockingRunId}`,
-          recovery: {
-            prerequisite: `This is the blocking run from another start, not this request. ${abandonPrerequisite}`,
-            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', blockingRunId),
-          },
-        }
-      : null,
-  });
-}
-
-/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
-async function heldForUsageLimit(
-  host: WorkflowHost,
-  request: { id: string; status: string }
-): Promise<{ provider: string; resetAt: string; runId: string } | null> {
-  if (request.status !== 'queued') return null;
-  const held = (await host.deps.store.listUsageLimitedStarts()).find(
-    start => start.requestId === request.id
-  );
-  if (!held) return null;
-  const { provider, resumeAt, runId } = held.usageLimit;
-  return { provider, resetAt: resumeAt, runId };
-}
-
 async function scheduleTrigger(
   host: WorkflowHost,
   args: string[],
@@ -524,7 +327,7 @@ async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> 
 }
 
 export interface TriggerDependencies {
-  /** Hands an admitted request to its executor; by default `trigger execute` in this process. */
+  /** Hands an admitted request to its executor; by default `start execute` in this process. */
   dispatch?: TriggerDispatch;
   /** The environment `fire` reads the calling node's identity from; by default `process.env`. */
   env?: NodeJS.ProcessEnv;
@@ -535,10 +338,8 @@ export interface TriggerDependencies {
 }
 
 /**
- * `archon trigger` from its route, on a workflow host of its own that executes workflows. A
- * `trigger execute` process was handed its run by a drain of the host it runs for
- * (`executorHost`), so the run it ends admits that host's next start; each admitted run
- * starts in its own detached `trigger execute` process.
+ * `archon trigger` from its route, on a workflow host of its own that executes workflows: each
+ * admitted run starts in its own detached `start execute` process.
  *
  * A fire from code a dry run executes gets no host: the install's store is not its run's, and
  * nothing may start.
@@ -547,7 +348,7 @@ export async function cliTriggerCommand(
   action: string | undefined,
   args: string[],
   options: TriggerOptions,
-  context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv }
 ): Promise<PlainExit | void> {
   const simulation = action === 'fire' ? readCallingSimulation(process.env) : undefined;
   if (simulation !== undefined) {
@@ -555,10 +356,7 @@ export async function cliTriggerCommand(
     return simulateFire(simulation.storeRoot, options, process.env);
   }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost(
-    { forgeTrustedEnv: context.forgeTrustedEnv },
-    context.executorHost
-  );
+  const host = await createCliWorkflowHost({ forgeTrustedEnv: context.forgeTrustedEnv });
   return triggerCommand(host, action, args, options, {
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
   });
@@ -579,7 +377,7 @@ export async function triggerCommand(
     dependencies.dispatch ??
     (async (requestId, hostId) => {
       // Runs in the foreground to its end, so nothing is left to record as starting.
-      await triggerCommand(host, 'execute', [requestId], { host: hostId });
+      await executeStart(host, requestId, hostId);
       return null;
     });
   switch (action) {
@@ -606,10 +404,6 @@ export async function triggerCommand(
       );
     case 'drain':
       return triggerDrain(host, options, dispatch);
-    case 'execute':
-      return triggerExecute(host, args, options);
-    case 'inspect':
-      return triggerInspect(host, args);
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:

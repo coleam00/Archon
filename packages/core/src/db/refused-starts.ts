@@ -61,8 +61,11 @@ import { getLog } from './workflow-run-shared';
 
 /** A refused start no run caused, as stored; `store-adapter` places it in its project. */
 export interface StoredRefusedStart {
+  startId: string | null;
   receiptId: string;
   bindingId: string;
+  /** The project recorded with the start, or null. */
+  codebaseId: string | null;
   hostId: string | null;
   workflow: string | null;
   cwd: string | null;
@@ -78,19 +81,19 @@ export interface StoredRefusedStart {
    */
   causedBy: RefusalCause | null;
   /**
-   * The codebase of that causing run, or null. `store-adapter` places the start by its `cwd`,
-   * or by this when the cwd gives none: an older binary stored no intent for a hand-off
+   * The codebase of that causing run, or null. `store-adapter` places the start by its
+   * `codebaseId` or `cwd`, or by this when they give none: an older binary stored no intent for a hand-off
    * refusal, and a run-caused start is in its causing run's project by construction.
    */
   causeCodebaseId: string | null;
   /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
   restartOf: string | null;
-  /** `archon trigger retry` can start it again: `refusalRetryable`. */
+  /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
 }
 
 /** A refused start's row, whatever its status is now: a withdrawn one keeps its refusal. */
-const REFUSAL_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
+const REFUSAL_SELECT = `SELECT b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.refusal,
             b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
             r.source_instance_id, r.source_actor, r.received_at
        FROM remote_agent_start_receipt_bindings b
@@ -132,6 +135,8 @@ export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
 interface RefusedStartRow {
   receipt_id: string;
   binding_id: string;
+  start_id: string | null;
+  codebase_id: string | null;
   host_id: string | null;
   intent: unknown;
   item_key: string | null;
@@ -416,8 +421,10 @@ async function storedRefusedStart(
   const restartOf = cause?.kind === 'restart' ? cause.runId : null;
   return {
     start: {
+      startId: row.start_id,
       receiptId: String(row.receipt_id),
       bindingId: row.binding_id,
+      codebaseId: row.codebase_id,
       hostId: row.host_id,
       workflow: intent?.workflow ?? null,
       cwd: intent?.cwd ?? null,

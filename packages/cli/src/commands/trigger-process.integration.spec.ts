@@ -4,7 +4,7 @@
 // webhook ingress) take it over the 10 s budget of a normal run.
 /**
  * The trigger behaviour whose subject is a process: the CLI's argv, exit status and stdout
- * receipt; a detached `trigger execute` owner that is killed, signalled, cancelled or
+ * receipt; a detached `start execute` owner that is killed, signalled, cancelled or
  * abandoned; the published polling recipe; and webhook ingress, whose script imports the
  * server package this one does not depend on. The commands around each process run in this
  * process. What needs no process is proved in trigger.integration.spec.ts.
@@ -42,6 +42,7 @@ import {
   waitFor,
   workflow,
 } from '../test-support/trigger-scratch';
+import { startCommand } from './start';
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
 import { operatorOperationCommand } from './operator-operations';
@@ -139,7 +140,7 @@ describe('trigger durable execution', () => {
         expect(await drain(host, fixture.hostId)).toEqual([]);
       });
       const { stdout } = await inProcess(fixture.archonHome, host =>
-        triggerCommand(host, 'inspect', [requestId], {})
+        startCommand(host, 'inspect', [requestId])
       );
       expect(fixture.requests().map(row => row.status)).toEqual(['admitted', 'queued']);
       expect(JSON.parse(stdout).run).toMatchObject({
@@ -164,7 +165,7 @@ describe('trigger durable execution', () => {
   }, 30_000);
 
   // The process boundary of `trigger fire`: argv reaches the fire, a refusal exits non-zero,
-  // the receipt is the stdout, and the admitted start runs in a detached `trigger execute`.
+  // the receipt is the stdout, and the admitted start runs in a detached `start execute`.
   test('the CLI maps trigger fire flags from argv, prints its receipt and detaches the admitted run', async () => {
     const fixture = await heldTriggerRun('argv');
     writeFileSync(
@@ -721,7 +722,7 @@ nodes:
     'a graceful signal settles the owned run so its resource slot admits the next start',
     async () => {
       const fixture = await heldTriggerRun('signal');
-      // A bash node's parent is the `trigger execute` process that owns the run.
+      // A bash node's parent is the `start execute` process that owns the run.
       fixture.writeWorkflow(stagedPidWriter(fixture.pidFile));
       let sleepPid: number | undefined;
       try {
@@ -763,9 +764,9 @@ nodes:
     30_000
   );
 
-  test('workflow cancel stops a run executing in a detached trigger execute process', async () => {
+  test('workflow cancel stops a run executing in a detached start execute process', async () => {
     const fixture = await heldTriggerRun('cancel-proof');
-    // A bash node's parent is the `trigger execute` process that owns the run.
+    // A bash node's parent is the `start execute` process that owns the run.
     fixture.writeWorkflow(stagedPidWriter(fixture.pidFile));
     let pids: number[] = [];
     try {

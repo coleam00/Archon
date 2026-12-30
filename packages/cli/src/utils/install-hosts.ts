@@ -1,7 +1,7 @@
 /**
  * How a CLI process drains the hosts this install covers (`installHosts` in core: the
  * install's trigger host, its adopted ids and every host its trigger files and the bindings of
- * its observing event sources have named, plus the `--host` of a `trigger execute` process at
+ * its observing event sources have named, plus the `--host` of a `start execute` process at
  * its run end). A host known only from the store
  * belongs to another machine and is left to its drain. A run end, each `workflow wake` pass,
  * `archon update` and a hold withdrawal or allow all drain through here. `trigger drain`, given

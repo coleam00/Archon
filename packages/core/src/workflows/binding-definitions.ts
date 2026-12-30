@@ -39,13 +39,15 @@ import type { StartItemPlace } from './start-configuration';
  * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
  * landing branch when it could be read; the launch records that branch (`landingLane`). An
  * operator's explicit base outranks the landing branch (`operatorBase`), so it is not read.
+ * `startId` is the id the start was recorded with, which its run gets.
  */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   cwd: string,
   codebase: Codebase,
-  item: WorkflowItem | null
+  item: WorkflowItem | null,
+  startId: string | null
 ): Promise<CapturedRead & { landing: string | undefined }> {
   // The remote is read as the binding's run-as user, not as the process that fires it: a
   // node whose own run is scrubbed can start work for a connected user, and an unconnected
@@ -58,7 +60,8 @@ export async function captureBindingDefinitions(
     item && !operatorBase(intent.bindingId, intent.launch.isolation)
       ? await preparedLanding(host, codebase, item, runAsIdentity)
       : undefined;
-  return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsIdentity)), landing };
+  const read = readCapture(host, cwd, startId);
+  return { ...(await captureSource(read, intent, cwd, codebase, landing, runAsIdentity)), landing };
 }
 
 /** A capture, with the workflows discovered in it. */
@@ -67,18 +70,17 @@ interface CapturedRead {
   discovered: WorkflowLoadResult;
 }
 
-async function captureSource(
-  host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
-  cwd: string,
-  codebase: Codebase,
-  landing: string | undefined,
-  runAsIdentity: () => Promise<RemoteReadIdentity>
-): Promise<CapturedRead> {
-  const read = async (
-    options: Parameters<typeof prepareWorkflowSource>[1]
-  ): Promise<CapturedRead> => {
-    const source = await prepareWorkflowSource(host.deps, options);
+type ReadCapture = (
+  options: Omit<Parameters<typeof prepareWorkflowSource>[1], 'runId'>
+) => Promise<CapturedRead>;
+
+/** Capture a source for the start `startId` and discover the workflows in it. */
+function readCapture(host: WorkflowHost, cwd: string, startId: string | null): ReadCapture {
+  return async options => {
+    const source = await prepareWorkflowSource(host.deps, {
+      ...options,
+      ...(startId === null ? {} : { runId: startId }),
+    });
     try {
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       return {
@@ -90,6 +92,16 @@ async function captureSource(
       throw error;
     }
   };
+}
+
+async function captureSource(
+  read: ReadCapture,
+  intent: ResourceStartBindingIntent,
+  cwd: string,
+  codebase: Codebase,
+  landing: string | undefined,
+  runAsIdentity: () => Promise<RemoteReadIdentity>
+): Promise<CapturedRead> {
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   const dispose = ({ source }: CapturedRead): Promise<void> =>
     disposeWorkflowSource({ captureRoot: source.anchor.root });

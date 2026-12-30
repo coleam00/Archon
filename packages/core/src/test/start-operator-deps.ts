@@ -55,6 +55,8 @@ function inspectionOf(
     outcome: written.outcome,
     reason: null,
     bindings: (answer.status === 'damaged' ? [] : written.bindings).map(intent => ({
+      startId: ids.requestId,
+      codebaseId: null,
       receiptId: receipt.id,
       bindingId: intent.bindingId,
       bindingRevision: intent.bindingRevision,
@@ -73,7 +75,11 @@ function inspectionOf(
     })),
     damagedBindings:
       answer.status === 'damaged'
-        ? written.bindings.map(({ bindingId }) => ({ bindingId, error: answer.error }))
+        ? written.bindings.map(({ bindingId }) => ({
+            bindingId,
+            startId: ids.requestId,
+            error: answer.error,
+          }))
         : [],
   };
 }

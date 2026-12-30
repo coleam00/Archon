@@ -81,7 +81,7 @@ async function stub(path: string): Promise<string> {
 }
 
 /**
- * End a run on `engine` through the store a `trigger execute --host host` process's CLI host
+ * End a run on `engine` through the store a `start execute --host host` process's CLI host
  * returns: the terminal write is what hands off.
  */
 async function endRun(engine: LoadedEngine): Promise<void> {

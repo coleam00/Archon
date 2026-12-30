@@ -1,11 +1,11 @@
 /**
- * Where a start stands, read from its receipt's binding: the one place that decides it, for the
- * follow of `archon workflow run`, the by-id reads, the run verbs (`resolveRunTarget`),
- * `trigger inspect`, `trigger withdraw` and what `trigger fire` answers (`currentStart`).
+ * Which start an id names (`startNamed`) and where a start stands (`startStateOf`): the one place
+ * that decides each, for the follow of `archon workflow run`, the by-id reads, the run verbs
+ * (`resolveRunTarget`), `archon start` and what `trigger fire` answers (`currentStart`).
  *
- * A request's own `withdrawn` does not say. An operator's withdrawal leaves it, and so does a
- * drain that sends a queued start back to preparation (`returnQueuedStartToPreparation`): that
- * start goes on under a new request, and only its binding knows where.
+ * Its receipt's binding says where it stands, not its request: an operator's withdrawal leaves a
+ * request `withdrawn`, and so does a drain that sends a queued start back to preparation
+ * (`returnQueuedStartToPreparation`), whose start goes on.
  */
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
 import type {
@@ -195,54 +195,102 @@ async function replacementOf(
   return undefined;
 }
 
-/** What became of the start a request id names, as `trigger inspect` prints it too. */
-export type RequestedStart = {
-  /** Where the start stands now. */
-  start: StartState;
-  /**
-   * Whether a drain sent this request back to preparation, so the start went on without it; null
-   * when its binding does not read, which leaves that unknown.
-   */
-  sentBack: boolean | null;
-} & StartOrigin;
-
 /** The receipt and binding that made a start; both null for one no receipt made. */
 export type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
 
+/** The start an id names, and where it stands now (`startNamed`). */
+export type NamedStart = {
+  /** The id it is printed by (`startIdOf`). */
+  startId: string;
+  start: StartState;
+  /** Null when its record does not read. */
+  workflow: string | null;
+  hostId: string | null;
+  /** The project recorded with it, else the one it was prepared in; null while neither is known. */
+  codebaseId: string | null;
+  /** Its current request; null until it is prepared. */
+  request: ResourceStartRequestInspection | null;
+} & StartOrigin;
+
+type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getResourceStartRequest'>;
+
 /**
- * What became of the start `request` recorded. Only `withdrawn` needs the receipt (see the top
- * of this file); any other status is the start's own. The origin is read from the stored launch,
- * which a request that was sent back keeps when its receipt columns are cleared.
+ * The start `id` names, or null: the one lookup of a start by id. A start keeps its id until its
+ * run ends, so look the run up first: this parses the start's stored launch, and a run whose old
+ * launch no longer reads must still be found. Only a full id is looked up, never a prefix. A start
+ * of a receipt stands where its binding says (`startStateOf`); a request no receipt made has only
+ * its own status.
  */
-export async function startOfRequest(
-  getStartReceipt: IWorkflowStore['getStartReceipt'],
-  request: Pick<ResourceStartRequestInspection, 'id' | 'status' | 'launch'>
-): Promise<RequestedStart> {
-  const { id, status } = request;
-  const origin: StartOrigin = readResourceStartOrigin(request.launch.run.metadata) ?? {
-    receiptId: null,
-    bindingId: null,
-  };
-  const own = (start: StartState): RequestedStart => ({ ...origin, start, sentBack: false });
-  if (status === 'queued') return own({ status, requestId: id });
-  if (status === 'admitted') return own({ status, runId: id });
-  if (status === 'skipped' || origin.receiptId === null) return own({ status });
-  const receipt = await getStartReceipt(origin.receiptId);
-  const binding = receipt?.bindings.find(({ bindingId }) => bindingId === origin.bindingId);
+export async function startNamed(store: StartReads, id: string): Promise<NamedStart | null> {
+  if (!isFullRunId(id)) return null;
+  const origin = await store.findStart(id);
+  if (origin === null) return requestedStart(await store.getResourceStartRequest(id));
+  const { receiptId, bindingId } = origin;
+  const receipt = await store.getStartReceipt(receiptId);
+  const isIt = (binding: { bindingId: string }): boolean => binding.bindingId === bindingId;
+  const binding = receipt?.bindings.find(isIt);
+  const request =
+    binding?.requestId == null ? null : await store.getResourceStartRequest(binding.requestId);
   return {
-    ...origin,
-    start: startStateOf(receipt, origin.bindingId),
-    sentBack: binding === undefined ? null : binding.requestId !== id,
+    receiptId,
+    bindingId,
+    startId: (binding ?? receipt?.damagedBindings.find(isIt))?.startId ?? id,
+    start: startStateOf(receipt, bindingId),
+    workflow: binding?.intent?.launch.workflowName ?? null,
+    hostId: binding?.hostId ?? null,
+    codebaseId: binding?.codebaseId ?? request?.launch.run.codebase_id ?? null,
+    request,
   };
 }
 
+/** A start as an operator names it, `bindingId` undefined while its receipt may have made several. */
+export interface StartTarget {
+  startId: string | null;
+  receiptId: string;
+  bindingId?: string;
+}
+
 /**
- * Where a start listed on an item stands now, whichever phase it was listed in. A request that was
- * sent back keeps its origin, so the start as first listed always answers for the request or run
- * it has become.
+ * The start `id` and `bindingId` name: `id` is a start's, or a receipt's, whose starts are told
+ * apart by `bindingId`, as one an older binary recorded without an id is. Whether the receipt
+ * exists, and which of its starts a command can act on, is that command's to say; so is a binding
+ * that is not the start's, which reads as no such receipt.
  */
+export async function startTarget(
+  store: Pick<IWorkflowStore, 'findStart'>,
+  id: string,
+  bindingId?: string
+): Promise<StartTarget> {
+  const named = await store.findStart(id);
+  if (named !== null && (bindingId === undefined || bindingId === named.bindingId))
+    return { startId: id, ...named };
+  return { startId: null, receiptId: id, ...(bindingId === undefined ? {} : { bindingId }) };
+}
+
+/** The start of a request no receipt made, by its own status. */
+function requestedStart(request: ResourceStartRequestInspection | null): NamedStart | null {
+  if (request === null) return null;
+  const { id, status, hostId, launch } = request;
+  return {
+    receiptId: null,
+    bindingId: null,
+    startId: id,
+    start:
+      status === 'queued'
+        ? { status, requestId: id }
+        : status === 'admitted'
+          ? { status, runId: id }
+          : { status },
+    workflow: launch.run.workflow_name,
+    hostId,
+    codebaseId: launch.run.codebase_id,
+    request,
+  };
+}
+
+/** Where a start listed on an item stands now, whichever phase it was listed in. */
 export async function startOfItemStart(
-  store: Pick<IWorkflowStore, 'getStartReceipt' | 'getResourceStartRequest'>,
+  store: StartReads,
   listed: ItemStart
 ): Promise<{ start: StartState } & StartOrigin> {
   if (listed.phase === 'unprepared') {
@@ -250,29 +298,15 @@ export async function startOfItemStart(
     const receipt = await store.getStartReceipt(receiptId);
     return { receiptId, bindingId, start: startStateOf(receipt, bindingId) };
   }
-  const request = await store.getResourceStartRequest(listed.requestId);
-  if (request === null)
+  const named = await startNamed(store, listed.requestId);
+  if (named === null)
     return {
       receiptId: null,
       bindingId: null,
       start: { status: 'unreadable', error: 'its start request is gone' },
     };
-  const { sentBack: _, ...standing } = await startOfRequest(store.getStartReceipt, request);
-  return standing;
-}
-
-/**
- * The start `id` names, with its request, or null. A start's id is its run's id before the run
- * exists. Only a full id is looked up: a request is never found by a prefix, and PostgreSQL
- * refuses an id that is not a UUID. Look the run up first: this parses the start's stored launch,
- * and a run whose old launch no longer reads must still be found.
- */
-export async function readStartById(
-  store: Pick<IWorkflowStore, 'getResourceStartRequest' | 'getStartReceipt'>,
-  id: string
-): Promise<({ request: ResourceStartRequestInspection } & RequestedStart) | null> {
-  if (!isFullRunId(id)) return null;
-  const request = await store.getResourceStartRequest(id);
-  if (request === null) return null;
-  return { request, ...(await startOfRequest(store.getStartReceipt, request)) };
+  const { start, receiptId, bindingId } = named;
+  return receiptId === null
+    ? { start, receiptId, bindingId: null }
+    : { start, receiptId, bindingId };
 }

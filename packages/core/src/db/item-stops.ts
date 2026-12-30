@@ -469,7 +469,21 @@ export async function recordRefusedStartStop(
       ? { receiptId, bindingId: refusal.limit.bindingId, atLimit: true }
       : { receiptId, bindingId: refusal.refused.bindingId, atLimit: false }
   );
-  if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy.runId, refusal);
+  if (causedBy === undefined) return;
+  const { bindingId } = 'limit' in refusal ? refusal.limit : refusal.refused;
+  const binding = await query<{ start_id: string | null }>(
+    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+    [receiptId, bindingId]
+  );
+  const recordedId = binding.rows[0]?.start_id ?? null;
+  const named = recordedId === null ? {} : { startId: recordedId };
+  await recordRunRefusedStart(
+    query,
+    causedBy.runId,
+    'limit' in refusal
+      ? { limit: { ...refusal.limit, ...named } }
+      : { refused: { ...refusal.refused, ...named } }
+  );
 }
 
 /**
@@ -519,9 +533,9 @@ export async function recordRunRefusedStart(
 
 /**
  * Inside the write that answers a refused start, take its refusal, at its limit or before launch,
- * off the causing run's stop: a retry (`archon trigger retry`, `--grant` included) either starts
+ * off the causing run's stop: a retry (`archon start retry`, `--grant` included) either starts
  * the start or is refused again, which records its own refusal there, and a withdrawal
- * (`archon trigger withdraw`) drops it. The refused receipt keeps its row.
+ * (`archon start withdraw`) drops it. The refused receipt keeps its row.
  */
 export async function dropAnsweredRefusal(
   query: Query,

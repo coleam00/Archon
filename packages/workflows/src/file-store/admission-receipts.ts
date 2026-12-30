@@ -5,6 +5,7 @@ import {
   readReceiptDocument,
   receiptFieldsSchema,
   receiptSchema,
+  recordedStartId,
   requestSchema,
   storedReceiptSchema,
   type Binding,
@@ -12,12 +13,14 @@ import {
   type ReceiptDocument,
   type StoredReceipt,
 } from './admission-documents';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
   CLAIMABLE_START_BINDING_STATUSES,
   OWED_START_BINDING_STATUSES,
+  readResourceStartOrigin,
   sourceReceiptAcceptanceSchema,
   startBindingInspectionSchema,
   startCause,
@@ -28,6 +31,7 @@ import {
   compareCodeUnits,
   compareStartReceipts,
   preparedBindingStart,
+  startIdOf,
   startWithdrawn,
   validateStartReceiptLimit,
   type DamagedStartReceipt,
@@ -79,6 +83,7 @@ type ReceiptOperations = Pick<
   | 'completeHandOff'
   | 'hasStartReceiptForDelivery'
   | 'getStartReceipt'
+  | 'findStart'
   | 'listStartReceipts'
   | 'listPendingStartBindings'
   | 'listStartsNotPrepared'
@@ -132,7 +137,7 @@ export function createReceiptOperations(
   async function inspectBinding(
     tx: AdmissionTransaction,
     item: z.infer<typeof bindingSchema>,
-    retried: ReadonlyMap<string, string>,
+    { retried, recordedId }: { retried: ReadonlyMap<string, string>; recordedId: string | null },
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
@@ -145,6 +150,8 @@ export function createReceiptOperations(
     const requestStatus = request?.status ?? null;
     return {
       ...inspection,
+      startId: startIdOf({ requestId, recordedId }),
+      codebaseId: null,
       ...(refusal === undefined ? {} : { refusal }),
       ...(withdrawal === undefined ? {} : { withdrawal }),
       requestId,
@@ -158,7 +165,7 @@ export function createReceiptOperations(
   async function openStanding(
     tx: AdmissionTransaction,
     binding: StoredReceipt['bindings'][number]
-  ): Promise<StartStanding | undefined> {
+  ): Promise<Omit<StartStanding, 'startId'> | undefined> {
     const { status, requestIds } = queuedOn.parse(binding);
     if (OWED_START_BINDING_STATUSES.includes(status)) return { status: 'pending', runId: null };
     for (const id of requestIds) {
@@ -201,7 +208,15 @@ export function createReceiptOperations(
     for (const { runId, receipt } of await restartsOf(runIds))
       for (const binding of receipt.bindings) {
         const standing = open.has(runId) ? undefined : await openStanding(tx, binding);
-        if (standing) open.set(runId, { ...standing, receiptId: receipt.id });
+        if (standing)
+          open.set(runId, {
+            ...standing,
+            startId: startIdOf({
+              requestId: standing.runId,
+              recordedId: recordedStartId(receipt, binding.bindingId),
+            }),
+            receiptId: receipt.id,
+          });
       }
     return open;
   }
@@ -259,6 +274,12 @@ export function createReceiptOperations(
           outcome: input.outcome,
           reason: input.reason ?? null,
           createdAt: new Date().toISOString(),
+          startIds: Object.fromEntries(
+            [
+              ...input.bindings,
+              ...(input.evaluatedBindings ?? []).filter(({ status }) => status === 'rejected'),
+            ].map(({ bindingId }) => [bindingId, randomUUID()])
+          ),
           bindings: [
             ...input.bindings.map(intent => {
               const { startOverrides, ...storedIntent } = intent;
@@ -321,7 +342,12 @@ export function createReceiptOperations(
                   .sort((a, b) => compareCodeUnits(a.bindingId, b.bindingId))
                   .flatMap(item =>
                     (item.requestIds.length ? item.requestIds : [null]).map(requestId =>
-                      inspectBinding(tx, item, retried, requestId)
+                      inspectBinding(
+                        tx,
+                        item,
+                        { retried, recordedId: recordedStartId(row, item.bindingId) },
+                        requestId
+                      )
                     )
                   )
               ),
@@ -330,6 +356,18 @@ export function createReceiptOperations(
               ),
             }
           : null;
+      }),
+    findStart: id =>
+      query(async tx => {
+        for (const { read } of await receiptDocuments()) {
+          if ('unread' in read) continue;
+          const recorded = Object.entries(read.receipt.startIds ?? {}).find(
+            ([, startId]) => startId === id
+          );
+          if (recorded) return { receiptId: read.receipt.id, bindingId: recorded[0] };
+        }
+        const request = await tx.request(id);
+        return (request && readResourceStartOrigin(request.launch.run.metadata)) ?? null;
       }),
     listStartReceipts: limit =>
       query(async () =>
@@ -351,7 +389,7 @@ export function createReceiptOperations(
       query(async tx => {
         // One damaged document or binding must not hide every host's pending bindings.
         const damaged: DamagedStartReceipt[] = [];
-        const rows: { binding: Binding; createdAt: string }[] = [];
+        const rows: { binding: Binding; receipt: Receipt }[] = [];
         const wanted = options.receiptIds && new Set(options.receiptIds);
         for (const { path, read } of await receiptDocuments()) {
           if ('unread' in read) {
@@ -368,8 +406,7 @@ export function createReceiptOperations(
           }
           const { receipt } = read;
           if (wanted && !wanted.has(receipt.id)) continue;
-          for (const binding of receipt.bindings)
-            rows.push({ binding, createdAt: receipt.createdAt });
+          for (const binding of receipt.bindings) rows.push({ binding, receipt });
           damaged.push(...pendingDamage(read, path, options.hostId));
         }
         const bindings = await Promise.all(
@@ -381,12 +418,17 @@ export function createReceiptOperations(
             )
             .sort(
               (a, b) =>
-                compareCodeUnits(a.createdAt, b.createdAt) ||
+                compareCodeUnits(a.receipt.createdAt, b.receipt.createdAt) ||
                 compareCodeUnits(a.binding.bindingId, b.binding.bindingId)
             )
             .slice(0, options.limit ?? 100)
             // A claimable binding was never refused, so nothing retried it.
-            .map(({ binding }) => inspectBinding(tx, binding, new Map()))
+            .map(({ binding, receipt }) =>
+              inspectBinding(tx, binding, {
+                retried: new Map(),
+                recordedId: recordedStartId(receipt, binding.bindingId),
+              })
+            )
         );
         return [...damaged, ...bindings];
       }),
@@ -405,6 +447,7 @@ export function createReceiptOperations(
               error !== null
             )
               waiting.push({
+                startId: recordedStartId(read.receipt, bindingId),
                 receiptId,
                 bindingId,
                 hostId,
@@ -524,6 +567,9 @@ export function createReceiptOperations(
           throw new Error(
             `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
           );
+        // A start an older binary recorded has no id: it keeps the one it was queued under.
+        const receipt = (await tx.receiptDocument(input.receiptId))?.document;
+        if (receipt) receipt.startIds = { [input.bindingId]: row.id, ...receipt.startIds };
         // Withdrawn and dropped from the binding, so its next preparation is its one disposition.
         row.status = 'withdrawn';
         tx.documents[pathFor('requests', row.id)] = row;

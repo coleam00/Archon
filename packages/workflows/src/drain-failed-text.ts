@@ -1,6 +1,7 @@
 /** How a `drain_failed` queue item (`drain-failed-items.ts`) reads as text, for `attention-text.ts`. */
 import type { DrainFailedQueueItem } from './attention-queue';
 import { damagedReceiptText } from './drain-failed-items';
+import { startText } from './start-commands';
 
 /**
  * A host that could not start what waits there: since when its drain fails and why, when it does,
@@ -17,9 +18,7 @@ export function drainFailedLines({ host, starts, drainWith }: DrainFailedQueueIt
         ]),
     ...starts.flatMap(s =>
       s.kind === 'trigger' && s.reason !== null
-        ? [
-            `the start of ${s.workflow ?? 'an unreadable workflow'} (receipt ${s.receiptId}) did not begin: ${s.reason}`,
-          ]
+        ? [`${startText(s)} (${s.workflow ?? 'an unreadable workflow'}) did not begin: ${s.reason}`]
         : []
     ),
     ...documents.map(damagedReceiptText),

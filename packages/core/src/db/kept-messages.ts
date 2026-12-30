@@ -1,5 +1,5 @@
 /**
- * The content of the messages a binding refused, kept so `archon trigger retry` can start them
+ * The content of the messages a binding refused, kept so `archon start retry` can start them
  * once the binding is right: written, read and removed only here. A message is kept under its
  * first receipt, however often it is retried, from the write that refuses it until no binding
  * that refused it still needs it (`settleKeptMessages`). The content is the sender's: nothing

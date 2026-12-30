@@ -20,6 +20,7 @@ import {
   runOf,
 } from '../test-support/run-ended-fixture';
 import { NO_BUNDLED_DEFAULTS } from '../test-support/trigger-store-fixture';
+import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
 
@@ -77,13 +78,13 @@ describe('a delivery fired again', () => {
       expect(exitCode).toBe(1);
       expect(stdout).toBe('');
       expect(stderr).toContain("workflow 'orders' is not in this project");
-      expect(stderr).toContain(`archon trigger retry --receipt ${refused} --binding order`);
+      expect(stderr).toContain(`archon start retry --start ${startIdOf(fixture, refused)}`);
       expect(stderr).toContain("a repeat of delivery id 'order-1'");
     }
     expect(receiptIds(fixture)).toEqual([refused]);
 
     writeOrders(fixture);
-    await follow(fixture, again, 'trigger retry');
+    await follow(fixture, again, 'start retry');
     const [run, ...others] = runs(fixture);
     expect(others).toEqual([]);
     const [, retry = ''] = receiptIds(fixture);
@@ -106,7 +107,7 @@ describe('a delivery fired again', () => {
     await fixture.cli(route.retry, ['workflow', 'abandon', '--run', id]);
     const dead = await fire();
     expect(dead.exitCode).toBe(1);
-    expect(dead.stderr).toContain(`Run ${id} of receipt`);
+    expect(dead.stderr).toContain(`Run ${id} `);
     expect(dead.stderr).toContain('was cancelled');
     expect(dead.stderr).not.toContain('is admitted');
 
@@ -129,7 +130,7 @@ describe('a delivery fired again', () => {
     await fixture.settleOutputs();
     const dead = await fire();
     expect(dead.exitCode).toBe(1);
-    expect(dead.stderr).toContain(`Run ${id} of receipt`);
+    expect(dead.stderr).toContain(`Run ${id} `);
     expect(dead.stderr).toContain("Bash node 'read' failed");
     const [resume, restart] = ['resume', 'restart'].map(verb =>
       dead.stderr.indexOf(`archon workflow ${verb} --run ${id}`)
@@ -155,7 +156,7 @@ describe('a delivery fired again', () => {
     expect(limited.stdout).toBe('');
     const [, receipt = ''] = receiptIds(fixture);
     expect(limited.stderr).toContain(
-      `archon trigger retry --receipt ${receipt} --binding order --grant`
+      `archon start retry --start ${startIdOf(fixture, receipt)} --grant`
     );
   });
 
@@ -184,7 +185,7 @@ nodes:
     const [, refused = '', ...more] = receiptIds(fixture);
     expect(more).toEqual([]);
     const shown = await fixture.cli(route.get, ['workflow', 'get', intake?.id ?? '', '--json']);
-    expect(shown).toContain('its start was refused');
-    expect(shown).toContain(`archon trigger retry --receipt ${refused} --binding order`);
+    expect(shown).toContain('was refused, so nothing runs');
+    expect(shown).toContain(`archon start retry --start ${startIdOf(fixture, refused)}`);
   });
 });

@@ -47,7 +47,8 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
+import { handOffRetryDeps } from '@archon/core/operations/hand-off-retry';
+import { startRetryDeps } from '@archon/core/operations/start-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import {
   runStartDeps,
@@ -75,6 +76,7 @@ import {
   ATTENTION_OPERATION_TEXT,
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
+import { START_OPERATION_TEXT } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -165,6 +167,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
+  ...START_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
@@ -496,7 +499,8 @@ async function refuseQueuedStart(
     ok: false,
     refusal: {
       code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn${left}`,
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. It was withdrawn${left}`,
+      startId: start.startId,
       receiptId: start.receiptId,
       reason,
     },
@@ -605,7 +609,7 @@ export async function cliOperatorDeps(
     capacity: { store: host.deps.store },
     endedRuns: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
-    triggerRepairs: { store: host.deps.store },
+    startRepairs: { store: host.deps.store },
     holds: {
       store: host.deps.store,
       codebases: host.records.codebases,
@@ -623,7 +627,8 @@ export async function cliOperatorDeps(
     oauthGrants,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
-    ...triggerRetryDeps(host, bundledSourcePlugins, startedHere(host, 'trigger_retry')),
+    ...startRetryDeps(host, bundledSourcePlugins, startedHere(host, 'start_retry')),
+    ...handOffRetryDeps(host, startedHere(host, 'trigger_retry_hand_off')),
     // A restart is recorded on the install's trigger host, which every CLI drain covers, and
     // prepared here, its run detached, before the operation reads it back, as a retry's
     // starts are.

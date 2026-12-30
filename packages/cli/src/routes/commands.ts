@@ -280,7 +280,6 @@ export async function runTrigger({
       config: typeof values.config === 'string' ? values.config : undefined,
       model: Array.isArray(values.model) ? (values.model as string[]) : undefined,
       host: typeof values.host === 'string' ? values.host : undefined,
-      owner: typeof values.owner === 'string' ? values.owner : undefined,
       deliveryId: typeof values['delivery-id'] === 'string' ? values['delivery-id'] : undefined,
       inputs: typeof values.inputs === 'string' ? values.inputs : undefined,
       input: Array.isArray(values.input) ? values.input : undefined,
@@ -288,18 +287,29 @@ export async function runTrigger({
       noItem: values['no-item'] === true,
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
-      yes: values.yes === true,
       requireBindings: values['require-bindings'] === true,
     },
-    {
-      forgeTrustedEnv,
-      executorHost:
-        subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined,
-    }
+    { forgeTrustedEnv }
   );
   // `trigger check` and `trigger drain` return their status after printing their report; the
   // other actions throw.
   return status ?? 0;
+}
+
+/** `start inspect` and `start execute`; the other start commands are operator operations. */
+export async function runStart({
+  subcommand,
+  positionals,
+  values,
+  forgeTrustedEnv,
+}: CliRouteContext): Promise<CliExit> {
+  const { cliStartCommand } = await loadRoute(() => import('../commands/start'), {
+    database: await usesDatabaseStore(),
+  });
+  const host = typeof values.host === 'string' ? values.host : undefined;
+  return (
+    (await cliStartCommand(subcommand, positionals.slice(2), { host }, { forgeTrustedEnv })) ?? 0
+  );
 }
 
 /** `archon event list` is an operator operation, routed from its declaration before this. */

@@ -432,6 +432,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
             getItemRuns: () => Promise.reject(new Error('a run id reads no item')),
             getResourceStartRequest: () => Promise.reject(new Error('no uuid, so no start')),
             getStartReceipt: () => Promise.reject(new Error('no uuid, so no start')),
+            findStart: () => Promise.reject(new Error('no uuid, so no start')),
           },
           codebases: {
             listCodebaseClaims: () => Promise.reject(new Error('a run id names no project')),

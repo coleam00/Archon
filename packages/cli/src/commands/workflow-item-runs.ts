@@ -25,12 +25,11 @@ import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-c
 import {
   announceWaitAttached,
   announceWaitStart,
-  announceWaitUnqueued,
   formatWaitOutcome,
   waitOutcomePayload,
   type WaitOutcome,
 } from './workflow-inspect';
-import { unqueuedStartName } from './queued-start-text';
+import { startLabel } from './queued-start-text';
 import { readRunTarget } from './run-target';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -148,8 +147,9 @@ async function announceItemStart(
   json: boolean | undefined
 ): Promise<void> {
   if (runId === null) {
-    if (state.status === 'pending') await announceWaitUnqueued(workflow, state, json);
-    return;
+    if (state.status !== 'pending') return;
+    const start = { workflow, hostId: null, codebaseId: null, startId: null, start: state };
+    return announceWaitStart(host.deps.store, { kind: 'pending', ...start }, json);
   }
   const target = await readRunTarget(host, runId);
   if (target.kind === 'queued' || target.kind === 'pending')
@@ -179,9 +179,9 @@ function itemWaitResult(wait: ItemWait): { outcome: WaitOutcome; payload: object
   if (runId !== null) return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
   return {
     outcome,
-    // No run id names it, so its receipt and binding do.
+    // An older binary recorded it without an id, so its receipt and binding name it.
     payload: { ...payload, receiptId, bindingId },
-    text: formatWaitOutcome(runId, outcome, unqueuedStartName(workflow, receiptId)),
+    text: formatWaitOutcome(runId, outcome, startLabel(workflow, { startId: null, receiptId })),
   };
 }
 

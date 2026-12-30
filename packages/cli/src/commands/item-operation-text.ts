@@ -10,6 +10,7 @@ import type { itemOperationEntries } from '@archon/core/operations/item-operatio
 import type { ItemListEntry, ItemWaitsOn } from '@archon/workflows/item-list';
 import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
+import { inspectStartCommand } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
 import { minute, openConditionText, prioritySourceText } from './workflow-item-text';
 
@@ -89,18 +90,18 @@ export const ITEM_OPERATION_TEXT: {
   [Name in keyof ItemEntries]: OperationText<ItemEntries[Name]>;
 } = {
   itemOrder: {
-    text: async ({ receiptId, project, item, workflowName, status, runId, start }) => {
+    text: async ({ startId, receiptId, project, item, workflowName, status, runId, start }) => {
       const hostId = start.bindings[0]?.hostId;
       const stands =
         status === 'admitted'
           ? `Run ${runId ?? ''} is admitted; watch it with \`archon workflow get ${runId ?? ''}\`.`
           : status === 'queued'
-            ? `Its start ${runId ?? ''} is queued; see what it waits for with \`archon trigger inspect ${runId ?? ''}\`.`
+            ? `Its start ${runId ?? ''} is queued; see what it waits for with \`${inspectStartCommand({ receiptId, startId: runId })}\`.`
             : `Its start is not prepared yet: the next drain of host ${hostId ?? 'its binding names'} prepares it.`;
       return [
         `Ordered item ${item.key} in project ${project.name}: ${workflowName}.`,
         stands,
-        `Receipt: ${receiptId}`,
+        `Start: ${startId ?? receiptId}`,
       ].join('\n');
     },
   },

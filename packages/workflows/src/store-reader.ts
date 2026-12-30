@@ -13,6 +13,7 @@ export type WorkflowStoreReadMethod =
   | 'findAdoptingRuns'
   | 'findChildRuns'
   | 'findOpenWorkRuns'
+  | 'findStart'
   | 'findWorkflowRunsByIdPrefix'
   | 'getCodebase'
   | 'getCodebaseEnvVars'

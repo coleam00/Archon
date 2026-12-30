@@ -31,7 +31,12 @@ import {
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { pendingScheduledResume } from '@archon/workflows/schemas/run-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { drainCommand, recoverPreparationCommand } from '@archon/workflows/trigger-commands';
+import {
+  inspectStartCommand,
+  recoverPreparationCommand,
+  startText,
+} from '@archon/workflows/start-commands';
+import { drainCommand } from '@archon/workflows/trigger-commands';
 import { writeJsonLine } from '../utils/stdout';
 
 /** The holds that keep the receipt's waiting starts, each once. */
@@ -84,7 +89,7 @@ export async function awaitOthersPreparation(
     if (Date.now() >= deadline) {
       for (const binding of preparing)
         process.stderr.write(
-          `Another process (preparation owner ${binding.ownerId}) is still preparing binding ${binding.bindingId} of receipt ${receiptId}. If that process has stopped, run ${recoverPreparationCommand({ receipt: receiptId, binding: binding.bindingId, owner: String(binding.ownerId) })}, then drain the host.\n`
+          `Another process (preparation owner ${binding.ownerId}) is still preparing ${startText(binding)}. If that process has stopped, run ${recoverPreparationCommand(binding, String(binding.ownerId))}, then drain the host.\n`
         );
       return;
     }
@@ -100,7 +105,7 @@ function assertBindingsRead(receiptId: string, retained: StartReceiptInspection 
   );
 }
 
-/** A run as `trigger fire` and `trigger inspect` print it beside its start; null when it is gone. */
+/** A run as `trigger fire` and `start inspect` print it beside its start; null when it is gone. */
 export function inspectedRun(run: WorkflowRun | null) {
   return run
     ? {
@@ -158,19 +163,21 @@ async function answerOf(
 ): Promise<FireAnswer> {
   const { receiptId, bindingId, receipt, state, run } = start;
   const binding = receipt?.bindings.find(candidate => candidate.bindingId === bindingId);
+  const startId = binding?.startId ?? null;
+  const name = startId === null ? `The start of receipt ${receiptId}` : `Start ${startId}`;
   switch (state.status) {
     case 'pending':
       if (state.problem === null || state.preparing || held) return {};
       return {
         failure: [
-          `Receipt ${receiptId} records its start, but the start did not begin. Do not start it again.`,
+          `${name} is recorded, but it did not begin. Do not start it again.`,
           `try it now: ${drainCommand(binding?.hostId ?? '<host>')}`,
           cause(state.problem),
         ],
       };
     case 'queued':
       return {
-        note: `Request ${state.requestId} is queued; when it starts, ${CHECKOUT_NOTE}. Watch it with \`archon trigger inspect ${state.requestId}\`.`,
+        note: `Start ${state.requestId} is queued; when it starts, ${CHECKOUT_NOTE}. Watch it with \`${inspectStartCommand({ startId: state.requestId })}\`.`,
       };
     case 'admitted':
       if (run === null)
@@ -178,7 +185,7 @@ async function answerOf(
       if (!isDeadRun(run)) return { note: runNote(run) };
       return {
         failure: [
-          `Run ${run.id} of receipt ${receiptId} ${run.status === 'cancelled' ? 'was cancelled' : 'failed'}, so nothing does its work now.`,
+          `Run ${run.id} ${run.status === 'cancelled' ? 'was cancelled' : 'failed'}, so nothing does its work now.`,
           ...(await deadRunLines(store, run, deliveryId)),
         ],
       };
@@ -187,9 +194,9 @@ async function answerOf(
     case 'refused':
       return {
         failure: [
-          `Receipt ${receiptId} is retained, but its start was refused, so nothing runs.`,
+          `${name} was refused, so nothing runs.`,
           retryOrRouteLine(
-            start,
+            { startId, receiptId, bindingId },
             state.refused.refusal,
             binding !== undefined && refusedBindingRetryable(binding)
           ),
@@ -200,7 +207,7 @@ async function answerOf(
     case 'withdrawn':
       return {
         failure: [
-          `The start of receipt ${receiptId} was withdrawn, so nothing runs.`,
+          `${name} was withdrawn, so nothing runs.`,
           'if the work is wanted after all, fire it with a new delivery id',
         ],
       };
@@ -211,7 +218,7 @@ async function answerOf(
     case 'unreadable':
       return {
         failure: [
-          `Where the start of receipt ${receiptId} stands cannot be read.`,
+          `Where ${startText({ startId, receiptId })} stands cannot be read.`,
           cause(state.error),
         ],
       };

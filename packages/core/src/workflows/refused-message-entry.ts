@@ -8,25 +8,26 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 
 /** Why a receipt names no entry; its caller says what else to do. */
 export type NoMessageEntry =
-  | { code: 'unknown_receipt' | 'unknown_binding'; message: string }
+  | { code: 'unknown_start' | 'unknown_binding'; message: string }
   | { code: 'binding_required'; message: string; bindings: string[] }
   | { code: 'no_message_fault'; message: string; bindingId: string | undefined };
 
 /**
  * The receipts of the messages still listed with the one receipt `id` recorded, up to that one,
- * oldest first: a message that came since is not among them. `named` picks the binding when
+ * oldest first: a message that came since is not among them, and the id of the start it names.
+ * `named` picks the binding when
  * several refused it. Empty when each has started or was withdrawn since.
  */
 export async function refusedMessageEntry(
   store: Pick<IWorkflowStore, 'getStartReceipt' | 'refusedMessagesUpTo'>,
   id: string,
   named: string | undefined
-): Promise<{ bindingId: string; receiptIds: string[] } | NoMessageEntry> {
+): Promise<{ startId: string | null; bindingId: string; receiptIds: string[] } | NoMessageEntry> {
   const receipt = await store.getStartReceipt(id);
   if (receipt === null)
     return {
-      code: 'unknown_receipt',
-      message: `No start receipt has id ${id}. Name the receipt of a refused message, as attention does.`,
+      code: 'unknown_start',
+      message: `No start and no start receipt has id ${id}. Name a refused message's start, as attention does.`,
     };
   if (named !== undefined && !hasBinding(receipt, named))
     return { code: 'unknown_binding', message: noSuchBindingText(receipt, named) };
@@ -46,7 +47,11 @@ export async function refusedMessageEntry(
         message: `Receipt ${id} holds no message its binding refused for a fault attention lists messages by`,
         bindingId,
       }
-    : { bindingId, receiptIds };
+    : {
+        startId: faulty.find(binding => binding.bindingId === bindingId)?.startId ?? null,
+        bindingId,
+        receiptIds,
+      };
 }
 
 const allBindings = (receipt: StartReceiptInspection): { bindingId: string }[] => [

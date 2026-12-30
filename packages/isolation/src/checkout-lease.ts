@@ -35,7 +35,7 @@ export type WaitingHandoff = { waitingFor: HandoffWait } & (
       fromRunId: string;
     } & (
       | { waitingFor: 'preparation' }
-      // Prepared and queued for a resource slot; `archon trigger withdraw --request` takes
+      // Prepared and queued for a resource slot; `archon start withdraw --start` takes
       // `requestId`.
       | { waitingFor: 'capacity'; requestId: string }
     ))

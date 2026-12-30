@@ -90,7 +90,7 @@ describe('installationOf', () => {
 
 describe('source CLI re-invocation', () => {
   // From source, archonCliInvocation() re-invokes Bun on <path>/cli.ts, and a
-  // detached child (`trigger execute`, background runs) is spawned with the
+  // detached child (`start execute`, background runs) is spawned with the
   // launch's own working directory rather than packages/cli. Module resolution
   // must therefore not depend on packages/cli's tsconfig paths.
   test('the CLI entry starts from an unrelated working directory', async () => {

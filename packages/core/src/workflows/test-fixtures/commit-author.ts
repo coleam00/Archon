@@ -113,7 +113,7 @@ try {
 import { mock } from 'bun:test';
 const { reenterCliThrough } = await import(${JSON.stringify(join(cliSource, 'test-support/reenter-cli.ts'))});
 await reenterCliThrough(import.meta.path);
-if (process.argv[2] === 'trigger') await Bun.write(${JSON.stringify(executorLoaded)}, '');
+if (process.argv[2] === 'start') await Bun.write(${JSON.stringify(executorLoaded)}, '');
 if (process.env.GITHUB_APP_INSTALLATION_ID === '') delete process.env.GITHUB_APP_INSTALLATION_ID;
 globalThis.fetch = async () => { throw new Error('Network forbidden in commit-author fixture'); };
 mock.module(${JSON.stringify(Bun.resolveSync('@octokit/rest', import.meta.dir))}, () => ({

@@ -94,7 +94,7 @@ import {
   type ResourceStartDrainFailure,
   UnrecordedFaultError,
 } from './resource-start-drain-error';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawCommand } from '@archon/workflows/start-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { bindingSource, type StartFiles } from './trigger-files';
@@ -212,12 +212,13 @@ interface BindingLane {
 
 /**
  * Freeze one binding's workflow source, inputs and run configuration, then commit it to
- * admission. The capture is kept only when admission keeps a promise to run it: a start
- * a hold turned back is prepared again, from a fresh capture, after the withdrawal.
+ * admission, under the id the start was recorded with. The capture is kept only when admission
+ * keeps a promise to run it: a start a hold turned back is prepared again, from a fresh capture,
+ * after the withdrawal.
  */
 async function prepareBinding(
   host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
+  { intent, startId }: FollowedStart,
   identity: BindingIdentity,
   codebase: Codebase,
   { itemKey, item }: { itemKey: string | undefined; item: WorkflowItem | null },
@@ -225,7 +226,7 @@ async function prepareBinding(
 ): Promise<PreparationResult> {
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
-    const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
+    const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item, startId);
     let { source } = captured;
     owner.hold(source);
     const started = startLaunchFields(intent, source.runId);
@@ -306,7 +307,7 @@ async function prepareBinding(
     });
     if (!disposition) throw new Error('Preparation ownership changed before durable acceptance.');
     if (disposition.status === 'admitted' || disposition.status === 'queued') owner.adopt();
-    // The reason is on the rejected binding, which `trigger inspect` shows; it names no secret.
+    // The reason is on the rejected binding, which `start inspect` shows; it names no secret.
     if (disposition.status === 'refused')
       log.info({ ...identity, reason: disposition.reason }, 'resource_start.limit_reached');
     return disposition;
@@ -331,10 +332,12 @@ async function prHeadLane(
 
 async function prepareClaimedBinding(
   host: ResourceStartHost,
-  { intent, source }: FollowedStart,
+  start: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
+  const { intent, source } = start;
   let stage: PreparationStage = 'run_as_user';
+  let codebase: Codebase | undefined;
   try {
     if (!(await host.records.users.getUserById(intent.runAsUserId))) {
       throw new Error('The configured run-as user no longer exists.');
@@ -345,9 +348,9 @@ async function prepareClaimedBinding(
     const place = itemKey === undefined ? null : await bindingItem(host, project.codebase, itemKey);
     const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    const codebase = await findOrRegisterCodebase(host, intent.launch.cwd, project);
+    codebase = await findOrRegisterCodebase(host, intent.launch.cwd, project);
     const on = { itemKey, item: place?.item ?? null };
-    return await prepareBinding(host, intent, identity, codebase, on, configuration);
+    return await prepareBinding(host, start, identity, codebase, on, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(
@@ -368,6 +371,7 @@ async function prepareClaimedBinding(
       await host.deps.store.failStartBindingPreparation({
         ...identity,
         error: preparationStageFailure(stage),
+        ...(codebase === undefined ? {} : { codebaseId: codebase.id }),
         ...preparationRefusal(error, stage),
         ...forgeRefusalOf(error, intent),
         ...(binding === undefined ? {} : { binding }),
@@ -496,6 +500,8 @@ function followPass(host: ResourceStartHost, holds: PassHolds): FollowPass {
  */
 interface FollowedStart {
   intent: ResourceStartBindingIntent;
+  /** The id the start was recorded with, read after the claim; null when it has none yet. */
+  startId: string | null;
   source?: BindingSource;
 }
 
@@ -533,25 +539,25 @@ async function followFile(
   const { bindingRevision, intent } = binding;
   const receipt = await host.deps.store.getStartReceipt(binding.receiptId);
   const start = receipt ? { receipt, bindingRevision, intent } : undefined;
+  const startId =
+    receipt?.bindings.find(({ bindingId }) => bindingId === binding.bindingId)?.startId ?? null;
+  const followed = (built: ResourceStartBindingIntent, source?: BindingSource): FollowedStart => ({
+    intent: built,
+    startId,
+    ...(source === undefined ? {} : { source }),
+  });
   const fired = start?.receipt.firedSource ?? undefined;
   const found = start && (await startFile(start, await pass.files(), host.deps.store));
-  if (!start || !found) return withSource(binding.intent, fired);
+  if (!start || !found) return followed(intent, fired);
   if ('keep' in found)
-    return withSource(binding.intent, found.keep === undefined ? fired : bindingSource(found.keep));
+    return followed(intent, found.keep === undefined ? fired : bindingSource(found.keep));
   if ('unknown' in found) throw found.unknown;
   if ('refused' in found) return found;
   const fate = await rebuildStart(found.changed, start, pass.reads);
   if ('refused' in fate) return fate;
   if (!(await host.deps.store.replaceStartBindingIntent({ ...identity, intent: fate.intent })))
     throw new Error('Preparation ownership changed before the rebuilt binding was written.');
-  return withSource(fate.intent, bindingSource(found.changed));
-}
-
-function withSource(
-  intent: ResourceStartBindingIntent,
-  source: BindingSource | undefined
-): FollowedStart {
-  return source === undefined ? { intent } : { intent, source };
+  return followed(fate.intent, bindingSource(found.changed));
 }
 
 /**
@@ -765,7 +771,7 @@ function queuedDrainResources(
       receiptId: request.receiptId,
       // It fails every drain of its host until it leaves the queue, so the text names how.
       error: new Error(
-        `Queued request '${request.id}' is invalid; withdraw it: ${withdrawCommand(request.id)}`,
+        `Queued request '${request.id}' is invalid; withdraw it: ${withdrawCommand({ startId: request.id })}`,
         { cause: request.error }
       ),
     });

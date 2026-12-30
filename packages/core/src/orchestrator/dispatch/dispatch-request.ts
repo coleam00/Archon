@@ -87,7 +87,7 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
 
 /**
  * The table's refusal in words a chat user can act on. A written start's refusal keeps the
- * table's cause and names its receipt, which `archon trigger inspect` shows whole. A refused
+ * table's cause and names its receipt, which `archon start inspect` shows whole. A refused
  * start is retried by sending the command again, not through `runStart`, and a missing input
  * is supplied through the assistant, as the CLI adds its `--input` flag. The table's text
  * already says how to type a missing message.
@@ -95,7 +95,7 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
 function refusalText(workflow: ResolvedWorkflow, refusal: RunStartRefusal): string {
   const workflowName = workflow.name;
   const inspect = (receiptId: string): string =>
-    `Inspect it: \`archon trigger inspect ${receiptId}\``;
+    `Inspect it: \`archon start inspect ${receiptId}\``;
   switch (refusal.code) {
     case 'refused':
       return (
@@ -133,7 +133,7 @@ function startNotice(workflowName: string, started: RunStarted): string | undefi
     return (
       `⏳ The start of **${workflowName}** is recorded, but no host has prepared it yet: a hold ` +
       'may keep it, or no host is running. It starts once one prepares it. ' +
-      `Inspect it: \`archon trigger inspect ${started.receiptId}\``
+      `Inspect it: \`archon start inspect ${started.receiptId}\``
     );
   if (started.status !== 'queued') return undefined;
   const disposition = started.start.bindings[0]?.disposition;

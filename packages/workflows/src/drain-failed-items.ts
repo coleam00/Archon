@@ -77,8 +77,9 @@ export async function drainFailedItems(
       hostItem(
         { hostId, cause: null, failedAt: null },
         since,
-        starts.map(({ receiptId, bindingId, workflow, reason }) => ({
+        starts.map(({ startId, receiptId, bindingId, workflow, reason }) => ({
           kind: 'trigger',
+          startId,
           receiptId,
           bindingId,
           workflow,
@@ -120,11 +121,18 @@ function pendingStart(binding: PendingStartBindingInspection): WaitingStart {
     const { document, receiptId, bindingId } = binding;
     return receiptId === undefined || bindingId === undefined
       ? { kind: 'damaged_receipt', document }
-      : { kind: 'trigger', receiptId, bindingId, workflow: null, reason: null };
+      : {
+          kind: 'trigger',
+          startId: binding.startId ?? null,
+          receiptId,
+          bindingId,
+          workflow: null,
+          reason: null,
+        };
   }
-  const { receiptId, bindingId, intent, error } = binding;
+  const { startId, receiptId, bindingId, intent, error } = binding;
   const workflow = intent?.launch.workflowName ?? null;
-  return { kind: 'trigger', receiptId, bindingId, workflow, reason: error };
+  return { kind: 'trigger', startId, receiptId, bindingId, workflow, reason: error };
 }
 
 /** A receipt document that does not read, wherever a waiting start is described. */
