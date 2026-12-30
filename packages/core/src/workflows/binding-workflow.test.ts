@@ -255,6 +255,16 @@ describe('trigger check refuses what a fire refuses', () => {
     expect(await check('land')).toEqual([]);
     expect(await check('other')).toEqual([]);
 
+    // With `other` closed, no answer chooses it either.
+    await writeFile(
+      join(workflowsDir, 'plan.yaml'),
+      asking(
+        ', options: [{ id: land, does: d, cost: c }, { id: send-back, does: d, cost: c }], other: false'
+      )
+    );
+    expect(await check('other')).toEqual([expect.stringContaining("'other'")]);
+    expect(await check('land')).toEqual([]);
+
     await writeFile(join(workflowsDir, 'plan.yaml'), asking(''));
     expect(await check('one-more-round')).toEqual([]);
   });

@@ -38,7 +38,6 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/reference/home.md',
   'packages/docs-web/src/content/docs/reference/security.md',
   'packages/docs-web/src/content/docs/reference/workflow-language.md',
-  'packages/docs-web/src/content/docs/reference/api.md',
   'packages/docs-web/src/content/docs/reference/commands.md',
   'packages/docs-web/src/content/docs/deployment/docker.md',
   'packages/docs-web/src/content/docs/getting-started/operate.md',

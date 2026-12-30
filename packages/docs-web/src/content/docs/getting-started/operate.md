@@ -51,8 +51,8 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | Kind | What it is | What to do |
 |---|---|---|
 | `ask` | A question from a run | Answer it |
-| `stopped` | An item that nothing moves any more | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
-| `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume, restart or abandon it |
+| `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
+| `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
 | `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
@@ -72,6 +72,16 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `container_leaked` | A container was left behind | Remove it with the command shown |
 
 [Stop, resume or restart](/guides/stop-and-resume/) helps you choose between the commands for a run. [Starts](/guides/starts/) explains the entries about starts.
+
+### When a failure on an item closes
+
+A failed run on an item is listed as `stopped`, or as `run_failed` when it only observes the item or failed at launch. It stays listed until one of these:
+
+- A later run on the item completes, of any workflow that does not [observe](/guides/items-and-stages/) it. A run that only started, or failed too, closes nothing.
+- You abandon the failed run.
+- The item merges, or you end it with `archon item end`. The failure stays closed when work starts on the item again. A run that failed at launch usually stays listed.
+
+A question or a wait on the item does not hide the failure. While a restart or resume of the run waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw the restart, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
 
 ## Answer a question
 

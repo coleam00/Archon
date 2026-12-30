@@ -12032,8 +12032,11 @@ export interface components {
           cost: string;
           label?: string;
         }[];
+        names?: true | string[];
+        other?: boolean;
         waits?: string;
         ends?: string[];
+        stops?: string[];
         summary?: string;
       };
     };
@@ -12718,6 +12721,7 @@ export interface components {
         occurrence: string;
       };
       message: string;
+      name?: string;
       /** @enum {string} */
       form: 'message' | 'approval' | 'select' | 'multi_select';
       options: {
@@ -13087,7 +13091,7 @@ export interface components {
       /** Format: date-time */
       deadline: string;
     };
-    /** @description An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume (`runResume`) or abandon (`runAbandon`). */
+    /** @description An item one of whose steps (not a run that observes the item) failed after launch, or whose newest step completed starting no step and ending nothing, or was cancelled while it was live. The item's end or its merge closes it. A newer step closes one that is no failure as it starts; a failure stays until a later step on the item completes or the run is abandoned (`runAbandon`), and is not listed while a restart or resume of it waits or runs. For a failed run whose outcome is unknown, only its resume (`runResume`) or abandon closes it. */
     AttentionQueueStoppedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13259,7 +13263,7 @@ export interface components {
       restartOf?: string;
       retryable: boolean;
     };
-    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
+    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its resume (`runResume`) or abandon (`runAbandon`) closes it. On an item, so does a later step that completes, or a restart of it that completes, and it is not listed while such a restart waits or runs; the item's end or merge closes one that did not fail at launch. On no item, a later run of its workflow in the same project closes it as it starts. */
     AttentionQueueRunFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -22692,6 +22696,7 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
                   decisions: string[];
@@ -23778,6 +23783,7 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
                   decisions: string[];

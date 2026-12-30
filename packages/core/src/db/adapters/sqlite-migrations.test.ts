@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { readFileSync } from 'node:fs';
 import { describe, test, expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'path';
@@ -22,7 +23,7 @@ import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { disposableEventBatchSql } from '../workflow-run-writes';
 import { startHoldersSql } from '../isolation-env-users';
-import { stoppedItemRunsSql } from '../item-stops';
+import { runFailuresSql, stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
 import { itemPrioritySql } from '../item-priorities';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
@@ -30,6 +31,7 @@ import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll } from './sqlite-statements';
 import { raw_indexes, raw_query } from './sqlite-test-harness';
+import { expectOpenFailuresUpgrade } from '../open-failures-upgrade.contract';
 
 const trackTempRoot = trackTempRoots();
 
@@ -629,8 +631,8 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's steps from this run's start, so neither the item's older
-    // runs nor the runs that observe it cost anything; nothing reads the runs table whole. The
+    // The read seeks the item's newest step, so neither the item's older runs nor the runs that
+    // observe it cost anything; nothing reads the runs table whole. The
     // steps index is used only while the read states its predicate as the index does.
     expect(keyColumns(path, 'idx_workflow_runs_item_steps')).toEqual(['item_id', 'started_at']);
     // The index holds steps only: its predicate is the read's own step term, so an index that
@@ -638,11 +640,9 @@ describe('item run index', () => {
     expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
       `item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} END IS NULL`
     );
-    expect(plan).toContain(
-      'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
-    );
+    expect(plan).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
     expect(plan).not.toMatch(/^SCAN r\b/m);
-    expect(plan).not.toMatch(/^SCAN n\b/m);
+    expect(plan).not.toMatch(/^SCAN l\b/m);
 
     // Scoped to the runs and items a watch names, the read seeks the runs by key and each
     // item's last step through the steps index, whatever the history and however many are
@@ -659,11 +659,21 @@ describe('item run index', () => {
         .join('\n');
       expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
       expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
-      expect(scoped).toContain(
-        'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
-      );
       expect(scoped).not.toContain('idx_workflow_runs_status');
-      expect(scoped).not.toMatch(/^SCAN (r|l|n)\b/m);
+      expect(scoped).not.toMatch(/^SCAN (r|l)\b/m);
+      // Both reads of failures take each item's open ones from the index that holds only those.
+      const failures = (
+        raw_query(path, `EXPLAIN QUERY PLAN ${runFailuresSql([], { runs: ids, items: ids })}`) as {
+          detail: string;
+        }[]
+      )
+        .map(row => row.detail)
+        .join('\n');
+      for (const read of [scoped, failures]) {
+        expect(read).toContain('SEARCH f USING INDEX idx_workflow_runs_open_failures (item_id=?)');
+        expect(read).not.toMatch(/^SCAN (f|r)\b/m);
+      }
+      expect(failures).not.toContain('idx_workflow_runs_status');
     }
 
     // Which items a change reaches is read from active links only: the database this fixture
@@ -696,20 +706,44 @@ describe('item run index', () => {
   });
 });
 
-test('a run on an item whose metadata does not parse leaves the steps index to be created', async () => {
+test('an upgrade ends the failures the earlier rule had closed for good, once', async () => {
+  const path = await upgradeFixturePath();
+  const raw = new Database(path);
+  try {
+    raw.exec(
+      readFileSync(join(import.meta.dir, '../fixtures/sqlite-vintages/v0.21.0.sql'), 'utf8')
+    );
+    await expectOpenFailuresUpgrade({
+      query: async sql => raw.query(sql).all() as Record<string, unknown>[],
+      upgrade: async () => {
+        // Another build's fingerprint makes the open apply every step again.
+        if (raw_indexes(path).includes('idx_workflow_runs_open_failures'))
+          raw.run("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
+        await new SqliteAdapter(path).close();
+        expect(raw_indexes(path)).toContain('idx_workflow_runs_open_failures');
+      },
+    });
+  } finally {
+    raw.close();
+  }
+});
+
+test('a run on an item whose metadata does not parse leaves the item indexes to be created', async () => {
   const path = await upgradeFixturePath();
   await new SqliteAdapter(path).close();
   const raw = new Database(path);
   try {
     raw.run('DROP INDEX idx_workflow_runs_item_steps');
+    raw.run('DROP INDEX idx_workflow_runs_open_failures');
     raw.run(
-      "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, item_id, metadata) VALUES ('malformed', 'conversation', 'wf', '', 'completed', 'item', '{not json')"
+      "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, item_id, metadata) VALUES ('malformed', 'conversation', 'wf', '', 'failed', 'item', '{not json')"
     );
   } finally {
     raw.close();
   }
   await new SqliteAdapter(path).close();
   expect(raw_indexes(path)).toContain('idx_workflow_runs_item_steps');
+  expect(raw_indexes(path)).toContain('idx_workflow_runs_open_failures');
 });
 
 describe('start ledger indexes', () => {

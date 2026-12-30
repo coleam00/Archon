@@ -45,7 +45,7 @@ nodes:
 
 To use one schema in several workflows of a pack, save it as `.shared/schemas/verdict.yaml` in the pack and write `output_format: verdict`.
 
-`archon workflow types <pack>` writes TypeScript types for every `output_format` in the pack, so a script does not repeat a schema. `--check` fails when the file is old.
+`archon workflow types <pack>` writes TypeScript types for every `output_format` in the pack, so a script does not repeat a schema. It looks for the pack in the project, then in `~/.archon/workflows/`. `--check` fails when the file is old.
 
 ## What happens when the output does not fit
 
@@ -101,7 +101,7 @@ returns: { node: classify, outcome: decision }
 - a string with an `enum`: the outcome is that value, such as `accept`;
 - a boolean: `true` is the outcome `succeeded`, `false` is `failed`.
 
-For a workflow that a rule of its pack starts, validation warns that an outcome "stops its item" when nothing follows it.
+For a workflow that a rule of its pack starts, validation warns that an outcome "stops its item" when nothing follows it and [`stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) does not list it.
 
 The outcome and the run's status are separate. A run that worked through all its nodes is `completed`, also when its outcome is `decline` or `failed`. A run that failed, was cancelled or is paused has no outcome. To make a bad result fail the run, end a script with an error.
 

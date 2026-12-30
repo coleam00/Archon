@@ -84,8 +84,10 @@ import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
+import { endFailuresAfter, recordOutlasted } from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
 import { sqlInList } from './sql-in-list';
+import { closeAbandonedFailures, takeRefusedRestarts } from './withdrawn-starts';
 
 export type WorkflowRunInsert = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 
@@ -335,14 +337,17 @@ export async function cancelResumableRunsForConversation(
   let cancelledRuns: WorkflowRun[];
   let refusedByCaller = false;
   try {
-    const artifacts = await observeTerminalArtifacts(
-      await listResumableRunsForConversation(conversationId)
-    );
+    const candidates = await listResumableRunsForConversation(conversationId);
+    const artifacts = await observeTerminalArtifacts(candidates);
     cancelledRuns = await getDatabase().withTransaction(async query => {
+      const refusedRestarts = await takeRefusedRestarts(
+        query,
+        candidates.map(run => run.id)
+      );
       const snapshot = await query<WorkflowRunRow>(
         `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
          WHERE conversation_id = $1 OR parent_conversation_id = $2
-         ORDER BY started_at DESC${dialect.rowLock()}`,
+         ORDER BY started_at DESC, ${dialect.rowOrderTieBreaker} DESC${dialect.rowLock()}`,
         [conversationId, conversationId]
       );
       const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
@@ -355,6 +360,7 @@ export async function cancelResumableRunsForConversation(
         throw error;
       }
       if (resumable.length === 0) return [];
+      await closeAbandonedFailures(query, resumable, refusedRestarts);
 
       const cancelParams: unknown[] = [conversationId, conversationId];
       const result = await query(
@@ -369,6 +375,9 @@ export async function cancelResumableRunsForConversation(
           `Resumable run snapshot changed during reset (expected ${String(resumable.length)}, cancelled ${String(result.rowCount)})`
         );
       }
+      // Oldest first, so of several live runs on one item the last started is the one recorded.
+      for (const run of [...resumable].reverse())
+        if (run.status !== 'failed') await recordOutlasted(query, run.id);
       for (const run of resumable) {
         await insertTerminalWorkflowEvent(
           query,
@@ -448,6 +457,8 @@ export async function completeWorkflowRun(
         await recordCompletedItemFacts(query, id, result);
         // A start refused at the hand-off is recorded on this run, as the stop it causes.
         await recordRefusedHandoffStops(query, started);
+        await endFailuresAfter(query, id, 'completed');
+        await recordOutlasted(query, id);
       }
       return { update, started };
     });
@@ -550,6 +561,7 @@ export async function failWorkflowRun(
         failureKind = firstFailedNodeState(record)?.failure_kind;
         // The starts this failure causes commit with it, and only when this write won.
         started = await insertCausedStarts(query, startReceipts);
+        await endFailuresAfter(query, id, 'failed');
       }
       return update;
     });
@@ -584,10 +596,14 @@ export async function cancelWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      const refusedRestarts = await takeRefusedRestarts(query, [id]);
       // The locked row decides whether this cancel records its metadata (and a `cancel:` node's
       // completion): as in the other stores, a run another writer failed first gets neither.
-      const locked = recorded && (await lockedRunRow(query, id));
+      const locked = await lockedRunRow(query, id);
       const merged = locked && locked.status !== 'failed' ? recorded : undefined;
+      // `pendingOnly` never cancels a failed run.
+      if (locked && !options?.pendingOnly)
+        await closeAbandonedFailures(query, [{ id, ...locked }], refusedRestarts);
       const params: unknown[] = [id];
       const noop = sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES);
       const merge = merged
@@ -602,6 +618,7 @@ export async function cancelWorkflowRun(
           })
         : await query(cancelSql, params);
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
+      if (locked?.status !== 'failed') await recordOutlasted(query, id);
       const nodeEvent = merged && options?.nodeEvent;
       if (nodeEvent) await insertWorkflowEvent(query, nodeEvent);
       const { step_name, ...data } = event ?? {};

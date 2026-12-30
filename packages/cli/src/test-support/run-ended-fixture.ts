@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type CommandOutput, captureCommand } from './command';
-import { runUnknownWorkflowSubcommand } from '../routes/workflow';
+import { unservedCommand } from '../routes/context';
 import { type CliRoute, route, routeContext, runRoute, workflowRoute } from './cli-route';
 import { settle } from './in-process-executor';
 import { archonDbPath, readArchonDb } from './archon-db';
@@ -256,7 +256,7 @@ export async function makeFixture(
   };
   // A run starts only in a registered project. `project add` is an operation only.
   const register = async (path: string): Promise<void> => {
-    await cli(workflowRoute(runUnknownWorkflowSubcommand), ['project', 'add', '--path', path]);
+    await cli(workflowRoute(unservedCommand), ['project', 'add', '--path', path]);
   };
   await register(projectRoot);
   const binding = (
