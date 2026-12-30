@@ -184,9 +184,28 @@ const quietSubRun = (id: string): AttentionEntry => ({
 });
 
 test("a sub-run whose process on another machine went quiet says so on its page and its parent's", async () => {
-  const child = await page({ owner_observation: 'unknown' }, [], [quietSubRun('run-1')]);
+  const call = {
+    streamId: 's',
+    toolCallId: 'c',
+    nodeId: 'build',
+    provider: 'claude',
+    name: 'Bash',
+    startedAt: '2026-12-07T00:01:00.000Z',
+    lastProgressAt: '2026-12-07T00:01:00.000Z',
+    raisedAt: '2026-12-07T00:31:00.000Z',
+  };
+  const child = await page(
+    {
+      owner_observation: 'unknown',
+      metadata: { tool_call_attention: [call] } as unknown as RawRun['metadata'],
+    },
+    [],
+    [quietSubRun('run-1')]
+  );
   expect(child.textContent).toContain('on far-host: archon workflow resume --run run-1');
   expect(child.textContent).not.toContain('cannot observe');
+  // The call its process left open is no stall, as in the list: nobody may be left to end it.
+  expect(child.textContent).not.toMatch(/stalled/i);
   await unmount();
 
   const parent = await page(

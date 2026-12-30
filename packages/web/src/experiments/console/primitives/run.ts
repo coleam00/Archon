@@ -86,6 +86,11 @@ export interface Run {
    * when it makes no claim: the run needs no owner now, or the payload carries no observation.
    */
   ownerObservation?: components['schemas']['DashboardWorkflowRun']['owner_observation'];
+  /**
+   * The attention list's text when the run's process, on another machine, was not seen for a
+   * while. The run's own row does not say it: `useWithQuietElsewhere` adds it from the list.
+   */
+  quietElsewhere?: readonly string[];
   attention: components['schemas']['WorkflowRun']['attention'];
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
