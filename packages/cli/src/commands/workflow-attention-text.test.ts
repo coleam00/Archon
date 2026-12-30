@@ -641,6 +641,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
       stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
       summary: null,
       failed: { error: '(exec_failed) no pr input given', resumeRefusal: null },
+      restartable: true,
     },
     'brief'
   ).join('\n');
