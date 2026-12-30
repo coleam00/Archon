@@ -4,7 +4,7 @@ import { readLoopCheckpoint } from '../../loop-checkpoint';
 import { requireProvider } from '@archon/provider-contract';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
 import type { NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
+import { NodeEventWriteError, recordNodeState, recordedError } from '../../../node-event-write';
 import type { SendQueryOptions, ProviderCapabilities } from '@archon/provider-contract';
 import type { LoopNode, EffortLevel } from '../../../schemas';
 import { createAttemptEventSequence } from '../../../provider-events';
@@ -279,7 +279,7 @@ async function runSettledLoopIteration(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop node '${node.id}' failed: ${message}`,
+      `Loop node '${node.id}' failed: ${recordedError(failed)}`,
       run.msgContext
     );
     return failed;

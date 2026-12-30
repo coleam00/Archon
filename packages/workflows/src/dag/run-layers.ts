@@ -8,7 +8,7 @@ import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { peerAdmissions } from '../interaction-admission';
 import { findFanOutChildRuns } from './nodes/workflow/fan-out-children';
 import { finishNodeExecution, describeExecutionNode } from '../node-execution';
-import { NodeEventWriteError, recordNodeState } from '../node-event-write';
+import { NodeEventWriteError, recordNodeState, recordedError } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
@@ -565,7 +565,7 @@ async function recordPreExecutionFailure(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Node '${node.id}' failed before execution: ${err.message}`,
+    `Node '${node.id}' failed before execution: ${recordedError(failed)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   return {

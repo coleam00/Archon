@@ -38,8 +38,6 @@ function workflowLabel(
 ): FanOutJoinLabel {
   return {
     subject: `fan_out node '${node.id}'`,
-    title: 'Fan-out',
-    nodeId: node.id,
     noun: 'child',
     slotRef: index => {
       const runId = outcomes[index].childRunId;
@@ -65,7 +63,6 @@ export function joinFanOutOutcomes(
     return {
       status: 'failed',
       error,
-      notice: `❌ **Fan-out failed** (node \`${node.id}\`): ${error}`,
       failureKind: 'child_failed',
     };
   }
