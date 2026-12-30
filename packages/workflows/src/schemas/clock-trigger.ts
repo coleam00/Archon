@@ -80,3 +80,18 @@ export function refineClock(
     if (config[key] !== undefined)
       context.addIssue({ code: 'custom', message: refusals[key], path: [key] });
 }
+
+/**
+ * A clock rule whose last time passed more than five minutes ago and has no start, as attention
+ * lists it. `scheduledFor` is that time on the clock of `timeZone`, with its offset. A time from
+ * before the rule was added or changed is never one.
+ */
+export const overdueClockRuleSchema = z.object({
+  bindingId: z.string(),
+  sourceInstanceId: z.string(),
+  file: z.string(),
+  workflow: z.string(),
+  hostId: z.string(),
+  scheduledFor: z.string(),
+  timeZone: z.string(),
+});

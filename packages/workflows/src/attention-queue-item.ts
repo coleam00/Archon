@@ -32,6 +32,7 @@ import {
 } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
+import { overdueClockRuleSchema } from './schemas/clock-trigger';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
 
@@ -625,7 +626,8 @@ const noWakerItemSchema = z
     ),
     /**
      * Every event binding a watcher would read (one without a fault, of a source with
-     * `observe`) and every trigger file with `clock` that reads. Empty while a process that watches events runs, such as `archon serve --no-wake`.
+     * `observe`) and every trigger file with `clock` that reads. Empty while a process that
+     * watches events runs, such as `archon serve --no-wake`.
      */
     rules: z.array(
       z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
@@ -671,24 +673,7 @@ const overdueClockItemSchema = z
   .object({
     kind: z.literal('overdue_clock'),
     ...itemBase,
-    /**
-     * Every clock rule whose last time passed more than five minutes ago and has no start.
-     * `scheduledFor` is that time on the clock of `timeZone`, with its offset; `pausedAt` is the
-     * earliest of them. A time the rule had before it was added or changed is never listed.
-     */
-    rules: z
-      .array(
-        z.object({
-          bindingId: z.string(),
-          sourceInstanceId: z.string(),
-          file: z.string(),
-          workflow: z.string(),
-          hostId: z.string(),
-          scheduledFor: z.string(),
-          timeZone: z.string(),
-        })
-      )
-      .min(1),
+    rules: z.array(overdueClockRuleSchema).min(1),
     /** Whether a process that watches events runs now, so that starting one is not the fix. */
     watched: z.boolean(),
     /** The commands that start a process which starts these times, on this install's store. */
