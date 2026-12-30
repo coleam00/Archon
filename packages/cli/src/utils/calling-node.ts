@@ -1,7 +1,8 @@
+import type { z } from 'zod';
 import { CallingRunUnknownError } from '@archon/core/operations/item-act';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { CliCaller } from './cli-caller';
-import { nodeExecutionMetadataSchema } from '@archon/workflows/schemas/node-execution';
+import { nodeProcessIdentitySchema } from '@archon/workflows/schemas/node-execution';
 
 /** The run and node a CLI call made from inside a workflow node acts for. */
 export interface CallingNode {
@@ -9,25 +10,45 @@ export interface CallingNode {
   nodePath: string;
 }
 
-/**
- * The node identity the engine hands a node process, checked against `WORKFLOW_ID`.
- * Callers verify that their store knows the run; this only reads the environment.
- */
-export function readCallingNode(runId: string, env: NodeJS.ProcessEnv): CallingNode {
+const callingIdentitySchema = nodeProcessIdentitySchema.pick({
+  runId: true,
+  path: true,
+  pack: true,
+});
+
+/** The node identity the engine hands a node process, checked against `WORKFLOW_ID`. */
+function readNodeIdentity(
+  runId: string,
+  env: NodeJS.ProcessEnv
+): z.infer<typeof callingIdentitySchema> {
   let supplied: unknown = null;
   try {
     supplied = JSON.parse(env.ARCHON_NODE_EXECUTION || 'null');
   } catch {
     // Reported below with the same message as a missing identity.
   }
-  const parsedIdentity = nodeExecutionMetadataSchema
-    .pick({ runId: true, path: true })
-    .safeParse(supplied);
+  const parsedIdentity = callingIdentitySchema.safeParse(supplied);
   if (!parsedIdentity.success)
     throw new Error('WORKFLOW_ID requires ARCHON_NODE_EXECUTION as JSON with runId and path');
   const identity = parsedIdentity.data;
   if (identity.runId !== runId) throw new Error('ARCHON_NODE_EXECUTION does not match WORKFLOW_ID');
-  return { runId, nodePath: identity.path };
+  return identity;
+}
+
+/**
+ * The run and node this process was started for. Callers verify that their store knows the
+ * run; this only reads the environment.
+ */
+export function readCallingNode(runId: string, env: NodeJS.ProcessEnv): CallingNode {
+  return { runId, nodePath: readNodeIdentity(runId, env).path };
+}
+
+/**
+ * The key of the calling node's pack. Undefined for a node outside a pack, and for a node of a
+ * run an older Archon started, whose identity does not name it.
+ */
+export function readCallingPack(runId: string, env: NodeJS.ProcessEnv): string | undefined {
+  return readNodeIdentity(runId, env).pack?.key;
 }
 
 /**

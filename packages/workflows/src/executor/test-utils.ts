@@ -223,7 +223,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
         completedNodeOutputs: new Map(),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,

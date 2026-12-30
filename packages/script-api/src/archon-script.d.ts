@@ -3189,6 +3189,7 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly name?: string;
       readonly form: 'message' | 'approval' | 'select' | 'multi_select';
       readonly options: ReadonlyArray<{
         readonly id: string;
@@ -4145,6 +4146,7 @@ declare module 'archon:script' {
       readonly via: string | null;
       readonly ref: string;
       readonly question: string;
+      readonly name?: string;
       readonly answer: {
         readonly decisions: ReadonlyArray<string>;
         readonly text: string;
@@ -4856,6 +4858,7 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly name?: string;
         readonly form: 'message' | 'approval' | 'select' | 'multi_select';
         readonly options: ReadonlyArray<{
           readonly id: string;
@@ -5812,6 +5815,7 @@ declare module 'archon:script' {
         readonly via: string | null;
         readonly ref: string;
         readonly question: string;
+        readonly name?: string;
         readonly answer: {
           readonly decisions: ReadonlyArray<string>;
           readonly text: string;
@@ -6462,6 +6466,8 @@ declare module 'archon:script' {
        * takes them.
        */
       readonly model?: readonly string[];
+      /** Give the item these starts are on priority (`--priority`); refused without an item. */
+      readonly priority?: boolean;
   }
   /** A fire's receipt and the admission its binding's request got; null when it got none. */
   export interface TriggerFired {
@@ -6470,10 +6476,14 @@ declare module 'archon:script' {
   }
   export const trigger: {
       /**
-       * Fire a trigger binding (`archon trigger fire`): `binding` is the binding's config
-       * file, `inputs` its event inputs. The run starts under the binding's resource,
-       * capacity and overlap policy, and records this run and node as its source.
+       * Fire a trigger binding (`archon trigger fire`). `{ rule: 'sweep' }` names a rule of this
+       * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
+       * project; a string is the path of a binding file no pack registered. `inputs` are its event
+       * inputs. The run starts under the binding's resource, capacity and overlap policy, and
+       * records this run and node as its source.
        */
-      fire(binding: string, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
+      fire(binding: string | {
+          readonly rule: string;
+      }, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
   };
 }

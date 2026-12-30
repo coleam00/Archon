@@ -31,6 +31,7 @@ import {
   validateCommand,
   discoverAvailableCommands,
   scriptRuntimesOf,
+  workflowCycleIssues,
 } from './validator';
 import type { WorkflowDefinition, AgentNode, DagNode, ResolvedWorkflow } from './schemas';
 import { resolveWorkflow } from './graph-plan';
@@ -245,6 +246,70 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
       workflowSource: 'project',
     });
     expect(issues.some(i => i.field === 'workflow')).toBe(false);
+  });
+});
+
+describe('workflowCycleIssues', () => {
+  const starting = (name: string, ...targets: string[]): ResolvedWorkflow =>
+    makeTestResolvedWorkflow({
+      name,
+      nodes: targets.map(target => ({ id: `run-${target}`, workflow: target })),
+    });
+  const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
+    Object.fromEntries(
+      [...workflowCycleIssues(workflows)].map(([name, issues]) => [
+        name,
+        issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
+      ])
+    );
+
+  test('names the path by which a workflow starts itself', () => {
+    expect(messages(starting('self', 'self'))).toEqual({
+      self: ["error run-self: starts itself through workflow: 'self' -> 'self'"],
+    });
+    expect(messages(starting('a', 'b'), starting('b', 'a'))).toEqual({
+      a: ["error run-b: starts itself through workflow: 'a' -> 'b' -> 'a'"],
+      b: ["error run-a: starts itself through workflow: 'b' -> 'a' -> 'b'"],
+    });
+  });
+
+  test('does not report a workflow that only leads into a cycle, or a target that does not exist', () => {
+    expect(Object.keys(messages(starting('entry', 'a', 'unwritten'), starting('a', 'a')))).toEqual([
+      'a',
+    ]);
+  });
+});
+
+describe('validateWorkflowResources — variables in a wait question', () => {
+  test('warns about each variable a question or a label keeps literal, and no other text', async () => {
+    const workflow = makeTestResolvedWorkflow({
+      name: 'asks',
+      nodes: [
+        { id: 'BASE_BRANCH', bash: 'echo main' },
+        {
+          id: 'ask',
+          depends_on: ['BASE_BRANCH'],
+          wait: {
+            attention:
+              'Run $WORKFLOW_ID, files $ARTIFACTS_DIR and $STATE_DIR, onto $BASE_BRANCH.output for $ARGUMENTS? $DOCS_DIRECTORY',
+            labels: { branch: '$BASE_BRANCH' },
+          },
+        },
+        { id: 'signal', wait: { event: 'done:$BASE_BRANCH', deadline_ms: 1000 } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.map(({ level, nodeId, field, message }) => [
+        level,
+        nodeId,
+        field,
+        message.split(' ')[0],
+      ])
+    ).toEqual([
+      ['warning', 'ask', 'wait.attention', '$ARGUMENTS'],
+      ['warning', 'ask', 'wait.labels', '$BASE_BRANCH'],
+    ]);
   });
 });
 

@@ -45,7 +45,7 @@ nodes:
 
 To use one schema in several workflows of a pack, save it as `.shared/schemas/verdict.yaml` in the pack and write `output_format: verdict`.
 
-`archon workflow types <pack>` writes TypeScript types for every `output_format` in the pack, so a script does not repeat a schema. `--check` fails when the file is old.
+`archon workflow types <pack>` writes TypeScript types for every `output_format` in the pack, so a script does not repeat a schema. It looks for the pack in the project, then in `~/.archon/workflows/`. `--check` fails when the file is old.
 
 ## What happens when the output does not fit
 

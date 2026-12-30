@@ -77,7 +77,8 @@ function resolveSimulatedAttentionAsk(
     substituteWaitMessage(
       text,
       { nodeOutputs: outputs, loopBodyScopes: ctx.loopBodyScopes },
-      ctx.inputs
+      ctx.inputs,
+      { workflowId: 'dry-run', artifactsDir: ctx.artifactsDir, stateDir: ctx.stateDir }
     );
   const ask = resolveAttentionAsk(node.id, condition, outputs, render);
   return {
