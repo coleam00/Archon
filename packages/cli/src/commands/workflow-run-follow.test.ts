@@ -49,7 +49,8 @@ const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { followOwner } = await import('./workflow-follow-owner');
-const { capacityWaitLines, readCapacityWaitNow } = await import('./capacity-wait-text');
+const { readCapacityWaitNow } = await import('@archon/workflows/capacity-wait');
+const { capacityWaitLines } = await import('./capacity-wait-text');
 const { pendingDurableWait } = await import('./workflow-wait-continuation');
 
 const track = trackTempRoots();
@@ -974,22 +975,23 @@ async function followRefusedTwice(slots: IWorkflowStore['listResourceSlots']) {
   return lines;
 }
 
-const waitingUntil = (retryAt: string): string[] => [
+const WAITING = [
   "Waiting for resource 'plan-slot': 1 of 1 held by",
   '  run holder (plan)',
-  `The run is ready to continue and needs no answer. The first wake pass after ${retryAt} tries it again.`,
+  'The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
 ];
 
 test('says once which full resource a refused run waits for, and reads it once', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(FIRST_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
   expect(slots).toHaveBeenCalledTimes(1);
 });
 
 test('says it after the next refusal when the first read of the resource failed', async () => {
   const slots = mock(async () => [QUEUED_START.slot]);
   slots.mockRejectedValueOnce(new Error('database is locked'));
-  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(SECOND_RETRY));
+  expect(await followRefusedTwice(slots)).toEqual(WAITING);
+  expect(slots).toHaveBeenCalledTimes(2);
 });
 
 test('keeps following in silence when the resource cannot be read, once per refusal', async () => {
@@ -1034,15 +1036,12 @@ test('a run the store refused for capacity waits for the holder, then for the ru
     const holder = await admit();
     expect(await waitNow(waiter)).toBeNull();
 
-    const retryAt = new Date(Date.now() + 60_000).toISOString();
     for (const id of [waiter, later]) {
       await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow();
-      await store.deferWorkflowContinuation(id, retryAt, cursor);
       await Bun.sleep(2);
     }
     const wait = await waitNow(waiter);
     expect(wait).toMatchObject({
-      retryAt,
       slot: {
         resource: 'resource',
         limit: 1,

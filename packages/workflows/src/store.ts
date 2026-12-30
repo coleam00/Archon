@@ -566,6 +566,8 @@ export interface IWorkflowStore
    * their deadline, usage limits a credential switch released, signaled event waits with a pause
    * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
    * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
+   * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
+   * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */

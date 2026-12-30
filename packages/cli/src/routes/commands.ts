@@ -9,16 +9,11 @@ import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/path
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import {
-  type CliRouteContext,
-  fail,
-  isPathDirectory,
-  printHelpFor,
-  printUsageFor,
-} from './context';
+import { type CliRouteContext, fail, printHelpFor, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
+import { isPathDirectory } from '../utils/path-directory';
 import { readValidationInstall } from '../utils/validation-install';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -299,6 +294,8 @@ export async function runTrigger({
     positionals.slice(2),
     {
       binding: typeof values.binding === 'string' ? values.binding : undefined,
+      rule: typeof values.rule === 'string' ? values.rule : undefined,
+      project: typeof values.project === 'string' ? values.project : undefined,
       config: typeof values.config === 'string' ? values.config : undefined,
       model: Array.isArray(values.model) ? (values.model as string[]) : undefined,
       host: typeof values.host === 'string' ? values.host : undefined,
@@ -561,6 +558,13 @@ export async function runValidate({
       if (source !== undefined && !(await isPathDirectory(source))) {
         return await fail(json, `Error: --workflow-source is not a directory: ${source}`);
       }
+      const all = values.all === true;
+      if (all && (positionals[2] || source !== undefined)) {
+        return await fail(
+          json,
+          'Error: --all checks every workflow, so it takes no workflow name and no --workflow-source'
+        );
+      }
       return await validateWorkflowsCommand(
         effectiveCwd,
         positionals[2],
@@ -568,7 +572,8 @@ export async function runValidate({
         forgeTrustedEnv,
         cwd,
         source,
-        await readValidationInstall()
+        await readValidationInstall(),
+        all
       );
     }
 

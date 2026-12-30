@@ -1,6 +1,7 @@
 /**
  * Reading the trigger files that hold run-ended, run-failed, asks-settled and order bindings,
- * from `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
+ * from `ARCHON_HOME/triggers`, and the rule files of packs, which installed timers also hold
+ * elsewhere (`readRuleFiles`). Every file is read on its own (`readTriggerFiles`), so a file
  * that does not read never stops a reader of the others: it is reported as an
  * `UnreadTriggerFile`, naming the file, why, and the command that fixes it. Readers are views
  * of that one read: the `on` bindings (`readOnBindings`), the bindings an operator orders items
@@ -10,6 +11,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   triggerConfigSchema,
   unknownTriggerKeys,
@@ -401,6 +403,37 @@ export async function readFireOnlyBindings(
       ? []
       : [{ file: entry.file, config: entry.config }]
   );
+}
+
+/** A trigger file a pack wrote: `pack.key` and `pack.binding` name its rule. */
+export type RuleFile = OnBindingFile & Required<Pick<OnBindingFile, 'pack'>>;
+
+/**
+ * Every rule file of a pack in `directory` and among `timerFiles`, the files installed timers
+ * fire, and the files that do not read. A file reached both ways is listed once. A timer's file
+ * that is gone is left out: `trigger check` reports it.
+ */
+export async function readRuleFiles(
+  directory: string,
+  timerFiles: readonly string[]
+): Promise<{ rules: RuleFile[]; unread: UnreadTriggerFile[] }> {
+  const files = (await readTriggerFiles(directory)) ?? [];
+  const listed = new Set(await Promise.all(files.map(({ file }) => canonicalPath(file))));
+  for (const timerFile of timerFiles) {
+    const path = await canonicalPath(timerFile);
+    if (listed.has(path)) continue;
+    listed.add(path);
+    const read = await readTriggerFile(timerFile);
+    if (read) files.push(read);
+  }
+  return {
+    rules: files.flatMap(entry => {
+      if ('unread' in entry || entry.config.pack === undefined) return [];
+      const { sourceInstanceId, binding, pack } = entry.config;
+      return [{ file: entry.file, sourceInstanceId, binding, pack }];
+    }),
+    unread: files.flatMap(entry => ('unread' in entry ? [entry.unread] : [])),
+  };
 }
 
 /** Every run-failed binding in `directory`, and the unread files that may be one. */

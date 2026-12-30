@@ -29,7 +29,7 @@ import * as runLayersModule from '../../run-layers';
 import * as nodeSource from '../../node-source';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { type RunChildWorkflowFn } from '../../child-run';
-import type { WorkflowRun, WorkflowRunStatus } from '../../../schemas';
+import type { DagNode, WorkflowRun, WorkflowRunStatus } from '../../../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 import { buildInstanceSnapshots, type FanOutInstanceSnapshot } from '../../../fan-out-identity';
 
@@ -190,8 +190,7 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
       const events = persistedEvents(store);
       const terminal = events.find(
         e =>
-          e.event_type ===
-            (exit === 'failed' || exit === 'unreadable' ? 'node_failed' : 'node_completed') &&
+          e.event_type === (exit === 'failed' ? 'node_failed' : 'node_completed') &&
           e.data?.type === 'compose_fan_out_instance'
       );
       if (exit === 'interrupted') {
@@ -203,6 +202,12 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
         expect((await store.getDagResumeSnapshot(runId)).costUsd).toBeCloseTo(priorCost + newCost);
         return;
       }
+      if (exit === 'unreadable') {
+        expect(terminal).toBeUndefined();
+        expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
+        expect((await store.getDagResumeSnapshot(runId)).costUsd).toBeCloseTo(priorCost + newCost);
+        return;
+      }
       expect(terminal?.data?.spend).toMatchObject({
         costUsd: {
           source: 'provider',
@@ -210,11 +215,6 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
           ...(partial ? { partial: true } : {}),
         },
       });
-      if (exit === 'unreadable') {
-        expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
-        expect((await store.getDagResumeSnapshot(runId)).costUsd).toBeCloseTo(priorCost + newCost);
-        return;
-      }
       const wrapper = events.find(
         e =>
           e.event_type === (exit === 'failed' ? 'node_failed' : 'node_completed') &&
@@ -332,6 +332,13 @@ nodes:
           e.data?.type === 'compose_fan_out_instance' &&
           (e.event_type === 'node_completed' || e.event_type === 'node_failed')
       );
+      if (exit === 'unreadable') {
+        // Both instances stay open, and what each spent stays counted.
+        expect(terminal).toBeUndefined();
+        expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
+        expect((await store.getDagResumeSnapshot(runId)).costUsd).toBeCloseTo(priorCost + 0.03);
+        return;
+      }
       expect(terminal?.data?.spend).toMatchObject({
         costUsd: { source: 'provider', value: priorCost + 0.01 },
       });
@@ -339,10 +346,6 @@ nodes:
         terminal &&
         readNodeRecordEvent({ ...terminal, data: terminal.data })?.metadata?.spend.costUsd;
       expect(spend?.source === 'provider' && spend.partial === true).toBe(partial);
-      if (exit === 'unreadable') {
-        expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
-        return;
-      }
       const wrapper = events.find(e => e.step_name === 'fan' && e.event_type === 'node_completed');
       const wrapperSpend =
         wrapper && readNodeRecordEvent({ ...wrapper, data: wrapper.data })?.metadata?.spend.costUsd;
@@ -854,7 +857,6 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ]),
       fanOutSnapshots: new Map([[composeScope(), [snapshot]]]),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     });
@@ -916,7 +918,6 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       completedNodeOutputs: new Map(),
       fanOutSnapshots: new Map([[composeScope(), [snapshot!]]]),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     });
@@ -957,51 +958,202 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
     expect(wrapper?.data.structured_output).toEqual(['persisted:a']);
   });
 
-  it('blocks automatic replay for an instance with a durable start and no terminal row', async () => {
-    await writeBlock(
-      'name: compose-blk\ndescription: test block\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "echo spent"'
+  describe('an instance a killed process left started', () => {
+    const RUN = 'interrupted-instances';
+    type FanNode = Extract<DagNode, { kind: 'compose_fan_out' }>;
+    const fanNode = (
+      items: readonly string[],
+      over: Partial<FanNode['fan_out']> = {},
+      include = 'compose-blk'
+    ): FanNode => ({
+      id: 'fan',
+      kind: 'compose_fan_out',
+      include,
+      fan_out: {
+        items: JSON.stringify(items),
+        as: 'item',
+        max_parallel: 1,
+        join: 'all_success',
+        ...over,
+      },
+    });
+    /** Runs `nodes` over what `store` already holds, as a resume by hand does. */
+    const resume = async (
+      store: ReturnType<typeof createMockStore>,
+      nodes: DagNode[]
+    ): Promise<void> => {
+      store.getDagResumeSnapshot.mockImplementation(async id =>
+        foldDagResumeSnapshot(persistedEvents(store), id)
+      );
+      const snapshot = await store.getDagResumeSnapshot(RUN);
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflowRun: makeWorkflowRun(RUN),
+          priorUsage: snapshot,
+          priorCompletedNodes: snapshot.completedNodeOutputs,
+          workflow: { name: 'parent', nodes },
+        })
+      );
+    };
+    /**
+     * The rows of a first pass whose process died: `nodes` runs to its end, then every row
+     * after the first one `lost` matches is dropped, with that row.
+     */
+    const crashedStore = async (
+      nodes: DagNode[],
+      lost: (event: ReturnType<typeof persistedEvents>[number]) => boolean
+    ): Promise<ReturnType<typeof createMockStore>> => {
+      const first = createMockStore();
+      await resume(first, nodes);
+      const rows = persistedEvents(first);
+      const cutAt = rows.findIndex(lost);
+      if (cutAt < 0) throw new Error('the first pass never reached the crash point');
+      const store = createMockStore();
+      for (const row of rows.slice(0, cutAt)) await store.persistWorkflowEvent(row);
+      return store;
+    };
+    const ran = async (): Promise<string[]> =>
+      (await readFile(join(testDir, 'ran'), 'utf8')).trim().split('\n');
+    const fanOutput = (store: ReturnType<typeof createMockStore>): unknown =>
+      eventsOf(store).find(e => e.step_name === 'fan' && e.event_type === 'node_completed')?.data
+        .structured_output;
+    const twoSteps = (extra = ''): Promise<void> =>
+      writeBlock(
+        [
+          'name: compose-blk',
+          'description: two steps',
+          'mutates_checkout: false',
+          'nodes:',
+          '  - id: one',
+          "    bash: 'echo one-$INPUTS.item >> ran; echo $INPUTS.item'",
+          '  - id: two',
+          '    depends_on: [one]',
+          "    bash: 'echo two-$INPUTS.item >> ran; echo $one.output'",
+          extra,
+        ].join('\n')
+      );
+    const isTerminalOf =
+      (step: string) => (event: { step_name?: string | null; event_type: string }) =>
+        event.step_name === step && event.event_type === 'node_completed';
+
+    // The older version also stored the fan-out's own failure when it refused the resume.
+    it.each([false, true])(
+      'runs again, reusing finished instances and inner nodes (refused by an older version: %p)',
+      async refused => {
+        await twoSteps();
+        const [, b] = buildInstanceSnapshots(['a', 'b', 'c']);
+        if (b === undefined) throw new Error('missing instance');
+        const nodes = [fanNode(['a', 'b', 'c'])];
+        const store = await crashedStore(nodes, isTerminalOf(composeInnerStep(b.identity, 'two')));
+        if (refused)
+          await store.persistWorkflowEvent({
+            workflow_run_id: RUN,
+            step_name: 'fan',
+            event_type: 'node_failed',
+            data: {
+              error: `composed fan-out node 'fan' has instance '${b.identity}' with a durable start but no terminal event.`,
+              failure_kind: 'unknown',
+            },
+          });
+        await writeFile(join(testDir, 'ran'), '');
+
+        await resume(store, nodes);
+
+        expect(await ran()).toEqual(['two-b', 'one-c', 'two-c']);
+        expect(fanOutput(store)).toEqual(['a', 'b', 'c']);
+        expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+      }
     );
-    const [snapshot] = buildInstanceSnapshots(['a']);
-    const store = createMockStore();
-    (store.getDagResumeSnapshot as Mock<IWorkflowStore['getDagResumeSnapshot']>).mockResolvedValue({
-      completedNodeOutputs: new Map(),
-      fanOutSnapshots: new Map([[composeScope(), [snapshot]]]),
-      failedNodes: new Map(),
-      unresolvedNodeStarts: new Set([`${composeScope()}__${snapshot.identity}`]),
-      budget: { workUnits: 0, spendUsd: 0 },
-      costUsd: 0,
+
+    it('counts what the interrupted pass spent once', async () => {
+      await writeBlock(
+        'name: compose-blk\ndescription: paid work\nmutates_checkout: false\nnodes:\n  - id: work\n    prompt: Work.\n  - id: more\n    prompt: More.\n    depends_on: [work]'
+      );
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Done' };
+        yield { type: 'result', cost: 0.01 };
+      });
+      const [, b] = buildInstanceSnapshots(['a', 'b']);
+      if (b === undefined) throw new Error('missing instance');
+      const nodes = [fanNode(['a', 'b'])];
+      const more = composeInnerStep(b.identity, 'more');
+      const store = await crashedStore(nodes, e => e.step_name === more);
+      mockSendQueryDag.mockClear();
+
+      await resume(store, nodes);
+
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+      expect((await store.getDagResumeSnapshot(RUN)).costUsd).toBeCloseTo(0.04);
+      expect(runUsageWrites(store).at(-1)?.total_cost_usd).toBeCloseTo(0.04);
     });
 
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-compose',
-        cwd: testDir,
-        workflow: {
-          name: 'compose-parent',
-          nodes: [
-            { id: 'list', kind: 'exec', runtime: 'sh', script: `echo '["a"]'` },
-            {
-              id: 'fan',
-              kind: 'compose_fan_out',
-              include: 'compose-blk',
-              depends_on: ['list'],
-              fan_out: { items: '$list.output', as: 'item', max_parallel: 1, join: 'all_done' },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('compose-ambiguous-id'),
-      })
-    );
+    it('runs again inside a nested fan-out', async () => {
+      await twoSteps();
+      await writeBlock(
+        [
+          'name: outer-blk',
+          'description: fans out again',
+          'mutates_checkout: false',
+          'nodes:',
+          '  - id: inner',
+          '    include: compose-blk',
+          '    fan_out:',
+          '      items: \'["x","y"]\'',
+          '      as: item',
+          '      max_parallel: 1',
+        ].join('\n'),
+        'outer-blk'
+      );
+      const nodes = [fanNode(['a'], {}, 'outer-blk')];
+      let secondSteps = 0;
+      const store = await crashedStore(
+        nodes,
+        e =>
+          e.event_type === 'node_completed' &&
+          e.step_name?.endsWith('__two') === true &&
+          ++secondSteps === 2
+      );
+      await writeFile(join(testDir, 'ran'), '');
 
-    expect(eventsOf(store).some(event => /__work$/.test(event.step_name))).toBe(false);
-    expect(
-      eventsOf(store).some(
-        event =>
-          event.event_type === 'node_failed' &&
-          String(event.data.error).includes('durable start but no terminal event')
-      )
-    ).toBe(true);
+      await resume(store, nodes);
+
+      expect(await ran()).toEqual(['two-y']);
+      expect(fanOutput(store)).toEqual([['x', 'y']]);
+    });
+
+    it('runs again inside a loop_group', async () => {
+      await twoSteps();
+      const nodes: DagNode[] = [
+        {
+          id: 'grp',
+          kind: 'loop_group',
+          loop_group: {
+            until_bash: 'exit 0',
+            max_iterations: 1,
+            fresh_context: true,
+            nodes: [fanNode(['a', 'b'])],
+          },
+        },
+      ];
+      let secondSteps = 0;
+      const store = await crashedStore(
+        nodes,
+        e =>
+          e.event_type === 'node_completed' &&
+          e.step_name?.endsWith('__two') === true &&
+          ++secondSteps === 2
+      );
+      await writeFile(join(testDir, 'ran'), '');
+
+      await resume(store, nodes);
+
+      expect(await ran()).toEqual(['two-b']);
+      expect(
+        eventsOf(store).some(e => e.step_name === 'grp' && e.event_type === 'node_completed')
+      ).toBe(true);
+    });
   });
 
   it('does not reuse a composed child workflow from an earlier loop_group iteration', async () => {
@@ -1274,7 +1426,6 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       completedNodeOutputs,
       failedNodes: new Map(),
       fanOutSnapshots,
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     });
@@ -1511,7 +1662,6 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       completedNodeOutputs: stale,
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     }));

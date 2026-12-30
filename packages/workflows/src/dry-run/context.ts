@@ -105,6 +105,8 @@ export interface DryRunContext
   execCode: boolean;
   defaultStubs: boolean;
   trace: DryRunTraceEntry[];
+  /** What executed code returned, per node; see `DryRunSimulation.computed`. */
+  computed: Map<string, JsonValue>;
   consumedStubs: Set<string>;
   missingStubs: Set<string>;
   /** Always a subset of `missingStubs` — see {@link dryRunResultSchema}'s field doc. */

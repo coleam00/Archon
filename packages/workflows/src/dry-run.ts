@@ -212,6 +212,7 @@ function createDryRunContext(
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
     trace: [],
+    computed: new Map(),
     consumedStubs: new Set<string>(),
     missingStubs: new Set<string>(),
     toleratedMissingStubs: new Set<string>(),
@@ -242,7 +243,23 @@ export class DryRunProbeTreeSurvivedError extends Error {
   }
 }
 
+/** A walk's public result, and what only the fixture check reads from the same walk. */
+export interface DryRunSimulation {
+  readonly result: DryRunResult;
+  /**
+   * The value each `bash` or `script` node's executed code returned, as a real run would
+   * record it; in a loop, the last one. A node nothing was executed for has no entry, so a
+   * value that only repeats a stub never appears. Kept out of `result`, which
+   * `workflow dry-run --json` prints and which already carries the output as text.
+   */
+  readonly computed: ReadonlyMap<string, JsonValue>;
+}
+
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
+  return (await simulateWorkflow(options)).result;
+}
+
+export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
   assertDisjointStubs(options.stubs ?? {}, iterationStubs);
   options = { ...options, iterationStubs };
@@ -289,7 +306,7 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     outcome === 'completed'
       ? resolveDryRunOutcome(options.workflow, outputs, ctx.consumedStubs, ctx.execCode)
       : null;
-  return dryRunResultSchema.parse({
+  const result = dryRunResultSchema.parse({
     workflow: options.workflow.name,
     outcome,
     declaresOutcome: declaredOutcome(options.workflow) !== undefined,
@@ -304,6 +321,7 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     notices,
     ...(summary ? { summary } : {}),
   });
+  return { result, computed: ctx.computed };
 }
 
 function simulationOutcome(
@@ -365,7 +383,8 @@ export type DryRunTraceSummary = Pick<DryRunTraceEntry, 'nodeId' | 'nodeType' | 
 /**
  * What a failed fixture publishes per node: identity, status and the engine's own reason,
  * never resolved text, outputs or skip conditions, which can carry input values. A failed
- * node's reason is its diagnostic, which the fixture reports in `nodeFailures`.
+ * node's reason is its diagnostic, which the fixture reports in `nodeFailures`. An output is
+ * shown only in the fixture's failure reason, masked, for a part the fixture names.
  */
 export function summarizeTraceEntry(entry: DryRunTraceEntry): DryRunTraceSummary {
   return {

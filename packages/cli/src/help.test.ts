@@ -1511,7 +1511,7 @@ Commands:
   telemetry no-match         Record an agent decision that no workflow fits
   docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
                              every page and example pack, or one page as Markdown
-  validate workflows [name] [--json] Validate workflow definitions and their references
+  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
   help [command] [subcommand] Show this help message

@@ -280,6 +280,8 @@ export interface LatestResult {
 
 /** An ask a run left, as a `history_of` entry holds it. */
 export type RunHistoryAsk = {
+  /** The name its workflow gave the ask (`returns.names`); absent on an ask without one. */
+  name?: string;
   question: string;
   recommendation: { option: string; why: string } | null;
   /**
@@ -508,6 +510,7 @@ function historyEntry(
     completed_at: new Date(Number(run.completed_at)).toISOString(),
     result: result.kind === 'result' ? result.value : null,
     asks: asks.map(({ ask, closed }) => ({
+      ...(ask.name === undefined ? {} : { name: ask.name }),
       question: ask.question,
       recommendation:
         ask.recommendation === null

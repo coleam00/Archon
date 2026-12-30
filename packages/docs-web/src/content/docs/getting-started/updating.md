@@ -85,7 +85,7 @@ An installed pack does not move with the engine, and the rules it registered do 
 
 ```bash
 archon plugin update <owner>/<repo>
-archon validate workflows
+archon validate workflows --all
 archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply --dry-run
 archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply
 archon trigger check

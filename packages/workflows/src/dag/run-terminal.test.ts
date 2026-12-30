@@ -222,6 +222,30 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
     expect(failOptions(store)).toMatchObject({ exitReason: 'node_error' });
   });
 
+  it('a run in which nothing completed records the whole error, and sends only its summary', async () => {
+    const failedEvents: WorkflowEmitterEvent[] = [];
+    const unsubscribe = getWorkflowEventEmitter().subscribe(event => {
+      if (event.type === 'workflow_failed') failedEvents.push(event);
+    });
+    const { store, messages } = await runDag([
+      {
+        id: 'begin',
+        kind: 'exec',
+        runtime: 'sh',
+        script: 'printf "line one\\nline two\\nfix it: run setup first" >&2; exit 3',
+      },
+    ]);
+    unsubscribe();
+    const recorded = store.failWorkflowRun.mock.calls[0]?.[1];
+    expect(recorded).toStartWith("DAG workflow 'dag-reasons' failed: 'begin' (exec_failed): ");
+    expect(recorded).toContain('line one\nline two\nfix it: run setup first');
+    const sent =
+      "DAG workflow 'dag-reasons' failed: node begin (exec_failed) failed. " +
+      '0 downstream nodes were skipped.';
+    expect(messages.at(-1)).toBe(`❌ ${sent}`);
+    expect(failedEvents).toMatchObject([{ error: sent }]);
+  });
+
   it('a bash timeout is recorded as timeout, not re-read from its message', async () => {
     const { failureKinds } = await runDag([
       { id: 'slow', kind: 'exec', runtime: 'sh', script: 'sleep 5', timeout: 100 },
