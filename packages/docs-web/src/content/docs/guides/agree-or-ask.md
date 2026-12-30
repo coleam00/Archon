@@ -157,8 +157,9 @@ nodes:
     script: |
       import { emit, input } from 'archon:script';
       const decision = input('decision');
+      const edited = decision === 'editor' || decision === 'checker';
       if (decision === 'drop') emit({ outcome: 'dropped', text: '' });
-      else emit({ outcome: decision ? 'decided' : 'agreed', text: input('settled') || input('last') });
+      else emit({ outcome: decision ? 'decided' : 'agreed', text: input(edited ? 'settled' : 'last') });
     output_format:
       type: object
       properties:
@@ -180,10 +181,10 @@ archon workflow run --workflow agree-or-ask --project your-project \
   --input request="Two friendly sentences for the newsletter. It prints nothing about a building without its cost in euros."
 ```
 
-The run prints the question and a command for each choice. Answer it, then continue the run:
+The run prints the question and a command for each choice. Copy the one you want: `checker` is offered only when the checker still objects, and `editor` only when the editor does. Add your remark, then continue the run:
 
 ```bash
-archon workflow answer --ref <ref> --choose checker --text "Keep it to two sentences."
+archon workflow answer --ref <ref> --choose <choice> --text "Keep it to two sentences."
 archon workflow resume --run <run-id>
 archon workflow get <run-id> --json
 ```

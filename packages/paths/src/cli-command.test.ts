@@ -31,19 +31,20 @@ describe('archon CLI host command', () => {
   describe('a host publishing its own command', () => {
     const track = trackTempRoots();
 
-    it.skipIf(process.platform === 'win32')(
-      "publishes a bare executable as the file it names on the host's PATH",
-      async () => {
+    // `Path` is how cmd and Task Scheduler spell the key on Windows.
+    it.skipIf(process.platform === 'win32').each(['PATH', 'Path'])(
+      "publishes a bare executable as the file it names on the host's %s",
+      async key => {
         const hostBin = track(await mkdtemp(join(tmpdir(), 'host-bin-')));
         await writeFile(join(hostBin, 'archon'), '#!/bin/sh\n', { mode: 0o755 });
-        const env: NodeJS.ProcessEnv = { PATH: hostBin };
+        const env: NodeJS.ProcessEnv = { [key]: hostBin };
         publishArchonCliCommand(env, ['archon', '--flag']);
         expect(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null')).toEqual([
           join(hostBin, 'archon'),
           '--flag',
         ]);
         expect(() =>
-          publishArchonCliCommand({ PATH: join(hostBin, 'missing') }, ['archon'])
+          publishArchonCliCommand({ [key]: join(hostBin, 'missing') }, ['archon'])
         ).toThrow("Cannot publish ARCHON_CLI_COMMAND: 'archon' is not on PATH");
       }
     );

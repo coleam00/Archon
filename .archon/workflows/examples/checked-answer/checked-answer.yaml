@@ -47,6 +47,7 @@ nodes:
     depends_on: [answer, find]
     when: "$find.output.passage != ''"
     allowed_tools: []
+    context: fresh        # else it continues the session of `answer` and sees the whole text
     prompt: |
       Does this passage alone prove the answer to the question? Say no when it is about something
       else, when the answer says more than the passage or contradicts it, or when you would need

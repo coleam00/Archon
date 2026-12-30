@@ -12,7 +12,7 @@ An agent can invent an answer, and it can invent the quote that supports it. Thi
 
 1. **`answer`**: an agent answers and copies the sentence that proves it.
 2. **`find`**: a script looks for that sentence in the text. It hands on the whole paragraph around it.
-3. **`judge`**: a second agent sees only the question, the answer and that paragraph. Without a paragraph it does not run, so an invented quote costs nothing more.
+3. **`judge`**: a second agent sees only the question, the answer and that paragraph. Without a paragraph it does not run, so an invented quote costs nothing more. `context: fresh` keeps it apart: without it, an agent node [continues the session](/guides/sessions/#choose) of the one before, with the whole text in it.
 4. **`result`**: a script returns the answer with its proof, or withholds it and says why.
 
 ## The workflow
@@ -67,6 +67,7 @@ nodes:
     depends_on: [answer, find]
     when: "$find.output.passage != ''"
     allowed_tools: []
+    context: fresh        # else it continues the session of `answer` and sees the whole text
     prompt: |
       Does this passage alone prove the answer to the question? Say no when it is about something
       else, when the answer says more than the passage or contradicts it, or when you would need

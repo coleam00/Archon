@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, afterEach, mock, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { captureOutput } from '@archon/paths/test-utils';
 import { createMockLogger } from '../test/mocks/logger';
 
 // Anything this flow logs lands here, so a test can prove no token is in it.
@@ -150,40 +151,57 @@ describe('openaiOAuthProvider.login', () => {
   });
 });
 
-test('a login and a refresh write no token, code or verifier to the log or the console', async () => {
-  // Every console method, so a leak cannot pick one the test did not think of.
+test('a login, a refresh and a rejected refresh print no token, code or verifier', async () => {
+  const output = captureOutput();
+  // `captureOutput` leaves some console methods alone, such as `trace`, so every one is spied on.
   const consoleSpies = (Object.keys(console) as (keyof Console)[])
     .filter(method => typeof console[method] === 'function')
     .map(method => spyOn(console, method as 'log').mockImplementation(() => undefined));
+  let verifier = '';
+  const calls: unknown[] = [];
   try {
     stubTokenEndpoint(200, EXCHANGE_RESPONSE);
     const { result } = await login(
       url =>
         `http://localhost:1455/auth/callback?code=auth-code-secret&state=${url.searchParams.get('state')}`
     );
-    const verifier = lastRequest!.body.get('code_verifier') ?? '';
-    expect(verifier).not.toBe('');
+    verifier = lastRequest!.body.get('code_verifier') ?? '';
     stubTokenEndpoint(200, { ...EXCHANGE_RESPONSE, refresh_token: 'rt-2', id_token: 'idt-2' });
-    await openaiOAuthProvider.refreshToken(result);
-    const output = Bun.inspect([
+    const refreshed = await openaiOAuthProvider.refreshToken(result);
+    for (const status of [401, 500]) {
+      stubTokenEndpoint(status, {
+        error: 'invalid_grant',
+        access_token: 'rejected-access',
+        refresh_token: 'rt-3',
+        id_token: 'idt-3',
+      });
+      await expect(openaiOAuthProvider.refreshToken(refreshed)).rejects.toMatchObject({ status });
+    }
+    calls.push(
       ...(['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const).flatMap(
         level => mockLogger[level].mock.calls
       ),
-      ...consoleSpies.flatMap(spy => spy.mock.calls),
-    ]);
-    for (const secret of [
-      ACCESS_WITH_ACCOUNT,
-      'rt-1',
-      'rt-2',
-      'idt-1',
-      'idt-2',
-      'auth-code-secret',
-      verifier,
-    ]) {
-      expect(output).not.toContain(secret);
-    }
+      ...consoleSpies.flatMap(spy => spy.mock.calls)
+    );
   } finally {
     for (const spy of consoleSpies) spy.mockRestore();
+    output.restore();
+  }
+  expect(verifier).not.toBe('');
+  const printed = output.text() + Bun.inspect(calls, { depth: 10 });
+  for (const secret of [
+    ACCESS_WITH_ACCOUNT,
+    'rejected-access',
+    'rt-1',
+    'rt-2',
+    'rt-3',
+    'idt-1',
+    'idt-2',
+    'idt-3',
+    'auth-code-secret',
+    verifier,
+  ]) {
+    expect(printed).not.toContain(secret);
   }
 });
 

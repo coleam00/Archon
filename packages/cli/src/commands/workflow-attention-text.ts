@@ -127,7 +127,7 @@ function heldSince(item: RunAttentionQueueItem): string {
  */
 function headingLine(item: AttentionQueueItem): string {
   const files = item.kind === 'unread_trigger_files' || item.kind === 'event_sources';
-  const install = item.kind === 'no_waker' || files;
+  const install = item.kind === 'no_waker' || item.kind === 'overdue_clock' || files;
   const project = install ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
@@ -165,6 +165,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  overdue_clock: ['clock time not started', 'due'],
   event_sources: ['event sources', 'opened'],
   container_leaked: ['container left behind', 'failed to remove'],
 };

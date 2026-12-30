@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
@@ -84,6 +84,15 @@ describe('addTriggerFile', () => {
     expect(placed).toBe(join(triggers, 'build-after-plan.json'));
     expect(await readFile(placed, 'utf8')).toBe('{"version":2}');
     expect(await readdir(triggers)).toEqual(['build-after-plan.json']);
+  });
+
+  it('leaves a file that already holds the text as it is, so a clock rule keeps its start', async () => {
+    const file = await source('report.json', trigger('host'));
+    const placed = await addTriggerFile(store, file);
+    const { ctimeMs, ino } = await stat(placed);
+    await Bun.sleep(20);
+    await addTriggerFile(store, file);
+    expect(await stat(placed)).toMatchObject({ ctimeMs, ino });
   });
 
   it('refuses a name the engine would never read', async () => {
