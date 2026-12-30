@@ -194,7 +194,8 @@ export async function presentRunResult(
   // Check result and exit appropriately
   if ('paused' in result) {
     // A durable wait with a deadline (time, event or usage limit) is this process's own
-    // cursor to wake; an `attention` pause has no deadline and stays with whoever answers it.
+    // cursor to wake; an `attention` pause stays with whoever answers it, or with the
+    // wake pass that expires it.
     if (result.waitCursor !== undefined) {
       return presentDurableWait(host, result.workflowRunId, result.waitCursor);
     }

@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
+  EXPIRED_ATTENTION_DECISION,
   OTHER_ATTENTION_OPTION,
   attentionFormSchema,
   attentionLabelsSchema,
@@ -15,7 +16,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
-import { recordSurfaceSchema } from './record-surface';
+import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
 
@@ -155,7 +156,9 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`.
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * question with a deadline expires. It is a key of its own because a binary from before it
+ * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
 const workflowWaitAttentionFields = {
   kind: z.literal('attention'),
@@ -166,6 +169,7 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),
   answeredBy: attentionAnswererSchema.optional(),
@@ -423,6 +427,24 @@ export function attentionAnswerProblem(
     attentionChoiceProblem(form, declared, answer.choose) ??
     messageTextProblem(form, answer.text) ??
     otherTextProblem(wait.other, answer.choose, answer.text)
+  );
+}
+
+/**
+ * Whether an answer is the engine's expiry of a question whose deadline passed, not an
+ * operator's. Both fields decide: a question without a deadline may offer an option of its
+ * own named `expired`.
+ */
+export function isAttentionExpiry(record: {
+  answer?: AttentionAnswer | null;
+  answeredVia?: string | null;
+}): boolean {
+  const { answer, answeredVia } = record;
+  return (
+    answeredVia === ENGINE_RECORD_SURFACE &&
+    answer != null &&
+    'decision' in answer &&
+    answer.decision === EXPIRED_ATTENTION_DECISION
   );
 }
 

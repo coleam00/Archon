@@ -107,6 +107,13 @@ export const OTHER_ATTENTION_OPTION = {
   does: 'None of these. The answer text says what to do instead.',
 } as const satisfies AttentionOption;
 
+/**
+ * The decision the engine records on a question with a deadline nobody answered in time.
+ * It is an answer, never an offered option, so every operator surface refuses it as an
+ * undeclared one; on such a question no option may take the id.
+ */
+export const EXPIRED_ATTENTION_DECISION = 'expired';
+
 /** The answers an `approval` attention wait accepts. */
 export const APPROVAL_ATTENTION_OPTIONS: readonly AttentionOption[] = [
   { id: 'approve' },
@@ -123,6 +130,7 @@ function literalDeclarationProblem(
     options?: readonly AttentionOption[] | string;
     recommendation?: unknown;
     other?: boolean;
+    deadline_ms?: number;
   },
   form: AttentionForm
 ): string | undefined {
@@ -140,6 +148,7 @@ function literalDeclarationProblem(
     ...(Array.isArray(value.options) ? { options: value.options } : {}),
     ...(recommendation.success ? { recommendation: recommendation.data } : {}),
     ...(value.other === true ? { other: true } : {}),
+    ...(value.deadline_ms !== undefined ? { deadline: true } : {}),
   });
 }
 
@@ -154,7 +163,7 @@ function recommendationFormProblem(form: AttentionForm): string | undefined {
  * Why a resolved attention declaration cannot pause, or undefined when it can: a
  * recommendation on a form that takes none or of an option the wait does not offer, a
  * `value` on a `multi_select` option, whose answer returns no value, or a declared option
- * that takes the id `other: true` reserves. `options` are the declared ones, without the
+ * that takes the id `other: true` or a deadline reserves. `options` are the declared ones, without the
  * reserved option. The load check runs it on literal fields and the pause runs it on
  * resolved ones, so both refuse the same.
  */
@@ -163,11 +172,14 @@ export function attentionDeclarationProblem(declaration: {
   options?: readonly AttentionOption[];
   recommendation?: AttentionRecommendation;
   other?: boolean;
+  deadline?: boolean;
 }): string | undefined {
   const { form, recommendation } = declaration;
   const options = form === 'approval' ? APPROVAL_ATTENTION_OPTIONS : (declaration.options ?? []);
   if (declaration.other === true && options.some(o => o.id === OTHER_ATTENTION_OPTION.id))
     return `option id '${OTHER_ATTENTION_OPTION.id}' is reserved when 'other: true' is set`;
+  if (declaration.deadline === true && options.some(o => o.id === EXPIRED_ATTENTION_DECISION))
+    return `option id '${EXPIRED_ATTENTION_DECISION}' is reserved when 'deadline_ms' is set`;
   if (form === 'multi_select' && options.some(option => option.value !== undefined))
     return "'value' is only valid on options of form 'select', not 'multi_select'";
   if (recommendation === undefined) return undefined;
@@ -266,9 +278,17 @@ const waitConfigVariantSchemas = [
       labels: attentionLabelsSchema.optional(),
       /** `select` only: also offer `OTHER_ATTENTION_OPTION`, answered with text. */
       other: z.boolean().optional(),
+      /** `approval` and `select` only: when it passes, the answer is `EXPIRED_ATTENTION_DECISION`. */
+      deadline_ms: z.number().int().positive().max(MAX_DURABLE_WAIT_MS).optional(),
     })
     .superRefine((value, ctx) => {
       const form = value.form ?? 'message';
+      if (value.deadline_ms !== undefined && form !== 'approval' && form !== 'select')
+        ctx.addIssue({
+          code: 'custom',
+          path: ['deadline_ms'],
+          message: `is only valid for forms 'approval' and 'select', not '${form}': only their answer is one decision, which '${EXPIRED_ATTENTION_DECISION}' can stand for`,
+        });
       const takesOptions = form === 'select' || form === 'multi_select';
       if (takesOptions && value.options === undefined)
         ctx.addIssue({
@@ -317,6 +337,8 @@ export type WaitCondition =
       labels?: AttentionLabels;
       /** The wait also offers `OTHER_ATTENTION_OPTION`. */
       other?: true;
+      /** How long the question stays open before the engine answers it `expired`. */
+      deadlineMs?: number;
     };
 
 export function waitCondition(config: WaitConfig): WaitCondition {
@@ -337,6 +359,7 @@ export function waitCondition(config: WaitConfig): WaitCondition {
     ...(config.recommendation !== undefined ? { recommendation: config.recommendation } : {}),
     ...(config.labels !== undefined ? { labels: config.labels } : {}),
     ...(config.other === true ? { other: true } : {}),
+    ...(config.deadline_ms !== undefined ? { deadlineMs: config.deadline_ms } : {}),
   };
 }
 
@@ -362,9 +385,19 @@ export const WAIT_NODE_OUTPUT_FORMAT = {
 
 /** The output contract a wait fixes: its condition's result, or an attention form's answer. */
 export function waitOutputFormat(wait: WaitConfig): Record<string, unknown> {
-  return wait.attention !== undefined
-    ? ATTENTION_OUTPUT_FORMATS[wait.form ?? 'message']
-    : WAIT_NODE_OUTPUT_FORMAT;
+  if (wait.attention === undefined) return WAIT_NODE_OUTPUT_FORMAT;
+  const format = ATTENTION_OUTPUT_FORMATS[wait.form ?? 'message'];
+  // `approval` is the one form whose contract lists its decisions.
+  if (wait.deadline_ms === undefined || wait.form !== 'approval') return format;
+  const { approval } = ATTENTION_OUTPUT_FORMATS;
+  const { decision } = approval.properties;
+  return {
+    ...approval,
+    properties: {
+      ...approval.properties,
+      decision: { ...decision, enum: [...decision.enum, EXPIRED_ATTENTION_DECISION] },
+    },
+  };
 }
 
 export const waitNodeSchema = dagNodeBaseSchema.extend({

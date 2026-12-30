@@ -120,6 +120,48 @@ When a `workflow:` child asks, answer the child's own ref. The parent continues 
 
 If the question has changed by the time the run continues, for example because an earlier node now returns something else, the old answer is dropped and the question is asked again, once. The answer after that is always taken.
 
+### When nobody answers in time
+
+An `approval` or `select` question can have a deadline. When it passes, Archon answers `expired` and the run goes on along that route. A reminder, a second question and a fallback are ordinary steps after it:
+
+```yaml
+name: ask-about-rollback
+description: Ask whether to roll back, remind once, and roll back when nobody answers
+nodes:
+  - id: first
+    wait:
+      attention: Checkout errors are rising. Roll back the release?
+      form: approval
+      deadline_ms: 3600000
+
+  - id: remind
+    depends_on: [first]
+    when: "$first.output.decision == 'expired'"
+    bash: echo "Nobody has answered about the rollback yet."
+
+  - id: second
+    depends_on: [remind]
+    wait:
+      attention: Roll back the release? Without an answer it rolls back in 30 minutes.
+      form: approval
+      deadline_ms: 1800000
+
+  - id: roll-back
+    depends_on: [first, second]
+    trigger_rule: none_failed_min_one_success
+    when: "$first.output.decision == 'approve' || $first.output.decision == 'expired' && $second.output.decision != 'reject'"
+    bash: echo "Rolling back."
+```
+
+**Check that the first question expired before you read the second.** The second is asked only then, and a condition that reads a node that did not run fails the run.
+
+- `deadline_ms` is a number, not a reference.
+- A deadline passes only while a [waker](/guides/starts/#who-starts-the-work) runs, such as `archon serve`. Without one the question stays open, and attention shows `no_waker`. Resuming by hand does not end it.
+- The first of an answer and the expiry counts. A late answer still counts until the expiry is recorded. A claim on the question does not stop the clock.
+- Nobody can choose `expired`, and no option of such a question can have that id.
+- An `expired` answer is not dropped when the question has changed.
+- An older Archon on the same database drops the deadline when it changes a label on the question. Update every install first.
+
 ## Wait for a time
 
 ```yaml
@@ -237,3 +279,5 @@ A dry run stops at a question unless the stubs answer it. A stub for the wait ha
 ```yaml
 review: { decision: approve, text: "" }
 ```
+
+For a question with a deadline, `{ decision: expired, text: "" }` takes the route of no answer.

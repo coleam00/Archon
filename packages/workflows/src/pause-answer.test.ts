@@ -10,6 +10,7 @@ import {
   pauseAnswer,
   pauseAnswerChoices,
   pauseAnswerCommands,
+  pauseAnswerLines,
   type AnswerablePause,
 } from './pause-answer';
 import {
@@ -155,6 +156,15 @@ describe('pauseAnswerChoices', () => {
     ).toEqual([
       'answer --ref r:p --choose a [--choose <id>]… [--text <text>]',
       'answer --ref r:p --choose other [--choose <id>]… --text <text>',
+    ]);
+  });
+
+  test('a question with a deadline ends with when its run goes on, and adds no choice', () => {
+    const deadline = '2026-12-01T12:00:00.000Z';
+    const lines = pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({ deadline }));
+    expect(lines).toEqual([
+      ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({})),
+      `If nobody answers by ${deadline}, the run goes on as \`expired\`.`,
     ]);
   });
 

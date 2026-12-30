@@ -11477,6 +11477,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadline?: string;
         }
       | {
           /** @enum {string} */
@@ -12339,6 +12341,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -12557,6 +12561,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -12742,6 +12748,8 @@ export interface components {
         confidence?: 'low' | 'medium' | 'high';
       };
       noRecommendation?: string;
+      /** Format: date-time */
+      deadline?: string;
       context?: string;
       artifacts?: {
         /** @enum {string} */

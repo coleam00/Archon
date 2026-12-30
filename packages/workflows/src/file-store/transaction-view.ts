@@ -45,6 +45,7 @@ import {
   waitAnsweredEvent,
   labeledAttentionWait,
   answeredAttentionWait,
+  expiredAttentionWait,
   attentionLabeledEvent,
   waitContinuedEvent,
   waitStartedEvent,
@@ -356,6 +357,14 @@ export function createTransactionView(
       run.metadata.wait = stored;
       record(waitAnsweredEvent(id, answered, write.fromRun));
       return { answered: true };
+    },
+    expireAttentionWait: async (id, pauseId, now) => {
+      const run = runs.get(id);
+      const expired = run && expiredAttentionWait(run, pauseId, now);
+      if (!run || !expired) return { expired: false };
+      run.metadata.wait = workflowWaitContextSchema.parse(expired);
+      record(waitAnsweredEvent(id, expired, undefined));
+      return { expired: true };
     },
     labelAttentionWait: async (id, write) => {
       const run = runs.get(id);

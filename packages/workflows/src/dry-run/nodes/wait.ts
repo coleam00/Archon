@@ -16,6 +16,7 @@ import {
 } from '../../schemas';
 import { workflowWaitDue } from '../../schemas/run-wait';
 import {
+  EXPIRED_ATTENTION_DECISION,
   workflowWaitResultSchema,
   type AttentionOption,
   type WorkflowWaitResult,
@@ -195,7 +196,8 @@ function parsedStub(stub: DryRunStubValue): unknown {
  * Hold an authored answer to an attention wait to the options the wait declares, as
  * every answer surface does; the form's output contract alone accepts any decision. The
  * output is what the real wait returns: the answer, plus the chosen `select` option's
- * `value`. A stubbed `value` is dropped, because no answer supplies one in a real run.
+ * `value`. A stubbed `value` is dropped, because no answer supplies one in a real run. On a
+ * wait with a deadline, `expired` stands for the engine's own answer, which has no text.
  */
 function stubAnswerOutput(
   node: DagNode,
@@ -208,6 +210,12 @@ function stubAnswerOutput(
   const { value: stubbed, ...fields } = isPlainRecord(raw) ? raw : {};
   const parsed = attentionAnswerSchema.safeParse(fields);
   const chosen = chosenIds(parsed.data);
+  if (condition.deadlineMs !== undefined && chosen.includes(EXPIRED_ATTENTION_DECISION)) {
+    if (parsed.data?.text === '') return parsed.data;
+    throw new Error(
+      `Stub for node '${node.id}' decides '${EXPIRED_ATTENTION_DECISION}' with text, but the engine records that answer without any: set text to ''`
+    );
+  }
   const problem = attentionAnswerProblem(
     { form: condition.form, options, other: condition.other },
     { choose: chosen, text: parsed.data?.text ?? '' }

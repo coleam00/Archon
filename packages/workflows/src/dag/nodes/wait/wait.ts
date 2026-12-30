@@ -20,6 +20,7 @@ import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
+  isAttentionExpiry,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -85,7 +86,8 @@ function resumableWaitContext(
  * the answer is discarded so the run never acts on an answer to a different question.
  *
  * A wait that was already re-asked once keeps its answer, so a question rendered from a
- * value that changes on every resume cannot be asked forever.
+ * value that changes on every resume cannot be asked forever. An expiry is kept too: it says
+ * nothing about the question, and asking again would start the deadline over.
  */
 function staleAnswer(
   ctx: RunLayersContext,
@@ -99,7 +101,7 @@ function staleAnswer(
     persisted.pauseId === undefined
   )
     return undefined;
-  if (persisted.reaskedFrom !== undefined) return undefined;
+  if (persisted.reaskedFrom !== undefined || isAttentionExpiry(persisted)) return undefined;
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
   if (condition.kind !== 'attention') return undefined;
@@ -227,6 +229,9 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
     ...(condition.other === true ? { other: true as const } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(labels !== undefined ? { labels } : {}),
+    ...(condition.deadlineMs !== undefined
+      ? { deadlineAt: new Date(pass.now.getTime() + condition.deadlineMs).toISOString() }
+      : {}),
     ...(discarded !== undefined ? { reaskedFrom: discarded.occurrence } : {}),
     ...pass.pauseFields,
   } as const;

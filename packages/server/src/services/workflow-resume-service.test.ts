@@ -623,6 +623,7 @@ describe('workflow continuation scanner', () => {
     const store = {
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
+      expireAttentionWait: async () => ({ expired: false }),
       updateWorkflowRun,
       failWorkflowRun: mockStoreFailWorkflowRun,
     };
