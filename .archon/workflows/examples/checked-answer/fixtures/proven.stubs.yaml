@@ -4,6 +4,7 @@ judge: { reason: The passage says so., proves: true }
 exec-code: true
 fixture:
   authored: proven
+  returns: { answer: "Yes", proof: Wait for Kim. Then load the good rows today. }
   reached: [find, judge]
   inputs:
     question: May we load the good rows?

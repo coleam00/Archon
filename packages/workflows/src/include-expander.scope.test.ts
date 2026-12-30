@@ -4,7 +4,7 @@ import type { WorkflowDefinition } from './schemas';
 import type { DagNode } from './schemas';
 import { wf, mapOf, nodeById } from './include-expander.fixtures';
 import { readWorkflowScopedFields } from './compiled-command';
-import { collapseWorkflowScope } from './include/workflow-scope';
+import { collapseWorkflowScope, droppedByIncludes } from './include/workflow-scope';
 import {
   readAuthoredWorkflowModel,
   resolveNodeModel,
@@ -77,6 +77,61 @@ describe('expandWorkflowIncludes — where a workflow-level model: travels (#176
       betas: ['beta-x'],
       fallbackModel: 'fallback-1',
     });
+  });
+});
+
+describe('the run-owned fields an include drops', () => {
+  const block = wf('block', [{ id: 'work', bash: 'true' }], {
+    mutates_checkout: false,
+    resource: { name: 'db' },
+  });
+  /** Each included workflow and its dropped fields, as reported on `host`. */
+  const dropped = (host: WorkflowDefinition, ...others: WorkflowDefinition[]): unknown =>
+    droppedByIncludes(host, mapOf(host, ...others)).map(entry => [
+      entry.block,
+      entry.fields.map(({ field }) => field),
+    ]);
+
+  test('one entry for a workflow included twice, however it is included', () => {
+    const twice = wf('host', [
+      { id: 'a', include: 'block' },
+      { id: 'b', include: 'block', depends_on: ['a'] },
+    ]);
+    const inLoop = wf('host', [
+      {
+        id: 'rounds',
+        loop_group: {
+          nodes: [{ id: 'a', include: 'block' }],
+          until_bash: 'true',
+          max_iterations: 2,
+        },
+      },
+    ]);
+    const fanOut = wf('host', [
+      { id: 'a', include: 'block', fan_out: { items: '["x"]', as: 'item' } },
+    ]);
+    for (const host of [twice, inLoop, fanOut])
+      expect(dropped(host, block)).toEqual([['block', ['mutates_checkout', 'resource']]]);
+  });
+
+  test('a nested include is reported on the workflow that includes it', () => {
+    const mid = wf('mid', [{ id: 'b', include: 'block' }], { budget: { max_work_units: 3 } });
+    const host = wf('host', [{ id: 'm', include: 'mid' }]);
+    expect(dropped(host, mid, block)).toEqual([['mid', ['budget']]]);
+    expect(dropped(mid, host, block)).toEqual([['block', ['mutates_checkout', 'resource']]]);
+  });
+
+  test('a field the including workflow sets is its own decision, equal or not', () => {
+    const host = wf('host', [{ id: 'a', include: 'block' }], { mutates_checkout: true });
+    expect(dropped(host, block)).toEqual([['block', ['resource']]]);
+  });
+
+  test('dropping the value that applies anyway is not reported', () => {
+    const plain = wf('plain', [{ id: 'work', bash: 'true' }], {
+      mutates_checkout: true,
+      observes: false,
+    });
+    expect(dropped(wf('host', [{ id: 'a', include: 'plain' }]), plain)).toEqual([]);
   });
 });
 

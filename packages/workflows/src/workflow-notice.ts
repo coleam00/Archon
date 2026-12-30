@@ -70,6 +70,8 @@ export const workflowNoticeDataSchema = z.object({
   node: z.string().nullable(),
 });
 
+export type WorkflowNoticeData = z.infer<typeof workflowNoticeDataSchema>;
+
 /** A notice as a reader receives it: what was said, when, and by which run. */
 export const workflowNoticeSchema = workflowNoticeDataSchema.extend({
   /** When the run emitted it. */
@@ -92,13 +94,45 @@ export class WorkflowNoticeRefusedError extends Error {
   }
 }
 
-export function assertWorkflowNoticeLimit(runId: string, emittedCount: number): void {
+function assertWorkflowNoticeLimit(runId: string, emittedCount: number): void {
   const limit = WORKFLOW_NOTICE_LIMITS.perRun;
   if (emittedCount >= limit)
     throw new WorkflowNoticeRefusedError(
       'run_limit',
       `Run ${runId} has emitted ${String(limit)} notices, the most one run may. A notice says what a run did; details belong in an artifact.`
     );
+}
+
+/** A notice a run asks to emit, before it is checked. */
+export type WorkflowNoticeInput = { runId: string } & z.input<typeof workflowNoticeDataSchema>;
+
+/** What emitting a notice returns; `count` is how many the run has emitted with it. */
+export interface WorkflowNoticeReceipt {
+  runId: string;
+  count: number;
+  limit: number;
+}
+
+/**
+ * Check a notice against the bounds and its run's ceiling, for a run and a dry run alike.
+ * Throws `WorkflowNoticeRefusedError`; `countEmitted` is read only for a valid notice.
+ */
+export async function admitWorkflowNotice(
+  { runId, ...rest }: WorkflowNoticeInput,
+  countEmitted: () => Promise<number>
+): Promise<{ data: WorkflowNoticeData; receipt: WorkflowNoticeReceipt }> {
+  const parsed = workflowNoticeDataSchema.safeParse(rest);
+  if (!parsed.success)
+    throw new WorkflowNoticeRefusedError(
+      'invalid',
+      parsed.error.issues[0]?.message ?? 'Invalid notice'
+    );
+  const emitted = await countEmitted();
+  assertWorkflowNoticeLimit(runId, emitted);
+  return {
+    data: parsed.data,
+    receipt: { runId, count: emitted + 1, limit: WORKFLOW_NOTICE_LIMITS.perRun },
+  };
 }
 
 /**
@@ -110,19 +144,14 @@ export function assertWorkflowNoticeLimit(runId: string, emittedCount: number): 
  */
 export async function emitWorkflowNotice(
   store: Pick<IWorkflowStore, 'listEventsForRuns' | 'persistWorkflowEventIfRunning'>,
-  input: { runId: string } & z.input<typeof workflowNoticeDataSchema>
-): Promise<{ runId: string; count: number; limit: number }> {
-  const { runId, ...rest } = input;
-  const parsed = workflowNoticeDataSchema.safeParse(rest);
-  if (!parsed.success)
-    throw new WorkflowNoticeRefusedError(
-      'invalid',
-      parsed.error.issues[0]?.message ?? 'Invalid notice'
-    );
-  const data = parsed.data;
-  const limit = WORKFLOW_NOTICE_LIMITS.perRun;
-  const emitted = (await store.listEventsForRuns([runId], ['workflow_notice'])).get(runId) ?? [];
-  assertWorkflowNoticeLimit(runId, emitted.length);
+  input: WorkflowNoticeInput
+): Promise<WorkflowNoticeReceipt> {
+  const { runId } = input;
+  const { data, receipt } = await admitWorkflowNotice(
+    input,
+    async () =>
+      (await store.listEventsForRuns([runId], ['workflow_notice'])).get(runId)?.length ?? 0
+  );
   const { persisted } = await store.persistWorkflowEventIfRunning({
     workflow_run_id: runId,
     event_type: 'workflow_notice',
@@ -134,11 +163,11 @@ export async function emitWorkflowNotice(
       'run_not_running',
       `Run ${runId} is not running, so it cannot emit a notice.`
     );
-  return { runId, count: emitted.length + 1, limit };
+  return receipt;
 }
 
 /** A notice as a reader of its own run receives it. */
-export type RecordedWorkflowNotice = z.infer<typeof workflowNoticeDataSchema> & { at: string };
+export type RecordedWorkflowNotice = WorkflowNoticeData & { at: string };
 
 /** The notices among a run's event rows, in row order. A row that does not read as one is left out. */
 export function readWorkflowNotices(rows: readonly WorkflowEventRow[]): RecordedWorkflowNotice[] {

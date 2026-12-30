@@ -22,6 +22,25 @@ Archon puts neither into a prompt. Neither works in a container run.
 
 What belongs to one issue or ticket is usually better read from the item's earlier runs: see [items and stages](/guides/items-and-stages/).
 
+## Change a state document
+
+In a Bun script, `state.update` changes a document in one call. Give it the name and a function from the current value to the next one. It returns the revision it wrote.
+
+```ts
+import { runId, state } from 'archon:script';
+
+state.update('review/runs', (runs: string[] | null) => [...(runs ?? []), runId()]);
+```
+
+- Runs that change one document at the same time all take effect. When another write lands first, Archon calls your function again with the new value.
+- **So the function must not act outside**: no forge call, no message, no file. It may run more than once.
+- The value is `null` when the document does not exist or was deleted.
+- The function must be synchronous. When it throws, nothing is written.
+- The function cannot return `null`: that means no document, so the call refuses it and writes nothing. `state.delete` removes a project's document.
+- When other writes keep landing first, the call gives up after a bounded number of tries. It throws and has written nothing.
+- When the host refuses the write, for example because the value is too large or the name is not allowed, the call throws a `HostCommandError` and nothing was written. When the store failed or the host gave no answer, the same error means that the change may have been written.
+- `{ install: true }` as the third argument changes a document of the whole install. `state.get` and `state.put` take it too; the other calls reach the project only.
+
 ## Use a state document in a workflow
 
 Let the agent decide what to remember, and write it in a script. An agent that is told to add to a list may forget.
@@ -50,16 +69,15 @@ nodes:
     runtime: bun
     with: { pr: $review.output.pr }
     script: |
-      import { input, refuse, state } from 'archon:script';
-      const write = state.patch('review/ledger', [
-        { op: 'append', path: '/seen', value: input('pr') },
-      ]);
-      if (!write.ok) refuse(`not saved: ${write.conflict}`);
+      import { input, state } from 'archon:script';
+      state.update('review/ledger', (ledger: { seen: string[] } | null) => ({
+        seen: [...(ledger?.seen ?? []), input('pr')],
+      }));
 ```
 
-A document that does not exist reads as `null` at revision 0. The first patch creates it.
+A document that does not exist reads as `null` at revision 0. The first write creates it.
 
-A name is lower-case letters, digits, `.`, `_` and `-`, in parts split by `/`. The same operations are commands:
+A name is lower-case letters, digits, `.`, `_` and `-`, in parts split by `/`. In a shell, use the commands:
 
 ```bash
 archon state get review/ledger
@@ -70,9 +88,9 @@ printf '{"ops":[{"op":"remove","path":"/seen/0"}]}' | archon state patch review/
 
 Outside a run, name the project with `--project`, or run it in the checkout.
 
-## Change it safely
+## Change it without `state.update`
 
-Each write makes a new revision.
+Bash, Python and an agent's shell use `archon state patch` and `put`. Each write makes a new revision.
 
 - **`patch`** applies `set`, `remove` and `append` to the latest value. It is enough for adding to a list, or for a key that only you write.
 - **`put`** replaces the whole value and needs the revision you read: `--if-revision <n>`, or `ifRevision` in a script. 0 means that it must not exist yet.

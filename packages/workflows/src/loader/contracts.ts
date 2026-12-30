@@ -17,7 +17,7 @@ import { itemWaitsJsonSchema } from '../schemas/item-wait';
 import { isDeepStrictEqual } from 'node:util';
 
 /**
- * Validate the result contract (`returns: { node, outcome, asks, options, waits, ends, summary }`) against its selected node.
+ * Validate the result contract (the object form of `returns:`) against its selected node.
  *
  * Include aliases are deliberately deferred: `parseWorkflow` can only see the
  * `include:` directive, while `expandWorkflowIncludes` owns rebinding that alias
@@ -35,12 +35,13 @@ type ContractWorkflow = Pick<WorkflowDefinition, 'name' | 'returns' | 'result' |
 export function validateWorkflowResultContract(workflow: ContractWorkflow): string | null {
   if (workflow.result?.options !== undefined && workflow.result.asks === undefined)
     return 'Workflow returns.options declares the options of asks; declare returns.asks too';
+  if (workflow.result?.names !== undefined && workflow.result.asks === undefined)
+    return 'Workflow returns.names says that asks carry names; declare returns.asks too';
+  if (workflow.result?.other !== undefined && workflow.result.options === undefined)
+    return 'Workflow returns.other says whether asks also offer an answer outside returns.options; declare returns.options too';
   const declared = declaredResultFields(workflow.result);
-  const ends = workflow.result?.ends;
-  if (ends !== undefined && workflow.result?.outcome === undefined)
-    return 'Workflow declares returns.ends but no returns.outcome; returns.ends names outcomes, so it needs returns.outcome';
-  if (ends !== undefined && observesItem(workflow))
-    return 'Workflow declares both observes: true and returns.ends; a run that observes an item is not one of its steps, so it never ends the item';
+  const lists = outcomeListsUseError(workflow);
+  if (lists !== null) return lists;
   for (const node of asksNodes(workflow.nodes)) {
     const error = asksNodeError(node, workflow.returns, declared);
     if (error !== null) return error;
@@ -53,7 +54,6 @@ function returnsNodeError(
   workflow: ContractWorkflow,
   declared: readonly DeclaredResultField[]
 ): string | null {
-  const ends = workflow.result?.ends;
   const [first] = declared;
   if (first === undefined) return null;
   if (workflow.returns === undefined)
@@ -76,26 +76,44 @@ function returnsNodeError(
     );
     if (error !== null) return error;
   }
-  return ends === undefined ? null : endingOutcomesError(workflow, ends);
+  return outcomeListsError(workflow);
+}
+
+/** The keys of `returns:` that list outcomes: the ones that finish the item, and the ones meant to stop it. */
+const OUTCOME_LISTS = ['ends', 'stops'] as const;
+
+/** Why the workflow cannot list outcomes at all, or null. */
+function outcomeListsUseError(workflow: ContractWorkflow): string | null {
+  for (const key of OUTCOME_LISTS) {
+    if (workflow.result?.[key] === undefined) continue;
+    if (workflow.result.outcome === undefined)
+      return `Workflow declares returns.${key} but no returns.outcome; returns.${key} names outcomes, so it needs returns.outcome`;
+    if (observesItem(workflow))
+      return `Workflow declares both observes: true and returns.${key}; a run that observes an item is not one of its steps, so it never ends or stops the item`;
+  }
+  return null;
 }
 
 /**
- * Each `returns.ends` entry is a value the declared outcome can take, named once. Checked
- * after the outcome's own schema, so the form it is read against is a valid one.
+ * Each listed outcome is a value the declared outcome can take, named once across the lists.
+ * Checked after the outcome's own schema, so the form it is read against is a valid one.
  */
-function endingOutcomesError(
-  workflow: Parameters<typeof declaredOutcome>[0],
-  ends: readonly string[]
-): string | null {
+function outcomeListsError(workflow: Parameters<typeof declaredOutcome>[0]): string | null {
   const outcome = declaredOutcome(workflow);
-  // Unreachable: the outcome was validated before this runs.
   if (outcome === undefined) return null;
   const values = outcomeValues(outcome.form);
-  for (const [index, value] of ends.entries()) {
-    if (!values.includes(value))
-      return `Workflow returns.ends names '${value}', which returns.outcome: '${outcome.field}' cannot take (it takes: ${values.join(', ')})`;
-    if (ends.indexOf(value) !== index)
-      return `Workflow returns.ends names '${value}' twice; name each outcome once`;
+  const listed = new Map<string, (typeof OUTCOME_LISTS)[number]>();
+  for (const key of OUTCOME_LISTS) {
+    for (const value of workflow.result?.[key] ?? []) {
+      if (!values.includes(value))
+        return `Workflow returns.${key} names '${value}', which returns.outcome: '${outcome.field}' cannot take (it takes: ${values.join(', ')})`;
+      const earlier = listed.get(value);
+      if (earlier === key)
+        return `Workflow returns.${key} names '${value}' twice; name each outcome once`;
+      if (earlier !== undefined)
+        return `Workflow names '${value}' in both returns.${earlier} and returns.${key}; an outcome either finishes the item or stops it`;
+      listed.set(value, key);
+    }
   }
   return null;
 }
@@ -110,14 +128,12 @@ interface DeclaredResultField {
 function declaredResultFields(result: WorkflowDefinition['result']): DeclaredResultField[] {
   const fields: DeclaredResultField[] = [];
   if (result?.outcome !== undefined) fields.push({ key: 'outcome', field: result.outcome });
-  if (result?.asks !== undefined) {
-    const options = result.options;
+  if (result?.asks !== undefined)
     fields.push({
       key: 'asks',
       field: result.asks,
-      engineSchema: () => itemAsksJsonSchema(options),
+      engineSchema: () => itemAsksJsonSchema(result),
     });
-  }
   if (result?.waits !== undefined)
     fields.push({ key: 'waits', field: result.waits, engineSchema: itemWaitsJsonSchema });
   if (result?.summary !== undefined) fields.push({ key: 'summary', field: result.summary });
@@ -334,6 +350,10 @@ const RUN_BUDGET_SUPPORTS_KIND: Record<AuthoredNode['kind'], boolean> = {
   compose_fan_out: false,
 };
 
+/** The shapes `RUN_BUDGET_SUPPORTS_KIND` rules out, in words for an author. */
+export const RUN_BUDGET_LIMITS =
+  'loops, workflow: child runs and fan-out are not supported under a run budget';
+
 /**
  * Reject node shapes whose work or spend the run budget does not yet count.
  *
@@ -350,7 +370,7 @@ export function validateRunBudgetShape(
   const node = workflow.nodes.find(n => !RUN_BUDGET_SUPPORTS_KIND[n.kind]);
   if (node === undefined) return null;
   const shape = node.kind === 'compose_fan_out' ? 'include with fan_out' : node.kind;
-  return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (loops, workflow: child runs and fan-out are not supported under a run budget). Remove budget: or restructure the workflow without that node.`;
+  return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (${RUN_BUDGET_LIMITS}). Remove budget: or restructure the workflow without that node.`;
 }
 
 /**

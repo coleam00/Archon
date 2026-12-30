@@ -27,7 +27,13 @@ import {
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
-import { ACCEPTED_FLAGS, modeOf } from './accepted-flags';
+import {
+  ACCEPTED_FLAGS,
+  declaredCommand,
+  declaredPaths,
+  modeOf,
+  UNADVERTISED_PATHS,
+} from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
@@ -119,14 +125,37 @@ describe('help shows only flags the command accepts', () => {
   const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
     rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
+  /** The declared paths a help entry covers: its own, and those that extend it. */
+  const commandsOf = (entry: string): string[] =>
+    declaredPaths().filter(path => path === entry || path.startsWith(`${entry} `));
+
+  /** False for a bare group, as `trigger <list|schedule|...>` names one: its commands have entries. */
+  const namesNoGroup = (positionals: readonly string[]): boolean => {
+    const { path, runs } = declaredCommand(positionals);
+    return runs || path.length < positionals.length;
+  };
+
+  it('every declared command has a help entry', () => {
+    const covered = new Set(
+      helpEntries.flatMap(({ command, subcommand }) =>
+        commandsOf([command, ...(subcommand === undefined ? [] : [subcommand])].join(' '))
+      )
+    );
+    const missing = declaredPaths().filter(path => !covered.has(path));
+    expect(missing.filter(path => !UNADVERTISED_PATHS.includes(path))).toEqual([]);
+  });
+
   it('every owner of a listed flag accepts it, and a flag no command owns is shared', () => {
     const shared: readonly string[] = SHARED_FLAGS;
     for (const { spec, owners = [] } of orderedFlags)
       for (const name of flagsIn(spec)) {
         if (owners.length === 0) expect(shared, spec).toContain(name);
         for (const { command, subcommand } of owners) {
-          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
-          expect(refusal(positionals, [name]), spec).toBeUndefined();
+          const path = [command, ...(subcommand?.split(' ') ?? [])].join(' ');
+          const accepting = commandsOf(path).filter(
+            words => refusal(words.split(' '), [name]) === undefined
+          );
+          expect(accepting, `${path}: ${spec}`).not.toEqual([]);
         }
       }
   });
@@ -134,14 +163,14 @@ describe('help shows only flags the command accepts', () => {
   it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
-      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
+      expect(commandsOf(base.join(' ')), base.join(' ')).not.toEqual([]);
       const scopedFlags = entry.kind === 'command' ? (entry.scopedFlags ?? []) : [];
       for (const flag of [{ spec: entry.spec }, ...scopedFlags]) {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
         // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
         // its own test below: a synopsis may offer it in place of another flag.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
-        for (const positionals of invocationsOf(flag.spec, relativeTo))
+        for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
             refusal(
               positionals,
@@ -1511,7 +1540,7 @@ Commands:
   telemetry no-match         Record an agent decision that no workflow fits
   docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
                              every page and example pack, or one page as Markdown
-  validate workflows [name] [--json] Validate workflow definitions and their references
+  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
   help [command] [subcommand] Show this help message

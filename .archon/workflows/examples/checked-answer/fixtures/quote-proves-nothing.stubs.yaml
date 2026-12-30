@@ -4,6 +4,7 @@ judge: { reason: It says not to load them., proves: false }
 exec-code: true
 fixture:
   authored: withheld
+  returns: { answer: "", proof: "" }
   reached: [judge, result]
   inputs: { question: May we load the good rows?, text: "Do not load the good rows." }
   resolved-text-contains:

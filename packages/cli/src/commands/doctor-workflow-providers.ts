@@ -173,7 +173,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       // Named, not quoted: one tier nothing sets fails every workflow that uses it.
       ...(selection.failures.length > 0
         ? [
-            `workflows did not resolve (${selection.failures.map(failure => failure.workflowName).join(', ')}); run \`archon validate workflows\``,
+            `workflows did not resolve (${selection.failures.map(failure => failure.workflowName).join(', ')}); run \`archon validate workflows --all\``,
           ]
         : []),
     ],

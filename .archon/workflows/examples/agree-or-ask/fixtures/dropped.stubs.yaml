@@ -5,6 +5,7 @@ decide: { decision: drop, text: "" }
 exec-code: true
 fixture:
   authored: dropped
+  returns: { text: "" }
   reached: [decide, result]
   inputs: { request: Name the price., text: A bike shed opens in May., facts: "Opens in May. No price is known." }
   resolved-text-contains:

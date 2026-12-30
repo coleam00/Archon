@@ -29,6 +29,8 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
@@ -258,11 +260,16 @@ export async function forgeCommand(
   return response.ok ? 0 : 1;
 }
 
+/** A mistyped or missing word after `archon forge`; its message names the word. */
+class UnknownForgeSubcommandError extends Error {}
+
 async function readForgeInput(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
+  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+    throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {
     throw new Error('Supply the request through --data or --data-file, not both');
@@ -563,6 +570,7 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
+  if (error instanceof UnknownForgeSubcommandError) return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
   if (
     error instanceof ForgeConfigError ||
