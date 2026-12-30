@@ -36,10 +36,13 @@ async function heldSubruns(
   store: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'>,
   runId: string
 ): Promise<string[]> {
+  const candidates = (await heldRunIds(store)).filter(id => id !== runId);
+  const ancestries = await Promise.all(candidates.map(id => store.getRunAncestry(id)));
   const lines: string[] = [];
-  for (const id of await heldRunIds(store))
-    if (id !== runId && (await store.getRunAncestry(id)).some(ancestor => ancestor.id === runId))
-      lines.push(`sub-run ${id}, which has its own hold`);
+  for (let i = 0; i < candidates.length; i++) {
+    if (ancestries[i].some(ancestor => ancestor.id === runId))
+      lines.push(`sub-run ${candidates[i]}, which has its own hold`);
+  }
   return lines;
 }
 
