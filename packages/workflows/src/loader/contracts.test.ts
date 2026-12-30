@@ -714,7 +714,9 @@ nodes:
 
     const valid = (asks: unknown[]) =>
       validateStructuredOutput({ summary: 's', asks }, schema).valid;
-    expect(valid([{ ...ask, name: 'route' }])).toBe(true);
+    const named = { ...ask, name: 'route' };
+    expect(valid([named])).toBe(true);
+    expect(valid([named, named])).toBe(false);
     expect(valid([{ ...ask, name: null }])).toBe(true);
     expect(valid([{ ...ask, name: 'budget' }])).toBe(false);
     expect(valid([ask])).toBe(false);
@@ -835,10 +837,11 @@ nodes:${nodes}
 `,
       'judges-early.yaml'
     );
-  const OPTIONS = `[
-      { id: send-back, does: The builder continues., cost: A round. },
-      { id: take-as-is, does: The change goes on as it is., cost: Nothing more is built. }
-    ]`;
+  const options = [
+    { id: 'send-back', does: 'The builder continues.', cost: 'A round.' },
+    { id: 'take-as-is', does: 'The change goes on as it is.', cost: 'Nothing more is built.' },
+  ];
+  const OPTIONS = JSON.stringify(options);
   const VERDICT = `
   - id: verdict
     prompt: judge
@@ -854,6 +857,73 @@ nodes:${nodes}
     recommendation: { option: 'take-as-is', why: 'It is done.' },
     artifacts: [],
   };
+  const other = { id: 'other', does: 'Specify a choice.', cost: 'Extra input.' };
+
+  const dynamicWorkflow = (field = 'asks') => {
+    const { workflow } = parse(VERDICT, `{ node: end, asks: "${field}" }`);
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    return resolveWorkflow(workflow);
+  };
+
+  it('identifies the reserved option in both returns.asks and an earlier asks: true node', () => {
+    const resolved = dynamicWorkflow('follow/ups~draft');
+    expect(withEngineResultSchemas(resolved)).toBe(resolved);
+    for (const [id, field, pointer] of [
+      ['verdict', 'asks', '/asks'],
+      ['end', 'follow/ups~draft', '/follow~1ups~0draft'],
+    ] as const) {
+      const schema = resolved.nodes.find(node => node.id === id)?.output_format;
+      if (!schema) throw new Error('Expected an output_format');
+      const check = (asks: unknown[]) =>
+        validateStructuredOutput({ verdict: 'v', [field]: asks }, schema);
+      expect(check([]).valid).toBe(true);
+      expect(check([{ ...ask, options }]).valid).toBe(true);
+      expect(check([{ ...ask, options: [...options, other] }])).toEqual({
+        valid: false,
+        errors: [expect.stringContaining(`${pointer}/0/options/2/id: 'other'`)],
+      });
+    }
+  });
+
+  it('rejects too few choices, duplicate IDs and missing recommendation targets', () => {
+    const schema = dynamicWorkflow().nodes.find(node => node.id === 'end')?.output_format;
+    if (!schema) throw new Error('Expected an output_format');
+    const check = (choices: unknown[]) =>
+      validateStructuredOutput({ asks: [{ ...ask, options: choices }] }, schema);
+    expect(check(options).valid).toBe(true);
+    expect(check(options.slice(1)).valid).toBe(false);
+    expect(check([...options, options[0]]).valid).toBe(false);
+    expect(check([options[0], { ...options[1], id: 'drop' }]).valid).toBe(false);
+    expect(check([options[0], options[0]])).toEqual({
+      valid: false,
+      errors: [
+        expect.stringContaining('/asks/0/options/1/id'),
+        expect.stringContaining('/asks/0/recommendation/option'),
+      ],
+    });
+  });
+
+  it('keeps ask checks local to the declaring workflow in either JSON Schema cache order', () => {
+    const value = { asks: [{ ...ask, options: [...options, other] }] };
+    const end = dynamicWorkflow().nodes.find(node => node.id === 'end')!;
+    const check = (schema: Record<string, unknown>) =>
+      validateStructuredOutput(value, schema).valid;
+    // Different titles give each order its own cache entry.
+    for (const title of ['authored first', 'engine first']) {
+      const engine = { ...end.output_format, title };
+      const authored = structuredClone(engine);
+      if (title === 'authored first')
+        expect([check(authored), check(engine)]).toEqual([true, false]);
+      else expect([check(engine), check(authored)]).toEqual([false, true]);
+
+      const restored = withEngineResultSchemas({
+        returns: 'end',
+        result: { asks: 'asks' },
+        nodes: [{ ...end, output_format: authored }],
+      });
+      expect(check(restored.nodes[0]!.output_format)).toBe(false);
+    }
+  });
 
   it('gives the node a required asks property limited to the declared options', () => {
     const { workflow, error } = parse(VERDICT);

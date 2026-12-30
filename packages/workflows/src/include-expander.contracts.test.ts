@@ -2,6 +2,8 @@ import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
 import { wf, mapOf, nodeById, inlinePrompt } from './include-expander.fixtures';
 import { itemAsksJsonSchema } from './schemas/item-ask';
+import { validateStructuredOutput } from './structured-output';
+import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 
 describe('expandWorkflowIncludes — returns drives primarySink (#2470)', () => {
   test('$blk.output resolves to the declared returns node (a non-sink); depends_on still waits on the sink', () => {
@@ -199,7 +201,17 @@ describe('expandWorkflowIncludes — requires: unions instead of dropping (#1764
   });
 });
 
-describe('expandWorkflowIncludes — asks: true takes the including workflow options', () => {
+describe('expandWorkflowIncludes — ask contracts', () => {
+  const ask = { question: 'Which?', context: 'A decision.', recommendation: null, artifacts: [] };
+  const options = [
+    { id: 'send-back', does: 'The builder continues.', cost: 'A round.' },
+    { id: 'take-as-is', does: 'The change goes on as it is.', cost: 'Nothing more is built.' },
+  ];
+  const invalid = {
+    ...ask,
+    options: [...options, { id: 'other', does: 'Write in.', cost: 'Time.' }],
+  };
+
   test('an included asks: true node is limited to the options of the workflow that runs it', () => {
     const verdict = {
       id: 'verdict',
@@ -207,10 +219,6 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
       asks: true,
       output_format: { type: 'object', properties: { verdict: { type: 'string' } } },
     };
-    const options = [
-      { id: 'send-back', does: 'The builder continues.', cost: 'A round.' },
-      { id: 'take-as-is', does: 'The change goes on as it is.', cost: 'Nothing more is built.' },
-    ];
     const check = wf('check', [verdict]);
     const stage = wf(
       'stage',
@@ -228,9 +236,40 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
 
     const { workflows, errors } = expandWorkflowIncludes(mapOf(check, stage));
     expect(errors).toHaveLength(0);
-    const asksOf = (w: string, id: string) =>
-      nodeById(workflows.get(w)!, id)?.output_format?.properties as Record<string, unknown>;
-    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema({ options }));
-    expect(asksOf('check', 'verdict').asks).toEqual(itemAsksJsonSchema());
+    const parent = nodeById(workflows.get('stage')!, 'chk__verdict')!.output_format!;
+    const child = nodeById(workflows.get('check')!, 'verdict')!.output_format!;
+    expect(parent.properties).toHaveProperty('asks', itemAsksJsonSchema({ options }));
+    expect(child.properties).toHaveProperty('asks', itemAsksJsonSchema());
+    expect(validateStructuredOutput({ asks: [ask] }, parent).valid).toBe(true);
+    expect(validateStructuredOutput({ asks: [{ ...ask, options }] }, child).valid).toBe(true);
+    expect(validateStructuredOutput({ asks: [invalid] }, child).valid).toBe(false);
+  });
+
+  test('an included returns node retains checks on both the child and parent ask fields', () => {
+    const child = wf(
+      'child',
+      [{ id: 'write', prompt: 'Decide.', output_format: { type: 'object' } }],
+      {
+        returns: 'write',
+        result: { asks: 'choices' },
+      }
+    );
+    const parent = wf('parent', [{ id: 'inner', include: 'child' }], {
+      returns: 'inner',
+      result: { asks: 'questions' },
+    });
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(child, parent));
+    expect(errors).toEqual([]);
+    const schema = nodeById(workflows.get('parent')!, 'inner__write')!.output_format!;
+    expect(schema.required).toEqual(['choices', 'questions']);
+    expect(findPreparedStrictSchemaIssues(schema)).toEqual([]);
+    expect(validateStructuredOutput({ choices: [], questions: [] }, schema).valid).toBe(true);
+    expect(validateStructuredOutput({ choices: [invalid], questions: [invalid] }, schema)).toEqual({
+      valid: false,
+      errors: [
+        expect.stringContaining('/choices/0/options/2/id'),
+        expect.stringContaining('/questions/0/options/2/id'),
+      ],
+    });
   });
 });

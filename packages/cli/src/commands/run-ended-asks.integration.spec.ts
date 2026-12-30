@@ -3,12 +3,15 @@
  * The last answer to a run's asks starts the stage an asks-settled binding names: real
  * SQLite, every command and every start it hands off run in this process.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { answerAttentionItemResultSchema } from '@archon/core/operations/attention-operations';
+import { getRegistration } from '@archon/providers';
+import { attentionQueueItemVariants } from '@archon/workflows/attention-queue';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/wait-node';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -53,6 +56,88 @@ const openAsks = async (fixture: Fixture) =>
   ).items;
 
 describe('an asks-settled binding', () => {
+  test('a corrected ask keeps its choices and recommendation and starts the next stage once', async () => {
+    const fixture = await makeFixture(track, 'asks-corrected');
+    fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });
+    writeFileSync(
+      join(fixture.projectRoot, '.archon', 'workflows', 'ask-plan.yaml'),
+      `name: ask-plan
+description: Choose an export format.
+provider: codex
+mutates_checkout: false
+inputs:
+  issue: { required: true }
+returns: { node: decide, asks: asks }
+nodes:
+  - id: decide
+    prompt: Choose a default export format.
+    output_format:
+      type: object
+      properties:
+        summary: { type: string }
+      required: [summary]
+`
+    );
+    const ask = {
+      question: 'Which export format?',
+      context: 'Choose the default.',
+      options: [
+        { id: 'json', does: 'Export JSON', cost: 'Requires a parser' },
+        { id: 'csv', does: 'Export CSV', cost: 'Flat rows only' },
+      ],
+      recommendation: { option: 'csv', why: 'Works with spreadsheets' },
+      artifacts: [],
+    };
+    const redundant = { id: 'other', does: 'Specify a format', cost: 'Extra input' };
+    let calls = 0;
+    const codex = getRegistration('codex');
+    const factory = spyOn(codex, 'factory').mockImplementation(() => ({
+      getType: () => codex.id,
+      getCapabilities: () => codex.capabilities,
+      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
+      async *sendQuery() {
+        const options = ++calls === 1 ? [...ask.options, redundant] : ask.options;
+        const structuredOutput = structuredClone({
+          summary: 'planned',
+          asks: [{ ...ask, options }],
+        });
+        yield { type: 'result', sessionId: 'plan', structuredOutput };
+        yield { type: 'settled' };
+      },
+    }));
+    try {
+      await askPlan(fixture);
+    } finally {
+      factory.mockRestore();
+    }
+    expect(calls).toBe(2);
+    const items = await openAsks(fixture);
+    expect(items).toHaveLength(1);
+    const item = attentionQueueItemVariants.ask.parse(items[0]);
+    expect(item.options).toEqual([...ask.options, OTHER_ATTENTION_OPTION]);
+    expect(item.other).toBe(true);
+    expect(item.recommendation).toEqual(ask.recommendation);
+    const answer = ['workflow', 'answer', '--ref', item.ref, '--recommended'];
+    await fixture.cli(route.answer, answer);
+    expect(queuedStarts()).toHaveLength(1);
+    await fixture.settle();
+    await fixture.cli(route.answer, answer);
+    expect(queuedStarts()).toEqual([]);
+    const [plan, build] = completedRuns(fixture, 2);
+    expect(JSON.parse(build?.metadata ?? '{}')).toMatchObject({
+      inputs_values: { decisions: [{ question: ask.question, answer: { decision: 'csv' } }] },
+    });
+    const read = itemReadSchema.parse(
+      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    );
+    expect(read.runs[1]).toMatchObject({
+      id: build?.id,
+      workflow: 'build-answers',
+      cause: { kind: 'asks_settled', runId: plan?.id },
+    });
+  });
+
   test('starts the bound stage on the item once the last ask is answered, with every answer', async () => {
     const fixture = await makeFixture(track, 'asks');
     fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });

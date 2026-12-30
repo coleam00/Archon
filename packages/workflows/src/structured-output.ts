@@ -1,5 +1,7 @@
 // ajv MUST resolve to ^8 — a transitive ajv@6 has a different API/draft.
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
+import type { z } from 'zod';
+import { readAskValidator } from './compiled-command';
 import { metricOutputSchema } from './schemas/metric';
 
 // ─── Schema validation (ajv) ─────────────────────────────────────────────────
@@ -63,15 +65,17 @@ function compiledValidator(schema: Record<string, unknown>): ValidateFunction {
   const key = schemaKey(schema);
   const cached = validatorCache.get(key);
   if (cached) return cached;
+  // Ajv retains its input. Keep private symbol bindings out of the shared validator.
+  const json = Object.fromEntries(Object.entries(schema));
   try {
-    const validate = ajv.compile(schema);
+    const validate = ajv.compile(json);
     validatorCache.set(key, validate);
     return validate;
   } finally {
     // ajv registers a `$id` BEFORE it resolves references, so a compile that throws on
     // a dangling `$ref` still leaves the id registered; without this the author's next
     // attempt with the same `$id` fails with "already exists" instead of their real error.
-    ajv.removeSchema(schema);
+    ajv.removeSchema(json);
   }
 }
 
@@ -104,8 +108,8 @@ export function compileOutputSchema(schema: Record<string, unknown>): string | n
 export type StructuredValidationResult = { valid: true } | { valid: false; errors: string[] };
 
 /**
- * Validate a parsed structured-output value against the node's declared JSON
- * Schema. Used for EVERY provider that declares `output_format` — even
+ * Validate the JSON Schema, reserved metric records and any engine-bound ask fields.
+ * Used for EVERY provider that declares `output_format` — even
  * SDK-enforced ones (Claude/Codex) need this net for the refusal /
  * `max_tokens`-truncation edges that bypass grammar-constrained decoding.
  *
@@ -126,8 +130,15 @@ export function validateStructuredOutput(
   schema: Record<string, unknown>,
   onCompileError?: (message: string) => void
 ): StructuredValidationResult {
-  const validated = validateJsonSchema(value, schema, onCompileError);
-  return validated.valid ? validateMetricRecords(value) : validated;
+  const validated = validateWithAjv(value, schema, onCompileError);
+  if (validated === undefined) return { valid: true };
+  if (!validated.valid) return validated;
+  if (typeof value === 'object' && value !== null && Object.hasOwn(value, 'metrics')) {
+    const metrics = validateOutputFields(value, metricOutputSchema);
+    if (!metrics.valid) return metrics;
+  }
+  const asks = readAskValidator(schema);
+  return asks ? validateOutputFields(value, asks) : validated;
 }
 
 /** The schema check alone, for a value that is not a node's output: a tool call's input. */
@@ -136,14 +147,22 @@ export function validateJsonSchema(
   schema: Record<string, unknown>,
   onCompileError?: (message: string) => void
 ): StructuredValidationResult {
+  return validateWithAjv(value, schema, onCompileError) ?? { valid: true };
+}
+
+/** A compile error gives no verdict. Only a successful check can proceed to refinements. */
+function validateWithAjv(
+  value: unknown,
+  schema: Record<string, unknown>,
+  onCompileError?: (message: string) => void
+): StructuredValidationResult | undefined {
   let validate: ValidateFunction;
   try {
     validate = compiledValidator(schema);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     onCompileError?.(message);
-    // Can't validate → don't block. The net only covers compilable schemas.
-    return { valid: true };
+    return undefined;
   }
 
   if (!validate(value)) return { valid: false, errors: formatSchemaErrors(validate.errors) };
@@ -151,22 +170,18 @@ export function validateJsonSchema(
 }
 
 /**
- * `metrics` is a reserved top-level output key: whatever the author's schema declares,
- * its records must match the engine's metric record shape, so no node can store a
- * record `queryMetrics` would have to guess about. Errors use ajv's `path: message`
- * form, rooted at `/metrics`.
+ * Report refinements in the same JSON Pointer form as ajv. Keep the original
+ * output: opening asks and normalizing recommendations belong to completion.
  */
-function validateMetricRecords(value: unknown): StructuredValidationResult {
-  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, 'metrics')) {
-    return { valid: true };
-  }
-  const parsed = metricOutputSchema.safeParse(value);
+function validateOutputFields(value: unknown, schema: z.ZodType): StructuredValidationResult {
+  const parsed = schema.safeParse(value);
   if (parsed.success) return { valid: true };
   return {
     valid: false,
-    errors: parsed.error.issues.map(
-      issue => `/${issue.path.map(String).join('/')}: ${issue.message}`
-    ),
+    errors: parsed.error.issues.map(issue => {
+      const path = issue.path.map(part => String(part).replaceAll('~', '~0').replaceAll('/', '~1'));
+      return `/${path.join('/')}: ${issue.message}`;
+    }),
   };
 }
 

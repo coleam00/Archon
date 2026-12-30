@@ -7,9 +7,12 @@
  */
 import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { isRecord } from '@archon/paths/record';
+import { attachAskValidator, readAskValidator } from './compiled-command';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
-import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
+import { itemAsksContract, parseItemAsks, type ItemAsk } from './schemas/item-ask';
 import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
 import type { AskDeclaration } from './schemas/ask-option';
 import { itemWaitsJsonSchema, parseItemWaits, type ItemWait } from './schemas/item-wait';
@@ -27,91 +30,77 @@ export function withEngineResultSchemas<
     readonly nodes: readonly AuthoredNode[];
   },
 >(workflow: W): W {
-  const { result } = workflow;
-  const withNodeAsks = withAsksNodeSchemas(workflow.nodes, result);
-  const returns = workflow.returns;
-  const added: [string, (node: AuthoredDagNode) => Record<string, unknown>][] = [];
-  if (result?.asks !== undefined) added.push([result.asks, () => itemAsksJsonSchema(result)]);
-  if (result?.waits !== undefined) added.push([result.waits, itemWaitsJsonSchema]);
-  let changed = withNodeAsks !== workflow.nodes;
-  const nodes =
-    added.length === 0 || returns === undefined
-      ? withNodeAsks
-      : withNodeAsks.map(node => {
-          if (node.id !== returns || isIncludeDirective(node) || node.output_format === undefined)
-            return node;
-          let { properties, required } = objectOutput(node.output_format);
-          const raw = properties;
-          for (const [field, schema] of added) {
-            if (properties[field] !== undefined) continue;
-            changed = true;
-            // Required, with an empty list meaning none: a strict provider refuses an optional
-            // property, and the model always answers whether it leaves any.
-            properties = { ...properties, [field]: schema(node) };
-            if (!required.includes(field)) required = [...required, field];
-          }
-          return properties === raw
-            ? node
-            : { ...node, output_format: { ...node.output_format, properties, required } };
-        });
-  return changed ? { ...workflow, nodes } : workflow;
+  const nodes = withNodeResultSchemas(workflow.nodes, workflow.result, workflow.returns);
+  return nodes === workflow.nodes ? workflow : { ...workflow, nodes };
 }
 
-/** An object output_format's properties and required list, each empty when it has none. */
-function objectOutput(schema: Record<string, unknown>): {
-  properties: Record<string, unknown>;
-  required: unknown[];
-} {
-  const raw = schema.properties;
-  return {
-    properties:
-      raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {},
-    required: Array.isArray(schema.required) ? (schema.required as unknown[]) : [],
-  };
+/** Only the top level has a returns node. Loop bodies inherit the run's ask declaration. */
+function withNodeResultSchemas(
+  nodes: readonly AuthoredNode[],
+  declaration: WorkflowDefinition['result'],
+  returns?: string
+): readonly AuthoredNode[] {
+  const next = nodes.map(node => {
+    if (isIncludeDirective(node)) return node;
+    if (isLoopGroupNode(node)) {
+      const body = withNodeResultSchemas(node.loop_group.nodes, declaration);
+      return body === node.loop_group.nodes
+        ? node
+        : { ...node, loop_group: { ...node.loop_group, nodes: body } };
+    }
+    if (node.output_format === undefined) return node;
+
+    const returned = node.id === returns ? declaration : undefined;
+    const asks = node.asks === true ? NODE_ASKS_PROPERTY : returned?.asks;
+    let format = node.output_format;
+    if (asks !== undefined) format = withAskField(format, asks, declaration);
+    if (returned?.waits !== undefined && propertiesOf(format)[returned.waits] === undefined)
+      format = withRequiredField(format, returned.waits, itemWaitsJsonSchema(node));
+    return format === node.output_format ? node : { ...node, output_format: format };
+  });
+  return next.every((node, index) => node === nodes[index]) ? nodes : next;
+}
+
+type NodeOutputFormat = NonNullable<AuthoredDagNode['output_format']>;
+
+function propertiesOf(format: NodeOutputFormat): Record<string, unknown> {
+  return isRecord(format.properties) ? format.properties : {};
 }
 
 /**
- * `nodes` with the ask schema of `declaration` as the required `asks` property of each node that
- * declares `asks: true`, recursing into loop bodies; the same array when nothing changes.
- * Unlike the returns-node path this replaces a property already there: include expansion
- * inlines a child's resolved nodes, which carry the schema of the child's declaration, and
- * the workflow that runs them owns the options and names the agent may use.
+ * An included asks: true node takes the running workflow's declaration. Replace that
+ * field's validator and projection together, retaining any other inherited ask fields.
  */
-function withAsksNodeSchemas<N extends AuthoredNode>(
-  nodes: readonly N[],
+function withAskField(
+  format: NodeOutputFormat,
+  field: string,
   declaration: AskDeclaration | undefined
-): readonly N[] {
-  let changed = false;
-  const next = nodes.map(node => {
-    if (isIncludeDirective(node)) return node;
-    let result: AuthoredDagNode = node;
-    if (isLoopGroupNode(node)) {
-      const body = withAsksNodeSchemas(node.loop_group.nodes, declaration);
-      if (body !== node.loop_group.nodes)
-        result = { ...node, loop_group: { ...node.loop_group, nodes: body } };
-    }
-    if (result.asks === true && result.output_format !== undefined) {
-      const { properties, required } = objectOutput(result.output_format);
-      const schema = itemAsksJsonSchema(declaration);
-      if (!isDeepStrictEqual(properties[NODE_ASKS_PROPERTY], schema))
-        result = {
-          ...result,
-          output_format: {
-            ...result.output_format,
-            properties: { ...properties, [NODE_ASKS_PROPERTY]: schema },
-            required: required.includes(NODE_ASKS_PROPERTY)
-              ? required
-              : [...required, NODE_ASKS_PROPERTY],
-          },
-        };
-    }
-    if (result === node) return node;
-    changed = true;
-    return result as N;
-  });
-  return changed ? next : nodes;
+): NodeOutputFormat {
+  const { validator, jsonSchema } = itemAsksContract(declaration);
+  const bound = readAskValidator(format);
+  if (
+    bound &&
+    Object.hasOwn(bound.shape, field) &&
+    isDeepStrictEqual(propertiesOf(format)[field], jsonSchema)
+  )
+    return format;
+  const updated = withRequiredField(format, field, jsonSchema);
+  attachAskValidator(updated, z.object({ ...bound?.shape, [field]: validator }));
+  return updated;
+}
+
+// Strict providers require every property. An empty list means there are none.
+function withRequiredField(
+  format: NodeOutputFormat,
+  field: string,
+  schema: Record<string, unknown>
+): NodeOutputFormat {
+  const required: unknown[] = Array.isArray(format.required) ? format.required : [];
+  return {
+    ...format,
+    properties: { ...propertiesOf(format), [field]: schema },
+    required: required.includes(field) ? required : [...required, field],
+  };
 }
 
 export type CompletedAsksReading =

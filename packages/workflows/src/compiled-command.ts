@@ -1,3 +1,4 @@
+import type { z } from 'zod';
 import type {
   AuthoredDagNode,
   AuthoredNode,
@@ -357,6 +358,20 @@ export function setSessionArgument(node: object, argument: SessionArgument | und
   else (node as NodeWithSessionArgument)[SESSION_ARGUMENT] = argument;
 }
 
+// An included returns node can carry ask fields from more than one workflow. Each
+// output_format owns its bindings, even when its JSON matches an authored schema.
+const ASK_VALIDATOR = Symbol('archon.ask-validator');
+
+type AskOutputFormat = Record<string, unknown> & { [ASK_VALIDATOR]?: z.ZodObject };
+
+export function readAskValidator(format: AskOutputFormat | undefined): z.ZodObject | undefined {
+  return format?.[ASK_VALIDATOR];
+}
+
+export function attachAskValidator(format: AskOutputFormat, validator: z.ZodObject): void {
+  format[ASK_VALIDATOR] = validator;
+}
+
 /** `structuredClone` a node and re-attach every engine-private payload declared above,
  * including on loop_group body nodes. */
 export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T {
@@ -367,6 +382,8 @@ export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T 
 
 function preserveEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
   if (isIncludeDirective(source) || isIncludeDirective(target)) return;
+  const validator = readAskValidator(source.output_format);
+  if (validator && target.output_format) attachAskValidator(target.output_format, validator);
   const homeMcpDirectory = readHomeMcpDirectory(source);
   if (homeMcpDirectory !== undefined) attachHomeMcpDirectory(target, homeMcpDirectory);
   const meta = readComposedMeta(source);

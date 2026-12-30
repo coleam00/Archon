@@ -36,17 +36,12 @@ import {
   type TestWorkflowDefinition,
   type DagOptionsOverrides,
   dagOptions,
+  makeOutput,
   makeWorkflowRun,
   readTranscript,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
-import {
-  dagNodeSchema,
-  type DagNode,
-  type AgentNode,
-  type NodeOutput,
-  type WorkflowRun,
-} from '../schemas';
+import { dagNodeSchema, type DagNode, type AgentNode, type WorkflowRun } from '../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
 import type { RunEnd, WorkflowDeps } from '../deps';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from '../schemas/resource-start';
@@ -1721,6 +1716,10 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     recommendation: { option: 'keep', why: 'Nothing needs it gone.' },
     artifacts: [],
   };
+  const withOther = {
+    ...anAsk,
+    options: [...anAsk.options, { id: 'other', does: 'Write an answer.', cost: 'Extra input.' }],
+  };
 
   const mockStructuredResult = (value: Record<string, unknown>): void => {
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1881,28 +1880,69 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(prompts()).toContain('decide');
   });
 
-  it('completes with the asks in the completing write, and with an empty set when none are left', async () => {
-    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+  it('corrects the reserved option in the same Codex thread before completing the node', async () => {
+    const corrected = { summary: 'done', asks: [anAsk] };
+    mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, resume) {
+      yield {
+        type: 'result',
+        sessionId: 'asks-session',
+        resumed: !!resume,
+        structuredOutput: resume ? corrected : { ...corrected, asks: [withOther] },
+      };
+    });
     const store = createMockStore();
-    await run(store);
+    await run(store, { nodes: [{ ...resultNode, provider: 'codex', retry: { max_attempts: 0 } }] });
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(2);
+    const [prompt, , session] = mockSendQueryDag.mock.calls[1]!;
+    expect(session).toBe('asks-session');
+    expect(prompt).toContain('/asks/0/options/2/id');
+    expect(prompt).toContain('other');
+    const completed = persistedEvents(store).filter(event => event.event_type === 'node_completed');
+    expect(completed.map(event => event.data?.structured_output)).toEqual([corrected]);
+    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
     expect(store.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [anAsk] });
+  });
 
+  it('writes an empty set when no asks are left', async () => {
     mockStructuredResult({ summary: 'done', asks: [] });
     const empty = createMockStore();
     await run(empty);
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
   });
 
-  it('fails naming the name when two asks the run leaves carry it, and opens neither', async () => {
-    const named = { ...anAsk, name: 'route' };
-    mockStructuredResult({ summary: 'done', asks: [named, named] });
-    const store = createMockStore();
-    await run(store, { names: ['route', 'scope'] });
-    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      "returns.asks 'asks' on node 'decide': [1].name 'route' is already the name of another ask"
-    );
-  });
+  it.each([
+    ['codex', 4],
+    ['claude', 1],
+  ] as const)(
+    '%s fails the producer after its correction budget and opens no invalid ask',
+    async (provider, attempts) => {
+      mockStructuredResult({ summary: 'done', asks: [withOther] });
+      const store = createMockStore();
+      await run(store, {
+        nodes: [
+          { ...resultNode, provider, retry: { max_attempts: 0 } },
+          {
+            id: 'later',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'read it' },
+            depends_on: ['decide'],
+          },
+        ],
+      });
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(attempts);
+      const events = persistedEvents(store);
+      expect(events.filter(e => e.event_type === 'node_started').map(e => e.step_name)).toEqual([
+        'decide',
+      ]);
+      expect(events.some(e => e.event_type === 'node_completed')).toBe(false);
+      const failed = events.find(e => e.event_type === 'node_failed' && e.step_name === 'decide');
+      expect(failed?.data?.failure_kind).toBe('schema_unmet');
+      expect(failed?.data?.error).toContain('/asks/0/options/2/id');
+      expect(failed?.data?.error).toContain('other');
+      expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
 
   it('completes with the waits the run leaves, and fails naming the field when two name one event', async () => {
     const checks = {
@@ -2067,38 +2107,41 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  it('fails the run naming the field when an ask does not hold together, and opens none', async () => {
-    // Valid JSON Schema, but the recommendation names no option: only the engine's check sees it.
-    mockStructuredResult({
-      summary: 'done',
+  const named = { ...anAsk, name: 'route' };
+  const invalidAsks = [
+    { path: '/asks/1/name', asks: [named, named], names: ['route', 'scope'] },
+    {
+      path: '/asks/0/recommendation/option',
       asks: [{ ...anAsk, recommendation: { option: 'neither', why: 'x' } }],
-    });
-    const store = createMockStore();
-    await run(store);
-    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      "returns.asks 'asks' on node 'decide': [0].recommendation.option names 'neither'"
-    );
-  });
+    },
+    { path: '/asks', asks: 'keep the flag' },
+  ];
+  it.each(invalidAsks)(
+    'fails the producing node at $path and opens no ask',
+    async ({ path, asks, names }) => {
+      mockStructuredResult({ summary: 'done', asks });
+      const store = createMockStore();
+      await run(store, { names });
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+      const failed = persistedEvents(store).find(
+        e => e.event_type === 'node_failed' && e.step_name === 'decide'
+      );
+      expect(failed?.data?.error).toContain(path);
+    }
+  );
 
-  it('fails the run naming the field when the asks value has the wrong type, and opens none', async () => {
-    // The node's own output check refuses it. Its node_failed error is what `workflow get`
-    // prints as the run's reason (`terminalReason`).
-    mockStructuredResult({ summary: 'done', asks: 'keep the flag' });
-    const store = createMockStore();
-    await run(store);
-    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    const failed = store.createWorkflowEvent.mock.calls
-      .map(([event]) => event)
-      .find(event => event.event_type === 'node_failed' && event.step_name === 'decide');
-    expect(String(failed?.data?.error)).toContain('/asks');
+  const workflow = { name: 'asks-wf', returns: 'decide', result: { asks: 'asks' } };
+  it('still refuses the reserved option when reading a previously completed node', () => {
+    const completed = new Map([['decide', makeOutput('completed', '', { asks: [withOther] })]]);
+    expect(readCompletedAsks(workflow, { parent_run_id: null }, completed)).toEqual({
+      kind: 'invalid',
+      error: expect.stringContaining('[0].options[2].id'),
+    });
   });
 
   it('leaves an earlier open set alone when the returns node was skipped', () => {
-    const workflow = { name: 'asks-wf', returns: 'decide', result: { asks: 'asks' } };
-    const skipped = new Map([['decide', { state: 'skipped', output: '' } as NodeOutput]]);
+    const skipped = new Map([['decide', makeOutput('skipped')]]);
     expect(readCompletedAsks(workflow, { parent_run_id: null }, skipped)).toEqual({ kind: 'none' });
   });
 

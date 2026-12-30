@@ -1,8 +1,8 @@
 /**
  * An ask: a decision a completed run leaves for an operator, opened on the run's item when
  * the run completes (`returns: { node, asks: <property> }`). This module owns its shape and
- * the descriptions the model reads with it. The loader adds the asks JSON Schema
- * (`itemAsksJsonSchema`) to the returns node's `output_format`, and as `asks` to every node
+ * the descriptions the model reads with it. The loader adds the ask contract
+ * (`itemAsksContract`) to the returns node's `output_format`, and as `asks` to every node
  * that declares `asks: true`, so no workflow restates it; providers deliver its descriptions
  * with the rest of the output schema: they are an ask's tool description.
  *
@@ -274,19 +274,19 @@ export const storedItemAskSchema = z
   .superRefine(refineAsk);
 export type StoredAsk = z.infer<typeof storedItemAskSchema>;
 
-/** A JSON Schema of the asks property without zod's dialect key. */
-function asksJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  const { $schema: _dialect, ...json } = z.toJSONSchema(schema, { io: 'input' });
-  return json;
+/** Keep the checks JSON Schema cannot express with the schema the provider receives. */
+export function itemAsksContract(declaration: AskDeclaration = {}): {
+  validator: z.ZodType;
+  jsonSchema: Record<string, unknown>;
+} {
+  const validator = writtenAsksSchema(declaration);
+  const { $schema: _dialect, ...jsonSchema } = z.toJSONSchema(validator, { io: 'input' });
+  return { validator, jsonSchema };
 }
 
-/**
- * A fresh JSON Schema of the asks property, added to the returns node's `output_format` and
- * to each `asks: true` node's, so no two nodes share one object. The same declaration always
- * builds an equal schema, which the load-time contract compares.
- */
+/** The load-time contract compares the JSON projection alone. */
 export function itemAsksJsonSchema(declaration: AskDeclaration = {}): Record<string, unknown> {
-  return asksJsonSchema(writtenAsksSchema(declaration));
+  return itemAsksContract(declaration).jsonSchema;
 }
 
 /**
