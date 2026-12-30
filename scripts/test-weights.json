@@ -264,7 +264,6 @@
     "src/services/title-generator.test.ts": 0.4,
     "src/services/user-title-generator.test.ts": 0.7,
     "src/utils/token-crypto.test.ts": 0.1,
-    "src/workflows/branch-launch-source.test.ts": 1.4,
     "src/workflows/child-base-branch.integration.test.ts": 14.1,
     "src/workflows/child-isolation-resolver.test.ts": 0.8,
     "src/workflows/commit-author.integration.test.ts": 18.9,
