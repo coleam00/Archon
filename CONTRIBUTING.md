@@ -165,11 +165,20 @@ Docker, the built binaries and the scheduled-only files. A stage starts only whe
 it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
 schedule and a dispatch run every stage whatever failed.
 
-To run every job on a branch before it merges, for example when a change touches path
+To run what a pull request skips before it merges, for example when a change touches path
 handling, process spawning or anything else that differs on Windows or macOS, dispatch the
-workflow on the branch: `gh workflow run test.yml --ref <branch>`. The results appear in the
-pull request's checks. A dispatch runs the Windows set; add `-f windows-full-suite=true` for
-the whole suite on Windows, as a push to `main` runs it. Dispatching needs write access, and the branch must be in this
+workflow on the branch:
+
+```bash
+gh workflow run test.yml --ref <branch> -f only-what-pull-requests-skip=true
+```
+
+That run starts the whole suite on Windows, the macOS job, `docker-build`, `serve-binary` and the
+scheduled-only checks at once. It leaves out `static` and the Linux test jobs, which the pull request
+runs itself, and `windows-set`, which the whole suite on Windows contains. Its result appears in the
+pull request's checks as `Only what pull requests skip`, not as `Test Suite`: the change is
+verified when both are green. Without the input a dispatch runs every job, as a push to `main`
+does. The branch must contain the workflow version that has the input. Dispatching needs write access, and the branch must be in this
 repository, so on a pull request from a fork a maintainer decides whether to push the branch
 here and dispatch it. A break that only another platform shows otherwise appears in the push
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
@@ -179,18 +188,17 @@ A Windows schedule tick runs end to end in its own workflow, `windows-schedule-t
 pull request that changes a file the tick runs through, as its `paths:` list names them, and on
 dispatch. The Test Suite also runs it as `windows-schedule-tick` wherever it runs the
 scheduled-only checks: daily on `dev`, on a push to `main`, on a pull request whose change runs
-every job, and on a dispatch with `-f scheduled-tests=true`. That daily run catches a change to a
+every job, and on a dispatch. That daily run catches a change to a
 file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
 It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
 hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
-count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
-`.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
-Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown page a test file names to run the suite, even when the mention is
-only in a comment. The test may name the page by its repository path, relative to the test file, or
+count as prose unless a test file names the page, `isPackMarkdown` matches it (pack `commands/` and
+`.shared/` documents), or `BUILD_INPUTS` lists it (bundled skills, generated docs, the docs
+manifest). `markdownNamedByTests` finds the pages tests name on each run, even when the mention is
+only in a comment, so a new page a test reads needs no entry. The test may name the page by its repository path, relative to the test file, or
 by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
 Bare filenames such as `README.md`, and paths split at any other folder
 (`join(root, 'docs', 'page.md')`), are not detected.
@@ -244,8 +252,7 @@ another: a blank line, a block comment or an import before the marker hides it. 
 has both, `// @archon-test-isolated` stays on line 1 and the Windows marker follows it;
 discovery refuses the isolation directive anywhere else in those leading lines. Every other test
 runs on Windows only on a push to `main`, in the daily scheduled run on `dev`, on a pull
-request whose change runs every job (see `EVERY_JOB_INPUTS` above), or on a dispatch with
-`windows-full-suite=true`. Most of those prove nothing Linux does not, but not all: a Windows
+request whose change runs every job (see `EVERY_JOB_INPUTS` above), or on a dispatch. Most of those prove nothing Linux does not, but not all: a Windows
 branch in an unmarked file, such as an assertion whose expected value differs on Windows, is
 not checked by a push to `dev`, only by the next scheduled run. When that branch
 is what the test is about, move the case into a marked file.
@@ -277,8 +284,7 @@ CLI processes, real git, a real provider binary), mark it `// @archon-test-sched
 like the Windows marker. A normal run (`bun run test`, `check:changed`, the test jobs of a pull
 request or a push to `dev`) skips the marked files and prints how many it skipped. The
 `scheduled-tests` job runs them on Linux in the daily scheduled run on `dev`, on a push to
-`main`, on a pull request whose change runs every job, and on a dispatch with
-`-f scheduled-tests=true`; a failure there reaches the scheduled failure issue. Run the set
+`main`, on a pull request whose change runs every job, and on a dispatch; a failure there reaches the scheduled failure issue. Run the set
 with `bun run test --scheduled`; it runs one file at a time. A marked file you name, `bun run test <path>`, runs as usual.
 
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.

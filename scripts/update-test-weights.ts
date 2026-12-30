@@ -3,9 +3,8 @@ import { GROUP_TIMING_LINE } from './package-test-groups';
 
 /**
  * Rewrites `scripts/test-weights.json` from the Windows test jobs (`test-windows`) of one CI
- * run. Only a push to `main`, a scheduled run on `dev` that ran them, a dispatch with
- * `windows-full-suite` set, or a pull request whose change runs every job runs them, so use one
- * of those runs:
+ * run. Only a push to `main`, a scheduled run on `dev` that ran them, a dispatch, or a pull
+ * request whose change runs every job runs them, so use one of those runs:
  *
  *   bun scripts/update-test-weights.ts <run-id>
  *
