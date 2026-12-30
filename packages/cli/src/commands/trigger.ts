@@ -41,6 +41,7 @@ import {
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { CLIAdapter } from '../adapters/cli-adapter';
+import { unservedCommand } from '../routes/context';
 import { writeJsonLine } from '../utils/stdout';
 import {
   claimDetachedRunProcessOwner,
@@ -610,8 +611,6 @@ export async function triggerCommand(
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
-      throw new Error(
-        'Usage: archon trigger <fire|retry|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
-      );
+      return unservedCommand({ positionals: ['trigger', action ?? ''] });
   }
 }
