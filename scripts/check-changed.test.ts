@@ -258,12 +258,10 @@ describe('changedFiles', () => {
 
   test('the real CLI owns the bundled skill file it imports', () => {
     const owners = packageShippedInputs(REPO_ROOT, new Map([['@archon/cli', 'packages/cli']]), [
-      '.claude/skills/archon-cli/operate/running.md',
+      '.claude/skills/archon-cli/authoring.md',
       '.claude/commands/not-named.md',
     ]);
-    expect(owners.get('.claude/skills/archon-cli/operate/running.md')).toEqual(
-      new Set(['@archon/cli'])
-    );
+    expect(owners.get('.claude/skills/archon-cli/authoring.md')).toEqual(new Set(['@archon/cli']));
     expect(owners.has('.claude/commands/not-named.md')).toBe(false);
   });
 

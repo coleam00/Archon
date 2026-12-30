@@ -288,7 +288,6 @@
     "src/workflows/worktree-setup.test.ts": 9.9
   },
   "@archon/docs-web": {
-    "src/api.test.ts": 5.5,
     "src/data/plugins.test.ts": 1
   },
   "@archon/forge": {

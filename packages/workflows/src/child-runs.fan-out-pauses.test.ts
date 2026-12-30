@@ -18,7 +18,7 @@ import { executeWorkflow } from './executor';
 import { executionClaim } from './store';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
-import type { WorkflowDeps, IWorkflowPlatform } from './deps';
+import type { WorkflowDeps } from './deps';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
@@ -564,40 +564,26 @@ nodes:
     });
   });
 
-  it('a running fan-out child found on resume fails the node WITHOUT cancelling it (C1)', async () => {
-    // Mirrors the Slack adapter: its registered slash command is `/archon-workflow`.
-    const platform: IWorkflowPlatform = {
-      ...makePlatform(),
-      formatWorkflowCommand: (command: string) => `/archon-workflow ${command}`,
-    };
-    await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
+  /**
+   * A failed parent whose crashed pass left item `done` completed and item `left` in `status`,
+   * resumed by hand. `raced` runs once the parent has read its children.
+   */
+  async function resumeOverInterrupted(
+    status: 'running' | 'pending',
+    metadata: Record<string, unknown>,
+    raced?: (store: InMemoryStore, childId: string) => Promise<void>
+  ) {
+    const name = 'fan-interrupted-child';
+    await writeWorkflow(name, fanChildEcho.replace('fan-child', name));
     await writeWorkflow(
-      'fan-c1',
-      `
-name: fan-c1
-description: parent with one fan-out child (inherit — no resolver needed)
-nodes:
-  - id: plan
-    bash: |
-      printf '%s' '["x"]'
-  - id: work
-    workflow: fan-child-echo2
-    depends_on: [plan]
-    isolation: inherit
-    fan_out:
-      items: "$plan.output"
-      max_parallel: 1
-`
+      'fan-interrupted',
+      fanAskParent('fan-interrupted', name, '["done","left"]', '      max_parallel: 1')
     );
-
     const store = new InMemoryStore();
     const deps = makeDeps(store);
-    const parent = await discover('fan-c1');
-
-    // Seed a resumable parent: plan already completed, and a crash-orphan child left
-    // 'running' at index 0 with recent activity (fresh, not stale).
+    const platform = makePlatform();
     const parentRun = await store.createWorkflowRun({
-      workflow_name: 'fan-c1',
+      workflow_name: 'fan-interrupted',
       origin: { conversationId: 'conv-db' },
       user_message: 'goal',
       working_path: cwd,
@@ -607,57 +593,122 @@ nodes:
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
       step_name: 'plan',
-      data: { node_output: '["x"]' },
+      data: { node_output: '["done","left"]' },
     });
-    const child = await store.createWorkflowRun({
-      workflow_name: 'fan-child-echo2',
-      origin: { conversationId: 'conv-db' },
-      user_message: 'x',
-      parent_run_id: parentRun.id,
-      working_path: cwd,
-      metadata: { parent_node_id: 'work', child_index: 0 },
-    });
-    await store.updateWorkflowRun(child.id, { status: 'running' });
+    const child = (item: string, index: number, more: Record<string, unknown>) =>
+      store.createWorkflowRun({
+        workflow_name: name,
+        origin: { conversationId: 'conv-db' },
+        user_message: item,
+        parent_run_id: parentRun.id,
+        working_path: cwd,
+        metadata: { parent_node_id: 'work', child_index: index, ...more },
+      });
+    const done = await child('done', 0, { summary: 'kept' });
+    store.runs.set(done.id, { ...done, status: 'completed' });
+    const left = await child('left', 1, metadata);
+    await store.updateWorkflowRun(left.id, { status });
 
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
-    const r = await executeWorkflow(
+    if (raced) {
+      const find = store.findChildRuns;
+      store.findChildRuns = async id => {
+        const rows = await find(id);
+        store.findChildRuns = find;
+        await raced(store, left.id);
+        return rows;
+      };
+    }
+    const result = await executeWorkflow(
       deps,
       platform,
       'conv-plat',
       cwd,
-      parent,
+      await discover('fan-interrupted'),
       'goal',
       { conversationId: 'conv-db' },
-      {
-        ...hydrated!,
-      }
+      { ...hydrated }
     );
+    const started = (id: string): number =>
+      store.events.filter(
+        e => e.workflow_run_id === id && e.event_type === 'node_started' && e.step_name === 'echo'
+      ).length;
+    return {
+      store,
+      result,
+      started,
+      parentId: parentRun.id,
+      done: done.id,
+      left: left.id,
+      notices: (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+        .map(([, message]) => String(message))
+        .join('\n'),
+    };
+  }
 
-    expect(r.success).toBe(false);
-    // The ambiguous running child is NOT autonomously cancelled (AGENTS.md "Do not guess lifecycle ownership").
-    expect((await store.getWorkflowRun(child.id))?.status).toBe('running');
-    const nodeFailed = [...store.events]
-      .reverse()
-      .find(e => e.event_type === 'node_failed' && e.step_name === 'work');
-    const failureText = String(nodeFailed?.data?.error);
-    expect(failureText).toContain('may still be running');
-    expect(failureText).not.toContain('gate');
+  it.each([
+    ['whose process is gone', 'running', { execution_owner: goneOwner() }],
+    [
+      'whose process is gone after an earlier resume',
+      'running',
+      { execution_owner: goneOwner(), execution_claim: 'earlier' },
+    ],
+    ['that never started', 'pending', {}],
+  ] as const)(
+    'resuming the parent runs a child %s again in its own row, and no finished one',
+    async (_case, status, metadata) => {
+      const run = await resumeOverInterrupted(status, metadata);
 
-    // #3488: one string used to serve both the live notice and the stored failure, so
-    // every surface got whichever command spelling was hard-coded. The stored record now
-    // names the run and carries it as data; the notice spells the command for its own
-    // platform.
-    expect(failureText).toContain(child.id);
-    expect(failureText).not.toContain('/workflow ');
-    expect(failureText).not.toContain('archon workflow ');
-    expect(nodeFailed?.data?.blocked_on_child_run_id).toBe(child.id);
+      expect(run.result.success).toBe(true);
+      expect(await run.store.getWorkflowRun(run.left)).toMatchObject({ status: 'completed' });
+      expect([run.started(run.done), run.started(run.left)]).toEqual([0, 1]);
+      expect(await run.store.findChildRuns(run.parentId)).toHaveLength(2);
+      const work = run.store.events.find(
+        e => e.event_type === 'node_completed' && e.step_name === 'work'
+      );
+      expect(work?.data?.structured_output).toEqual(['kept', 'did:left']);
+    }
+  );
 
-    const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(([, message]) => String(message))
-      .join('\n');
-    expect(notices).toContain(`/archon-workflow abandon --run ${child.id}`);
-    expect(notices.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-    expect(notices).not.toContain('archon workflow ');
+  /** The parent waits on the untouched child, and its notice names the command that continues it. */
+  async function expectHeld(run: Awaited<ReturnType<typeof resumeOverInterrupted>>) {
+    expect(run.result.success && 'paused' in run.result && run.result.paused).toBe(true);
+    expect((await run.store.getWorkflowRun(run.parentId))?.metadata.wait).toMatchObject({
+      kind: 'children',
+      childRunIds: [run.left],
+    });
+    expect(await run.store.getWorkflowRun(run.left)).toMatchObject({ status: 'running' });
+    expect([run.started(run.done), run.started(run.left)]).toEqual([0, 0]);
+    expect(run.notices).toContain(`item 1: run ${run.left}`);
+    expect(run.notices).toContain('`archon workflow resume --run <sub-run-id>`');
+    expect(run.notices).not.toMatch(/workflow (cancel|abandon)/);
+  }
+
+  it.each([
+    ['with no recorded process', {}],
+    ['whose process is alive', { execution_owner: { host: hostname(), pid: process.ppid } }],
+    ['whose process is on another host', { execution_owner: { ...goneOwner(), host: 'other' } }],
+  ])(
+    'resuming the parent waits on a running child %s and starts it no second time (C1)',
+    async (_case, metadata) => {
+      await expectHeld(await resumeOverInterrupted('running', metadata));
+    }
+  );
+
+  it('a child resumed by hand while its parent recovers is left to that resume', async () => {
+    await expectHeld(
+      await resumeOverInterrupted(
+        'running',
+        { execution_owner: goneOwner() },
+        async (store, childId) =>
+          store.updateWorkflowRun(childId, {
+            metadata: {
+              execution_claim: 'by-hand',
+              execution_owner: { host: hostname(), pid: process.ppid },
+            },
+          })
+      )
+    );
   });
 
   it('an orphan of a shrunk list whose process may still run it fails the node, naming it (I2)', async () => {

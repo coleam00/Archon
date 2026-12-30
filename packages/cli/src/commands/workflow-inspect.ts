@@ -57,7 +57,8 @@ import {
   describeWaitingStart,
   unqueuedStartName,
 } from './queued-start-text';
-import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
+import type { CapacityWait } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
 import { printDefinitions } from './workflow-definitions-text';
 import {
   readWorkflowNotices,

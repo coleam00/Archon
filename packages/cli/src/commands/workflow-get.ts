@@ -24,7 +24,8 @@ import {
   type RunTarget,
 } from './run-target';
 import { describeWaitingStart } from './queued-start-text';
-import { capacityWaitJson, readCapacityWaitNow } from './capacity-wait-text';
+import { capacityWaitJson } from './capacity-wait-text';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import {
   buildLeaveBehind,
   type LeaveBehind,
