@@ -6,7 +6,7 @@ area: workflows
 audience: [user, developer]
 status: current
 sidebar:
-  order: 24
+  order: 25
 ---
 
 A pack is published from your own GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.

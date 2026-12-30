@@ -5,7 +5,7 @@ category: guides
 area: workflows
 audience: [user, operator]
 sidebar:
-  order: 26
+  order: 27
 ---
 
 An editor changes a text and a checker compares it with the facts. When both are content, the run ends without asking anyone. After three rounds without agreement, an operator chooses, and the choices depend on who still objects.

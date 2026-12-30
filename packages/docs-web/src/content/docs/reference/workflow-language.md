@@ -143,7 +143,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `retry` | `max_attempts`, `delay_ms`, `on_error`; see [when a node fails](/guides/failure-and-resume/#retry-a-node) |
 | `always_run` | `true` runs the node again on resume, even when it completed before |
 | `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/` |
-| `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [items and stages](/guides/items-and-stages/) |
+| `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [asks](/guides/asks/) |
 
 ## Agent node fields
 
@@ -211,6 +211,8 @@ An input takes these keys:
 
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
+`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, [asks](/guides/asks/) `asks`, `names`, `options` and `other`, and [items and stages](/guides/items-and-stages/) the rest.
+
 ### Require a message
 
 A workflow that works on what its operator writes can refuse a start without it:
@@ -234,8 +236,6 @@ A start without a message is refused before anything runs, and the refusal repea
 - One input takes the message. A mistake in an input with `from` fails the load.
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
-
-`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
 
 ## Providers and models
 
