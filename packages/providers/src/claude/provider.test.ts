@@ -69,7 +69,6 @@ import {
 } from '@archon/provider-contract';
 import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
-import { ProviderStartupRefusalError } from '@archon/provider-contract/plugin';
 import { ClaudeProvider, shouldPassNoEnvFile } from './provider';
 import * as claudeModule from './provider';
 import * as binaryResolver from './binary-resolver';
@@ -263,33 +262,52 @@ describe('shouldPassNoEnvFile', () => {
   });
 });
 
-describe('ClaudeProvider', () => {
-  test('refuses to construct when running as root (UID 0)', () => {
-    const spy = spyOn(claudeModule, 'getProcessUid').mockReturnValue(0);
-    // IS_SANDBOX=1 bypasses the root check; clear it so the guard can trigger
-    const savedSandbox = process.env.IS_SANDBOX;
+describe('running as root', () => {
+  let uid: ReturnType<typeof spyOn<typeof claudeModule, 'getProcessUid'>>;
+  let binary: ReturnType<typeof spyOn<typeof binaryResolver, 'resolveClaudeBinaryWithSource'>>;
+  const savedSandbox = process.env.IS_SANDBOX;
+  beforeEach(() => {
+    uid = spyOn(claudeModule, 'getProcessUid').mockReturnValue(0);
+    binary = spyOn(binaryResolver, 'resolveClaudeBinaryWithSource').mockResolvedValue(undefined);
     delete process.env.IS_SANDBOX;
-    try {
-      let refusal: unknown;
-      try {
-        new ClaudeProvider();
-      } catch (error) {
-        refusal = error;
-      }
-      expect(refusal).toBeInstanceOf(ProviderStartupRefusalError);
-      if (!(refusal instanceof ProviderStartupRefusalError)) throw refusal;
-      expect(refusal.data).toEqual({ code: 'root_user_unsupported' });
-    } finally {
-      if (savedSandbox !== undefined) process.env.IS_SANDBOX = savedSandbox;
-      spy.mockRestore();
-    }
+  });
+  afterEach(() => {
+    uid.mockRestore();
+    binary.mockRestore();
+    if (savedSandbox === undefined) delete process.env.IS_SANDBOX;
+    else process.env.IS_SANDBOX = savedSandbox;
   });
 
-  // `undefined` is Windows, where process.getuid is unavailable.
-  test.each([1000, undefined])('constructs for UID %p', uid => {
-    const spy = spyOn(claudeModule, 'getProcessUid').mockReturnValue(uid);
-    expect(() => new ClaudeProvider()).not.toThrow();
-    spy.mockRestore();
+  const diagnosis = async () =>
+    (
+      await new ClaudeProvider().diagnose({
+        assistantConfig: {},
+        signal: new AbortController().signal,
+      })
+    ).checks.map(({ label, status }) => [label, status]);
+
+  test('a turn ends misconfigured, says what to do, and starts no client', async () => {
+    const failure = await failureOf(new ClaudeProvider().sendQuery('test', '/workspace'));
+    expect(failure.class).toBe('misconfigured');
+    expect(failure.evidence).toContain('run Archon as another user');
+    expect(failure.evidence).toContain('IS_SANDBOX=1');
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('the diagnosis has a failed row for the user beside the binary row', async () => {
+    expect(await diagnosis()).toEqual([
+      ['Claude user', 'fail'],
+      ['Claude binary', 'skip'],
+    ]);
+  });
+
+  test('IS_SANDBOX=1 lets the turn run and leaves no failed row', async () => {
+    process.env.IS_SANDBOX = '1';
+    sdkYields({ type: 'result', session_id: 'sid' });
+    const chunks = await Array.fromAsync(new ClaudeProvider().sendQuery('test', '/workspace'));
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(chunks.some(chunk => chunk.type === 'result' && chunk.isError)).toBe(false);
+    expect(await diagnosis()).toEqual([['Claude binary', 'skip']]);
   });
 });
 

@@ -26,10 +26,8 @@ import {
   PluginProtocolError,
   PluginProtocolMismatchError,
   PluginRemoteError,
-  providerStartupRefusal,
   type ConnectedProvider,
   type ProviderPluginDescriptor,
-  type ProviderStartupRefusal,
 } from '@archon/provider-contract/plugin';
 
 export type ProcessProviderOrigin = 'source' | 'installed';
@@ -49,25 +47,6 @@ export class ProviderPluginExitedError extends Error {
     );
     this.name = 'ProviderPluginExitedError';
   }
-}
-
-// The host owns this text: a plugin selects a sentence by its reason and never supplies one.
-const STARTUP_REFUSAL_MESSAGES: Record<ProviderStartupRefusal, (provider: string) => string> = {
-  root_user_unsupported: provider =>
-    `Provider ${provider} refused to start because Archon runs as root. Run Archon as another user.`,
-};
-
-function pluginRequestFailure(
-  descriptor: ProviderPluginDescriptor,
-  error: PluginRemoteError
-): PluginRemoteError {
-  const refusal = providerStartupRefusal(error.data);
-  return new PluginRemoteError(
-    error.code,
-    refusal === undefined
-      ? `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
-      : STARTUP_REFUSAL_MESSAGES[refusal](descriptor.id)
-  );
 }
 
 // detail and evidence hold no text from the plugin's line; cause can, so it stays unread.
@@ -311,7 +290,11 @@ function startProcess(
           child.signalCode,
           evidence()
         );
-      if (error instanceof PluginRemoteError) return pluginRequestFailure(descriptor, error);
+      if (error instanceof PluginRemoteError)
+        return new PluginRemoteError(
+          error.code,
+          `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
+        );
       if (error instanceof PluginProtocolError) return protocolFailure(descriptor, log, error);
       return new Error(redact(error instanceof Error ? error.message : String(error)));
     },

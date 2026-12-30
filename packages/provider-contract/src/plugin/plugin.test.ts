@@ -6,14 +6,7 @@ import { connectProvider, type ConnectedProvider } from './connect';
 import { checkAcp } from './fixtures/acp';
 import { chunks, credentialStatuses, descriptor, fixtureProvider } from './fixtures/provider';
 import { streamPair } from './fixtures/streams';
-import {
-  PluginProtocolError,
-  PluginRemoteError,
-  PluginRpc,
-  ProviderStartupRefusalError,
-  providerStartupRefusal,
-  rpcMessageSchema,
-} from './rpc';
+import { PluginProtocolError, PluginRemoteError, PluginRpc, rpcMessageSchema } from './rpc';
 import { serveProvider } from './serve';
 
 async function withProvider(
@@ -818,32 +811,6 @@ test('an absent diagnose hook reports unsupported rather than a successful empty
     }
     expect(await collect(client.sendQuery('turn', '/'))).toEqual(chunks);
   });
-});
-
-test('a provider startup refusal crosses the wire as its reason', async () => {
-  const pair = streamPair();
-  const serving = serveProvider(
-    {
-      descriptor,
-      create: () => {
-        throw new ProviderStartupRefusalError('root_user_unsupported');
-      },
-    },
-    pair.provider
-  );
-  const client = await connectProvider(pair.host);
-  try {
-    const error: unknown = await client
-      .diagnose({ signal: new AbortController().signal })
-      .catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(PluginRemoteError);
-    if (!(error instanceof PluginRemoteError)) throw error;
-    expect(error.code).toBe(-32603);
-    expect(providerStartupRefusal(error.data)).toBe('root_user_unsupported');
-  } finally {
-    await client.close();
-    await serving;
-  }
 });
 
 test('client rejects malformed successful information responses from an independent peer', async () => {

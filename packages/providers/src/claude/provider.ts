@@ -25,7 +25,6 @@
  *   `shouldPassNoEnvFile` for the `--no-env-file` flag.
  */
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
-import { ProviderStartupRefusalError } from '@archon/provider-contract/plugin';
 import type {
   CredentialStatus,
   ProviderCredentialInput,
@@ -264,6 +263,18 @@ export async function* withFirstMessageTimeout<T>(
  */
 export function getProcessUid(): number | undefined {
   return typeof process.getuid === 'function' ? process.getuid() : undefined;
+}
+
+/**
+ * Why a turn cannot run as this user, or undefined when it can. Every turn bypasses permission
+ * prompts, which Claude Code refuses as root unless IS_SANDBOX=1 says it is contained.
+ */
+function rootRefusal(): string | undefined {
+  if (getProcessUid() !== 0 || process.env.IS_SANDBOX === '1') return undefined;
+  return (
+    'Archon runs as root, and Claude Code refuses to work without permission prompts as root; ' +
+    'run Archon as another user, or set IS_SANDBOX=1 only where the container or VM is itself the sandbox.'
+  );
 }
 
 // ─── Base Options Builder ────────────────────────────────────────────────
@@ -634,13 +645,21 @@ export class ClaudeProvider implements IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): Promise<ProviderDiagnostics> {
     const config = parseClaudeConfig(request.assistantConfig ?? {});
-    return diagnoseBinary(
+    const { checks } = await diagnoseBinary(
       'claude-binary',
       'Claude binary',
       () => resolveClaudeBinaryWithSource(config.claudeBinaryPath),
       request.signal,
       assessClaudeCodeVersion
     );
+    const refusal = rootRefusal();
+    if (refusal === undefined) return { checks };
+    return {
+      checks: [
+        { id: 'claude-user', label: 'Claude user', status: 'fail', message: refusal },
+        ...checks,
+      ],
+    };
   }
 
   async checkCredential(
@@ -654,13 +673,6 @@ export class ClaudeProvider implements IAgentProvider {
   ): Promise<ProviderModelCatalog> {
     // A delivered user credential replaces every install credential here, as in a turn.
     return listClaudeModels(request, buildRequestSubprocessEnv(request));
-  }
-
-  constructor() {
-    // Claude Code refuses bypassPermissions as root unless IS_SANDBOX=1 says it is contained.
-    if (getProcessUid() === 0 && process.env.IS_SANDBOX !== '1') {
-      throw new ProviderStartupRefusalError('root_user_unsupported');
-    }
   }
 
   getCapabilities(): ProviderCapabilities {
@@ -699,6 +711,8 @@ export class ClaudeProvider implements IAgentProvider {
       if (requestOptions?.abortSignal?.aborted) {
         throw new Error('Query aborted');
       }
+      const refusal = rootRefusal();
+      if (refusal !== undefined) throw new ClassifiedProviderError('misconfigured', refusal);
       const toolResultQueue: ToolResultEntry[] = [];
       const { options, env, mcpNames, pluginScope } = yield* buildQueryOptions(
         cwd,

@@ -521,37 +521,6 @@ test('diagnostic hook errors withhold plugin prose and stderr', async () => {
   }
 });
 
-test.each([
-  {
-    label: 'a known refusal code',
-    variant: 'known',
-    expected:
-      'Provider process-fixture refused to start because Archon runs as root. Run Archon as another user.',
-  },
-  {
-    label: 'extra plugin data',
-    variant: 'extra',
-    expected: 'Provider plugin process-fixture request failed (RPC -32603)',
-  },
-  {
-    label: 'a reason this host does not know',
-    variant: 'unknown',
-    expected: 'Provider plugin process-fixture request failed (RPC -32603)',
-  },
-] as const)(
-  'root startup refusal keeps plugin prose private for $label',
-  async ({ variant, expected }) => {
-    const error: unknown = await collect(
-      provider('root-refusal', variant).sendQuery('turn', tmpdir())
-    ).catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(PluginRemoteError);
-    if (!(error instanceof PluginRemoteError)) throw error;
-    expect(error.code).toBe(-32603);
-    expect(error.message).toBe(expected);
-    expect(error.data).toBeUndefined();
-  }
-);
-
 test('a plugin on another protocol fails naming both versions', async () => {
   const error: unknown = await collect(provider('protocol').sendQuery('turn', '/')).catch(
     (error: unknown) => error

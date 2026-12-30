@@ -59,24 +59,6 @@ export class PluginRemoteError extends Error {
   }
 }
 
-// Why a provider refuses to start. A provider sends only the reason; the host writes the
-// sentence an operator reads, so no text from a plugin reaches one.
-const providerStartupRefusalSchema = z.object({ code: z.enum(['root_user_unsupported']) }).strict();
-export type ProviderStartupRefusal = z.infer<typeof providerStartupRefusalSchema>['code'];
-
-/** The reason in a remote error's `data`; undefined for anything else, an unknown reason included. */
-export function providerStartupRefusal(data: unknown): ProviderStartupRefusal | undefined {
-  return providerStartupRefusalSchema.safeParse(data).data?.code;
-}
-
-/** Thrown by a provider that cannot start in this environment. */
-export class ProviderStartupRefusalError extends PluginRemoteError {
-  constructor(refusal: ProviderStartupRefusal) {
-    super(-32603, `Provider refused to start: ${refusal}`, { code: refusal });
-    this.name = 'ProviderStartupRefusalError';
-  }
-}
-
 const idSchema = z.union([z.string(), z.number().int()]);
 const rpcBase = { jsonrpc: z.literal('2.0') };
 export const rpcMessageSchema = z.union([

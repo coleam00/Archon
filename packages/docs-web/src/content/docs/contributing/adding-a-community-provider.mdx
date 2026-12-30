@@ -234,9 +234,7 @@ JSON-RPC `-32601`; it does not report an empty successful result.
 Neither hook prompts or changes configuration. The caller owns the deadline; both hooks
 receive an abort signal. A process-backed call stops its plugin process on cancellation.
 Diagnostic messages and remedies must never include credentials, tokens, or user message
-text. The host withholds plugin stderr and plugin-controlled errors. A provider that cannot run
-as root throws `ProviderStartupRefusalError('root_user_unsupported')`, exported from
-`@archon/provider-contract/plugin`; the host then tells the operator the reason in its own words.
+text. The host withholds plugin stderr and plugin-controlled errors.
 
 The wire uses ACP v1's `initialize`, `session/new`, `session/prompt`, and
 `session/cancel` lifecycle, with unchanged `ProviderChunk` values in `_archon/chunk`
