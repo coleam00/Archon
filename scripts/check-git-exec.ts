@@ -55,6 +55,10 @@ export const FETCH_ALLOWED: ReadonlyMap<string, string> = new Map([
     'packages/cli/src/commands/plugin-pack.ts',
     'fetches into a bare repository it has just created, which has no linked worktrees',
   ],
+  [
+    'packages/core/src/plugins/source.ts',
+    'reads a manifest into a bare repository it has just created, which has no linked worktrees',
+  ],
 ]);
 
 /** `git worktree` subcommands that read every entry; `prune` succeeds on a half-written one. */

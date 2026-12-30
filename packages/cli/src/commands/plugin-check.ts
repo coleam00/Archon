@@ -26,6 +26,7 @@ import {
   type PluginCommandEnvironment,
   type PluginEnvironment,
 } from '@archon/core/plugins/common';
+import { isPathDirectory } from '../utils/path-directory';
 import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
 import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
 import type { PlainExit } from '../utils/exit-codes';
@@ -157,9 +158,12 @@ function nextStep({ kind, commit }: PluginCheck): string {
     : 'The manifest is sound. Check it again once the release is on GitHub: archon plugin check <owner/repo[/path]>';
 }
 
-/** A folder is named by a path, `.` or `./x` or absolute; anything else is a GitHub plugin. */
-const isFolder = (target: string): boolean =>
-  /^\.{1,2}(?:[\\/]|$)/.test(target) || isAbsolute(target);
+/**
+ * A target written as a path (`.`, `./x`, absolute) is a folder, also when it is missing, so
+ * its error names the folder. Any other is a folder when one is there, else a GitHub plugin.
+ */
+const isFolder = async (target: string, folder: string): Promise<boolean> =>
+  /^\.{1,2}(?:[\\/]|$)/.test(target) || isAbsolute(target) || (await isPathDirectory(folder));
 
 /** Returns the exit code: 1 when an install would be refused. */
 export async function checkPlugin(
@@ -167,8 +171,9 @@ export async function checkPlugin(
   env: PluginCommandEnvironment,
   { json = false }: { json?: boolean } = {}
 ): Promise<PlainExit> {
-  const check = isFolder(target)
-    ? await checkFolder(resolve(env.projectDir, target), env)
+  const folder = resolve(env.projectDir, target);
+  const check = (await isFolder(target, folder))
+    ? await checkFolder(folder, env)
     : await checkPublished(target, env);
   const installable = check.problems.length === 0;
   if (json) {

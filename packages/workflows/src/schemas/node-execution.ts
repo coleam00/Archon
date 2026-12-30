@@ -291,8 +291,8 @@ export const executionDiagnosticsSchema = z.object({
   /** Cumulative child totals covered by this node's incremental spend. */
   childUsage: z.array(childUsageSchema).optional(),
   /**
-   * The node FAILED because this child run is still live and ownership is ambiguous;
-   * abandoning that run is what unblocks the parent. Distinct from `childRunId` so a
+   * The node FAILED because this child run no longer has an item in the fan-out's list and a
+   * process may still run it; ending that run is what unblocks the parent. Distinct from `childRunId` so a
    * reader never turns "the child this node ran" into advice to abandon it.
    */
   blockedOnChildRunId: z.string().optional(),
@@ -332,6 +332,20 @@ export const nodeExecutionMetadataSchema = z.object({
   lifecycle: executionLifecycleSchema,
 });
 export type NodeExecutionMetadata = z.infer<typeof nodeExecutionMetadataSchema>;
+
+/**
+ * What a node's own process reads of itself in `ARCHON_NODE_EXECUTION`: part of its execution
+ * record, and `pack`, the pack of the workflow that authored the node, absent outside a pack.
+ * The record does not keep the pack. `simulation` is set only when a dry run executes the
+ * process: the file that takes its notices. No stored record holds it.
+ */
+export const nodeProcessIdentitySchema = nodeExecutionMetadataSchema
+  .pick({ runId: true, path: true, invocation: true, attempt: true })
+  .extend({
+    pack: z.object({ key: z.string().min(1) }).optional(),
+    simulation: z.object({ noticesFile: z.string().min(1) }).optional(),
+  });
+export type NodeProcessIdentity = z.infer<typeof nodeProcessIdentitySchema>;
 
 /** Run identity comes from the event envelope; lifecycle is reconstructed from its type. */
 export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.omit({

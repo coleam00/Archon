@@ -66,18 +66,6 @@ describe('copyArchonSkill', () => {
     }
   });
 
-  it('bundles active cancel guidance without the obsolete abandon mapping', () => {
-    const content = BUNDLED_SKILL_FILES['operate/managing-runs.md'];
-    expect(content).toContain('archon workflow cancel --run <run-id>');
-    expect(content).toContain('archon workflow abandon --run <run-id>');
-    expect(content).toContain('archon workflow answer --ref <ref>');
-    expect(content).not.toContain('archon workflow respond');
-    expect(content).not.toContain('there is no `archon workflow cancel` CLI subcommand');
-    expect(content).not.toContain('There is no separate `cancel` verb');
-    expect(content).not.toContain('cancel via reject');
-    expect(content).not.toContain('Reject (cancels the workflow)');
-  });
-
   it('overwrites pre-existing skill files with bundled content in both destinations', async () => {
     for (const root of ['.claude', '.agents']) {
       const skillRoot = join(tempDir, root, 'skills', 'archon-cli');

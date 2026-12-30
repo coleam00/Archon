@@ -1018,14 +1018,14 @@ describe('--input may set a pack setting for one run', () => {
   };
 
   it('accepts a pack setting of the right type', () => {
-    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' })).toEqual({
+    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' }, '')).toEqual({
       forge: 'glab',
       own: 'y',
     });
   });
 
   it('refuses a pack setting of the wrong type', () => {
-    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' })).toThrow(
+    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' }, '')).toThrow(
       "pack setting 'strict' must be true or false"
     );
   });
@@ -1033,7 +1033,7 @@ describe('--input may set a pack setting for one run', () => {
   it('still refuses a name neither the workflow nor its pack declares, listing both', () => {
     let thrown: unknown;
     try {
-      resolveTopLevelInputs(workflow, { colour: 'red' });
+      resolveTopLevelInputs(workflow, { colour: 'red' }, '');
     } catch (error) {
       thrown = error;
     }

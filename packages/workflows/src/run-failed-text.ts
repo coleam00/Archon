@@ -16,9 +16,10 @@ export const resumeAfterFixLine = (runId: string): string =>
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
  * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
- * accepts (`restart`, `resumable`). No other step on an item clears it. A run its error says
- * to fix and resume (`resumeAfterFix`) leads with that resume, the restart second. While a
- * restart of it is open (`openRestart`), it names that restart and offers neither.
+ * accepts (`restart`, `resumable`). On an item, a later step that completes clears it too. A run
+ * its error says to fix and resume (`resumeAfterFix`) leads with that resume, the restart second.
+ * While a restart of one on no item is open (`openRestart`), it names that restart and offers
+ * neither; one on an item is not listed then.
  */
 export function runFailedLines(item: RunFailedQueueItem): string[] {
   const {
@@ -29,7 +30,7 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item.item === undefined
       ? 'it ran on no item, so nothing else shows this failure'
-      : 'no stop on the item shows this failure, and no other step on it clears it',
+      : 'no stop on the item shows this failure; a later step on it that completes clears it',
     ...(item.openRestart === undefined
       ? clearFailureLines(item)
       : openRestartLines(item.openRestart, runId)),

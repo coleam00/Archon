@@ -4,7 +4,8 @@ import type { RawAliasesConfig, RawTiersConfig } from '../model-validation';
 
 /** A single validation issue with actionable hint */
 export interface ValidationIssue {
-  level: 'error' | 'warning';
+  /** `info` tells the author a fact that may need no action; it is not counted as a warning. */
+  level: 'error' | 'warning' | 'info';
   code?: 'shell_output_ref';
   nodeId?: string;
   field: string;

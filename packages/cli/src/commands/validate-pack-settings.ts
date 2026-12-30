@@ -1,4 +1,6 @@
 /** `archon validate workflows`: a project's pack settings, in this checkout and as a run reads them. */
+import { access } from 'node:fs/promises';
+import { join } from 'node:path';
 import { loadConfig } from '@archon/core';
 import type { BindingDefinitionsDeps } from '@archon/core/workflows/definition-source';
 import {
@@ -7,24 +9,18 @@ import {
 } from '@archon/core/workflows/run-pack-settings';
 import {
   misnamedPackSettingsFiles,
-  PACK_DECLARATION_PATH,
   packSettingsFile,
   PackSettingsError,
   type PackSettingsSource,
   readProjectPackSettings,
   validateProjectPackSettings,
 } from '@archon/workflows/pack-settings';
-import { nearestPackBindings, packWorkflowName } from '@archon/workflows/pack-graph';
-import { resolveWorkflowName } from '@archon/workflows/router';
-import { suppliedSettingValue } from '@archon/workflows/utils/workflow-requirements';
-import { callerSettingsRefusal } from '@archon/workflows/workflow-inputs';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import {
   makeWorkflowResult,
   type ValidationIssue,
   type WorkflowValidationResult,
-  workflowStarts,
 } from '@archon/workflows/validator';
 import { PACK_SETTINGS_DIR } from '@archon/workflows/workflow-source';
 
@@ -46,77 +42,50 @@ export async function packSettingsIssues(
 }
 
 /**
- * What the settings of a started workflow's pack would refuse its start for, on each
- * `workflow:` node of `entries` that makes the start, by the starting workflow's name.
- * `catalog` is every discovered workflow, as the run resolves the node's target; a target not
- * in it is not reported, because a run may write its child first.
+ * One result per settings file: what the project's own file gets wrong for a pack whose
+ * workflows are not reported (`unreported`), then what a run would read instead
+ * (`runSettingsResults`). `carried` holds the messages reported workflows already give.
  */
-export async function childStartSettingsIssues(
+export async function packSettingsResults(
   cwd: string,
-  entries: readonly WorkflowWithSource[],
-  catalog: readonly WorkflowWithSource[]
-): Promise<Map<string, ValidationIssue[]>> {
-  const workflows = catalog.map(entry => entry.workflow);
-  const byWorkflow = new Map<string, ValidationIssue[]>();
-  for (const { workflow } of entries) {
-    const issues: ValidationIssue[] = [];
-    for (const { nodeId, target, supplied } of workflowStarts(workflow)) {
-      const child = resolveWorkflowName(target, workflows);
-      if (child === undefined) continue;
-      const refusal = callerSettingsRefusal(supplied, child, `workflow '${child.name}'`);
-      const problems = await validateProjectPackSettings(
-        { root: cwd },
-        { root: cwd },
-        child,
-        supplied.filter(name => Object.hasOwn(child.inputs ?? {}, name))
-      );
-      for (const problem of [...(refusal ? [refusal.message] : []), ...problems])
-        issues.push({
-          level: 'error',
-          nodeId,
-          field: 'pack_settings',
-          message: `starts '${child.name}', which would be refused: ${problem}`,
-        });
-    }
-    byWorkflow.set(workflow.name, issues);
-  }
-  return byWorkflow;
+  source: string | undefined,
+  projectOf: BindingDefinitionsDeps['projectOf'],
+  groups: ReadonlyMap<string, readonly WorkflowWithSource[]>,
+  unreported: readonly WorkflowWithSource[],
+  carried: ReadonlySet<string>
+): Promise<WorkflowValidationResult[]> {
+  const byFile = await unreportedSettingsIssues(cwd, unreported, carried);
+  for (const { workflowName, issues } of await runSettingsResults(cwd, source, projectOf, groups))
+    byFile.set(workflowName, [...(byFile.get(workflowName) ?? []), ...issues]);
+  return [...byFile].map(([file, issues]) => makeWorkflowResult(file, issues));
 }
 
 /**
- * Each literal a pack's binding passes for a pack setting whose type refuses it, by the name of
- * the workflow the binding starts. That workflow is one of the pack's own, so a setting without
- * a value is already an error on it (`packSettingsIssues`).
+ * `packSettingsIssues` of packs whose workflows are not reported, each message once, by
+ * settings file. The file is the project's even when the pack is not. An error counts only
+ * when the project holds the file: a pack's own default is not the project's fault.
  */
-export function bindingSettingIssues(
-  groups: ReadonlyMap<string, readonly WorkflowWithSource[]>
-): Map<string, ValidationIssue[]> {
-  const byWorkflow = new Map<string, ValidationIssue[]>();
-  for (const entries of groups.values()) {
-    const stages = entries.map(entry => entry.workflow);
-    for (const [id, binding] of Object.entries(nearestPackBindings(entries) ?? {})) {
-      const name = packWorkflowName(
-        stages.map(stage => stage.name),
-        binding.workflow
-      );
-      const started = stages.find(stage => stage.name === name);
-      if (started === undefined) continue;
-      const issues = Object.entries(binding.inputs).flatMap(([input, value]): ValidationIssue[] => {
-        const checked =
-          typeof value === 'string' ? suppliedSettingValue(started, input, value) : undefined;
-        if (checked === undefined || 'value' in checked) return [];
-        return [
-          {
-            level: 'error',
-            field: 'pack_bindings',
-            message: `binding '${id}' in ${PACK_DECLARATION_PATH}: pack setting '${input}' ${checked.error}`,
-          },
-        ];
-      });
-      byWorkflow.set(started.name, [...(byWorkflow.get(started.name) ?? []), ...issues]);
+async function unreportedSettingsIssues(
+  cwd: string,
+  entries: readonly WorkflowWithSource[],
+  carried: ReadonlySet<string>
+): Promise<Map<string, ValidationIssue[]>> {
+  const byFile = new Map<string, ValidationIssue[]>();
+  const seen = new Set(carried);
+  for (const { workflow } of entries) {
+    if (workflow.pack === undefined) continue;
+    const file = packSettingsFile(workflow.pack);
+    const held = await access(join(cwd, file)).then(
+      () => true,
+      () => false
+    );
+    for (const issue of await packSettingsIssues(cwd, workflow)) {
+      if ((issue.level === 'error' && !held) || seen.has(issue.message)) continue;
+      seen.add(issue.message);
+      byFile.set(file, [...(byFile.get(file) ?? []), issue]);
     }
   }
-  return byWorkflow;
+  return byFile;
 }
 
 /**
@@ -125,7 +94,7 @@ export function bindingSettingIssues(
  * branch checked out here. Warnings, so a branch that repairs a broken settings file passes.
  * Nothing is fetched when no workflow that gets a worktree declares settings.
  */
-export async function runSettingsResults(
+async function runSettingsResults(
   cwd: string,
   source: string | undefined,
   projectOf: BindingDefinitionsDeps['projectOf'],

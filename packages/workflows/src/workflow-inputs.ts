@@ -22,6 +22,10 @@
  * Phase-1 passthrough (the caller's map is forwarded verbatim). One that declares
  * `inputs:` applies each spec's `default` for an omitted name, rejects an unsupplied
  * `required` input, and rejects a caller key the workflow does not declare.
+ *
+ * One input may take its value from the start's message (`from: message`). The message of a
+ * top-level start or a `workflow:` child reaches it through {@link suppliedWithMessage}. An
+ * included workflow has no message of its own: its includer fills the input through `with:`.
  */
 import type { WorkflowDefinition, WorkflowInputSpec } from './schemas/workflow';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
@@ -46,6 +50,76 @@ export function includeOnlyRefusal(inputs: DeclaredInputs, context: string): voi
       `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
     );
   }
+}
+
+/** The input the start's message fills, when the workflow declares one. */
+export function messageInput(
+  inputs: DeclaredInputs
+): { name: string; spec: WorkflowInputSpec } | undefined {
+  const found = Object.entries(inputs ?? {}).find(([, spec]) => spec.from === 'message');
+  return found && { name: found[0], spec: found[1] };
+}
+
+/**
+ * The message a start carries. `implied`: nobody gave it for this start, because a restart
+ * replays it or a fan-out child's item doubles as it. It may then stand beside a value for
+ * the message input, which wins.
+ */
+export interface StartMessage {
+  readonly text: string;
+  readonly implied: boolean;
+}
+
+/**
+ * The caller's map with the start's message in the input that takes it. Blank text is no
+ * value for that input, however it is given, so a `default` still applies and a required
+ * one is reported missing.
+ *
+ * @throws WorkflowInputContractError when the caller gave both a message and the input.
+ */
+export function suppliedWithMessage(
+  supplied: Readonly<Record<string, JsonValue>>,
+  declared: DeclaredInputs,
+  message: StartMessage | undefined,
+  context: string
+): Record<string, JsonValue> {
+  const name = messageInput(declared)?.name;
+  if (name === undefined) return { ...supplied };
+  const { [name]: value, ...others } = supplied;
+  const given = value !== undefined && !(typeof value === 'string' && value.trim() === '');
+  const text = message === undefined || message.text.trim() === '' ? undefined : message.text;
+  if (given) {
+    if (text !== undefined && message?.implied === false)
+      throw new WorkflowInputContractError(
+        `${context}: input '${name}' takes the message, and this start gives both. Give the message or input '${name}', not both.`
+      );
+    return { ...supplied };
+  }
+  return text === undefined ? others : { ...others, [name]: text };
+}
+
+/**
+ * Why a start that lacks required inputs is refused, the same on every surface: `ordinary`
+ * words the inputs the message does not fill, as that surface does. The description of what
+ * to write comes last, because a stored refusal is cut at its end.
+ */
+export function missingInputsText(
+  workflow: Pick<WorkflowDefinition, 'inputs'> & { name?: string },
+  missing: readonly string[],
+  ordinary: (names: readonly string[]) => string
+): string {
+  const input = messageInput(workflow.inputs);
+  if (input === undefined || !missing.includes(input.name)) return ordinary(missing);
+  const others = missing.filter(name => name !== input.name);
+  const description = input.spec.description?.trim();
+  return [
+    ...(others.length > 0 ? [ordinary(others)] : []),
+    `Workflow '${workflow.name ?? 'unknown'}' needs a message.`,
+    "Give it as the start's `message` (on the CLI: `--message <text>`; in the console: the " +
+      "message box; in chat: the text after the workflow's name; on a `workflow:` node: " +
+      `\`input:\`), or as input '${input.name}'.`,
+    ...(description ? [`What to write: ${description}`] : []),
+  ].join(' ');
 }
 
 /**
@@ -73,12 +147,17 @@ export class WorkflowInputContractError extends Error {
 }
 
 /** Render `'a', 'b'` for an error message, sorted for a deterministic string. */
-function quoteNames(names: string[]): string {
+function quoteNames(names: readonly string[]): string {
   return names
     .slice()
     .sort()
     .map(n => `'${n}'`)
     .join(', ');
+}
+
+function requiredThroughWith(calleeLabel: string, names: readonly string[]): string {
+  const one = names.length === 1;
+  return `${calleeLabel} requires input${one ? '' : 's'} ${quoteNames(names)}. Pass ${one ? 'it' : 'them'} through 'with:'.`;
 }
 
 /** Whether every start must supply this input itself: a start that does not is refused. */
@@ -89,7 +168,7 @@ export function requiresCallerValue(spec: WorkflowInputSpec): boolean {
 /**
  * Resolve a caller's supplied map against a callee's declared `inputs:`.
  *
- * @param supplied - the caller's `with:` values, already substituted to concrete
+ * @param given - the caller's `with:` values, already substituted to concrete
  *   JSON values (#2637 — a boolean/number/array keeps its logical type here).
  * @param declared - the callee's `inputs:` block (undefined ⇒ Phase-1 passthrough).
  * @param context - message prefix identifying the call site, e.g. `Node 'review'`.
@@ -97,12 +176,14 @@ export function requiresCallerValue(spec: WorkflowInputSpec): boolean {
  * @throws WorkflowInputContractError on an undeclared key or a missing required input.
  */
 export function resolveDeclaredInputs(
-  supplied: Record<string, JsonValue>,
+  given: Record<string, JsonValue>,
   declared: DeclaredInputs,
   context: string,
   calleeLabel: string
 ): Record<string, JsonValue> {
-  if (declared === undefined) return supplied;
+  if (declared === undefined) return given;
+  // No message here: a run's caller filled it in already, and an include has none.
+  const supplied = suppliedWithMessage(given, declared, undefined, context);
 
   // Reject caller keys the callee does not declare. Checked before defaults so a typo
   // ('stlye' for 'style') fails loudly instead of silently taking the default.
@@ -129,7 +210,7 @@ export function resolveDeclaredInputs(
   }
   if (missingRequired.length > 0) {
     throw new WorkflowInputContractError(
-      `${context}: ${calleeLabel} requires input${missingRequired.length === 1 ? '' : 's'} ${quoteNames(missingRequired)}. Pass ${missingRequired.length === 1 ? 'it' : 'them'} through 'with:'.`,
+      `${context}: ${requiredThroughWith(calleeLabel, missingRequired)}`,
       { missingRequired }
     );
   }
@@ -137,50 +218,49 @@ export function resolveDeclaredInputs(
 }
 
 /**
- * The refusal of a `workflow:` node whose `with:` names a setting of its child's pack, or
- * undefined.
+ * Resolve a `workflow:` node's `with:` map against the child workflow it launches.
  *
  * The child is a run of its own and reads its own pack's settings, which only that run's
  * invocation (`--input`, a trigger) may set, checked against the setting's type. So the
  * parent's `with:` may not set one; a name the child also declares as its own input is
  * that input, and stays settable. The refusal holds whether or not the child declares
  * `inputs:`, so the passthrough of an undeclared child cannot smuggle one in either.
- */
-export function callerSettingsRefusal(
-  supplied: readonly string[],
-  callee: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
-  calleeLabel: string
-): { names: readonly string[]; message: string } | undefined {
-  const { pack } = callee;
-  const names = supplied.filter(
-    name => Object.hasOwn(pack?.settings ?? {}, name) && !Object.hasOwn(callee.inputs ?? {}, name)
-  );
-  if (pack === undefined || names.length === 0) return undefined;
-  return {
-    names,
-    message: `${calleeLabel} reads ${quoteNames(names)} as pack '${pack.key}' setting${names.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${names.length === 1 ? 'it' : 'them'} in .archon/packs/${packSettingsKey(pack)}.yaml, or pass --input to the run.`,
-  };
-}
-
-/**
- * Resolve a `workflow:` node's `with:` map against the child workflow it launches.
  *
- * @throws WorkflowInputContractError on a pack-setting name ({@link callerSettingsRefusal}), then as {@link resolveDeclaredInputs}.
+ * `message` is the child's own message: the node's `input:`, or its fan-out item.
+ *
+ * @throws WorkflowInputContractError on a pack-setting name, then as
+ *   {@link suppliedWithMessage} and {@link resolveDeclaredInputs}.
  */
 export function resolveCallerInputs(
   supplied: Record<string, JsonValue>,
-  callee: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
+  callee: Pick<WorkflowDefinition, 'name' | 'inputs' | 'pack'>,
   context: string,
-  calleeLabel: string
+  calleeLabel: string,
+  message: StartMessage | undefined
 ): Record<string, JsonValue> {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
-  const refusal = callerSettingsRefusal(Object.keys(supplied), callee, calleeLabel);
-  if (refusal !== undefined) {
-    throw new WorkflowInputContractError(`${context}: ${refusal.message}`, {
-      undeclared: refusal.names,
-    });
+  const settings = callee.pack?.settings ?? {};
+  const setsSetting = Object.keys(supplied).filter(
+    name => Object.hasOwn(settings, name) && !Object.hasOwn(callee.inputs ?? {}, name)
+  );
+  if (callee.pack !== undefined && setsSetting.length > 0) {
+    throw new WorkflowInputContractError(
+      `${context}: ${calleeLabel} reads ${quoteNames(setsSetting)} as pack '${callee.pack.key}' setting${setsSetting.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${setsSetting.length === 1 ? 'it' : 'them'} in .archon/packs/${packSettingsKey(callee.pack)}.yaml, or pass --input to the run.`,
+      { undeclared: setsSetting }
+    );
   }
-  return resolveDeclaredInputs(supplied, callee.inputs, context, calleeLabel);
+  const filled = suppliedWithMessage(supplied, callee.inputs, message, context);
+  try {
+    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+  } catch (error) {
+    if (!(error instanceof WorkflowInputContractError) || error.missingRequired.length === 0)
+      throw error;
+    const { missingRequired } = error;
+    const text = missingInputsText(callee, missingRequired, names =>
+      requiredThroughWith(calleeLabel, names)
+    );
+    throw new WorkflowInputContractError(`${context}: ${text}`, { missingRequired });
+  }
 }
 
 /**
