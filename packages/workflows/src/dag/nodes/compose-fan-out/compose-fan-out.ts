@@ -31,7 +31,7 @@ import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-sourc
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from '../../run-control';
 import {
-  continuesFanOut,
+  readFanOutPass,
   resolveFanOutItems,
   suspendedFanOut,
   unfinishedFanOutNotice,
@@ -225,7 +225,7 @@ async function readParentStatus(
  *
  * Resume keys on CONTENT-hash identity (`fan-out-identity.ts`) from the first durable
  * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded, and
- * after an operator's pause (`continuesFanOut`) failed instance outcomes too;
+ * after an operator's pause the failed ones it leaves final too (`readFanOutPass`);
  * an instance that started and has no terminal row runs again, as an interrupted node does.
  */
 export async function executeComposeFanOutNode(
@@ -370,7 +370,7 @@ export async function executeComposeFanOutNode(
     fanOutScopeName,
     resumeSnapshot,
     unknownOutcomes,
-    continuing: continuesFanOut(ctx, ctx.stepNamePrefix + node.id),
+    pass: readFanOutPass(ctx, ctx.stepNamePrefix + node.id),
     ...body,
   };
   const settled = await mapWithHeldSlots(
@@ -388,10 +388,13 @@ export async function executeComposeFanOutNode(
   tokensUnknown = outcomes.some(outcome => outcome.tokensUnknown === true);
 
   // An operator paused the run with items left: only that leaves an item unclaimed.
-  if (claimed.length < snapshots.length) {
+  const itemsLeft = snapshots.flatMap(({ ordinal }, i) =>
+    settled[i] === undefined ? [ordinal] : []
+  );
+  if (itemsLeft.length > 0) {
     return recordNodeState(
       { store: deps.store, logDir: ctx.logDir },
-      suspendedFanOut(execution, {
+      suspendedFanOut(execution, itemsLeft, {
         costUsd: totalCostUsd,
         costPartial,
         tokens: totalTokens,

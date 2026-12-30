@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { goneOwner, makeDeps, makePlatform } from './child-runs/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -131,6 +131,24 @@ describe('an operator pause inside a fan-out', () => {
     );
   }
 
+  /**
+   * Run `pass` until its item start number `atStart`, where its process dies: what it was
+   * running stays `running` in the store, under an owner that is gone.
+   */
+  async function crashAt(
+    atStart: number,
+    pass: (crash: { atStart: number; onCrash: () => void }) => Promise<void>
+  ): Promise<void> {
+    await new Promise<void>((onCrash, reject) => {
+      pass({ atStart, onCrash }).catch(reject);
+    });
+    store = await openStore();
+    const list = await unfinishedRun('list');
+    for (const child of await store.findChildRuns(list.id))
+      if (child.status === 'running')
+        await store.updateWorkflowRun(child.id, { metadata: { execution_owner: goneOwner() } });
+  }
+
   /** The items that ran, in start order: each item's script notes itself. */
   const ran = async (): Promise<string[]> =>
     (await readFile(join(cwd, 'ran'), 'utf8')).trim().split('\n');
@@ -152,10 +170,16 @@ describe('an operator pause inside a fan-out', () => {
   };
 
   /**
-   * A list over `items` whose item `boom` fails, as sub-runs or inside the parent run. Parallel
+   * A list over `items` whose item `boom` fails, and every item while the file `failing` is
+   * there, as sub-runs or inside the parent run. Parallel
    * items run until the pause is asked for: one that ended before would rightly free its slot.
    */
-  async function writeList(kind: 'workflow' | 'include', items: string[], maxParallel: number) {
+  async function writeList(
+    kind: 'workflow' | 'include',
+    items: string[],
+    maxParallel: number,
+    joinRule = 'all_done'
+  ) {
     const value = kind === 'workflow' ? '"$ARGUMENTS"' : '$INPUTS.item';
     const untilAsked =
       maxParallel > 1
@@ -169,7 +193,7 @@ describe('an operator pause inside a fan-out', () => {
       item=${value}
       echo "$item" >> ${join(cwd, 'ran')}
       ${untilAsked}
-      if [ "$item" = boom ]; then exit 3; fi
+      if [ "$item" = boom ] || [ -f ${join(cwd, 'failing')} ]; then exit 3; fi
       printf 'did:%s' "$item"
 `
     );
@@ -181,7 +205,7 @@ describe('an operator pause inside a fan-out', () => {
     fan_out:
       items: '${JSON.stringify(items)}'
       ${kind === 'include' ? 'as: item\n      ' : ''}max_parallel: ${String(maxParallel)}
-      join: all_done
+      join: ${joinRule}
 `
     );
   }
@@ -237,14 +261,8 @@ describe('an operator pause inside a fan-out', () => {
       expect(await ran()).toEqual(['boom']);
 
       // Continued: the failed item is kept and b runs. The process dies as c starts.
-      await new Promise<void>((onCrash, reject) => {
-        resume(id, 'list', undefined, { atStart: 2, onCrash }).catch(reject);
-      });
+      await crashAt(2, crash => resume(id, 'list', undefined, crash));
       expect(await ran()).toEqual(['boom', 'b']);
-      store = await openStore();
-      for (const child of await store.findChildRuns(id))
-        if (child.status === 'running')
-          await store.updateWorkflowRun(child.id, { metadata: { execution_owner: goneOwner() } });
 
       // Recovered: the failed item runs again, as after any crash, and the finished one does not.
       await resume(id, 'list');
@@ -256,6 +274,51 @@ describe('an operator pause inside a fan-out', () => {
         'did:c',
         'did:d',
       ]);
+    });
+
+    it(`${kind}: a pause while a crashed list is recovered loses no item still to run`, async () => {
+      await writeList(kind, ['boom', 'b', 'c', 'd'], 1);
+      await writeFile(join(cwd, 'failing'), '');
+      await crashAt(3, async crash => {
+        store = await openStore(undefined, crash);
+        await launch();
+      });
+      const { id } = await unfinishedRun('list');
+      expect(await ran()).toEqual(['boom', 'b']);
+      await rm(join(cwd, 'failing'));
+
+      await resume(id, 'list', 1);
+      expect(operatorPause(await unfinishedRun('list'))?.state).toBe('paused');
+      expect(await ran()).toEqual(['boom', 'b', 'boom']);
+
+      // b failed and c was interrupted before the paused pass; only boom failed in it.
+      await resume(id, 'list');
+      expect(await ran()).toEqual(['boom', 'b', 'boom', 'b', 'c', 'd']);
+      expect(await aggregate(id)).toEqual([
+        expect.objectContaining({ archon_failed: true, status: 'failed' }),
+        'did:b',
+        'did:c',
+        'did:d',
+      ]);
+    });
+
+    it(`${kind}: a pause while a failed list is recovered loses no item still to run`, async () => {
+      await writeList(kind, ['a', 'b', 'c'], 1, 'all_success');
+      await writeFile(join(cwd, 'failing'), '');
+      const { workflowRunId: id } = await launch();
+      if (!id) throw new Error('Missing run');
+      expect((await store.getWorkflowRun(id))?.status).toBe('failed');
+      await rm(join(cwd, 'failing'));
+
+      // Paused twice: what is left is recorded anew by each pause.
+      await resume(id, 'list', 1);
+      await resume(id, 'list', 1);
+      expect(await ran()).toEqual(['a', 'b', 'c', 'a', 'b']);
+
+      await resume(id, 'list');
+      expect((await store.getWorkflowRun(id))?.status).toBe('completed');
+      expect(await ran()).toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
+      expect(await aggregate(id)).toEqual(['did:a', 'did:b', 'did:c']);
     });
 
     it(`${kind}: a request during the last item lets the list and the run complete`, async () => {

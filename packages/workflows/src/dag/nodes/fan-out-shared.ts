@@ -32,33 +32,48 @@ export function resolveChildRunInputs(
   return resolved;
 }
 
-/**
- * Whether this pass of a fan-out CONTINUES it, rather than recovers it. The node's own latest
- * lifecycle record tells: it suspended at `fan_out` because a child waits or an operator paused
- * the run, so every settled item, a failed one included, is kept as it is. Anything else (a
- * resume of a failed node, a crash, a first run) is a recovery, which runs failed items again.
- */
-export function continuesFanOut(
-  ctx: Pick<RunLayersContext, 'unfinishedInvocations' | 'loopGroupPath'>,
-  stepName: string
-): boolean {
-  const prior = ctx.unfinishedInvocations?.get(
-    nodeInvocationKey(stepName, ctx.loopGroupPath)
-  )?.lifecycle;
-  return prior?.status === 'suspended' && prior.point === 'fan_out';
+/** How a pass of a fan-out treats what earlier passes left. */
+export interface FanOutPass {
+  /** The pass goes on after a pause. Otherwise it recovers the fan-out, or is its first. */
+  continuing: boolean;
+  /** Whether the item at this position, which reads failed, stays failed; else it runs again. */
+  keepsFailure: (position: number) => boolean;
 }
 
 /**
- * The record of a fan-out that stops with work left: a child waits, or an operator paused the
- * run. {@link continuesFanOut} reads it back on re-entry.
+ * Whether this pass of a fan-out CONTINUES it, rather than recovers it, and so which failed
+ * items it keeps. The node's own latest lifecycle record tells: it suspended at `fan_out`
+ * because a child waits or an operator paused the run. An item that failed before that is
+ * final, unless the suspended pass had still to run it: that pass was then a recovery. Anything
+ * else (a resume of a failed node, a crash, a first run) is a recovery, which runs every failed
+ * item again.
+ */
+export function readFanOutPass(
+  ctx: Pick<RunLayersContext, 'unfinishedInvocations' | 'loopGroupPath'>,
+  stepName: string
+): FanOutPass {
+  const prior = ctx.unfinishedInvocations?.get(
+    nodeInvocationKey(stepName, ctx.loopGroupPath)
+  )?.lifecycle;
+  if (prior?.status !== 'suspended' || prior.point !== 'fan_out')
+    return { continuing: false, keepsFailure: () => false };
+  const left = new Set(prior.itemsLeft);
+  return { continuing: true, keepsFailure: position => !left.has(position) };
+}
+
+/**
+ * The record of a fan-out that stops before it can join: a child waits, or an operator paused
+ * the run. `itemsLeft` are the positions it had still to run. {@link readFanOutPass} reads it
+ * back on re-entry.
  */
 export function suspendedFanOut(
   execution: NodeExecutionRecord,
+  itemsLeft: number[],
   usage: ExecutionObservations = {}
 ): NodeExecutionRecord {
   return finishNodeExecution(
     execution,
-    { status: 'suspended', point: 'fan_out' },
+    { status: 'suspended', point: 'fan_out', itemsLeft },
     { ...usage, output: { text: '' }, diagnostics: { fanOut: true } }
   );
 }

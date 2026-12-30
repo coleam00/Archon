@@ -7,6 +7,7 @@ import { canonicalValueText } from '../../../output-ref';
 import { getLog } from '../../log';
 import { noExecutorCanWrite } from '../../../run-scratch';
 import { childOutcomeFromRun, type ChildWorkflowOutcome } from '../../child-run';
+import type { FanOutPass } from '../fan-out-shared';
 
 /**
  * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
@@ -179,14 +180,14 @@ export interface FanOutChildState {
 }
 
 /**
- * Sort existing children into settled and held. A continuation threads every settled
- * child as it is; a recovery leaves failed and fan-out-cancelled children unsettled so
- * they are re-driven, an interrupted one included (`settleInterruptedChild` recorded it as
- * failed). A child that is still non-terminal is held in either mode.
+ * Sort existing children into settled and held. A failed or fan-out-cancelled child is
+ * settled only when the pass keeps it (`readFanOutPass`); otherwise it is re-driven, an
+ * interrupted one included (`settleInterruptedChild` recorded it as failed). A child that is
+ * still non-terminal is held.
  */
 export function classifyExistingChildren(
   existingByIndex: ReadonlyMap<number, WorkflowRun>,
-  continuing: boolean
+  { keepsFailure }: Pick<FanOutPass, 'keepsFailure'>
 ): FanOutChildState {
   const settledByIndex = new Map<number, ChildWorkflowOutcome>();
   const heldByIndex = new Map<number, string>();
@@ -201,12 +202,12 @@ export function classifyExistingChildren(
         settledByIndex.set(index, childOutcomeFromRun(child));
         break;
       case 'failed':
-        if (continuing) settledByIndex.set(index, childOutcomeFromRun(child));
+        if (keepsFailure(index)) settledByIndex.set(index, childOutcomeFromRun(child));
         break;
       case 'cancelled':
         // A user-cancelled child (no fan-out tag) is terminal in either mode — it fails
         // all_success and is represented in all_done.
-        if (continuing || !isFanOutRecoverableCancel(child)) {
+        if (keepsFailure(index) || !isFanOutRecoverableCancel(child)) {
           settledByIndex.set(index, childOutcomeFromRun(child));
         }
         break;

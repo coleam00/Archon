@@ -221,6 +221,12 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('suspended'),
     point: z.union([suspendReasonSchema, z.literal('wait')]),
+    /**
+     * At `fan_out`: the positions of the items the pass had still to run. One of them may read
+     * `failed` from an earlier pass, and only this says it was to run again. Absent on records
+     * written before this field existed.
+     */
+    itemsLeft: z.array(z.number().int().nonnegative()).optional(),
   }),
 ]);
 

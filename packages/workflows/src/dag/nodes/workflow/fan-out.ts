@@ -37,7 +37,7 @@ import { type ChildWorkflowOutcome, type RunChildWorkflowFn } from '../../child-
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { type RunLayersContext } from '../../run-context';
 import {
-  continuesFanOut,
+  readFanOutPass,
   resolveFanOutItems,
   resolveFanOutStaticInputs,
   suspendedFanOut,
@@ -129,7 +129,8 @@ async function suspendOnHeldChildren(
   notify: (text: string) => Promise<void>
 ): Promise<NodeExecutionResult> {
   const held = [...state.heldByIndex.entries()].sort(([a], [b]) => a - b);
-  const unspawnedItems = unclaimedIndices(itemCount, state).length;
+  const itemsLeft = unclaimedIndices(itemCount, state);
+  const unspawnedItems = itemsLeft.length;
   const wait: WorkflowChildrenWaitContext = {
     owner: 'node',
     nodeId: stepName,
@@ -147,7 +148,7 @@ async function suspendOnHeldChildren(
     // A held sub-run may still be marked running; it is never ended on a guess.
     `One still running whose process stopped continues with \`${spellRunCommand(ctx.platform, 'resume', '<sub-run-id>')}\`. ` +
     'This run continues by itself when they finish.';
-  const suspended = suspendedFanOut(execution);
+  const suspended = suspendedFanOut(execution, itemsLeft);
   return runOrStagePause(
     ctx,
     async () => {
@@ -179,8 +180,8 @@ async function suspendOnHeldChildren(
  *   - resolve `fan_out.items` → a JSON array (fail closed on non-array/malformed);
  *   - re-inspect existing children (findChildRuns by parent_node_id) by child_index, so
  *     re-entry skips completed instances. A recovery (resuming a failed node) re-drives
- *     failed and fan-out-cancelled children; a continuation (`continuesFanOut`) threads
- *     every settled child as it is;
+ *     failed and fan-out-cancelled children; a continuation (`readFanOutPass`) threads
+ *     every settled child as it is, except one the suspended pass had still to run;
  *   - spawn/re-drive the unsettled indices through a `max_parallel` window in which a
  *     paused child keeps its slot (mapWithHeldSlots);
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
@@ -322,8 +323,8 @@ export async function executeFanOutWorkflowNode(
   }
 
   // 3. Re-entry: index this node's existing children by child_index. A RECOVERY, unlike a
-  //    CONTINUATION (`continuesFanOut`), records the children a crash interrupted as failed.
-  const continuing = continuesFanOut(ctx, stepName);
+  //    CONTINUATION (`readFanOutPass`), records the children a crash interrupted as failed.
+  const pass = readFanOutPass(ctx, stepName);
   let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
     indexed = await indexExistingChildren(
@@ -334,7 +335,7 @@ export async function executeFanOutWorkflowNode(
       items,
       endOrphan
     );
-    if (!continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
+    if (!pass.continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
     // store error was the single fan-out failure that reached the user only via the
@@ -345,15 +346,15 @@ export async function executeFanOutWorkflowNode(
   if (liveOrphan !== undefined)
     return failOnChild(liveOrphan, fanOutLiveOrphanMessage(node, liveOrphan));
 
-  // 4. Classify the existing children (#4044 D3). A continuation threads every settled
-  //    child as it is, so a sibling that failed in the first pass gets no free re-drive
+  // 4. Classify the existing children (#4044 D3). A continuation threads every child the
+  //    suspended pass settled as it is, so one that failed in it gets no free re-drive
   //    because of a pause. A recovery re-drives failed and fan-out-cancelled children, as
   //    resume-through-parent always did, the interrupted ones step 3 recorded as failed
-  //    included. A paused child is HELD in either mode: it keeps waiting for its own answer
-  //    and keeps its `max_parallel` slot. So does a `running`/`pending` child in a
-  //    continuation, whose host may be driving it after an answer, and in a recovery one
-  //    whose process may still be alive.
-  const state = classifyExistingChildren(existingByIndex, continuing);
+  //    included; a continuation goes on with those a paused recovery left. A paused child is
+  //    HELD in either mode: it keeps waiting for its own answer and keeps its `max_parallel`
+  //    slot. So does a `running`/`pending` child in a continuation, whose host may be driving
+  //    it after an answer, and in a recovery one whose process may still be alive.
+  const state = classifyExistingChildren(existingByIndex, pass);
 
   if (ctx.priorCompletedNodes !== undefined && existingByIndex.size === 0) {
     await notify(
@@ -433,8 +434,12 @@ export async function executeFanOutWorkflowNode(
   //    fill the window without anyone claiming. This comes before the children wait: under
   //    that wait a child's answer would continue the parent and start the next item, which is
   //    the operator's to do.
-  if (unclaimedIndices(items.length, state).length > 0 && (await ctx.operatorPause?.stopsHere())) {
-    return recordNodeState({ store: deps.store, logDir: ctx.logDir }, suspendedFanOut(execution));
+  const itemsLeft = unclaimedIndices(items.length, state);
+  if (itemsLeft.length > 0 && (await ctx.operatorPause?.stopsHere())) {
+    return recordNodeState(
+      { store: deps.store, logDir: ctx.logDir },
+      suspendedFanOut(execution, itemsLeft)
+    );
   }
 
   // 7. Some children are unfinished: pause the parent on them.

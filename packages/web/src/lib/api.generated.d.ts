@@ -11288,6 +11288,7 @@ export interface components {
                     | 'iteration'
                   )
                 | 'wait';
+              itemsLeft?: number[];
             };
       };
       timestamp: number;

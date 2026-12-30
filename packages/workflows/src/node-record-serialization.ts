@@ -69,6 +69,7 @@ export const serializedNodeDataSchema = z.object({
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
   suspend_point: z.string().optional(),
+  items_left: z.array(z.number().int().nonnegative()).optional(),
   node_output: z.string().optional(),
   node_output_truncated: z.boolean().optional(),
   node_output_original_bytes: z.number().optional(),
@@ -415,7 +416,10 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
     case 'skipped':
       return { reason: lifecycle.reason, cause: lifecycle.cause };
     case 'suspended':
-      return { suspend_point: lifecycle.point };
+      return {
+        suspend_point: lifecycle.point,
+        ...(lifecycle.itemsLeft !== undefined ? { items_left: lifecycle.itemsLeft } : {}),
+      };
     case 'started':
     case 'completed':
       return {};
