@@ -94,6 +94,21 @@ describe('workflow types', () => {
       const noOut = run('sorter', '--json');
       expect(noOut.status).toBe(1);
       expect(JSON.parse(noOut.stdout)).toMatchObject({ ok: false });
+
+      // A home workflow read past a broken project file: the file is named beside the result.
+      mkdirSync(join(root, 'home', 'workflows'), { recursive: true });
+      writeFileSync(join(root, 'home', 'workflows', 'sorter.yaml'), workflow('low'));
+      writeFileSync(join(folder, 'sorter.yaml'), workflow('low').replace('nodes:', 'nodess:'));
+      const past = run('sorter', '--out', 'past.gen.ts', '--json');
+      expect(past.status).toBe(0);
+      expect(past.stderr).toContain('sorter.yaml: ');
+      expect(Object.keys(JSON.parse(past.stdout)).sort()).toEqual([
+        'nodes',
+        'ok',
+        'path',
+        'status',
+        'workflows',
+      ]);
     },
     testTimeout(60_000)
   );

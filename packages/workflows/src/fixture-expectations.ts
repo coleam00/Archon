@@ -34,8 +34,13 @@ export function fixtureResolvedTextFailure(
         entry.nodeId === nodeId &&
         (entry.state === 'completed' || entry.state === 'stubbed' || entry.state === 'paused')
     );
-    if (traceEntries.length === 0) {
+    const [first] = traceEntries;
+    if (first === undefined) {
       return `expected resolved text for node '${nodeId}', but it was not reached`;
+    }
+    // A `workflow:` step, for one, records no text, whatever its stub returns.
+    if (traceEntries.every(entry => entry.resolvedText === undefined)) {
+      return `node '${nodeId}' is a '${first.nodeType}' step with no text to check`;
     }
     // Line endings belong to the checkout, not to the workflow. A command file is read as
     // raw text, so `* text=auto` gives a Windows clone CRLF inside it, while a fixture

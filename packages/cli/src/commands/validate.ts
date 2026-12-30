@@ -326,10 +326,8 @@ function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, Va
 const LEFT = { asks: 'ask', waits: 'wait' } as const;
 
 /**
- * Each outcome of a step workflow that stops its item when only the bindings its pack
- * declares start stages, by workflow name: a pack's stages read together with the pack's
- * declarations, a workflow outside a pack on its own, which no declaration starts anything
- * from. A warning: a deliberate stop is legal, and the attention queue lists the item when
+ * Each outcome that stops its item, of a step workflow a binding its pack declares starts,
+ * when only those bindings start stages, by workflow name (`declaredStops`). A warning: a deliberate stop is legal, and the attention queue lists the item when
  * it happens.
  */
 function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {

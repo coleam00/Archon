@@ -538,7 +538,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
     const errorRow = rows.find(r => r.type === 'node_error' && r.step === 'violator');
     expect(errorRow).toBeDefined();
     expect(String(errorRow?.error)).toContain(
-      'declared `mutates_checkout: false` but modified the working tree'
+      'The checkout changed while node `violator` ran: `modified-file.txt`'
     );
   });
 
@@ -596,7 +596,6 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       ]),
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     });

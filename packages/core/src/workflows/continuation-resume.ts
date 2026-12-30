@@ -396,21 +396,34 @@ export async function wakeDueWorkflowContinuations(
         return outcome;
       if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
       if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
-      if (outcome.kind !== 'accepted') {
-        try {
-          await store.deferWorkflowContinuation(
-            run.id,
-            new Date(now.getTime() + CONTINUATION_RETRY_MS).toISOString(),
-            cursor
-          );
-        } catch (error) {
-          log.error({ err: error, runId: run.id }, 'workflow_continuation_defer_failed');
-          outcome.deferError = error;
-        }
-      }
+      if (outcome.kind !== 'accepted') await deferRefused(store, outcome, now, cursor);
       return outcome;
     })
   );
+}
+
+/**
+ * Record when a refused continuation may be tried again. A failed write is reported on the outcome.
+ *
+ * A full slot adds no delay: the due list leaves the run out until its slot has room
+ * (`resumeRunHolder`). The time is still written, because a follow of `workflow run` may be the
+ * run's only waker and tells one refused attempt from the next by it.
+ */
+async function deferRefused(
+  store: Pick<ContinuationStore, 'deferWorkflowContinuation'>,
+  outcome: ContinuationWakeOutcome,
+  now: Date,
+  cursor: WorkflowResumeCursor
+): Promise<void> {
+  const { runId } = outcome;
+  const delay = outcome.kind === 'waiting_for_capacity' ? 0 : CONTINUATION_RETRY_MS;
+  try {
+    const retryAt = new Date(now.getTime() + delay).toISOString();
+    await store.deferWorkflowContinuation(runId, retryAt, cursor);
+  } catch (error) {
+    log.error({ err: error, runId }, 'workflow_continuation_defer_failed');
+    outcome.deferError = error;
+  }
 }
 
 /**

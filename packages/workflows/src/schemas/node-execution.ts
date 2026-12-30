@@ -291,8 +291,8 @@ export const executionDiagnosticsSchema = z.object({
   /** Cumulative child totals covered by this node's incremental spend. */
   childUsage: z.array(childUsageSchema).optional(),
   /**
-   * The node FAILED because this child run is still live and ownership is ambiguous;
-   * abandoning that run is what unblocks the parent. Distinct from `childRunId` so a
+   * The node FAILED because this child run no longer has an item in the fan-out's list and a
+   * process may still run it; ending that run is what unblocks the parent. Distinct from `childRunId` so a
    * reader never turns "the child this node ran" into advice to abandon it.
    */
   blockedOnChildRunId: z.string().optional(),
