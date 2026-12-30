@@ -279,9 +279,11 @@ export async function stoppedQueueItem(
   const failed = run.status === 'failed';
   const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
   const failure = failed ? await failedStop(store, run, failedEvents, unknownOutcomes) : undefined;
+  const restart = restartFrom(run);
   const restartable =
-    (failure !== undefined && failure.outcomeUnknown === undefined) ||
-    (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
+    restart === 'record' &&
+    ((failure !== undefined && failure.outcomeUnknown === undefined) ||
+      (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID));
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await codebaseFor({ store }, run, codebases);
   const cause = stopCause(stopped);
@@ -301,6 +303,7 @@ export async function stoppedQueueItem(
     ...(failure === undefined ? {} : { failed: failure }),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     ...(restartable ? { restartable: true as const } : {}),
+    ...(failure !== undefined && restart === 'binding' ? { restart } : {}),
   };
 }
 

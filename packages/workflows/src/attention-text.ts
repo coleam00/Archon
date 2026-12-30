@@ -511,7 +511,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ];
   return [
     ...failed,
-    ...failedRunAdvice(runId, failure, 'record', [
+    ...failedRunAdvice(runId, failure, item.restart ?? 'record', [
       `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
       ...(item.item
         ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]

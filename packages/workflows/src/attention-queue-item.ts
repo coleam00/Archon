@@ -389,10 +389,16 @@ const stoppedItemSchema = z
     /** Set when the run was cancelled before it ended, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
     /**
-     * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with
-     * a known outcome, or a restart of it was refused (in `refused`), which a restart answers.
+     * Set when restarting the run (`runRestart`) is an action this stop offers: it can restart
+     * from its record (`restartFrom`), and it failed with a known outcome or a restart of it was
+     * refused (in `refused`), which a restart answers.
      */
     restartable: z.literal(true).optional(),
+    /**
+     * Set when a failed stop's run starts again from its binding (`restartFrom`) rather than
+     * its record (e.g. a run started on a pull request's head).
+     */
+    restart: z.enum(['record', 'binding']).optional(),
   })
   .meta({
     id: 'AttentionQueueStoppedItem',

@@ -691,3 +691,58 @@ describe('a launch failure on a merged item', () => {
     ).toEqual(['run-failed:run-handoff']);
   });
 });
+
+describe('stoppedQueueItem for a failed pr-head run on an item', () => {
+  test('omits restartable and marks restart as binding when metadata carries pr_head', async () => {
+    const baseRun = {
+      id: 'run-pr-head-1',
+      workflow_name: 'review',
+      conversation_id: 'conv-1',
+      codebase_id: null,
+      parent_conversation_id: null,
+      user_message: 'review pr',
+      status: 'failed' as const,
+      started_at: new Date('2026-06-01T00:00:00.000Z'),
+      completed_at: new Date('2026-06-01T00:05:00.000Z'),
+      last_activity_at: new Date('2026-06-01T00:05:00.000Z'),
+      working_path: null,
+      item_id: 'item-pr-1',
+      completed_outcome: null,
+      metadata: {
+        pr_head: {
+          pr: { repo: 'acme/web', number: 42 },
+          commit: 'a'.repeat(40),
+          ref: 'refs/pull/42/head',
+        },
+      },
+    };
+    const store = {
+      getItem: async () => ({
+        id: 'item-pr-1',
+        project_key: 'acme/web',
+        item_key: 'pr-42',
+        kind: 'pr',
+        title: 'Fix',
+        created_at: new Date('2026-06-01T00:00:00.000Z'),
+        updated_at: new Date('2026-06-01T00:00:00.000Z'),
+      }),
+      getItemPriority: async () => null,
+      getProjectIdentity: async () => null,
+      getRun: async () => null,
+      listChildRuns: async () => [],
+      listEventsForRuns: async () => new Map(),
+      getWorkflowRun: async () => null,
+      listRunEvents: async () => [],
+    } as any;
+
+    const prHeadItem = await stoppedQueueItem(store, baseRun);
+    expect(prHeadItem).not.toBeNull();
+    expect(prHeadItem?.restartable).toBeUndefined();
+    expect(prHeadItem?.restart).toBe('binding');
+
+    const recordItem = await stoppedQueueItem(store, { ...baseRun, id: 'run-rec-1', metadata: {} });
+    expect(recordItem).not.toBeNull();
+    expect(recordItem?.restartable).toBe(true);
+    expect(recordItem?.restart).toBeUndefined();
+  });
+});

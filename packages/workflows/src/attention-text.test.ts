@@ -777,3 +777,25 @@ describe('a start its source rejected, listed on its item', () => {
     expect(lines.filter(line => line.includes('fires again'))).toEqual([]);
   });
 });
+
+describe('stopped failed entry for a pr-head run', () => {
+  test('offers a new binding event instead of workflow restart when restart is binding', () => {
+    const entry: Extract<AttentionQueueItem, { kind: 'stopped' }> = {
+      kind: 'stopped',
+      ref: 'stopped:run-pr-head-1',
+      project: { key: 'acme/web', kind: 'repo' },
+      item: { id: 'item-pr-1', projectKey: 'acme/web', key: 'pr-42' },
+      priority: null,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-06-01T00:05:00.000Z',
+      stoppedIn: { runId: 'run-pr-head-1', workflow: 'review', outcome: null },
+      summary: null,
+      failed: { error: 'boom', resumeRefusal: null },
+      restart: 'binding',
+    };
+    const lines = attentionItemWithoutRunLines(entry);
+    expect(lines.some(line => line.includes('workflow restart'))).toBe(false);
+    expect(lines.some(line => line.includes('new event its binding matches'))).toBe(true);
+  });
+});
