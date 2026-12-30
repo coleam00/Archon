@@ -20,7 +20,7 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 ## Validate
 
-`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. Validation also warns about each outcome that would leave an [item](/guides/items-and-stages/) stopped. That is no problem for a workflow you only start by hand.
+`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the [item](/guides/items-and-stages/) stopped.
 
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
@@ -68,7 +68,7 @@ fixture:
   reached: [implement, test]
 ```
 
-`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, without a word. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
+`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, and names it in the output. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
 
 A node that is reached without a stub fails the fixture. That is how you prove that a node stays skipped: leave out its stub.
 

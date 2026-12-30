@@ -9,6 +9,7 @@ import {
   type ModelListingUnavailable,
   type RunModelEffort,
 } from './run-model-efforts';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import {
   type ExecutionContext,
   type ProviderRegistry,
@@ -131,7 +132,9 @@ export async function prepareRunAiConfiguration(
 // The resolvers that throw NoDefaultProviderError are pure and shared with the executor,
 // which holds no registry. Preflight does, so it adds the install hint here.
 function withInstallHint(providers: ProviderRegistry, error: unknown): unknown {
-  return error instanceof NoDefaultProviderError ? new NoDefaultProviderError(providers) : error;
+  return error instanceof NoDefaultProviderError
+    ? new NoDefaultProviderError(getArchonConfigPath(), providers)
+    : error;
 }
 
 type PreflightDeps = Pick<

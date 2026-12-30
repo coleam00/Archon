@@ -7,23 +7,37 @@ import { runProject, type AttentionQueueItem, type CodebaseCache } from './atten
 import { damagedReceiptText } from './drain-failed-items';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
+import { WAKE_SCHEDULE_INSTALL_COMMAND, WAKE_WATCH_COMMAND } from './wake-schedule-commands';
 
 /**
- * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`). The
- * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
- * answer's or signal's continuation where no waker is known to pass. Asked by a server running with
- * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
- * server, and it is the one that wakes no runs.
+ * The commands that start a waker on a store of `kind`: the wake watcher job, a server's
+ * scheduler, which runs on the database store only (the server refuses `store: files`), or
+ * the wake watcher run by hand, which installs nothing. The one list every surface names a
+ * waker from: the `no_waker` item's `wakeWith`, and an answer's or signal's continuation where
+ * no waker is known to pass. Asked by a server running with `--no-wake` (`noWakeServer`), it
+ * leaves `archon serve` out: that server is the install's server, and it is the one that wakes
+ * no runs.
  */
 export function wakerCommands(
   kind: WorkflowStoreKind,
   { noWakeServer = false }: { noWakeServer?: boolean } = {}
 ): string[] {
-  return kind === 'files' || noWakeServer
-    ? [WAKE_SCHEDULE_INSTALL_COMMAND]
-    : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
+  return [
+    WAKE_SCHEDULE_INSTALL_COMMAND,
+    ...(kind === 'files' || noWakeServer ? [] : ['archon serve']),
+    WAKE_WATCH_COMMAND,
+  ];
+}
+
+/** `wakerCommands`' list in a sentence, saying of the watch run by hand how long it lasts. */
+export function wakerCommandsText(commands: readonly string[]): string {
+  return new Intl.ListFormat('en', { type: 'disjunction' }).format(
+    commands.map(command =>
+      command === WAKE_WATCH_COMMAND
+        ? `${command} (installs nothing and lasts as long as its process)`
+        : command
+    )
+  );
 }
 
 /**
@@ -143,6 +157,6 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       'start waits for a drain, and nothing running drains it',
       'starts wait for a drain, and nothing running drains them'
     ),
-    `start a waker: ${item.wakeWith.join(', or ')}`,
+    `start a waker: ${wakerCommandsText(item.wakeWith)}`,
   ];
 }

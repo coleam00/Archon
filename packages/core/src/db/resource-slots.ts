@@ -52,7 +52,9 @@ import { readHoldCover, type HoldCover } from './holds';
  * - `attempt`: one provider attempt, released by its owner when the provider stream
  *   has closed, or here when its owner process is provably gone (`@archon/paths/process-owner`).
  */
+import { resumeRunHolder } from '@archon/workflows/start-admission';
 import {
+  readCapacityWait,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
@@ -419,6 +421,39 @@ export async function countLiveSlotHolders(resource: string): Promise<number> {
   const db = getDatabase();
   const read: TransactionQuery = (sql, params) => db.query(sql, params);
   return (await readSlotHolders(read, resource)).live.length;
+}
+
+/**
+ * Every paused run that waits for its slot and may not take it back now: the resume claim's own
+ * rule (`resumeRunHolder`), read in one read-only snapshot that waits on no writer. A run with no
+ * admitted resource waits for none.
+ */
+export async function runsKeptFromSlot(): Promise<ReadonlySet<string>> {
+  const config = await loadAdmissionConfig();
+  return getDatabase().withTransaction(
+    async query => {
+      const live = await readLiveAdmissionRuns(query);
+      const slots = new Map<
+        string,
+        Pick<ResourceSlotOccupancy, 'capacity' | 'holders' | 'waiters'>
+      >();
+      const kept = new Set<string>();
+      for (const { id, status, metadata, resource_key: resource } of live) {
+        if (status !== 'paused' || resource === null || !readCapacityWait(metadata)) continue;
+        let slot = slots.get(resource);
+        if (slot === undefined) {
+          const { capacity } = await readResourceSlotForAdmission(query, config, resource);
+          const holders = await liveResourceSlotHolders(query, resource, { readOnly: true });
+          const holding = new Set(holders.flatMap(({ kind, id }) => (kind === 'run' ? [id] : [])));
+          slot = { capacity, holders, waiters: resourceWaiters(live, resource, holding) };
+          slots.set(resource, slot);
+        }
+        if (resumeRunHolder(slot, { id, status, metadata })) kept.add(id);
+      }
+      return kept;
+    },
+    { readOnly: true }
+  );
 }
 
 interface HolderRow {

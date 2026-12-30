@@ -9,6 +9,7 @@
  * REST API can use it. This module is the public entry; each resource kind has its own
  * validator in `validator/`.
  */
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import {
   NoDefaultProviderError,
   type ProviderRegistry,
@@ -206,7 +207,7 @@ function resolveInvocations(
     ({ node, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
-          const error = new NoDefaultProviderError(validation.providers);
+          const error = new NoDefaultProviderError(getArchonConfigPath(), validation.providers);
           validation.issues.push(missingProviderIssue(node.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
           // A warning, not an error: a workflow may be written before its provider is
