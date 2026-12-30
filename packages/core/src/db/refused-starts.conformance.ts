@@ -93,15 +93,6 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         state: 'replaced',
         by: step.id,
       });
-      // Nor when the end was not stored, and the read works it out.
-      await harness.db.query(
-        "UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', replaced_at = NULL WHERE receipt_id = $1",
-        [receiptId]
-      );
-      expect(await standing(harness, receiptId, itemId)).toEqual({
-        state: 'moved_on',
-        runId: step.id,
-      });
     }));
 
   test('resuming a run the refusal saw moves it on', () =>

@@ -442,12 +442,11 @@ const refusedStartItemSchema = z
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once that stop no
      * longer shows it. When the binding itself cannot start, `binding` names the file, why and the
-     * fix. While a stop on its item is listed, it shows on that stop
-     * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
-     * than a sibling start of the same end closes it. One a timer made (`timer`) is closed by the
-     * next start of its rule, refused or not, on an item and on none. Any other that names no item
-     * (`itemKey` null) is shown by itself, until it is retried or an operator withdraws it
-     * (`startWithdraw`), which no start on an item is.
+     * fix. While a stop on its item is listed, it shows on that stop (`refusedStarts`) instead.
+     * `pausedAt` is when it was refused. A run on the item other than a sibling start of the same
+     * end closes it. One a timer made (`timer`) is closed by the next start of its rule, on an item
+     * and on none. Any other that names no item (`itemKey` null) is shown by itself, until it is
+     * retried or an operator withdraws it (`startWithdraw`), which no start on an item is.
      */
     start: refusedStartSchema,
     /**

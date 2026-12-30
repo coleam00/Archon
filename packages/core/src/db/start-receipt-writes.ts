@@ -39,7 +39,7 @@ import {
   recordRefusedHandoffStops,
 } from './item-stops';
 import { keepMessage, settleKeptMessages } from './kept-messages';
-import { recordRefusalRunsSeen } from './refused-starts';
+import { recordRefusalFacts } from './refused-starts';
 import { closeRefusalsReplacedByStart } from './replaced-starts';
 import { firstReceiptOf, retryingReceiptSql } from './retry-chain';
 import { openRestarts } from './run-repairs';
@@ -469,8 +469,8 @@ export async function insertStartReceipt(
     projects?.get(bindingId)?.id ??
     (await projectWithoutFolder(query, recorded.receipt, bindingId));
   await insertStarts(query, recorded, startIds, projectId);
-  await insertEvaluatedBindings(query, recorded, startIds, projectId);
   await closeRefusalsReplacedByStart(query, recorded.receipt.id);
+  await insertEvaluatedBindings(query, recorded, startIds, projectId);
   await keepRefusedMessage(query, recorded, keep);
   return { receiptId: recorded.receipt.id, replay: false };
 }
@@ -563,7 +563,7 @@ async function insertEvaluatedBindings(
         await projectId(evaluated.bindingId),
       ]
     );
-    await recordRefusalRunsSeen(query, {
+    await recordRefusalFacts(query, {
       receiptId: recorded.receipt.id,
       bindingId: evaluated.bindingId,
     });

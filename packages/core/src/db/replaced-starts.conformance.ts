@@ -239,7 +239,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       expect((await stateOf(harness, start)).status).toBe('refused');
     }));
 
-  test.each([{ item: undefined }, { item: 'pr-1' }])(
+  test.each<{ item: string | undefined }>([{ item: undefined }, { item: 'pr-1' }])(
     'a timer refused on every tick shows its newest alone, and each older tick names the next (item: $item)',
     ({ item }) =>
       withHarness(async harness => {
@@ -289,7 +289,10 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         ASKS_SETTLED_SOURCE_ACTOR,
       ].entries())
         starts.push(
-          await refused(harness, { minute, actor: source && { source, id: randomUUID() } })
+          await refused(harness, {
+            minute,
+            actor: source === null ? null : { source, id: randomUUID() },
+          })
         );
       await received(harness.store, { minute: 9 });
       expect(await listed(harness)).toEqual(starts.sort());
@@ -349,6 +352,12 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       const onItem = await refused(harness, { item: 'pr-1' });
       const step = await createOnItem(harness, 'build', 'pr-1');
       await forgetEnd(onItem);
+      // At the very time of the refusal: no clock tells them apart.
+      await db.query(
+        `UPDATE remote_agent_workflow_runs SET started_at = (SELECT updated_at
+           FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1) WHERE id = $2`,
+        [onItem, step]
+      );
       expect(await standing(harness, onItem, itemId)).toEqual({ state: 'moved_on', runId: step });
 
       const tick = await refused(harness, { minute: 1, actor: TIMER });

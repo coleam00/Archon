@@ -158,11 +158,9 @@ async function insertRunRow(
   origin: WorkflowRunOrigin,
   itemId: string | null
 ): Promise<WorkflowRunRow> {
-  // The run id is a UUID wherever it is read: resource admission validates it as one
-  // (`preparedRunShape`), and every caller-side handle — `workflow get`, `resume`,
-  // `--item` — is that value. A caller may reserve it (`prepareWorkflowSource`); otherwise
-  // the store generates it here rather than leaving the table's legacy hex default in
-  // place, which would produce a run no admission accepts.
+  // The run id is a UUID wherever it is read (`preparedRunShape`). A caller may reserve it
+  // (`prepareWorkflowSource`); otherwise it is generated here, since no admission accepts a run
+  // with the table's legacy hex default.
   const result = await query<WorkflowRunRow>(
     `INSERT INTO remote_agent_workflow_runs
        (workflow_name, conversation_id, codebase_id, user_message, metadata, working_path, parent_conversation_id, user_id, parent_run_id, adopted_from_run_id, origin, item_id, id)

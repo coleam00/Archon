@@ -11,7 +11,7 @@
  * more, such as after a later step moved the item past that run or once the run was deleted.
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`: the
- * write that records a refusal copies the runs on its item (`recordRefusalRunsSeen`), and the
+ * write that records a refusal copies the runs on its item (`recordRefusalFacts`), and the
  * refusal stops the item until work it did not see starts there (`laterWorkOn`).
  */
 import { createHash } from 'node:crypto';
@@ -42,6 +42,7 @@ import { causingRunOf, stopShowsRefusal } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import {
+  closeRefusalsReplacedByStart,
   laterStartOf,
   laterWorkOn,
   OPEN_REFUSAL,
@@ -108,18 +109,17 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   const starts: StoredRefusedStart[] = [];
   const rows = (await query<RefusedStartRow>(refusedStartBindingsSql)).rows;
   const entries = await messageEntries(query, rows);
-  for (const row of rows) {
-    const messages = entries.get(row) ?? null;
-    if (messages === null) {
-      // A message on no item shows only as its entry.
-      if (row.item_key === null && refusalRedelivers(storedRefusal(row.refusal))) continue;
-      if ((await laterStartOf(query, row)) !== null) continue;
-    }
+  // A message its source refused on no item shows only as its entry.
+  const shown = rows.filter(
+    row =>
+      row.item_key !== null || entries.has(row) || !refusalRedelivers(storedRefusal(row.refusal))
+  );
+  for (const row of shown) {
+    if ((await laterStartOf(query, row)) !== null) continue;
     const read = await storedRefusedStart(query, row);
-    if (read === null) continue;
-    const { start, causing } = read;
-    if (await stopShowsRefusal(query, start, causing)) continue;
-    starts.push(messages === null ? start : messagesStart(start, messages));
+    if (read === null || (await stopShowsRefusal(query, read.start, read.causing))) continue;
+    const messages = entries.get(row);
+    starts.push(messages === undefined ? read.start : messagesStart(read.start, messages));
   }
   return starts;
 }
@@ -330,9 +330,10 @@ async function storedRefusedStart(
  * made. The refusal may come before its item row exists, or before its project is resolved,
  * so it copies the runs of every item with its key: run ids are unique, so another project's
  * runs never match one on this item. One on no item saw none, and the mark says only that this
- * binary's rule for it applies (`laterStartOf`). A binding row with no refusal records nothing.
+ * binary's rule for it applies (`laterStartOf`). Then close it when a later start of its timer or
+ * restarted run was recorded already. A binding row with no refusal records nothing.
  */
-export async function recordRefusalRunsSeen(
+export async function recordRefusalFacts(
   query: TransactionQuery,
   { receiptId, bindingId }: { receiptId: string; bindingId: string }
 ): Promise<void> {
@@ -357,6 +358,7 @@ export async function recordRefusalRunsSeen(
     'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = TRUE WHERE receipt_id = $1 AND binding_id = $2',
     [receiptId, bindingId]
   );
+  await closeRefusalsReplacedByStart(query, receiptId);
 }
 
 /**
