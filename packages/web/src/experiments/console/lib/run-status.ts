@@ -180,7 +180,7 @@ export function operatorPauseHint(run: Run): string | null {
   const proof = byProof == null ? '' : ` (${byProof})`;
   const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
-    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes finish.`;
+    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
   return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 

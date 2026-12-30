@@ -33,6 +33,7 @@ import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
 type InstanceUsage = Pick<
@@ -58,6 +59,8 @@ export interface ComposeInstanceScope {
   resumeSnapshot: DagResumeSnapshot;
   /** The run's unknown outcomes, read once for the pass (`readUnknownOutcomes`). */
   unknownOutcomes: readonly UnknownOutcome[];
+  /** Which failed instances the pass keeps (`readFanOutPass`). */
+  pass: FanOutPass;
   definition: ResolvedWorkflow;
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
 }
@@ -456,10 +459,32 @@ function absorbedUnknownOutcome(
 }
 
 /**
- * Execute one composed fan-out instance: thread it whole when it already completed,
- * otherwise run the composed body via runLayers in its own context, threading inner
- * nodes that already completed. The authored node ids remain ordinary DAG ids inside
- * that isolated execution context.
+ * The recorded failure of an instance this pass keeps failed (`readFanOutPass`).
+ * Its spend is already in the run's rows, so the outcome carries none.
+ */
+function keptFailure(
+  scope: ComposeInstanceScope,
+  scopeName: string,
+  ordinal: number
+): ComposeInstanceOutcome | undefined {
+  const lifecycle = scope.resumeSnapshot.unfinishedInvocations?.get(
+    nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
+  )?.lifecycle;
+  if (lifecycle?.status !== 'failed' || !scope.pass.keepsFailure(ordinal)) return undefined;
+  const { error, providerFailure } = lifecycle;
+  return {
+    status: 'failed',
+    output: '',
+    error,
+    ...(providerFailure !== undefined ? { providerFailure } : {}),
+  };
+}
+
+/**
+ * Execute one composed fan-out instance: thread it whole when it already completed, or
+ * failed and the pass keeps that, otherwise run the composed body via
+ * runLayers in its own context, threading inner nodes that already completed. The authored
+ * node ids remain ordinary DAG ids inside that isolated execution context.
  */
 export async function runComposeInstance(
   scope: ComposeInstanceScope,
@@ -501,8 +526,10 @@ export async function runComposeInstance(
   if (prior !== undefined) return threadedOutcome(prior);
 
   const stepNamePrefix = `${scopeName}__`;
-  const absorbed = absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
-  if (absorbed !== undefined) return absorbed;
+  const settled =
+    keptFailure(scope, scopeName, snapshot.ordinal) ??
+    absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
+  if (settled !== undefined) return settled;
   const threaded = threadCompletedInnerNodes(expanded.nodes, priorOutputs, stepNamePrefix);
   let priorUsage: InstanceRun['priorUsage'];
   try {
