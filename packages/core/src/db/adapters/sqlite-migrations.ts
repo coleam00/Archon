@@ -8,7 +8,7 @@ import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
-import { addOpenFailuresIndex } from './open-failures-index';
+import { addOpenFailureIndexes } from './open-failures-index';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -168,7 +168,7 @@ const sqliteMigrations: readonly Migration[] = [
     kind: 'tolerated',
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_open_failures_index_failed',
-    apply: addOpenFailuresIndex,
+    apply: addOpenFailureIndexes,
   },
   {
     kind: 'tolerated',

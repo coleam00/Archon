@@ -24,6 +24,7 @@ import {
   RUN_FAILED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -106,13 +107,13 @@ const itemIdOf = async ({ store }: Harness, runId: string): Promise<string> =>
 
 /**
  * Prepare the accepted restart `receiptId` as run launch: a new run of the failed run's workflow
- * on its item, recorded as `runRestart` records it. A `continue` hand-off records the run that
+ * on its item, or on none, recorded as `runRestart` records it. A `continue` hand-off records the run that
  * handed the checkout on as the one it continues; any other restart supersedes the failed run.
  */
-async function prepareRestart(
+export async function prepareRestart(
   harness: Harness,
   receiptId: string,
-  key: string,
+  key: string | undefined,
   { of, handedOnBy, observes = false }: { of: string; handedOnBy?: string; observes?: boolean }
 ) {
   const { launch } = resourceStartFixtures(CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID);
@@ -126,7 +127,7 @@ async function prepareRestart(
       run: {
         ...prepared.run,
         workflow_name: 'build',
-        item_key: key,
+        ...(key === undefined ? {} : { item_key: key }),
         adopted_from_run_id: handedOnBy ?? of,
         metadata: {
           ...observesItemMetadata({ observes }),
@@ -709,13 +710,15 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
     const other = await fail(harness, 'step', 'elsewhere');
     const ids = (runs: Awaited<ReturnType<typeof store.listStoppedItemRuns>>) =>
       runs.map(run => ('type' in run ? run.runId : run.id));
+    const failures = async (scope?: StoppedItemRunsScope) =>
+      (await store.listRunFailures(scope)).map(read => ('type' in read ? read.runId : read.run.id));
     const item = { runs: [], items: [await itemIdOf(harness, step)] };
     expect(ids(await store.listStoppedItemRuns())).toEqual([step, other]);
     expect(ids(await store.listStoppedItemRuns(item))).toEqual([step]);
     expect(ids(await store.listStoppedItemRuns({ runs: [step], items: [] }))).toEqual([step]);
-    expect(ids(await store.listRunFailures())).toEqual([observer]);
-    expect(ids(await store.listRunFailures(item))).toEqual([observer]);
-    expect(ids(await store.listRunFailures({ runs: [observer], items: [] }))).toEqual([observer]);
-    expect(await store.listRunFailures({ runs: [], items: [] })).toEqual([]);
+    expect(await failures()).toEqual([observer]);
+    expect(await failures(item)).toEqual([observer]);
+    expect(await failures({ runs: [observer], items: [] })).toEqual([observer]);
+    expect(await failures({ runs: [], items: [] })).toEqual([]);
   });
 }

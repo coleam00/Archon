@@ -46,7 +46,8 @@ export interface FireFlagOptions {
 
 /** What a fire names: a binding file, or a registered rule still to be found. */
 type FireTarget =
-  | { kind: 'file'; file: string }
+  /** `asTimer`: the fire is spelled as an installed timer's job spells it (`timerProgramArguments`). */
+  | { kind: 'file'; file: string; asTimer: boolean }
   | { kind: 'rule'; name: RuleName; project: string | undefined };
 
 /** What a fire's flags say before anything is looked up or recorded. */
@@ -80,8 +81,9 @@ export async function loadFireConfig(path: string): Promise<TriggerConfig> {
  * What a fire names, and the run config layer it gives, if any; undefined when it names nothing.
  *
  * `--config` used to be the name of `--binding`, and an installed timer's job still spells it
- * that way, so a fire that gives `--config` alone reads it as the binding and says so once on
- * stderr: breaking every timer on upgrade is not worth the tidy name. Beside `--binding` or
+ * that way, so a fire that gives `--config` alone reads it as the binding, as that timer's
+ * (`asTimer`), and says so once on stderr: a job that said more would make every installed timer
+ * need a reinstall. Beside `--binding` or
  * `--rule` it is the run config layer.
  */
 function fireTarget(
@@ -94,12 +96,13 @@ function fireTarget(
   }
   if (project !== undefined)
     throw new Error('--project says where --rule is registered; a binding file names its own.');
-  if (binding !== undefined) return { target: { kind: 'file', file: binding }, layer: config };
+  if (binding !== undefined)
+    return { target: { kind: 'file', file: binding, asTimer: false }, layer: config };
   if (config === undefined) return undefined;
   process.stderr.write(
-    `Reading --config '${config}' as the binding file, as an installed timer writes it. Pass it as --binding; --config now names a run config layer.\n`
+    `Reading --config '${config}' as the binding file, as an installed timer's job names it: a start from a file with a schedule is recorded as its timer's. For a fire by hand, pass it as --binding.\n`
   );
-  return { target: { kind: 'file', file: config }, layer: undefined };
+  return { target: { kind: 'file', file: config, asTimer: true }, layer: undefined };
 }
 
 function ruleName(spec: string): RuleName {

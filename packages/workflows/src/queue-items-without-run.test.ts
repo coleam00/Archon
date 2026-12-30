@@ -402,7 +402,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   });
   const itemOf = async (run: WorkflowRun) => {
     const [item] = await runFailedItems({
-      listRunFailures: async () => [run],
+      listRunFailures: async () => [{ run }],
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
@@ -412,7 +412,6 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
       getWorkflowRunItemIds: async () => [],
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
@@ -565,7 +564,7 @@ describe('a launch failure on a merged item', () => {
     runsById: Record<string, WorkflowRun> = sourceRuns
   ) =>
     runFailedItems({
-      listRunFailures: async () => runs,
+      listRunFailures: async () => runs.map(run => ({ run })),
       listEventsForRuns: async () => new Map(),
       getItem: async () => ({ id: 'item-1', projectKey: 'acme/web', key: 'pr-7' }),
       getItemPriority: async () => null,
@@ -575,7 +574,6 @@ describe('a launch failure on a merged item', () => {
       listItemLinks: async () => [],
       getItemMerge,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
       getWorkflowRunItemIds: async () => [],
     });
 

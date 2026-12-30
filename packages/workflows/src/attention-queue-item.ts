@@ -3,7 +3,7 @@
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
 import { unmetHoldSchema } from './schemas/hold';
-import { reportedOpenRestartSchema } from './schemas/start-acceptance';
+import { runTimerSchema } from './schemas/item-role';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -375,9 +375,21 @@ const runFailedItemSchema = z
   .object({
     kind: z.literal('run_failed'),
     ...itemBase,
-    /** The failed run; `pausedAt` is when it ended. */
+    /** The failed run, for a timer its newest; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
+    /**
+     * Set when the entry is a timer's failures on no item, one included: the pair that names the
+     * timer, how many of its failures are open, and when the first and the newest of them ended.
+     * A failure whose restart or resume waits or runs is not counted while it does.
+     */
+    timer: runTimerSchema
+      .extend({
+        count: z.number().int().positive(),
+        firstFailedAt: z.string(),
+        lastFailedAt: z.string(),
+      })
+      .optional(),
     /**
      * Where the run is started again (`restartFrom`): from its record with
      * `workflow restart`, or, for a run on a pull request's head, from its binding.
@@ -390,17 +402,11 @@ const runFailedItemSchema = z
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
-    /**
-     * The restart of the run that waits or runs now (`openRestarts`); absent when none does, and
-     * for a run on an item, which is not listed then. While it is set, restarting the run again
-     * answers with this one.
-     */
-    openRestart: reportedOpenRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
     description:
-      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its resume (`runResume`) or abandon (`runAbandon`) closes it. On an item, so does a later step that completes, or a restart of it that completes, and it is not listed while such a restart waits or runs; the item's end or merge closes one that did not fail at launch. On no item, a later run of its workflow in the same project closes it as it starts.",
+      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them.",
   });
 
 const refusedStartItemSchema = z

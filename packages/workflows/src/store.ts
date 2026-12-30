@@ -58,7 +58,7 @@ import type { IRunResumeStore } from './store/resume-store';
 import type { IConversationResetStore } from './store/conversation-reset-store';
 import type { IProjectStore } from './store/projects';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
-import type { StoppedItemRunsScope } from './store/stopped-items';
+import type { RunFailure, StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
@@ -449,10 +449,10 @@ export interface IWorkflowStore
   /**
    * The failed top-level runs whose failure no stop shows (`runFailureListed`), oldest first, while
    * no resume is scheduled: one on an item by the rule for a failed step above, one on no item until
-   * a later run of the same work starts. An unknown outcome is a stop, not listed here. With
-   * `scope`, only those it covers. A store without items has none.
+   * the same work completes or a person closes it, a timer's as one entry (`RunFailure`). An unknown
+   * outcome is a stop, not listed here. With `scope`, only those it covers. A store without items has none.
    */
-  listRunFailures(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
+  listRunFailures(scope?: StoppedItemRunsScope): Promise<AttentionRead<RunFailure>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

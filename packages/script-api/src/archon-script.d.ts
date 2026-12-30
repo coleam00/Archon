@@ -2763,6 +2763,10 @@ declare module 'archon:script' {
       } | {
         readonly kind: 'operator_start';
       } | {
+        readonly kind: 'timer';
+        readonly receiptId: string;
+        readonly sourceInstanceId: string;
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -3630,14 +3634,15 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeAfterFix?: true;
       };
+      readonly timer?: {
+        readonly sourceInstanceId: string;
+        readonly bindingId: string;
+        readonly count: number;
+        readonly firstFailedAt: string;
+        readonly lastFailedAt: string;
+      };
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
-      readonly openRestart?: {
-        readonly status: 'admitted' | 'queued' | 'pending';
-        readonly runId: string | null;
-        readonly receiptId: string;
-        readonly withdrawCommand?: string;
-      };
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4464,6 +4469,10 @@ declare module 'archon:script' {
           readonly runId: string;
         } | {
           readonly kind: 'operator_start';
+        } | {
+          readonly kind: 'timer';
+          readonly receiptId: string;
+          readonly sourceInstanceId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
@@ -5300,14 +5309,15 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeAfterFix?: true;
         };
+        readonly timer?: {
+          readonly sourceInstanceId: string;
+          readonly bindingId: string;
+          readonly count: number;
+          readonly firstFailedAt: string;
+          readonly lastFailedAt: string;
+        };
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
-        readonly openRestart?: {
-          readonly status: 'admitted' | 'queued' | 'pending';
-          readonly runId: string | null;
-          readonly receiptId: string;
-          readonly withdrawCommand?: string;
-        };
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

@@ -26,7 +26,7 @@ export async function simulateFire(
   const { nodePath } = readCallingNode(runId, env);
   const listed =
     target.kind === 'file'
-      ? target
+      ? { kind: target.kind, file: target.file }
       : {
           kind: target.kind,
           pack: packOf(target.name, { pack: readCallingPack(runId, env) }),

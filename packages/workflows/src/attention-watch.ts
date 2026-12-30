@@ -702,8 +702,8 @@ export async function watchAttentionQueue(
 
   /**
    * Whether the tail reaching the head reads what commits no event: first, then after the
-   * attention signal moved or while delivered runs are not yet read; on every tick for a store
-   * with no signal. The pending runs matter because a move can be consumed by a read that ran
+   * attention signal moved, while delivered runs are not yet read or when an owed sweep is due; on
+   * every tick for a store with no signal. The pending runs matter because a move can be consumed by a read that ran
    * before the event that caused it committed: that read cannot see the run, and the next page
    * delivers it with no move left. The flag clears before the read, so a move during it is kept
    * for the next.

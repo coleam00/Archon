@@ -11563,6 +11563,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'timer';
+          receiptId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'receipt';
           receiptId: string;
           sourceInstanceId: string;
@@ -13281,7 +13287,7 @@ export interface components {
       restartOf?: string;
       retryable: boolean;
     };
-    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its resume (`runResume`) or abandon (`runAbandon`) closes it. On an item, so does a later step that completes, or a restart of it that completes, and it is not listed while such a restart waits or runs; the item's end or merge closes one that did not fail at launch. On no item, a later run of its workflow in the same project closes it as it starts. */
+    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
     AttentionQueueRunFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13317,16 +13323,16 @@ export interface components {
         /** @enum {boolean} */
         resumeAfterFix?: true;
       };
+      timer?: {
+        sourceInstanceId: string;
+        bindingId: string;
+        count: number;
+        firstFailedAt: string;
+        lastFailedAt: string;
+      };
       /** @enum {string} */
       restart: 'record' | 'binding';
       resumable: boolean;
-      openRestart?: {
-        /** @enum {string} */
-        status: 'admitted' | 'queued' | 'pending';
-        runId: string | null;
-        receiptId: string;
-        withdrawCommand?: string;
-      };
     };
     /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. */
     AttentionQueueRefusedStartItem: {
@@ -22049,6 +22055,12 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'receipt';
               receiptId: string;
               sourceInstanceId: string;
@@ -23234,6 +23246,12 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
             }
           | {
               /** @enum {string} */

@@ -86,7 +86,7 @@ archon trigger fire --binding refresh.json
 archon trigger schedule install --config refresh.json
 ```
 
-`trigger schedule status` and `trigger schedule remove` take the same `--config`.
+`trigger schedule status` and `trigger schedule remove` take the same `--config`. Use `--binding` for a fire by hand: `trigger fire --config refresh.json` is how the timer's own job fires, so Archon counts it as [a run of the timer](#what-a-timer-needs).
 
 ### At a time of day
 
@@ -150,7 +150,7 @@ archon trigger fire --rule mornings/weekday-8 --project acme/widgets
 - The clock's `overlap` must be `queue`. It fires its successor while it still runs, and `skip` would drop that start.
 - The [delivery id](#fire-a-rule-from-a-script) makes each morning start once, also when you resume a failed `start`.
 - To end the chain, abandon the waiting run. To begin again, fire the clock without a delivery id, as above: the id of an abandoned run starts nothing, although the reply says `admitted`.
-- Let the clock only start other workflows. When it fails after it has started its successor, attention does not show it.
+- Let the clock only start other workflows. When it fails, attention lists that run until you resume, restart or abandon it: the next morning does not close it.
 - It needs a [waker](/guides/starts/#who-starts-the-work). If none runs at 8, the work starts when one does.
 
 ### Rules without a timer
@@ -216,6 +216,8 @@ archon trigger remove report-failed-build       # by binding id
 
 ## What a timer needs
 
+- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. With `trigger fire --binding`, each failure is an entry that you close yourself.
+- To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
 - Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.
 - Windows takes whole minutes, so `intervalSeconds` must be a multiple of 60.
@@ -241,7 +243,7 @@ archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --in
 
 - In a run, the name means the pack of the node's own workflow, and the project of the run. Write `<pack>/<rule>` for a rule of another pack. An installed pack is `<owner>.<name>` there, but its own scripts leave that out.
 - `--project` names a project that `archon project list` shows. `pack bindings` does not register one: run `archon project add --path .` in the checkout first.
-- The rule must be [registered](#register-a-packs-rules). A timer counts only while it is installed, so add `--schedule`. Where Archon cannot install timers, as in most containers, fire the timer's file with `--binding`.
+- The rule must be [registered](#register-a-packs-rules). A timer counts only while it is installed, so add `--schedule`. Where Archon cannot install timers, as in most containers, fire the timer's file by hand with `--binding`, or let [your own scheduler](#what-a-timer-needs) run it.
 - No match, or more than one, is refused with the files that were found. A rule for several outcomes or options has a file for each: fire the one you mean with `--binding`.
 - A rule that starts from an event cannot be fired.
 - `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.

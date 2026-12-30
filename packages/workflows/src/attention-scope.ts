@@ -65,8 +65,9 @@ export async function stoppedRunsScope(
 /**
  * The schedule of one watch's reads of the items no run holds: whole once per sweep interval,
  * scoped otherwise. The snapshot it starts after was a whole read. A run noted by `noteEvents`
- * stays pending until a read succeeds, so a read that throws keeps it for the next, and a watch
- * reads while any is pending (`pending`). The sweep logs what it cost at info, not debug: it is the one read
+ * stays pending until a read succeeds, so a read that throws keeps it for the next. A scoped read
+ * can miss the change that caused it, so it leaves a sweep owed, also when nothing changes again.
+ * A watch reads while a run is pending or an owed sweep is due (`pending`). The sweep logs what it cost at info, not debug: it is the one read
  * left that grows with history, and its cost on a real install decides whether to bound it.
  */
 export function stoppedReadSchedule(): {
@@ -76,21 +77,26 @@ export function stoppedReadSchedule(): {
 } {
   const changed = new Set<string>();
   let lastWholeAt = Date.now();
+  let sweepOwed = false;
+  const sweepDue = (): boolean => Date.now() - lastWholeAt >= SWEEP_INTERVAL_MS;
   return {
     noteEvents: runIds => {
       for (const runId of runIds) changed.add(runId);
     },
-    pending: () => changed.size > 0,
+    pending: () => changed.size > 0 || (sweepOwed && sweepDue()),
     read: async (shown, read) => {
-      const startedAt = Date.now();
-      if (startedAt - lastWholeAt < SWEEP_INTERVAL_MS) await read({ shown, changed: [...changed] });
-      else {
+      if (sweepDue()) {
+        const startedAt = Date.now();
         const stops = await read();
         lastWholeAt = startedAt;
+        sweepOwed = false;
         getLog().info(
           { durationMs: Date.now() - startedAt, stops },
           'workflow.attention_watch_sweep_completed'
         );
+      } else {
+        await read({ shown, changed: [...changed] });
+        sweepOwed = true;
       }
       changed.clear();
     },
