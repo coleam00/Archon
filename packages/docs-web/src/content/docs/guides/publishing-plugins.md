@@ -61,7 +61,7 @@ archon plugin add .
 archon workflow run --workflow <you>/hello-pack:hello --project hello-pack
 ```
 
-The installed pack stays as it is while you edit the folder. `archon plugin update <you>/hello-pack` installs your changes, committed or not.
+The installed pack stays as it is while you edit the folder. `archon plugin update <you>/hello-pack` installs your changes, committed or not. Files Git ignores are left out, as they are from the published pack, so a workflow that needs a generated file finds it only when Git does not ignore it. Outside a repository, the folder's own `.gitignore` files decide.
 
 Add a `README.md` that says what the pack needs and what it does. Then publish it, remove the copy you installed from the folder, and install the pack yourself as anyone else would:
 

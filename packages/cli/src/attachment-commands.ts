@@ -66,13 +66,13 @@ export const attachmentCommands = {
     add: {
       args: '<folder|owner/repo[/path][@tag]>',
       description:
-        'Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),\nor a workflow pack from a folder on this machine, as the folder is now. A folder that exists\nis taken before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest',
+        "Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),\nor a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are\nleft out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken\nbefore a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest",
       prints: 'the version and the files or workflows it installed',
     },
     update: {
       args: '<id>[@tag]',
       description:
-        'Reinstall an installed plugin at a tag, or its latest release or default branch;\na pack from a folder, as the folder is now',
+        'Reinstall an installed plugin at a tag, or its latest release or default branch;\na pack from a folder, as the folder is now, without the files Git ignores',
       prints: 'the versions and the files or workflows it installed',
       deletes: 'the files of the previous version',
     },

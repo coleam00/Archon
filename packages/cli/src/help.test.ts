@@ -1506,10 +1506,11 @@ Commands:
                              It never starts the plugin, so a pass does not prove that it runs
   plugin add <folder|owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
-                             or a workflow pack from a folder on this machine, as the folder is now. A folder that exists
-                             is taken before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
+                             or a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are
+                             left out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken
+                             before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
-                             a pack from a folder, as the folder is now
+                             a pack from a folder, as the folder is now, without the files Git ignores
   plugin remove <id>         Delete the files an installed plugin wrote
   plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
   plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
