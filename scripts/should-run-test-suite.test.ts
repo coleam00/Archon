@@ -113,6 +113,7 @@ describe('test-suite change decision', () => {
     'packages/docs-web/src/content/docs/reference/commands.md',
     'packages/docs-web/src/content/docs/guides/triggers.md',
     'packages/docs-web/src/content/docs/guides/event-sources.md',
+    'packages/docs-web/src/content/docs/guides/asks.md',
     'packages/docs-web/src/content/docs/guides/items-and-stages.md',
     'packages/docs-web/src/content/docs/reference/security.md',
     'packages/docs-web/src/content/docs/reference/workflow-language.md',

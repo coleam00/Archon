@@ -13,7 +13,7 @@ A `wait:` node pauses the run. A paused run holds no process and no agent sessio
 
 **Every output from before the wait is as old as the wait.** Read again after it what others can change, such as open alerts or the state of a branch.
 
-A run on an item can often do better than pause: end, and leave its question or wait on the item, so that the answer starts the next run. See [Items and stages](/guides/items-and-stages/).
+A run on an item can often do better than pause: end, and leave its question or wait on the item, so that the answer starts the next run. See [asks](/guides/asks/) and [waiting for an event](/guides/items-and-stages/#wait-for-something-outside).
 
 ## Ask an operator
 

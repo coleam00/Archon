@@ -206,4 +206,4 @@ nodes:
       form: approval
 ```
 
-Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as asks is usually better: see [items and stages](/guides/items-and-stages/).
+Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as [asks](/guides/asks/) is usually better.
