@@ -427,6 +427,18 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     });
   });
 
+  test('shortens a long error of a run without a terminal record, and says where the rest is', async () => {
+    const run = failedRun('unhandled_error', kept);
+    const error = `exit 3\n${'x'.repeat(5000)}\nfix it: run setup first`;
+    const text = attentionItemWithoutRunLines(
+      await itemOf({ ...run, metadata: { ...run.metadata, error } })
+    )[0];
+    expect(text).toStartWith('build failed: exit 3 xxx');
+    expect(text).toContain('characters left out; all of it: archon workflow get run-9]');
+    expect(text).toEndWith('fix it: run setup first');
+    expect(text!.length).toBeLessThan(800);
+  });
+
   test('is not marked once its files are retired, nor for another stop reason', async () => {
     const retired = { ...kept, files_retired_at: new Date('2026-12-15T00:00:00.000Z') };
     expect(await failedOf(failedRun('checkout_off_branch', retired))).toEqual({ error: 'boom' });

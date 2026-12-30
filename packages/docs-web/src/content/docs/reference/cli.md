@@ -45,6 +45,7 @@ The exit code says what happened:
 - `--help` lists each `code` with its meaning. Some refusals carry more fields, such as `candidates` when a project's name is not unique.
 - A command can have more codes, such as 3 when a `--timeout` passed. `state`, `metrics`, `forge` and `chat` give 2 a meaning of their own. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
 - Test the exit code, not `ok`: reads such as `workflow get` and `workflow runs` print the data without it.
+- The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
 
