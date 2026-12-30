@@ -72,6 +72,13 @@ export interface IStartWithdrawalStore {
    */
   withdrawStartBinding(input: BindingWithdrawal): Promise<boolean>;
   /**
+   * The receipts of the messages attention still lists in one entry (`RefusedMessages`) with the
+   * message binding `bindingId` refused on receipt `receiptId`, that one included, received no
+   * later than it. The named message may have left the entry since. Null when that binding
+   * refused no message for a fault on no item, as in a store that lists no refused starts.
+   */
+  refusedMessagesUpTo(message: { receiptId: string; bindingId: string }): Promise<string[] | null>;
+  /**
    * The starts on item `itemId` that were withdrawn, oldest first. A
    * store without items returns none.
    */

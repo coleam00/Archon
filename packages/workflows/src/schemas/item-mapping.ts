@@ -16,21 +16,24 @@ export type ItemMapping = z.infer<typeof itemMappingSchema>;
 /**
  * The item key `mapping` makes of the field's value: text as it is, a finite number in
  * decimal. Anything else, a missing or empty value included, is refused with a reason
- * that names the field, so a start never falls through to no item.
+ * that names the field, so a start never falls through to no item, and `problem` says whether
+ * the field held nothing (`missing`) or a value no key is made of (`unusable`).
  */
 export function mappedItemKey(
   mapping: ItemMapping,
   value: unknown
-): { ok: true; key: string } | { ok: false; reason: string } {
+): { ok: true; key: string } | { ok: false; reason: string; problem: 'missing' | 'unusable' } {
   const field = `field '${mapping.field}'`;
-  if (value === undefined || value === null) return { ok: false, reason: `${field} is missing` };
-  if (value === '') return { ok: false, reason: `${field} is empty` };
+  if (value === undefined || value === null)
+    return { ok: false, problem: 'missing', reason: `${field} is missing` };
+  if (value === '') return { ok: false, problem: 'unusable', reason: `${field} is empty` };
   if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value)))
-    return { ok: false, reason: `${field} is not text or a number` };
+    return { ok: false, problem: 'unusable', reason: `${field} is not text or a number` };
   const key = `${mapping.prefix ?? ''}${String(value)}`;
   if (!itemKeySchema.safeParse(key).success)
     return {
       ok: false,
+      problem: 'unusable',
       reason: `${field} makes an item key longer than ${String(ITEM_KEY_MAX_LENGTH)} characters`,
     };
   return { ok: true, key };

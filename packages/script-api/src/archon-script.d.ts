@@ -3589,6 +3589,24 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'wake';
         };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
+        };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
@@ -3706,6 +3724,24 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'wake';
         };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
+        };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
@@ -3715,6 +3751,12 @@ declare module 'archon:script' {
         };
         readonly restartOf?: string;
         readonly retryable: boolean;
+      };
+      readonly messages?: {
+        readonly source: string;
+        readonly count: number;
+        readonly firstReceivedAt: string;
+        readonly lastReceivedAt: string;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -5264,6 +5306,24 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'wake';
           };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
+          };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
@@ -5381,6 +5441,24 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'wake';
           };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
+          };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
@@ -5390,6 +5468,12 @@ declare module 'archon:script' {
           };
           readonly restartOf?: string;
           readonly retryable: boolean;
+        };
+        readonly messages?: {
+          readonly source: string;
+          readonly count: number;
+          readonly firstReceivedAt: string;
+          readonly lastReceivedAt: string;
         };
       } | {
         readonly kind: 'preparation_lost';

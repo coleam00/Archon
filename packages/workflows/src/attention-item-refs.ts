@@ -35,7 +35,14 @@ const ITEM_WITHOUT_RUN_REF_FORMS = {
   event_sources: { kind: 'exact', ref: 'event-sources' },
 } as const satisfies Record<ItemWithoutRunKind, RefForm>;
 
-const ALL_REF_FORMS: readonly RefForm[] = Object.values(ITEM_WITHOUT_RUN_REF_FORMS);
+const SECONDARY_ITEM_WITHOUT_RUN_REF_FORMS = {
+  refused_messages: { kind: 'prefix', prefix: 'refused-messages:' },
+} as const satisfies Record<string, RefForm>;
+
+const ALL_REF_FORMS: readonly RefForm[] = [
+  ...Object.values(ITEM_WITHOUT_RUN_REF_FORMS),
+  ...Object.values(SECONDARY_ITEM_WITHOUT_RUN_REF_FORMS),
+];
 
 function stripPrefix(ref: string, prefix: string): string | undefined {
   return ref.startsWith(prefix) && ref.length > prefix.length
@@ -91,9 +98,18 @@ export function runFailedRef(runId: string): string {
 export function timerFailedRef({ sourceInstanceId, bindingId }: RunTimer): string {
   return `${ITEM_WITHOUT_RUN_REF_FORMS.run_failed.prefix}timer:${encodeURIComponent(sourceInstanceId)}:${encodeURIComponent(bindingId)}`;
 }
+
 /** The ref of a refused start no run caused; nothing reads it back. */
 export function refusedStartRef(receiptId: string, bindingId: string): string {
   return `${ITEM_WITHOUT_RUN_REF_FORMS.refused_start.prefix}${receiptId}:${bindingId}`;
+}
+
+/**
+ * The ref of the messages one rule refused for one fault, by the store's key for them. It stays
+ * the same while messages come and go; nothing reads it back.
+ */
+export function refusedMessagesRef(key: string): string {
+  return `${SECONDARY_ITEM_WITHOUT_RUN_REF_FORMS.refused_messages.prefix}${key}`;
 }
 
 /** The ref of a binding preparation whose preparer is gone; nothing reads it back. */
