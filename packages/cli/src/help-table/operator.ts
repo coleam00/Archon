@@ -176,7 +176,8 @@ const triggerCommands: HelpEntry[] = [
       },
       {
         spec: '--delivery-id <key>',
-        description: 'Deduplicate this delivery within the configured source',
+        description:
+          'Deduplicate this delivery within the configured source: a repeat starts nothing, answers\nfor the first start, and fails when that was refused or its run failed or was cancelled',
       },
       { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
       {

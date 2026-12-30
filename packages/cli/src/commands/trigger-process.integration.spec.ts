@@ -291,7 +291,7 @@ describe('trigger durable execution', () => {
         fetch: () => Response.json(items),
       });
       try {
-        const runScript = async (): Promise<void> => {
+        const runScript = async (exits = 0): Promise<void> => {
           const child = Bun.spawn(['sh', cliScript], {
             cwd: projectRoot,
             env: {
@@ -306,7 +306,7 @@ describe('trigger durable execution', () => {
             new Response(child.stdout).text(),
             new Response(child.stderr).text(),
           ]);
-          expect(code, stderr || stdout).toBe(0);
+          expect(code, stderr || stdout).toBe(exits);
         };
         await runScript();
         await runScript();
@@ -338,6 +338,17 @@ describe('trigger durable execution', () => {
         );
         expect(new Set(receipts.map(row => row.delivery_id)).size).toBe(items.length);
         expect(receipts).toHaveLength(items.length);
+        // A refused order does not stop the orders after it, and fails the script.
+        config.sourceInstanceId = 'refused-orders';
+        config.binding.launch.workflowName = 'missing';
+        writeFileSync(configPath, JSON.stringify(config));
+        await runScript(1);
+        expect(
+          readRows(
+            archonHome,
+            "SELECT id FROM remote_agent_start_receipts WHERE source_instance_id='refused-orders'"
+          )
+        ).toHaveLength(items.length);
       } finally {
         for (const run of readRows<RunRow>(
           join(archonHome, 'archon.db'),
@@ -347,7 +358,7 @@ describe('trigger durable execution', () => {
         await server.stop(true);
       }
     },
-    30_000
+    60_000
   );
 
   test('a signed forge delivery replayed after a policy edit keeps its first binding and runs at drain', async () => {

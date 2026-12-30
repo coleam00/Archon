@@ -182,6 +182,7 @@ export const serializedDeferredNodeUsageDataSchema = serializedNodeDataSchema.pi
   aggregate: true,
   tokens: true,
   cost_usd: true,
+  child_usage: true,
 });
 export type SerializedDeferredNodeUsageEvent = Omit<SerializedNodeEvent, 'event_type' | 'data'> & {
   event_type: typeof DEFERRED_NODE_USAGE_EVENT_TYPE;

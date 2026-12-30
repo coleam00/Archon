@@ -177,7 +177,7 @@ Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":
   not checked: whether the rule is registered in that project, and what its file says; ...
 ```
 
-`trigger.fire` returns `disposition: null` and a `receiptId` that names no receipt. So a script that reads the started run's id from `disposition` takes its path for no id.
+`trigger.fire` returns `disposition: null`, `run: null` and a `receiptId` that names no receipt. So a script that reads the started run's id from `disposition` takes its path for no id.
 
 - **Checked, and refused as in a run:** the options, the `--inputs` file, the form of a `--binding` file, the run config, and the form of each `--model`.
 - **Not checked, and listed as such:** whether a named rule is registered, the rule's user, whether the project directory and the workflow exist, whether the workflow takes the inputs, which item the start is on when the fire does not settle it, whether the delivery id was used before, and whether the start could be prepared and would be admitted. Use [`archon trigger check`](/guides/triggers/) for registered rules.

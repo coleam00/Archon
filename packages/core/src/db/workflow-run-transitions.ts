@@ -24,6 +24,7 @@ import {
   PendingClaimRefusedError,
   RunLimitError,
   type FanOutCancelReason,
+  type RunEndUsage,
   type OperatorPauseRequest,
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
@@ -76,6 +77,7 @@ import {
 import {
   insertTerminalWorkflowEvent,
   observeRunTerminalArtifacts,
+  writeEndUsage,
 } from './workflow-terminal-event';
 import { reportRunTerminal } from './workflow-terminal-telemetry';
 import { listResumableRunsForConversation } from './workflow-run-resume';
@@ -331,7 +333,8 @@ export async function claimPendingWorkflowRun(
  */
 export async function cancelResumableRunsForConversation(
   conversationId: string,
-  assertMayCancel?: (runs: WorkflowRun[]) => void
+  assertMayCancel?: (runs: WorkflowRun[]) => void,
+  usage?: ReadonlyMap<string, RunEndUsage>
 ): Promise<WorkflowRun[]> {
   const dialect = getDialect();
   let cancelledRuns: WorkflowRun[];
@@ -379,6 +382,7 @@ export async function cancelResumableRunsForConversation(
       for (const run of [...resumable].reverse())
         if (run.status !== 'failed') await recordOutlasted(query, run.id);
       for (const run of resumable) {
+        await writeEndUsage(query, normalizeWorkflowRun(run), usage?.get(run.id));
         await insertTerminalWorkflowEvent(
           query,
           {
@@ -619,6 +623,7 @@ export async function cancelWorkflowRun(
         : await query(cancelSql, params);
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
       if (locked?.status !== 'failed') await recordOutlasted(query, id);
+      await writeEndUsage(query, locked && { id, ...locked }, options?.usage);
       const nodeEvent = merged && options?.nodeEvent;
       if (nodeEvent) await insertWorkflowEvent(query, nodeEvent);
       const { step_name, ...data } = event ?? {};
@@ -647,13 +652,15 @@ export async function cancelWorkflowRun(
 
 export async function cancelFanOutRun(
   id: string,
-  reason: FanOutCancelReason
+  reason: FanOutCancelReason,
+  options?: Parameters<IWorkflowStore['cancelFanOutRun']>[2]
 ): Promise<{ cancelled: boolean }> {
   const dialect = getDialect();
-  let result: Awaited<ReturnType<IDatabase['query']>>;
+  let cancelled: boolean;
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
-    result = await getDatabase().withTransaction(async query => {
+    cancelled = await getDatabase().withTransaction(async query => {
+      const locked = await lockedRunRow(query, id);
       const params: unknown[] = [id, JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason })];
       const update = await mergeMetadata(
         { table: 'remote_agent_workflow_runs', id },
@@ -665,30 +672,23 @@ export async function cancelFanOutRun(
         params,
         { query }
       );
-      if ((update.rowCount ?? 0) > 0) {
-        await insertTerminalWorkflowEvent(
-          query,
-          {
-            workflow_run_id: id,
-            event_type: 'workflow_cancelled',
-            data: { reason, cancel_reason: 'fan_out' },
-          },
-          artifacts
-        );
-      }
-      return update;
+      if ((update.rowCount ?? 0) === 0) return false;
+      await writeEndUsage(query, locked && { id, ...locked }, options?.usage);
+      const data = { reason, cancel_reason: 'fan_out' };
+      await insertTerminalWorkflowEvent(
+        query,
+        { workflow_run_id: id, event_type: 'workflow_cancelled', data },
+        artifacts
+      );
+      return true;
     });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, workflowRunId: id, reason }, 'db.workflow_run_fan_out_cancel_failed');
     throw new Error(`Failed to cancel fan-out run: ${err.message}`);
   }
-  const cancelled = (result.rowCount ?? 0) > 0;
-  if (!cancelled) {
-    getLog().info({ workflowRunId: id, reason }, 'db.workflow_run_fan_out_cancel_noop');
-  } else {
-    await reportRunTerminal(id);
-  }
+  if (cancelled) await reportRunTerminal(id);
+  else getLog().info({ workflowRunId: id, reason }, 'db.workflow_run_fan_out_cancel_noop');
   return { cancelled };
 }
 

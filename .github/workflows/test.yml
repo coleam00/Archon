@@ -16,21 +16,22 @@
 #     It skips them when a completed scheduled run already covered the `dev` head; a success or a
 #     failure counts, a cancelled run does not. A failed scheduled run comments on the open issue
 #     titled "Scheduled test suite fails on dev", or opens it (`report-scheduled-failure`).
-#   - To run every job on a branch before it merges, dispatch this workflow on it:
-#     `gh workflow run test.yml --ref <branch>`. The results appear on the branch's pull request.
-#     Add `-f windows-full-suite=true` for the whole suite on Windows too, and
-#     `-f scheduled-tests=true` for the scheduled-only checks.
+#   - To run, before a merge, what a pull request skips, dispatch this workflow on its branch:
+#     `gh workflow run test.yml --ref <branch> -f only-what-pull-requests-skip=true`. That run is
+#     the jobs a pull request leaves to a push to `main`, started at once: the whole suite on
+#     Windows, macOS, Docker, the built binaries and the scheduled-only checks. It leaves out
+#     `static` and the Linux tests, which the pull request's own run covers (a Linux job that run
+#     skipped for its change is covered by the push to `dev`), and `windows-set`, whose files and
+#     checks the whole suite on Windows runs too. Its aggregate has another name than `Test Suite`,
+#     so it never reads as the pull request's result: only both together cover every job.
+#   - A dispatch without the input runs every job, as a push to `main` does.
 name: Test Suite
 
 on:
   workflow_dispatch:
     inputs:
-      windows-full-suite:
-        description: 'Also run the whole suite on Windows, as a push to main does'
-        type: boolean
-        default: false
-      scheduled-tests:
-        description: 'Also run the scheduled-only checks (test files and the Windows schedule tick), as the daily schedule does'
+      only-what-pull-requests-skip:
+        description: 'Leave out the static checks and the Linux tests, which every pull request runs itself'
         type: boolean
         default: false
   push:
@@ -70,7 +71,11 @@ jobs:
     outputs:
       run-tests: ${{ steps.decision.outputs.run-tests }}
       run-workspace-tests: ${{ steps.decision.outputs.run-workspace-tests }}
-      run-full-matrix: ${{ steps.decision.outputs.run-full-matrix }}
+      # `static` starts beside this job, so its `if` reads the input itself. This tells the
+      # aggregate whether it may be skipped; `scripts/test-suite-outcome.test.ts` keeps the two alike.
+      run-static: ${{ !inputs.only-what-pull-requests-skip }}
+      run-windows-set: ${{ steps.decision.outputs.run-windows-set }}
+      run-macos: ${{ steps.decision.outputs.run-macos }}
       run-windows-full-suite: ${{ steps.decision.outputs.run-windows-full-suite }}
       run-scheduled-tests: ${{ steps.decision.outputs.run-scheduled-tests }}
       run-docker-build: ${{ steps.decision.outputs.run-docker-build }}
@@ -86,9 +91,9 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       # The script reads the event from GITHUB_EVENT_NAME and GITHUB_EVENT_PATH. A pull
-      # request is judged on its whole diff. A push runs every job. A dispatch runs every job,
-      # and the whole Windows suite only when its `windows-full-suite` input asks.
-      # `run-full-matrix` selects the Windows set and the macOS job; `run-windows-full-suite`
+      # request is judged on its whole diff. A push runs every job. A dispatch runs every job, or
+      # with `only-what-pull-requests-skip` the ones a pull request leaves to the push.
+      # `run-windows-set` and `run-macos` each select one job; `run-windows-full-suite`
       # the whole suite on Windows, which a push runs only on `main`;
       # `run-scheduled-tests` the scheduled-only checks, which a push also runs only on
       # `main`; a schedule turns on only those two, and only when `dev` moved since a
@@ -107,8 +112,10 @@ jobs:
           echo "run-tests=$run_tests" >> "$GITHUB_OUTPUT"
           run_workspace_tests=$(bun scripts/should-run-test-suite.ts --workspace-tests)
           echo "run-workspace-tests=$run_workspace_tests" >> "$GITHUB_OUTPUT"
-          run_full_matrix=$(bun scripts/should-run-test-suite.ts --full-matrix)
-          echo "run-full-matrix=$run_full_matrix" >> "$GITHUB_OUTPUT"
+          run_windows_set=$(bun scripts/should-run-test-suite.ts --windows-set)
+          echo "run-windows-set=$run_windows_set" >> "$GITHUB_OUTPUT"
+          run_macos=$(bun scripts/should-run-test-suite.ts --macos)
+          echo "run-macos=$run_macos" >> "$GITHUB_OUTPUT"
           run_windows_full_suite=$(bun scripts/should-run-test-suite.ts --windows-full-suite)
           echo "run-windows-full-suite=$run_windows_full_suite" >> "$GITHUB_OUTPUT"
           run_scheduled_tests=$(bun scripts/should-run-test-suite.ts --scheduled-tests)
@@ -140,8 +147,8 @@ jobs:
   # fixtures. They are separate jobs because each has its own gate, and a job-level `if` cannot
   # read the matrix. For the same reason each has a `-windows` twin gated on
   # `run-windows-full-suite`: the whole suite on Windows runs for a push to `main`, once a day
-  # for `dev` from the schedule, and on a pull request whose change runs every job. A push to
-  # `dev` runs `windows-set` instead.
+  # for `dev` from the schedule, on a dispatch, and on a pull request whose change runs every job.
+  # A push to `dev` runs `windows-set` instead.
   test:
     needs: [changes, static]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-workspace-tests == 'true' }}
@@ -361,11 +368,11 @@ jobs:
   # files join), and the generated-file and import-boundary checks, whose scripts normalize
   # Windows path separators. On this runner the whole suite failed mostly on timing (#5926), so
   # the `-windows` jobs above run it only for a push to `main`, the daily schedule on `dev`, a
-  # pull request whose change runs every job, or a dispatch with `windows-full-suite`.
+  # pull request whose change runs every job, or a dispatch.
   # Install, temp and git settings: see `test-windows`.
   windows-set:
     needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-set == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -398,7 +405,7 @@ jobs:
   # The test files marked `// @archon-test-scheduled`: over 10 s each or heavy on memory or the
   # network, so a normal run skips them (CONTRIBUTING.md says which files join). They run on
   # Linux in the daily schedule on `dev`, on a push to `main`, on a pull request whose change runs
-  # every job, and on a dispatch with `scheduled-tests`.
+  # every job, and on a dispatch.
   scheduled-tests:
     needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
@@ -432,7 +439,7 @@ jobs:
 
   file-store-primitives-macos:
     needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-macos == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -459,7 +466,7 @@ jobs:
           bun run --cwd packages/cli test src/commands/workflow-file-store-process.integration.spec.ts
 
   static:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !inputs.only-what-pull-requests-skip }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -831,7 +838,8 @@ jobs:
           bun scripts/smoke-release-binaries.ts dist "$TARGET" "$VERSION" archon-web.tar.gz
 
   test-suite:
-    name: Test Suite
+    # A run without the static checks and the Linux tests must not read as the whole suite.
+    name: ${{ inputs.only-what-pull-requests-skip && 'Only what pull requests skip' || 'Test Suite' }}
     needs:
       [
         changes,

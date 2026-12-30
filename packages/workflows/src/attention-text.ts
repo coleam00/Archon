@@ -17,7 +17,12 @@ import {
   unreadTriggerFileLines,
   unreadTriggerFilesLines,
 } from './trigger-file-text';
-import { failedRunAdvice, RESTART_REPEATS, runFailedLines } from './run-failed-text';
+import {
+  checkThenResumeText,
+  failedRunAdvice,
+  RESTART_REPEATS,
+  runFailedLines,
+} from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
@@ -41,7 +46,7 @@ import {
   type BindingRefusal,
   type BindingRefusalReason,
   refusalRecordsStart,
-  refusalRouteLine,
+  retryOrRouteLine,
   refusalStartsAgainText,
   itemlessRefusalClearsText,
 } from './schemas/binding-refusal';
@@ -199,23 +204,9 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
     // A stop an older binary recorded has no `retryable`: its reason is all it has.
     ...(isRestart(start)
       ? []
-      : [retryOrRouteLine(start, start.retryable ?? refusalRecordsStart(start.reason))]),
+      : [retryOrRouteLine(start, start, start.retryable ?? refusalRecordsStart(start.reason))]),
     inspectLine(start.receiptId),
   ]);
-}
-
-/**
- * What moves a refused start on, on a stop and in the refused-start listing: the retry when
- * `archon trigger retry` accepts it, else the route that works. Whether its trigger file
- * changed since is the retry's to check, so the offer names that condition (`retryLine`).
- */
-function retryOrRouteLine(
-  start: Parameters<typeof refusalRouteLine>[0] & { receiptId: string; bindingId: string },
-  retryable: boolean
-): string {
-  return retryable
-    ? retryLine(start.receiptId, start.bindingId, start)
-    : `archon trigger retry does not apply: ${refusalRouteLine(start)}`;
 }
 
 const inspectLine = (receiptId: string): string =>
@@ -330,7 +321,7 @@ function refusedStartDetailLines(start: RefusedStart): string[] {
       ? []
       : [`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`]),
     ...refusalFixLines(start),
-    retryOrRouteLine(start, start.retryable),
+    retryOrRouteLine(start, start, start.retryable),
   ];
 }
 
@@ -503,7 +494,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     return [
       ...failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-      `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+      `${checkThenResumeText(runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];

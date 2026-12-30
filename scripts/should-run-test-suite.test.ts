@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -11,7 +11,8 @@ import {
   changedFilesBetween,
   coverageFromScheduledRuns,
   dispatchDecision,
-  namedFiles,
+  ONLY_SKIPPED_INPUT,
+  markdownNamedByTests,
   packRunnerInputs,
   pullRequestRange,
   scheduleDecision,
@@ -55,79 +56,26 @@ function runDecision(
   };
 }
 
-/**
- * The end of `path` left after the longest root a test may hold in a constant: the docs content
- * folder, the page's package, or `packages/`. Every longer spelling contains it. The lookahead
- * keeps a folder in it, because a bare filename is a fixture name.
- */
-function shortestNamedPath(path: string): string {
-  return path.replace(/^packages\/(?:docs-web\/src\/content\/docs\/|[^/]+\/)?(?=.*\/)/, '');
-}
-
-/**
- * The tracked pages each test names, even in a comment: by the path from the repository root, from
- * `packages/`, from the page's package or the docs content folder, or relative to the test file.
- * Bare filenames refer to fixtures. A path split at any other folder is not seen.
- */
-function markdownTestInputs(repo: string): Map<string, Set<string>> {
-  const tracked = gitIn(repo, 'ls-files', '-z').split('\0').filter(Boolean);
-  const markdown = tracked.filter(file => file.includes('/') && /\.mdx?$/.test(file));
-  const wanted = new Set(markdown);
-  const tests = tracked.filter(file => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file));
-  const inputs = new Map<string, Set<string>>();
-  for (const test of tests) {
-    const source = readFileSync(join(repo, test), 'utf8');
-    const resolved = new Set(namedFiles(source, test, wanted));
-    for (const path of markdown) {
-      if (!source.includes(shortestNamedPath(path)) && !resolved.has(path)) continue;
-      const readers = inputs.get(path) ?? new Set<string>();
-      readers.add(test);
-      inputs.set(path, readers);
-    }
-  }
-  return inputs;
-}
-
-function omittedMarkdownInputs(inputs: Map<string, Set<string>>): string[] {
-  return [...inputs]
-    .filter(([path]) => !shouldRunTestSuite([path]))
-    .map(([path, readers]) => `${path} named by ${[...readers].join(', ')}`);
-}
+/** No changed page is named by a test. */
+const NO_PAGES: ReadonlySet<string> = new Set();
 
 describe('test-suite change decision', () => {
   const trackTempRoot = trackTempRoots();
   const workspaceInputs = workspaceTestInputs(resolve(import.meta.dir, '..'));
 
-  test('every directory-qualified tracked Markdown path named by tests runs the suite', () => {
-    const inputs = markdownTestInputs(resolve(import.meta.dir, '..'));
-    expect(inputs.size).toBeGreaterThan(0);
-    expect(omittedMarkdownInputs(inputs)).toEqual([]);
-  });
-
-  test.each([
-    'packages/docs-web/src/content/docs/reference/home.md',
-    'packages/docs-web/src/content/docs/getting-started/operate.md',
-    'packages/docs-web/src/content/docs/deployment/docker.md',
-    '.archon/architecture.md',
-    'packages/providers/src/codex/protocol/README.md',
-    'packages/docs-web/src/content/docs/reference/commands.md',
-    'packages/docs-web/src/content/docs/guides/triggers.md',
-    'packages/docs-web/src/content/docs/guides/event-sources.md',
-    'packages/docs-web/src/content/docs/guides/asks.md',
-    'packages/docs-web/src/content/docs/guides/items-and-stages.md',
-    'packages/docs-web/src/content/docs/reference/security.md',
-    'packages/docs-web/src/content/docs/reference/workflow-language.md',
-    'packages/docs-web/src/content/docs/guides/metrics.md',
-  ])('runs suite and workspace tests for required Markdown input %s', file => {
-    expect(shouldRunTestSuite([file])).toBe(true);
-    expect(shouldRunWorkspaceTests([file], workspaceInputs)).toBe(true);
+  test('a page a test names runs the suite and the workspace tests', () => {
+    const named = 'packages/docs-web/src/content/docs/guides/metrics.md';
+    const pages = markdownNamedByTests(resolve(import.meta.dir, '..'), [named]);
+    expect([...pages]).toEqual([named]);
+    expect(shouldRunTestSuite([named], pages)).toBe(true);
+    expect(shouldRunWorkspaceTests([named], workspaceInputs, pages)).toBe(true);
   });
 
   test('an unknown source file runs the suite', () => {
-    expect(shouldRunTestSuite(['unknown.ts'])).toBe(true);
+    expect(shouldRunTestSuite(['unknown.ts'], NO_PAGES)).toBe(true);
   });
 
-  test('each detected spelling of a page path exposes an omission, while bare filenames do not', () => {
+  test('finds a page by each detected spelling, while bare filenames do not count', () => {
     const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'markdown-inputs-')));
     mkdirSync(join(repo, 'docs'));
     writeFileSync(join(repo, 'docs/new-input.md'), 'input');
@@ -177,33 +125,42 @@ describe('test-suite change decision', () => {
     gitIn(repo, 'init', '-q');
     gitIn(repo, 'add', '.');
 
-    expect(omittedMarkdownInputs(markdownTestInputs(repo)).sort()).toEqual([
-      'docs/comment.md named by reader.test.ts',
-      'docs/new-input.md named by reader.test.ts',
-      `packages/app/src/pages/join.md named by ${relativeReader}`,
-      `packages/app/src/pages/resolve.md named by ${relativeReader}`,
-      `packages/app/src/pages/url.md named by ${relativeReader}`,
-      `packages/docs-web/src/content/docs/section/docs-root.mdx named by ${relativeReader}`,
-      `packages/site/packages-root.md named by ${relativeReader}`,
-      `packages/site/pages/package-root.md named by ${relativeReader}`,
+    const changed = [
+      'README.md',
+      'docs/new-input.md',
+      'docs/comment.md',
+      'docs/unread.md',
+      ...pages.map(page => `packages/${page}`),
+    ];
+    // Deleted in the change, and still named by the test.
+    rmSync(join(repo, 'docs/new-input.md'));
+    expect([...markdownNamedByTests(repo, changed)].sort()).toEqual([
+      'docs/comment.md',
+      'docs/new-input.md',
+      'packages/app/src/pages/join.md',
+      'packages/app/src/pages/resolve.md',
+      'packages/app/src/pages/url.md',
+      'packages/docs-web/src/content/docs/section/docs-root.mdx',
+      'packages/site/packages-root.md',
+      'packages/site/pages/package-root.md',
     ]);
   });
 
   test.each(['push', 'pull_request'])('%s skips Markdown-only changes', () => {
-    expect(shouldRunTestSuite(['README.md', 'packages/core/notes.md'])).toBe(false);
+    expect(shouldRunTestSuite(['README.md', 'packages/core/notes.md'], NO_PAGES)).toBe(false);
   });
 
   test.each(['push', 'pull_request'])('%s skips docs-source-only changes', () => {
     expect(
-      shouldRunTestSuite([
-        'packages/docs-web/src/content/docs/guide.mdx',
-        'packages/docs-web/public/logo.svg',
-      ])
+      shouldRunTestSuite(
+        ['packages/docs-web/src/content/docs/guide.mdx', 'packages/docs-web/public/logo.svg'],
+        NO_PAGES
+      )
     ).toBe(false);
   });
 
   test.each(['push', 'pull_request'])('%s runs when the docs manifest changes', () => {
-    expect(shouldRunTestSuite(['packages/docs-web/package.json'])).toBe(true);
+    expect(shouldRunTestSuite(['packages/docs-web/package.json'], NO_PAGES)).toBe(true);
   });
 
   test('runs for a non-documentation change after thousands of documentation files', () => {
@@ -212,7 +169,7 @@ describe('test-suite change decision', () => {
       'packages/docs-web/package.json',
     ];
 
-    expect(shouldRunTestSuite(changedFiles)).toBe(true);
+    expect(shouldRunTestSuite(changedFiles, NO_PAGES)).toBe(true);
   });
 
   test.each([
@@ -221,21 +178,20 @@ describe('test-suite change decision', () => {
     ['.claude/skills/archon-cli/SKILL.md', 'the bundled CLI skill'],
     ['packages/docs-web/src/content/docs/reference/provider-capabilities.md', 'a generated doc'],
   ])('runs for %s, which is %s rather than prose', file => {
-    expect(shouldRunTestSuite([file])).toBe(true);
+    expect(shouldRunTestSuite([file], NO_PAGES)).toBe(true);
   });
 
   test('still skips genuine prose, inside the docs site and out', () => {
     expect(
-      shouldRunTestSuite([
-        'README.md',
-        'AGENTS.md',
-        'packages/docs-web/src/content/docs/guides/unread-page.md',
-      ])
+      shouldRunTestSuite(
+        ['README.md', 'AGENTS.md', 'packages/docs-web/src/content/docs/guides/unread-page.md'],
+        NO_PAGES
+      )
     ).toBe(false);
   });
 
   test('skips pack prose the bundle does not embed', () => {
-    expect(shouldRunTestSuite(['.archon/workflows/example/flow/README.md'])).toBe(false);
+    expect(shouldRunTestSuite(['.archon/workflows/example/flow/README.md'], NO_PAGES)).toBe(false);
   });
 
   /** `bundle-inventory.ts` selects what the binary embeds, so it owns this family. */
@@ -250,7 +206,8 @@ describe('test-suite change decision', () => {
       .filter(path => path.endsWith('.md'));
 
     expect(markdown.length).toBeGreaterThan(0);
-    for (const file of markdown) expect([file, shouldRunTestSuite([file])]).toEqual([file, true]);
+    for (const file of markdown)
+      expect([file, shouldRunTestSuite([file], NO_PAGES)]).toEqual([file, true]);
   });
 
   /**
@@ -268,7 +225,7 @@ describe('test-suite change decision', () => {
     );
 
     expect(imported.length).toBeGreaterThan(0);
-    for (const file of imported) expect(shouldRunTestSuite([file])).toBe(true);
+    for (const file of imported) expect(shouldRunTestSuite([file], NO_PAGES)).toBe(true);
   });
 
   test('a pull request is judged on its whole diff, never on the previous push', () => {
@@ -316,7 +273,7 @@ describe('test-suite change decision', () => {
       runDecision(trackTempRoot, 'push', { ref }, process.cwd(), [mode]).stdout;
 
     expect(decide('refs/heads/dev', '--windows-full-suite')).toBe('false');
-    expect(decide('refs/heads/dev', '--full-matrix')).toBe('true');
+    expect(decide('refs/heads/dev', '--windows-set')).toBe('true');
     expect(decide('refs/heads/main', '--windows-full-suite')).toBe('true');
     expect(decide('refs/heads/dev', '--scheduled-tests')).toBe('false');
     expect(decide('refs/heads/main', '--scheduled-tests')).toBe('true');
@@ -373,7 +330,7 @@ describe('diff mode', () => {
     const { repo, base, head } = docsBranchWithMovedBase();
     // Seen red against the previous two-dot call: it also reported `unrelated.ts`.
     expect(changedFilesBetween(base, head, repo)).toEqual(['GUIDE.md']);
-    expect(shouldRunTestSuite(changedFilesBetween(base, head, repo))).toBe(false);
+    expect(shouldRunTestSuite(changedFilesBetween(base, head, repo), NO_PAGES)).toBe(false);
     const result = runDecision(
       trackTempRoot,
       'pull_request',
@@ -418,7 +375,7 @@ describe('diff mode', () => {
     git(repo, 'checkout', '-q', '-b', 'code-branch');
     const head = commit(repo, 'feature.ts', 'real code');
 
-    expect(shouldRunTestSuite(changedFilesBetween(base, head, repo))).toBe(true);
+    expect(shouldRunTestSuite(changedFilesBetween(base, head, repo), NO_PAGES)).toBe(true);
   });
 
   /**
@@ -456,7 +413,7 @@ describe('inert paths', () => {
   test.each(['.gitignore', 'LICENSE', '.archon/config.example.yaml', 'assets/logo.png'])(
     'skips %s, which no check reads',
     file => {
-      expect(shouldRunTestSuite([file])).toBe(false);
+      expect(shouldRunTestSuite([file], NO_PAGES)).toBe(false);
     }
   );
 
@@ -473,7 +430,7 @@ describe('inert paths', () => {
     ['deploy/.env.example', 'caddy-recipe.test.ts'],
     ['.gitattributes', 'every checkout'],
   ])('runs for %s, which is read by %s', file => {
-    expect(shouldRunTestSuite([file])).toBe(true);
+    expect(shouldRunTestSuite([file], NO_PAGES)).toBe(true);
   });
 });
 
@@ -523,7 +480,8 @@ describe('workspace test selection', () => {
     expect(
       shouldRunWorkspaceTests(
         ['scripts/should-run-test-suite.ts', 'scripts/should-run-test-suite.test.ts', 'NOTES.md'],
-        inputs
+        inputs,
+        NO_PAGES
       )
     ).toBe(false);
   });
@@ -534,7 +492,9 @@ describe('workspace test selection', () => {
     '.archon/scripts/__tests__/x.test.ts',
     '.github/workflows/test.yml',
   ])('counts %s', file => {
-    expect(shouldRunWorkspaceTests(['scripts/should-run-test-suite.ts', file], inputs)).toBe(true);
+    expect(
+      shouldRunWorkspaceTests(['scripts/should-run-test-suite.ts', file], inputs, NO_PAGES)
+    ).toBe(true);
   });
 
   test('a deleted root script a package still names counts as an input', () => {
@@ -558,6 +518,10 @@ describe('workspace test selection', () => {
     writeFileSync(join(repo, 'scripts/run.ts'), "import './shared';\n");
     writeFileSync(join(repo, 'scripts/shared.ts'), '');
     writeFileSync(join(repo, 'scripts/tool.ts'), '');
+    mkdirSync(join(repo, 'packages/a/docs'));
+    for (const page of ['read', 'unread'])
+      writeFileSync(join(repo, `packages/a/docs/${page}.md`), '');
+    writeFileSync(join(repo, 'packages/a/page.test.ts'), "readFileSync('docs/read.md');\n");
     gitIn(repo, 'add', '.');
     gitIn(repo, 'commit', '-q', '-m', 'seed');
     const base = gitIn(repo, 'rev-parse', 'HEAD');
@@ -580,6 +544,8 @@ describe('workspace test selection', () => {
 
     expect(decide('scripts/tool.ts')).toBe('false');
     expect(decide('scripts/shared.ts')).toBe('true');
+    expect(decide('packages/a/docs/read.md')).toBe('true');
+    expect(decide('packages/a/docs/unread.md')).toBe('false');
   });
 });
 
@@ -611,7 +577,7 @@ describe('pack selection', () => {
     'scripts/test-preload.ts',
     'scripts/bun-test-command.ts',
   ])('counts %s', file => {
-    expect(shouldRunPackTests(['README.md', file], runner)).toBe(true);
+    expect(shouldRunPackTests(['README.md', file], runner, NO_PAGES)).toBe(true);
   });
 
   test.each([
@@ -621,48 +587,46 @@ describe('pack selection', () => {
     '.archon/scripts/NOTES.md',
     '.archon/commands/NOTES.md',
   ])('leaves out %s', file => {
-    expect(shouldRunPackTests([file], runner)).toBe(false);
+    expect(shouldRunPackTests([file], runner, NO_PAGES)).toBe(false);
   });
 
   test.each([
-    [undefined, { 'windows-full-suite': 'false' }, 'true'],
-    ['--workspace-tests', { 'windows-full-suite': 'false' }, 'true'],
-    ['--full-matrix', {}, 'true'],
-    ['--windows-full-suite', {}, 'false'],
-    ['--windows-full-suite', { 'windows-full-suite': 'true' }, 'true'],
-    ['--scheduled-tests', {}, 'false'],
-    ['--scheduled-tests', { 'scheduled-tests': 'true' }, 'true'],
-    ['--docker-build', {}, 'true'],
-    ['--serve-binary', {}, 'true'],
-  ])('a dispatch with %s and inputs %j decides %s', (mode, inputs, expected) => {
-    const result = runDecision(
-      track,
-      'workflow_dispatch',
-      { inputs },
-      process.cwd(),
-      mode ? [mode] : []
-    );
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe(expected);
+    ['suite', false],
+    ['workspace', false],
+    ['windows-set', false],
+    ['macos', true],
+    ['windows-full-suite', true],
+    ['scheduled-tests', true],
+    ['docker-build', true],
+    ['serve-binary', true],
+  ] as const)(
+    'a dispatch runs %s, and with only what pull requests skip: %s',
+    (mode, whenOnlySkipped) => {
+      const asked = (value: unknown) =>
+        dispatchDecision(mode, { inputs: { [ONLY_SKIPPED_INPUT]: value } });
+      expect(dispatchDecision(mode, { inputs: null })).toBe(true);
+      expect(asked('false')).toBe(true);
+      expect(asked('true')).toBe(whenOnlySkipped);
+      expect(asked(true)).toBe(whenOnlySkipped);
+      expect(() => asked('yes')).toThrow('not a boolean');
+    }
+  );
+
+  test('the script reads the dispatch input from the event file', () => {
+    const inputs = { [ONLY_SKIPPED_INPUT]: 'true' };
+    const decide = (...args: string[]) =>
+      runDecision(track, 'workflow_dispatch', { inputs }, process.cwd(), args).stdout;
+    expect(decide()).toBe('false');
+    expect(decide('--macos')).toBe('true');
   });
 
-  test('a dispatch input that is not a boolean is fatal', () => {
-    const asked = (value: unknown) =>
-      dispatchDecision('scheduled-tests', { inputs: { 'scheduled-tests': value } });
-    expect(() => asked('yes')).toThrow('not a boolean');
-    expect(asked(true)).toBe(true);
-  });
-
-  test('every opt-in mode has the boolean dispatch input of its name in test.yml', () => {
+  test('the dispatch input is declared in test.yml, off by default', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')
     ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
-    for (const mode of ['windows-full-suite', 'scheduled-tests']) {
-      expect(workflow.on.workflow_dispatch.inputs[mode]).toMatchObject({
-        type: 'boolean',
-        default: false,
-      });
-    }
+    expect(workflow.on.workflow_dispatch.inputs).toEqual({
+      [ONLY_SKIPPED_INPUT]: expect.objectContaining({ type: 'boolean', default: false }),
+    });
   });
 });
 
@@ -670,7 +634,8 @@ describe('what a pull request leaves to the push', () => {
   const track = trackTempRoots();
   const runner = packRunnerInputs(resolve(import.meta.dir, '..'));
   const MODES = [
-    '--full-matrix',
+    '--windows-set',
+    '--macos',
     '--windows-full-suite',
     '--scheduled-tests',
     '--docker-build',
@@ -689,7 +654,7 @@ describe('what a pull request leaves to the push', () => {
     'scripts/should-run-test-suite.ts',
     'scripts/test-suite-outcome.ts',
   ])('a change to %s runs every job', file => {
-    expect(shouldRunEveryJob(['README.md', file], runner)).toBe(true);
+    expect(shouldRunEveryJob(['README.md', file], runner, NO_PAGES)).toBe(true);
   });
 
   test.each([
@@ -699,7 +664,7 @@ describe('what a pull request leaves to the push', () => {
     'scripts/build-binaries.sh',
     '.github/workflows/README.md',
   ])('a change to %s does not run every job', file => {
-    expect(shouldRunEveryJob([file], runner)).toBe(false);
+    expect(shouldRunEveryJob([file], runner, NO_PAGES)).toBe(false);
   });
 
   test('a job comes back for the paths it exists to check, and only that job', () => {
@@ -711,9 +676,8 @@ describe('what a pull request leaves to the push', () => {
     expect(shouldRunPushOnlyJob('docker-build', ['packages/core/src/index.ts'])).toBe(false);
     // No path list names platform-dependent code, so only a run of every job has the Windows
     // legs and the macOS job.
-    expect(shouldRunPushOnlyJob('full-matrix', ['Dockerfile', 'packages/paths/src/a.ts'])).toBe(
-      false
-    );
+    for (const mode of ['windows-set', 'macos'] as const)
+      expect(shouldRunPushOnlyJob(mode, ['Dockerfile', 'packages/paths/src/a.ts'])).toBe(false);
   });
 
   test('the script decides a pull request from its diff', () => {
@@ -751,21 +715,24 @@ describe('what a pull request leaves to the push', () => {
     };
 
     expect(decide('packages/core/db.ts')).toEqual({
-      '--full-matrix': 'false',
+      '--windows-set': 'false',
+      '--macos': 'false',
       '--windows-full-suite': 'false',
       '--scheduled-tests': 'false',
       '--docker-build': 'false',
       '--serve-binary': 'false',
     });
     expect(decide('Dockerfile')).toEqual({
-      '--full-matrix': 'false',
+      '--windows-set': 'false',
+      '--macos': 'false',
       '--windows-full-suite': 'false',
       '--scheduled-tests': 'false',
       '--docker-build': 'true',
       '--serve-binary': 'false',
     });
     expect(decide('.github/workflows/test.yml')).toEqual({
-      '--full-matrix': 'true',
+      '--windows-set': 'true',
+      '--macos': 'true',
       '--windows-full-suite': 'true',
       '--scheduled-tests': 'true',
       '--docker-build': 'true',
@@ -785,7 +752,14 @@ describe('a scheduled run', () => {
   const RUNS = `actions/workflows/test.yml/runs?event=schedule&head_sha=${HEAD}&status=completed`;
   const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/9';
   const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests'];
-  const OTHER_MODES: Mode[] = ['suite', 'workspace', 'full-matrix', 'docker-build', 'serve-binary'];
+  const OTHER_MODES: Mode[] = [
+    'suite',
+    'workspace',
+    'windows-set',
+    'macos',
+    'docker-build',
+    'serve-binary',
+  ];
 
   const coverage = (answer: unknown) =>
     coverageFromScheduledRuns(HEAD, async path => {

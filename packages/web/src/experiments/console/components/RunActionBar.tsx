@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { shortRunId } from '../lib/format';
 import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
-import { offeredEndings, useRunActions } from '../lib/use-run-actions';
+import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
@@ -20,7 +21,8 @@ interface RunActionBarProps {
 
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
- *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping
+ *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping.
+ *               A sub-run gets a link to its parent run instead of Pause
  *   paused    → Cancel, whatever it waits for, until it is asked to stop; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
@@ -51,11 +53,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <OpenRestartNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' &&
-        run.stopping !== true &&
-        run.operatorPause?.state !== 'requested' ? (
-          <PauseButton busy={busy} onClick={() => void call('pause')} />
-        ) : null}
+        <PauseAction run={run} busy={busy} onPause={() => void call('pause')} />
 
         {endings.cancel ? <CancelButton busy={busy} onClick={() => void call('cancel')} /> : null}
         {canResume ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
@@ -68,6 +66,38 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
         <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
       </div>
     </div>
+  );
+}
+
+/**
+ * Pause, or where to find it: the server refuses every pause of a sub-run. The link goes to the
+ * parent, which the console knows; a parent that is a sub-run itself says the same on its page.
+ */
+function PauseAction({
+  run,
+  busy,
+  onPause,
+}: {
+  run: Run;
+  busy: RunAction | null;
+  onPause: () => void;
+}): ReactElement | null {
+  if (run.status !== 'running' || run.stopping === true) return null;
+  if (run.parentRunId)
+    return (
+      <span className="text-console-12 text-text-tertiary">
+        Only the root run can be paused.{' '}
+        <Link
+          to={runDetailPath({ id: run.parentRunId, projectId: run.projectId })}
+          title={run.parentRunId}
+          className="underline hover:text-text-primary"
+        >
+          Open parent run {shortRunId(run.parentRunId)}
+        </Link>
+      </span>
+    );
+  return run.operatorPause?.state === 'requested' ? null : (
+    <PauseButton busy={busy} onClick={onPause} />
   );
 }
 

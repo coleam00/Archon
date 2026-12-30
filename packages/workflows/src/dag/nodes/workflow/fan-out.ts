@@ -29,6 +29,7 @@ import {
   requireTerminalStatusWrite,
 } from '../../../terminal-status-write';
 import { type JsonValue } from '../../../output-ref';
+import { readRunEndUsage } from '../../../run-end-usage';
 import { mapWithHeldSlots } from '../../../utils/map-with-limit';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
@@ -293,10 +294,11 @@ export async function executeFanOutWorkflowNode(
   // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
   // cancel is attributable AND, unlike a user's out-of-band cancel, recoverable on resume.
   const endOrphan = async (childId: string): Promise<void> => {
-    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, 'fan_out_orphan'), {
-      workflowRunId: childId,
-      site: 'dag.fan_out_cancel',
-    });
+    const usage = (await readRunEndUsage(deps.store, [childId])).get(childId);
+    await requireTerminalStatusWrite(
+      deps.store.cancelFanOutRun(childId, 'fan_out_orphan', { usage }),
+      { workflowRunId: childId, site: 'dag.fan_out_cancel' }
+    );
   };
 
   // A child a process may still execute is not this node's to end: fail, naming it.

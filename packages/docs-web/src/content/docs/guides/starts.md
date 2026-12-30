@@ -52,7 +52,7 @@ archon trigger retry --receipt <receipt-id>
 
 A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it.
 
-- To use the edits when a timer or a fire made the start, fire the rule again.
+- To use the edits when a timer or a fire made the start, fire the rule again, with a new delivery id if the first fire had one.
 - When an event made it, neither a fire nor the same event sent again starts it. Start the right workflow by hand with the inputs that `archon trigger inspect <receipt-id>` shows, in `launch.inputs` and `eventInputs`, or have the sender send the event as a new one, with a new id.
 
 When the end of a run or an answer made the start, a retry works only while its trigger file is unchanged. If you fixed the file, start the stage by hand with the inputs the rule would have passed:

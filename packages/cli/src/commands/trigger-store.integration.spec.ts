@@ -739,23 +739,7 @@ test("fire fails when another process's preparation of its binding fails", async
         { binding: configPath },
         { dispatch: noDispatch, env: NO_RUN }
       )
-    ).rejects.toThrow('launch_preparation_failed');
-  } finally {
-    restore();
-  }
-});
-
-test('a replayed delivery whose preparation failed reports the stored receipt', async () => {
-  const { host, configPath, inputsPath, restore } = await fireFixture();
-  await writeFile(inputsPath, JSON.stringify({ order_id: 'from-the-event' }));
-  const options = { binding: configPath, inputs: inputsPath, deliveryId: 'refused-once' };
-  const deps = { dispatch: noDispatch, env: NO_RUN };
-  try {
-    await expect(triggerCommand(host, 'fire', [], options, deps)).rejects.toThrow(
-      'declares no inputs'
-    );
-    const { printed } = await captureFire(() => triggerCommand(host, 'fire', [], options, deps));
-    expect(printed.bindings[0]).toMatchObject({ status: 'rejected', disposition: null });
+    ).rejects.toThrow('its start was refused');
   } finally {
     restore();
   }
@@ -793,10 +777,9 @@ test('fire reports why preparation refused, and the receipt keeps the stage with
   }
 });
 
-test('fire says its start was refused and how to retry it, then the reason as it was worded', async () => {
+test('fire says its start was refused and how to retry it, then the reason and its fix', async () => {
   const { host, configPath, restore } = await fireFixture();
   const config = JSON.parse(await readFile(configPath, 'utf8'));
-  // This refusal's text ends in its own full stop.
   config.binding.launch.workflowName = 'missing';
   await writeFile(configPath, JSON.stringify(config));
   try {
@@ -812,13 +795,15 @@ test('fire says its start was refused and how to retry it, then the reason as it
     );
     const [receipt] = await host.deps.store.listStartReceipts(10);
     expect(failure?.message).toContain(
-      `Receipt ${receipt.id} is retained, but its start was refused.`
+      `Receipt ${receipt.id} is retained, but its start was refused, so nothing runs.`
     );
     expect(failure?.message).toContain(
       `archon trigger retry --receipt ${receipt.id} --binding fired`
     );
-    expect(failure?.message).toEndWith("workflow 'missing' is not in this project.");
-    expect(failure?.message).not.toContain('..');
+    // The cause comes last, with the file that names the workflow and its fix.
+    expect(failure?.message).toContain(
+      `\n  The cause: workflow 'missing' is not in this project; its binding is ${configPath}; fix: `
+    );
   } finally {
     restore();
   }
@@ -1171,9 +1156,9 @@ test('a binding that does not read is shown by inspect, refused by retry, and na
       drained.push(hostId);
       await drainResourceStartHost({ ...host, hostId, startAdmitted: noDispatch });
     });
-    await expect(
-      awaitOthersPreparation(host, { receiptId: id, replay: false }, PREPARATION_WAIT)
-    ).rejects.toThrow(`Receipt ${id} is retained, but binding(s) damaged do not read`);
+    await expect(awaitOthersPreparation(host, id, PREPARATION_WAIT)).rejects.toThrow(
+      `Receipt ${id} is retained, but binding(s) damaged do not read`
+    );
     expect(drained).toEqual(['host']);
     expect((await store.getStartReceipt(id))?.bindings).toMatchObject([
       { bindingId: 'healthy', status: 'complete', disposition: { status: 'admitted' } },

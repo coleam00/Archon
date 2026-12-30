@@ -13,12 +13,19 @@ import type {
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { registerFolder } from '../handlers/clone';
 import { resolveRunTarget } from '../operations/run-target';
 import { createSqlWorkflowHost } from './sql-host';
-import { readStartById, startOfRequest, startStateOf, type StartState } from './start-state';
+import {
+  currentStart,
+  readStartById,
+  startOfRequest,
+  startStateOf,
+  type StartState,
+} from './start-state';
 
 const binding = (over: Partial<StartBindingInspection>): StartBindingInspection => ({
   receiptId: 'receipt-1',
@@ -116,6 +123,141 @@ test.each<[string, StartReceiptInspection | null, string]>([
   ],
 ])('%s is unreadable, never a start that waits', (_name, read, error) => {
   expect(startStateOf(read, 'asked')).toEqual({ status: 'unreadable', error });
+});
+
+describe('where a start stands after its retries and restarts', () => {
+  const RUN = {
+    running: { status: 'running', metadata: {} },
+    completed: { status: 'completed', metadata: {} },
+    dead: { status: 'cancelled', metadata: {} },
+    byNode: {
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to do' } },
+    },
+    resuming: {
+      status: 'failed',
+      metadata: {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-12-01T11:00:00.000Z',
+          deadlineAt: '2026-12-02T10:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 3,
+        },
+      },
+    },
+  } as const;
+  const REFUSED = { status: 'rejected', error: 'no provider' } as const;
+  const ran = (runId: string) =>
+    ({ disposition: { status: 'admitted', requestId: runId, runId } }) as const;
+  /** The run that replaced or adopted another, as its own start's receipt `receiptId` names it. */
+  const following = (id: string, receiptId: string, mode: string) =>
+    ({
+      id,
+      ...RUN.completed,
+      metadata: { continuation: { mode }, resource_start: { receiptId, bindingId: 'restart' } },
+    }) as unknown as WorkflowRun;
+
+  /** Follows receipt `first` through receipts and runs given by id. */
+  async function follow(over: {
+    receipts: Record<string, Partial<StartBindingInspection>>;
+    runs?: Record<string, { status: string; metadata: object }>;
+    open?: string;
+    adopters?: WorkflowRun[];
+  }) {
+    const { receipts, runs = {}, open, adopters = [] } = over;
+    const at = await currentStart(
+      {
+        getStartReceipt: async id => {
+          const made = receipts[id];
+          const bindingId = id === FIRST || id === RETRY ? 'asked' : 'restart';
+          return made ? receipt({ id, bindings: [binding({ bindingId, ...made })] }) : null;
+        },
+        getWorkflowRun: async id =>
+          runs[id] ? ({ id, ...runs[id] } as unknown as WorkflowRun) : null,
+        openRestarts: async ([id = '']) =>
+          new Map(
+            open !== undefined && id === 'first-run'
+              ? [[id, { receiptId: open, status: 'queued' as const, runId: 'queued' }]]
+              : []
+          ),
+        findAdoptingRuns: async id => (id === 'first-run' ? adopters : []),
+      },
+      FIRST,
+      'asked'
+    );
+    return [at.receiptId, at.state.status, at.run?.id ?? null];
+  }
+  const [FIRST, RETRY, RESTART] = ['1', '2', '3'].map(digit =>
+    `00000000-0000-4000-8000-00000000000x`.replace('x', digit)
+  ) as [string, string, string];
+  const dead = { receipts: { [FIRST]: ran('first-run') }, runs: { 'first-run': RUN.dead } };
+
+  test.each<[string, Parameters<typeof follow>[0], (string | null)[]]>([
+    [
+      'a refusal goes on as its retry',
+      {
+        receipts: { [FIRST]: { ...REFUSED, retriedBy: RETRY }, [RETRY]: ran('retried') },
+        runs: { retried: RUN.completed },
+      },
+      [RETRY, 'admitted', 'retried'],
+    ],
+    [
+      'a retry refused again is the refusal it answers with',
+      { receipts: { [FIRST]: { ...REFUSED, retriedBy: RETRY }, [RETRY]: REFUSED } },
+      [RETRY, 'refused', null],
+    ],
+    [
+      'a dead run goes on as its open restart',
+      {
+        ...dead,
+        receipts: {
+          ...dead.receipts,
+          [RESTART]: {
+            disposition: {
+              status: 'queued',
+              requestId: 'queued',
+              blocker: { kind: 'run', id: 'holder' },
+            },
+          },
+        },
+        open: RESTART,
+      },
+      [RESTART, 'queued', null],
+    ],
+    [
+      'a dead run goes on as a restart that ended',
+      {
+        receipts: { ...dead.receipts, [RESTART]: ran('second-run') },
+        runs: { ...dead.runs, 'second-run': RUN.completed },
+        adopters: [following('second-run', RESTART, 'supersede')],
+      },
+      [RESTART, 'admitted', 'second-run'],
+    ],
+    [
+      'a dead restart is the dead run it answers with',
+      {
+        receipts: { ...dead.receipts, [RESTART]: ran('second-run') },
+        runs: { ...dead.runs, 'second-run': RUN.dead },
+        adopters: [following('second-run', RESTART, 'supersede')],
+      },
+      [RESTART, 'admitted', 'second-run'],
+    ],
+    [
+      'another stage that adopted a dead run is not its start again',
+      { ...dead, adopters: [following('other', RESTART, 'adopt')] },
+      [FIRST, 'admitted', 'first-run'],
+    ],
+    ...(['running', 'completed', 'byNode', 'resuming'] as const).map(
+      (kind): [string, Parameters<typeof follow>[0], (string | null)[]] => [
+        `a run that is not dead (${kind}) is not followed`,
+        { ...dead, runs: { 'first-run': RUN[kind] }, open: RESTART },
+        [FIRST, 'admitted', 'first-run'],
+      ]
+    ),
+  ])('%s', async (_name, over, at) => {
+    expect(await follow(over)).toEqual(at);
+  });
 });
 
 describe('the start a request id names', () => {

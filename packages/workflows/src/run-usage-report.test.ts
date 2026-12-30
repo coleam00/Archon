@@ -73,6 +73,17 @@ describe('recorded usage coverage', () => {
     ]);
   });
 
+  it('never calls an ended run complete when a child-run node was left uncounted', () => {
+    const paid = serializeNodeStateRecord(agent('build', measured));
+    const open = { event_type: 'node_started', step_name: 'sub', data: { type: 'workflow' } };
+    expect(report([paid, open], undefined, 'cancelled').coverage.usd).toEqual({
+      state: 'partial',
+      recordedNodes: 1,
+      expectedNodes: null,
+      gaps: [{ path: 'sub', reason: 'unfinished_execution' }],
+    });
+  });
+
   it('stays small: one mixed node pair reports in a few hundred bytes', () => {
     const paid = serializeNodeStateRecord(agent('build', measured));
     const unsupported = agent('review', measured);

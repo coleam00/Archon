@@ -224,10 +224,30 @@ A rule file that you [wrote yourself](#write-a-rule) belongs to no pack. Fire it
 archon trigger fire --binding process-order.json --delivery-id order-123 --input order_id=123
 ```
 
-`--delivery-id` makes a repeat safe. For one rule, the same id with the same inputs starts nothing new, and with other inputs it is refused. Without it, every fire is a new start. A script that fires can run again on a resume, so give it an id made from values that stay the same.
+`--delivery-id` makes a repeat safe. For one rule, the same id with the same inputs starts nothing new and [says what became of the first start](#fire-a-delivery-again). With other inputs it is refused. Without it, every fire is a new start. A script that fires can run again on a resume, so give it an id made from values that stay the same.
 
 Values given with `--input` and `--inputs` reach only inputs that the workflow declares. They stay in the start's record, which nothing deletes, so never pass a secret.
 
 Inside a workflow, call `archon trigger fire` in a `bash:` node, or `trigger.fire` from `archon:script` in a Bun script. The new run is on the same item as the run that fired it, unless you pass `--item` or `--no-item`. It uses the rule's user and not the credentials of the calling run. In a dry run it starts nothing and is [listed instead](/guides/testing-workflows/#test-steps-that-fire-a-rule).
 
 When a rule started nothing, [starts](/guides/starts/#why-a-start-has-not-run) has the steps to find out why.
+
+### Fire a delivery again
+
+A fire answers for where its start stands now, and a repeat of a delivery id answers for the first start:
+
+| The start | The fire | What starts the work |
+|---|---|---|
+| Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
+| Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
+| Was refused | Fails with the refusal | The command it prints, usually `archon trigger retry` |
+| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart` |
+| Its run was cancelled | Fails, and names the run | `archon workflow restart` |
+| Was withdrawn | Fails | A fire with a new delivery id |
+| Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
+
+- A failed fire exits 1 and prints no receipt. `trigger.fire` throws `HostCommandError` with the same text.
+- A repeat never tries a refused start again by itself, so a node's `retry:` or a timer cannot turn a refusal into a loop.
+- After a retry or a restart, the same id answers for the new start, with that start's receipt. After a resume, it answers for the same run.
+- A retry starts the work as it was recorded. To start it from a rule file you have corrected, fire that file with a new delivery id. The old id keeps answering for the old start.
+- A run that its own `cancel:` node ended counts as completed, and one that failed on a usage limit and resumes by itself counts as waiting. When the run was deleted, the fire succeeds with `run` null.
