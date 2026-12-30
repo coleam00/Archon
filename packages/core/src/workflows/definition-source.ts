@@ -61,6 +61,7 @@ import {
   remoteWasUnreadable,
   unreadableRemoteFix,
 } from './remote-read';
+import type { OnBindingFile } from './trigger-files';
 import type { Codebase } from '../schemas/codebase';
 
 const FETCH_TIMEOUT_MS = 60_000;
@@ -630,9 +631,11 @@ function readOnce<T>(
   return started;
 }
 
-/** What `discoverBindingWorkflows` reads of a binding. */
-type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
-  launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+/** What `discoverBindingWorkflows` reads of a file and its binding. */
+type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
+  binding: Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
+    launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+  };
 };
 
 /**
@@ -651,12 +654,11 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
  * back to the checkout or to the credential of the process that checks.
  */
 export async function discoverBindingWorkflows(
-  { runAsUserId, launch }: CheckedBinding,
+  file: CheckedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: BindingCheck }> {
-  const refusal = await readOnce(deps, `user:${runAsUserId}`, () =>
-    bindingRefusal({ runAsUserId }, deps.isKnownUser)
-  );
+  const { runAsUserId, launch } = file.binding;
+  const refusal = await bindingRefusal(file.binding, deps.isKnownUser, file);
   if (refusal !== null) return { refused: { problems: [refusal.problem], fix: refusal.fix } };
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');

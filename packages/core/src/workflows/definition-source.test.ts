@@ -746,7 +746,10 @@ describe("a run's definitions", () => {
     }),
     githubDeps: () => ({ store: { getCodebase: async () => null } }),
   });
-  const binding = <T>(launch: T) => ({ runAsUserId: 'operator', launch });
+  const binding = <T>(launch: T) => ({
+    file: 'stage.json',
+    binding: { runAsUserId: 'operator', launch },
+  });
   const stage = (name: string, pin = '') =>
     `name: ${name}\ndescription: stage\n${pin}nodes:\n  - id: one\n    bash: echo ${name}\n`;
   const names = async (

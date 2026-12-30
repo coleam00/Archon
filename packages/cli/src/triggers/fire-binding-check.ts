@@ -138,14 +138,14 @@ async function readFireBindingFiles(
 
 async function fireBindingCheck(
   deps: BindingDefinitionsDeps,
-  config: TriggerConfig,
+  file: OnBindingFile,
   supplied: SuppliedAtStart
 ): Promise<BindingCheck> {
-  const { launch } = config.binding;
-  const missing = await missingCheckout(config.binding, deps.isKnownUser);
+  const { launch } = file.binding;
+  const missing = await missingCheckout(file, deps.isKnownUser);
   if (missing !== null) return missing;
   // The definitions a start would read, as the run-ended and asks-settled checks judge them.
-  const read = await discoverBindingWorkflows(config.binding, deps);
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
   return {
     problems: startedWorkflowInputProblems(
@@ -196,11 +196,9 @@ export async function checkFireBindings(
     }
     const { config } = entry;
     const { launch } = config.binding;
-    readable.push({
-      file: entry.file,
-      sourceInstanceId: config.sourceInstanceId,
-      binding: config.binding,
-    });
+    const { sourceInstanceId, binding, pack } = config;
+    const file = { file: entry.file, sourceInstanceId, binding, ...(pack && { pack }) };
+    readable.push(file);
     const supplied = suppliedAtStart(config, entry.timer !== null);
     checked.push({
       ...base,
@@ -211,7 +209,7 @@ export async function checkFireBindings(
       cwd: launch.cwd,
       schedule: config.schedule ?? null,
       clock: config.clock ?? null,
-      ...fixed(await fireBindingCheck(deps, config, supplied)),
+      ...fixed(await fireBindingCheck(deps, file, supplied)),
     });
   }
   return { checked, readable };

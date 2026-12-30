@@ -25,7 +25,7 @@ export async function runFailedTriggerCheck(
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runFailed } = candidate;
-    const missing = await missingCheckout(binding, deps.isKnownUser);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
     if (missing !== null) {
       checks.push(missing);
       continue;
@@ -48,10 +48,11 @@ export async function runFailedTriggerCheck(
 }
 
 async function runFailedBindingCheck(
-  { binding, runFailed }: RunFailedBinding,
+  file: RunFailedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, runFailed } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
   const { discovered } = read;
   const failed = discovered.workflows

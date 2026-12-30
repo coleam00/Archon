@@ -148,7 +148,7 @@ async function installedArrows(
     // A start from a missing checkout is in no project, so the end of a run never starts
     // it (`launchProjectKey`). Which project it was meant for cannot be known, so a file
     // about this pack is shown with the problem `trigger check` gives it, not hidden.
-    const missing = await missingCheckout(file.binding, deps.isKnownUser);
+    const missing = await missingCheckout(file, deps.isKnownUser);
     if (missing !== null) {
       installed.push({ ...entry, startsStep: true, problems: missing.problems });
       continue;

@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowHostStore } from './host-store';
+import { type OnBindingFile, runAsUserFix } from './trigger-files';
 
 /** What a check found wrong with one binding. */
 export interface BindingCheck {
@@ -28,15 +29,19 @@ export function knownUserIn(users: Pick<IWorkflowHostStore['users'], 'getUserByI
   return async id => (await users.getUserById(id)) !== null;
 }
 
-/** Why this install refuses every new start of `binding`, or null when it does not. */
+/**
+ * Why this install refuses every new start of a binding, or null when it does not. The remedy is
+ * for `file`, which every check passes; a start may know only the binding.
+ */
 export async function bindingRefusal(
   { runAsUserId }: Pick<ResourceStartBindingIntent, 'runAsUserId'>,
-  isKnownUser: IsKnownUser
+  isKnownUser: IsKnownUser,
+  file?: Pick<OnBindingFile, 'file' | 'pack'>
 ): Promise<BindingRefusal | null> {
   if (await isKnownUser(runAsUserId)) return null;
   return {
     problem: `the binding names unknown run-as user '${runAsUserId}', so this install refuses every new start of it`,
-    fix: 'set its runAsUserId to a user this install knows (`archon trigger whoami` prints yours)',
+    fix: runAsUserFix(file),
   };
 }
 
@@ -50,15 +55,13 @@ export function refusalText({ problem, fix }: BindingRefusal): string {
  * can be read for such a binding, so this also says when its run-as user is refused.
  */
 export async function missingCheckout(
-  binding: Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
-    launch: Pick<ResourceStartBindingIntent['launch'], 'cwd'>;
-  },
+  file: Pick<OnBindingFile, 'file' | 'pack' | 'binding'>,
   isKnownUser: IsKnownUser
 ): Promise<BindingCheck | null> {
-  const { cwd } = binding.launch;
+  const { cwd } = file.binding.launch;
   if (existsSync(cwd)) return null;
   const missing = `binding.launch.cwd '${cwd}' does not exist, so this binding never starts; fix the path or remove the file`;
-  const refusal = await bindingRefusal(binding, isKnownUser);
+  const refusal = await bindingRefusal(file.binding, isKnownUser, file);
   return refusal === null
     ? { problems: [missing] }
     : { problems: [refusal.problem, missing], fix: refusal.fix };

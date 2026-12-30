@@ -27,10 +27,11 @@ import type { RunEndedBinding } from './trigger-files';
  * not resolve is a problem and counted as a step.
  */
 export async function runEndedBindingCheck(
-  { binding, runEnded }: RunEndedBinding,
+  file: RunEndedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck & { startsStep: boolean }> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, runEnded } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return { ...read.refused, startsStep: true };
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
@@ -85,7 +86,7 @@ export async function runEndedTriggerCheck(
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runEnded } = candidate;
-    const missing = await missingCheckout(binding, deps.isKnownUser);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
     if (missing !== null) {
       checks.push(missing);
       continue;

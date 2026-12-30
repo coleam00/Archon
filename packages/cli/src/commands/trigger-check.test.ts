@@ -623,7 +623,11 @@ describe('a run-as user this install does not know', () => {
     'fire-only': {},
   };
   /** One file of each form and a timer's config outside the directory, all as `runAsUserId`. */
-  async function everyForm(base: Awaited<ReturnType<typeof fixture>>, runAsUserId: string) {
+  async function everyForm(
+    base: Awaited<ReturnType<typeof fixture>>,
+    runAsUserId: string,
+    pack?: object
+  ) {
     const { schedule, ...rest } = base.config({ a: 1 });
     const text = (id: string, form: object) =>
       JSON.stringify({
@@ -631,6 +635,7 @@ describe('a run-as user this install does not know', () => {
         sourceInstanceId: id,
         binding: { ...rest.binding, bindingId: id, runAsUserId },
         ...form,
+        pack,
       });
     for (const [id, form] of Object.entries(FORMS))
       await writeFile(join(base.archonHome, 'triggers', `${id}.json`), text(id, form));
@@ -647,7 +652,7 @@ describe('a run-as user this install does not know', () => {
     );
   };
 
-  test('is a problem of a binding of every form, fixed by naming a known one, and is not created', async () => {
+  test('is a problem of a binding of every form, with the fix its file needs, and is not created', async () => {
     const base = await fixture();
     await writeFile(join(base.root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
     await base.installTimer(join(base.root, 'timer.json'));
@@ -664,12 +669,31 @@ describe('a run-as user this install does not know', () => {
     const create = spyOn(base.host.records.users, 'findOrCreateUserByPlatformIdentity');
     const unknown = await base.check();
     expect(entriesOf(unknown).map(entry => entry.bindingId)).toEqual(ids);
-    for (const { problems, fix } of entriesOf(unknown)) {
+    for (const { problems, file, timer, fix } of entriesOf(unknown)) {
       expect(problems).toEqual([expect.stringContaining("unknown run-as user 'alice'")]);
       expect(fix).toContain('`archon trigger whoami`');
       expect(fix).not.toContain('remove');
+      // A registration is never edited in place; a timer's config elsewhere is.
+      if (timer) expect(fix).toStartWith(`set runAsUserId in ${file} to`);
+      else
+        expect(fix).toContain(`in a copy of ${file} that keeps its name, then archon trigger add`);
     }
     expect(unknown.exitCode).toBe(1);
+
+    // An edit by hand would keep a pack's file from the pack's updates, so it is applied again.
+    await everyForm(base, 'alice', {
+      key: 'kit',
+      repository: 'github.com/acme/widgets',
+      binding: 'b',
+    });
+    const packed = entriesOf(await base.check());
+    expect(packed.map(entry => entry.bindingId)).toEqual(ids);
+    for (const { fix } of packed) {
+      expect(fix).toStartWith(
+        'archon pack bindings kit --repo github.com/acme/widgets --apply, with --run-as <user-id>'
+      );
+      expect(fix).not.toContain('remove');
+    }
     expect(create).not.toHaveBeenCalled();
   });
 

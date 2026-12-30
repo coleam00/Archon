@@ -398,10 +398,11 @@ async function withWorktree(
  * `checkout: "asking-run"`, neither workflow may be pinned in place.
  */
 export async function asksSettledBindingCheck(
-  { binding, asksSettled }: AsksSettledBinding,
+  file: AsksSettledBinding,
   deps: BindingDefinitionsDeps
 ): Promise<BindingCheck> {
-  const read = await discoverBindingWorkflows(binding, deps);
+  const { binding, asksSettled } = file;
+  const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
@@ -494,7 +495,7 @@ export async function asksSettledTriggerCheck(
   const projects: (string | null)[] = [];
   for (const candidate of bindings) {
     const { binding } = candidate;
-    const missing = await missingCheckout(binding, deps.isKnownUser);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
     if (missing !== null) {
       checks.push(missing);
       stages.push([]);

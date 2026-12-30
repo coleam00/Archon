@@ -247,11 +247,34 @@ function triggerFix(
   bindingId: string,
   pack: { key?: string | undefined; repository?: string | undefined } | undefined
 ): string {
-  const fromPack =
-    pack?.key !== undefined && pack.repository !== undefined
-      ? ` or archon pack bindings ${pack.key} --repo ${pack.repository} --apply`
-      : '';
-  return `archon trigger remove ${bindingId}${fromPack}`;
+  const apply = packApply(pack);
+  return `archon trigger remove ${bindingId}${apply === undefined ? '' : ` or ${apply}`}`;
+}
+
+/** The apply that brings a pack's set in step, or undefined for a file no pack wrote. */
+function packApply(
+  pack: { key?: string | undefined; repository?: string | undefined } | undefined
+): string | undefined {
+  return pack?.key !== undefined && pack.repository !== undefined
+    ? `archon pack bindings ${pack.key} --repo ${pack.repository} --apply`
+    : undefined;
+}
+
+/**
+ * What gives a file's binding a run-as user this install knows. A pack's file is applied again:
+ * an edit by hand would keep it from the pack's later updates. A registration is changed in a
+ * copy and added again, and any other file, such as a timer's config, is changed in place.
+ * Without a file, for a start that knows only its binding, it says what to set.
+ */
+export function runAsUserFix(file?: Pick<OnBindingFile, 'file' | 'pack'>): string {
+  const known = 'a user this install knows (`archon trigger whoami` prints yours)';
+  if (file === undefined) return `set its runAsUserId to ${known}`;
+  const apply = packApply(file.pack);
+  if (apply !== undefined)
+    return `${apply}, with --run-as <user-id> for a user other than you and the other flags you registered it with`;
+  return isRegistration(file.file)
+    ? `set runAsUserId to ${known} in a copy of ${file.file} that keeps its name, then archon trigger add <copy>`
+    : `set runAsUserId in ${file.file} to ${known}`;
 }
 
 /** The command that fixes a binding with a problem, such as a started workflow that is gone. */
@@ -272,16 +295,21 @@ export function bindingSource(file: OnBindingFile): BindingSource {
   return { file: file.file, fix: bindingFix(file) };
 }
 
+/** Whether `path` is a file `trigger add` and `trigger remove` reach: one of the triggers directory. */
+function isRegistration(path: string): boolean {
+  const file = resolve(path);
+  return dirname(file) === resolve(getTriggersPath()) && isTriggerFileName(basename(file));
+}
+
 /**
- * The file `trigger fire --binding` fired. A registration (`isTriggerFileName` in the triggers
- * directory, the files `trigger remove` reaches) is fixed as one (`bindingSource`). Any other
- * file, such as a timer's config, even one kept in that directory, is fixed in place and fired
- * again: `trigger remove` would reach a registration of the same binding id instead.
+ * The file `trigger fire --binding` fired. A registration (`isRegistration`) is fixed as one
+ * (`bindingSource`). Any other file, such as a timer's config, even one kept in that directory,
+ * is fixed in place and fired again: `trigger remove` would reach a registration of the same
+ * binding id instead.
  */
 export function firedSource(file: OnBindingFile): BindingSource {
   const path = resolve(file.file);
-  if (dirname(path) === resolve(getTriggersPath()) && isTriggerFileName(basename(path)))
-    return bindingSource({ ...file, file: path });
+  if (isRegistration(path)) return bindingSource({ ...file, file: path });
   return {
     file: path,
     fix: `fix ${path}, then fire it again: archon trigger fire --binding ${shellWord(path)}`,
