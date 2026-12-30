@@ -72,6 +72,8 @@ This drops a start that has no run yet, by its receipt id or its request id. `wo
 
 It also takes a refused start off attention, by its receipt id, when that start stops no item. One that stops its item is refused with `stops_item`: retry it, or end the item with `archon item end`.
 
+With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
+
 ## Who starts the work
 
 Each start is recorded for one host id. Only a drain of that host admits it. `archon trigger whoami` prints this install's id as `triggerHost`.

@@ -26,6 +26,7 @@ import {
   runFailedRef,
   timerFailedRef,
   preparingItemRef,
+  refusedMessagesRef,
   refusedStartRef,
   stoppedItemRef,
   unreadableStartRef,
@@ -59,6 +60,7 @@ import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
+import { refusedMessagesSchema } from './schemas/binding-refusal';
 import { restartFrom } from './schemas/start-checkout';
 import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
@@ -614,17 +616,20 @@ export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | '
 /**
  * The refused starts the store lists (`listRefusedStarts`), on an item or none, as queue items,
  * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end that
- * holds on the item included; nothing here changes them.
+ * holds on the item included, and which messages one entry stands for; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    const { receiptId, bindingId, codebase } = start;
+    const { receiptId, bindingId, codebase, messages } = start;
     items.push({
       kind: 'refused_start',
-      ref: refusedStartRef(receiptId, bindingId),
+      ref:
+        messages === null
+          ? refusedStartRef(receiptId, bindingId)
+          : refusedMessagesRef(messages.key),
       project: projectRefForIdentity(codebase),
       ...(start.item === null ? {} : { item: start.item }),
       priority: (await withPriority(store, start.item)).priority,
@@ -632,6 +637,7 @@ export async function refusedStartItems(
       labels: {},
       pausedAt: start.refusedAt,
       start: refusedStartFields(start),
+      ...(messages === null ? {} : { messages: refusedMessagesSchema.parse(messages) }),
     });
   }
   return items;
