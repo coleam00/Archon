@@ -13,6 +13,7 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
   DID_YOU_MEAN,
+  DRY_RUN_COMMANDS,
   NO_JSON_REASONS,
   UNADVERTISED_PATHS,
   declaredCommand,
@@ -172,5 +173,26 @@ export function rejectFlags(
     rejectWords(positionals, values, declarations) ??
     rejectRunFlagsOnContinue(continuation, values) ??
     rejectUndeclaredFlag(positionals, values, declarations)
+  );
+}
+
+/**
+ * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
+ * change the install: an operation not declared `readOnly`, or a command `DRY_RUN_COMMANDS`
+ * does not list.
+ */
+export function rejectInDryRun(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>,
+  declarations?: Declarations
+): string | undefined {
+  const mode = modeOf(positionals, values, declarations);
+  const allowed =
+    mode?.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode?.path ?? '');
+  if (allowed) return undefined;
+  return (
+    `Error: archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
+    'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
+    'To test the steps after it, stub the node that calls it.'
   );
 }
