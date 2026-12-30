@@ -8,6 +8,7 @@ import {
   attentionRecommendationSchema,
 } from '../schemas/wait-node';
 import { workflowNoticeDataSchema } from '../workflow-notice';
+import { dryRunFireSchema } from './fires';
 
 /**
  * Where a node's provider/model will come from at run time.
@@ -122,6 +123,8 @@ export const dryRunResultSchema = z.object({
   unusedStubs: z.array(z.string()),
   /** The notices executed code emitted, in order. None was sent. */
   notices: z.array(workflowNoticeDataSchema),
+  /** The trigger fires executed code asked for, in order. None was sent, so nothing started. */
+  fires: z.array(dryRunFireSchema),
   summary: z.string().optional(),
 });
 export type DryRunResult = z.infer<typeof dryRunResultSchema>;

@@ -6503,7 +6503,10 @@ declare module 'archon:script' {
       /** Give the item these starts are on priority (`--priority`); refused without an item. */
       readonly priority?: boolean;
   }
-  /** A fire's receipt and the admission its binding's request got; null when it got none. */
+  /**
+   * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
+   * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+   */
   export interface TriggerFired {
       readonly receiptId: string;
       readonly disposition: StartDisposition | null;
