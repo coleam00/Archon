@@ -10,6 +10,9 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { type AttentionQueueItem, listAttentionQueue } from '@archon/workflows/attention-queue';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import { runFailedItems } from '@archon/workflows/queue-items-without-run';
+import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
+import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { observeHostAttention } from '../services/attention-observer';
 import { startOwedClockTimes } from '../workflows/clock-pass';
@@ -76,6 +79,32 @@ export function describeSqlClockRuleConformance(makeHarness: () => Promise<Harne
       await placeClockFile(home, { runAsUserId, clock: { ...DAILY_AT_EIGHT, input: 'other' } });
       expect(await pass(now)).toEqual({ started: [], failures: [] });
       expect(await store.listStartReceipts(10)).toHaveLength(1);
+    }));
+
+  test('the failures of one clock rule are one attention entry, which its next completed run closes', () =>
+    withHome(async ({ harness: { store }, home, runAsUserId, pass }) => {
+      await placeClockFile(home, { runAsUserId });
+      /** The run of the rule's time on `day`, claimed. */
+      const runOf = async (day: number): Promise<string> => {
+        const [started] = (await pass(minutesPastEight(day, 1))).started;
+        if (!started) throw new Error('Expected a start');
+        const { receiptId, bindingId } = started;
+        const { id } = await store.createWorkflowRun({
+          workflow_name: 'weekly',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          metadata: { [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId } },
+        });
+        await store.claimPendingWorkflowRun(id);
+        return id;
+      };
+      await store.failWorkflowRun(await runOf(2), 'boom');
+      await store.failWorkflowRun(await runOf(3), 'boom');
+      expect(await runFailedItems(store)).toMatchObject([
+        { timer: { bindingId: 'report', count: 2 } },
+      ]);
+      await store.completeWorkflowRun(await runOf(4), { duration_ms: 1 });
+      expect(await runFailedItems(store)).toEqual([]);
     }));
 
   test('attention lists a clock time without a start after five minutes until its start is recorded, and a clock file that does not read', () =>

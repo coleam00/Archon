@@ -7,7 +7,6 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { getArchonHome } from '@archon/paths';
 import {
   selectStartedWorkflow,
   startedWorkflowInputProblems,
@@ -26,12 +25,8 @@ import {
   type BindingCheck,
   type BindingDefinitionsDeps,
 } from '@archon/core/workflows/definition-source';
-import {
-  listNativeSchedules,
-  type InstalledSchedule,
-  type NativeScheduleOptions,
-} from './native-schedule';
-import { timerConfigPath } from './timer-job';
+import { installedTimers } from './installed-timers';
+import type { InstalledSchedule, NativeScheduleOptions } from './native-schedule';
 
 type UsersReader = Parameters<typeof assertKnownRunAsUser>[0]['records']['users'];
 
@@ -128,8 +123,8 @@ async function readFireBindingFiles(
   unread: ReadonlySet<string>
 ): Promise<FireBindingFile[]> {
   const files = await readDirectoryBindings(unread);
-  for (const job of await listNativeSchedules(getArchonHome(), schedules)) {
-    if ('unreadable' in job) {
+  for (const { job, configPath } of await installedTimers(schedules)) {
+    if (configPath === null) {
       files.push({
         file: job.definition,
         timer: job.definition,
@@ -137,9 +132,6 @@ async function readFireBindingFiles(
       });
       continue;
     }
-    const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
-    if (configPath === undefined) continue;
     const listed = files.find(entry => entry.file === configPath);
     if (!listed) files.push(await readTimerConfig(job, configPath));
     else {

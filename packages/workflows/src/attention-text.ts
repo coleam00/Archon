@@ -486,10 +486,9 @@ function stoppedItemLines(item: StoppedItem): string[] {
 }
 
 /**
- * A failed run that is the newest on its item: its error, restarts and the item's end. A run
- * its error says to fix and resume leads with that resume. A restart repeats its inputs or
- * names others; ending the item leaves it resting on the failed run. An unknown outcome is
- * resumed or abandoned after checking what the node did; a restart would not close it.
+ * A failed step: its error, and what closes it: a restart that completes, the item's end or the
+ * run's abandon. A run its error says to fix and resume leads with that resume. A restart repeats
+ * its inputs or names others. An unknown outcome is resumed or abandoned after checking it.
  */
 function failedLines(
   item: StoppedItem,
@@ -512,7 +511,7 @@ function failedLines(
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
-  const again = `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+  const again = `start it again from its record, which closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   return [
     ...failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
@@ -520,6 +519,7 @@ function failedLines(
     ...(item.item
       ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
       : []),
+    `or abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
     show,
     readItem,
   ];

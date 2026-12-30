@@ -728,7 +728,7 @@ describe('a failure whose outcome is unknown', () => {
             id: 'fan',
             kind: 'compose_fan_out',
             include: 'outer',
-            fan_out: { items: '[1]', as: 'item', join: 'all_success' },
+            fan_out: { items: '[1]', as: 'item', max_parallel: 5, join: 'all_success' },
           },
         ] as DagNode[],
       };
@@ -768,7 +768,7 @@ describe('a failure whose outcome is unknown', () => {
         id: 'fan',
         kind: 'compose_fan_out',
         include: 'failer',
-        fan_out: { items: '[1]', as: 'item', join: join_ },
+        fan_out: { items: '[1]', as: 'item', max_parallel: 5, join: join_ },
       }) as DagNode;
 
     it.each([
@@ -1070,7 +1070,7 @@ describe('a failure whose outcome is unknown', () => {
                 kind: 'compose_fan_out',
                 include: 'writer',
                 depends_on: ['plan'],
-                fan_out: { items: '$plan.output', as: 'item', join: 'all_done' },
+                fan_out: { items: '$plan.output', as: 'item', max_parallel: 5, join: 'all_done' },
               },
             ],
           },

@@ -12,6 +12,7 @@ import { isIncludeDirective, isLoopGroupNode } from '../schemas';
 import { collectLoopGroupSinkWarnings } from '../loader/parse-warnings';
 import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
+import { droppedByIncludes } from '../include/workflow-scope';
 import { attachHomeMcpDirectory } from '../compiled-command';
 import { emptyCommandProblems, resolveCatalogCommandContents } from './command-scan';
 import type { DiscoveryContext } from './context';
@@ -91,7 +92,7 @@ export async function expandScope(
       });
       continue;
     }
-    result.push(expandedWorkflow(file, expanded));
+    result.push(expandedWorkflow(file, expanded, rawByName));
   }
   return { workflows: result, errors };
 }
@@ -153,7 +154,8 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 
 function expandedWorkflow(
   { workflow, source, parseWarnings }: ScopeFile,
-  expanded: ResolvedWorkflow
+  expanded: ResolvedWorkflow,
+  rawByName: ReadonlyMap<string, WorkflowDefinition>
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
   // (#1764), so the RAW parse is the only place left that knows what the author
@@ -173,12 +175,14 @@ function expandedWorkflow(
   // The steps `display:` names are only known once includes are flattened (`display-contract.ts`).
   const words = withoutDisplayProblems(expanded);
   for (const warning of words.warnings) if (!warnings.includes(warning)) warnings.push(warning);
+  const dropped = droppedByIncludes(workflow, rawByName);
   return {
     workflow: words.workflow,
     source,
     // Omitted rather than empty, matching the `errors` field on the same
     // surfaces: presence alone is the signal.
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
+    ...(dropped.length > 0 ? { droppedByIncludes: dropped } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
   };
 }

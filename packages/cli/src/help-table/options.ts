@@ -22,8 +22,9 @@ function ownersAccepting(flag: string): FlagOwner[] {
   return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
-      const [command = '', ...subcommand] = path.split(' ');
-      return { command, subcommand: subcommand.join(' ') };
+      // The help entry `workflow event` covers `workflow event emit`.
+      const [command = '', subcommand] = path.split(' ');
+      return { command, subcommand };
     });
 }
 

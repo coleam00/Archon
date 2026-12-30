@@ -30,8 +30,8 @@ import {
 import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
+import { gavePlace } from './item-failures';
 import { stepRun } from './item-step';
-import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow, runEndedAt } from './workflow-run-shared';
 import { mergeMetadata } from './metadata-merge';
@@ -361,9 +361,10 @@ const NO_LIVE_ADOPTERS = `NOT EXISTS (
     AND adopter.status NOT IN (${terminalList}))`;
 
 /**
- * Before deleting top-level steps on items, record on each item when the newest of them
- * started (`moved_on_at`); a run that observes its item moved nothing on: the deletion removes the run that moved the item on, and a stop
- * from before it must stay closed (`listStoppedItemRuns`). Nothing about the stop is erased.
+ * Before deleting top-level steps on items, record on each item when the newest of them started
+ * (`moved_on_at`): the deletion removes the run that moved the item on, and a stop from before it
+ * must stay closed (`standingStep`). Nothing about the stop is erased. A step that gave its place
+ * to a run that outlasted it (`gavePlace`) is left out: that run's stop stays listed.
  */
 async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -375,6 +376,7 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs
       WHERE id IN (${list}) AND item_id IS NOT NULL AND parent_run_id IS NULL
         AND ${stepRun('remote_agent_workflow_runs')}
+        AND NOT (${gavePlace('remote_agent_workflow_runs')})
       ORDER BY started_at, ${tie}`,
     params
   );
@@ -464,7 +466,6 @@ export async function deleteOldWorkflowRuns(
         const params: unknown[] = [];
         const list = sqlInList(params, ids);
         await recordItemsMovedOn(query, ids);
-        await closeRunFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,

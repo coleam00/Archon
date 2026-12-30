@@ -4,13 +4,14 @@ import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
 import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowRun } from './schemas/workflow-run';
+import { shortError } from './short-error';
 import { getTerminalRecord, terminalReason, type TerminalRecordEvent } from './terminal-record';
 
 /**
  * Why `run` failed, from its terminal event among `events`: for a failed run the first failed
  * node's error, and for one that completed with a failed outcome what its `returns:` node said
  * (`terminalReason`). A failed run whose record is missing or unreadable falls back to the error
- * the run recorded, which `workflow get` shows too. A launch failure reads as
+ * the run recorded, shortened the same way (`shortError`). A launch failure reads as
  * `launchFailureReason` says; `workflow get` keeps the full error. Empty when none is recorded.
  */
 export function runFailureReason(
@@ -33,5 +34,7 @@ export function runFailureReason(
   }
   const reason = terminalReason(record);
   if (reason.length > 0) return reason;
-  return failed && typeof error === 'string' && error.trim() !== '' ? [error] : [];
+  return failed && typeof error === 'string' && error.trim() !== ''
+    ? [shortError(error, run.id)]
+    : [];
 }

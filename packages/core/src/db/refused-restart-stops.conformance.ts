@@ -119,11 +119,11 @@ async function entriesOn(harness: Harness, key: string) {
 }
 
 /**
- * Accept a restart of run `runId` on item `key`, as `runRestart` writes it, received `second`
+ * Accept a restart of run `runId` on item `key`, or on none, as `runRestart` writes it, received `second`
  * seconds into a fixed minute so restarts keep their order on SQLite. Its binding is left
  * unprepared.
  */
-async function acceptRestart(harness: Harness, runId: string, key: string, second = 0) {
+export async function acceptRestart(harness: Harness, runId: string, key?: string, second = 0) {
   const receiptId = crypto.randomUUID();
   await harness.store.acceptStartReceipt({
     receipt: {
@@ -134,7 +134,7 @@ async function acceptRestart(harness: Harness, runId: string, key: string, secon
       receivedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(),
       occurredAt: null,
       sourceActor: { source: RESTART_SOURCE_ACTOR, id: runId },
-      itemKey: key,
+      ...(key === undefined ? {} : { itemKey: key }),
     },
     outcome: 'matched',
     bindings: [
@@ -153,7 +153,7 @@ async function acceptRestart(harness: Harness, runId: string, key: string, secon
 }
 
 /** A restart of run `runId` that preparation refuses: its workflow is gone. */
-async function refuseRestart(harness: Harness, runId: string, key: string, second = 0) {
+export async function refuseRestart(harness: Harness, runId: string, key: string, second = 0) {
   const receiptId = await acceptRestart(harness, runId, key, second);
   const identity = { receiptId, bindingId: RESTART_BINDING_ID, ownerId: 'owner' };
   await harness.store.claimStartBindingPreparation(identity);

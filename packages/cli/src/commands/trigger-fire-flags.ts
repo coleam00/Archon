@@ -1,6 +1,6 @@
 /**
- * The flags `archon trigger fire` reads before it records anything: the binding file it
- * describes, the event inputs it maps, the run config layer and tier/`@alias` rebindings its
+ * The flags `archon trigger fire` reads before it records anything: the binding file or the
+ * pack's rule it names, the event inputs it maps, the run config layer and tier/`@alias` rebindings its
  * starts run on, and the item they are on.
  *
  * Reading them here rather than inside the command keeps one thing owned by one place: a
@@ -17,11 +17,16 @@ import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
+import type { RuleName } from '../triggers/registered-rule';
 
 /** The flags a fire reads, as the command's option bag carries them. */
 export interface FireFlagOptions {
   /** The binding file a fire describes (`--binding`). */
   binding?: string;
+  /** The rule of a pack a fire names in place of a file (`--rule`). */
+  rule?: string;
+  /** The project `rule` is registered in (`--project`); in a run, the run's when left out. */
+  project?: string;
   /** A run config layer for the starts a fire creates (`--config`). */
   config?: string;
   /** `--model <tier|@alias>=<model>`, repeatable, for the starts a fire creates. */
@@ -35,21 +40,46 @@ export interface FireFlagOptions {
   priority?: boolean;
 }
 
+/** What a fire names: a binding file, or a registered rule still to be found. */
+export type FireTarget =
+  /** `asTimer`: the fire is spelled as an installed timer's job spells it (`timerProgramArguments`). */
+  | { kind: 'file'; file: string; asTimer: boolean }
+  | { kind: 'rule'; name: RuleName; project: string | undefined };
+
 /**
- * The binding file a fire describes.
+ * What a fire names, and the run config layer it gives, if any; undefined when it names nothing.
  *
- * `--binding` is the name. `--config` used to be, and an installed timer's job still spells it
- * that way, so a fire that gives `--config` alone reads it as the binding and says so once on
- * stderr: breaking every timer on upgrade is not worth the tidy name. A fire that gives both
- * means the new meaning of `--config` — a run config layer — and is not a timer.
+ * `--config` used to be the name of `--binding`, and an installed timer's job still spells it
+ * that way, so a fire that gives `--config` alone reads it as the binding, as that timer's
+ * (`asTimer`), and says so once on stderr: a job that said more would make every installed timer
+ * need a reinstall. Beside `--binding` or
+ * `--rule` it is the run config layer.
  */
-export function fireBindingFile(options: FireFlagOptions): string | undefined {
-  if (options.binding !== undefined) return options.binding;
-  if (options.config === undefined) return undefined;
+export function fireTarget(
+  options: FireFlagOptions
+): { target: FireTarget; layer: string | undefined } | undefined {
+  const { binding, rule, project, config } = options;
+  if (rule !== undefined) {
+    if (binding !== undefined) throw new Error('--rule and --binding are mutually exclusive.');
+    return { target: { kind: 'rule', name: ruleName(rule), project }, layer: config };
+  }
+  if (project !== undefined)
+    throw new Error('--project says where --rule is registered; a binding file names its own.');
+  if (binding !== undefined)
+    return { target: { kind: 'file', file: binding, asTimer: false }, layer: config };
+  if (config === undefined) return undefined;
   process.stderr.write(
-    `Reading --config '${options.config}' as the binding file, as an installed timer writes it. Pass it as --binding; --config now names a run config layer.\n`
+    `Reading --config '${config}' as the binding file, as an installed timer's job names it: a start from a file with a schedule is recorded as its timer's. For a fire by hand, pass it as --binding.\n`
   );
-  return options.config;
+  return { target: { kind: 'file', file: config, asTimer: true }, layer: undefined };
+}
+
+function ruleName(spec: string): RuleName {
+  const parts = spec.split('/');
+  const [first, second] = parts;
+  if (!first || second === '' || parts.length > 2)
+    throw new Error(`--rule must be <rule> or <pack>/<rule>, not '${spec}'.`);
+  return second === undefined ? { pack: undefined, rule: first } : { pack: first, rule: second };
 }
 
 /**
@@ -60,11 +90,11 @@ export function fireBindingFile(options: FireFlagOptions): string | undefined {
  *
  * A recorded delivery answers with the receipt it kept, so this call's flags cannot change
  * it: reading the layer for one would fail a retry whose layer file has since moved, for a
- * start already accepted. A `--config` that named the binding file is not also a layer
- * either; see `fireBindingFile`.
+ * start already accepted. `layer` is `fireTarget`'s.
  */
 export async function fireStartOverrides(
   options: FireFlagOptions,
+  layer: string | undefined,
   recorded: boolean
 ): Promise<StartOverrides | undefined> {
   if (recorded) return undefined;
@@ -72,9 +102,7 @@ export async function fireStartOverrides(
     options.model === undefined || options.model.length === 0
       ? undefined
       : parseRunModelAssignments(options.model);
-  // Only when `--binding` named the file: otherwise `--config` is the binding, not a layer.
-  const layerPath = options.binding === undefined ? undefined : options.config;
-  const configPath = layerPath === undefined ? undefined : resolve(layerPath);
+  const configPath = layer === undefined ? undefined : resolve(layer);
   if (configPath !== undefined) await loadWorkflowRunConfigFile(configPath);
   if (configPath === undefined && models === undefined) return undefined;
   return {

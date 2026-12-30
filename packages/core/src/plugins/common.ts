@@ -28,7 +28,7 @@ export interface InstalledPluginsEnvironment extends PluginEnvironment {
 
 /** What `archon plugin` needs, whatever its subcommand. */
 export interface PluginCommandEnvironment extends InstalledPluginsEnvironment {
-  /** Where `copy` and `check` resolve paths from: the working directory, or `--cwd`. */
+  /** Where `add`, `copy` and `check` resolve paths from: the working directory, or `--cwd`. */
   projectDir: string;
 }
 
@@ -48,7 +48,8 @@ export function brokenReceiptNote(broken: BrokenReceipt): string {
     return `${broken.message}. Remove this receipt: archon plugin remove ${broken.id}`;
   }
   if (broken.unavailableReason) return broken.message;
-  return `${broken.message}. Repair it: archon plugin update ${broken.id}, or archon plugin remove ${broken.id}`;
+  // The receipt is what said where the plugin came from, so `update` can only go to GitHub.
+  return `${broken.message}. To reinstall it from GitHub: archon plugin update ${broken.id}. If it is a pack from a folder: archon plugin remove ${broken.id}, then archon plugin add <folder>`;
 }
 
 export async function pathExists(path: string): Promise<boolean> {

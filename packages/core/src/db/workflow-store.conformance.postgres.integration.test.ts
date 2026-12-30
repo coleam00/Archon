@@ -52,13 +52,18 @@ import { describeSqlFoldedRefusedStartConformance } from './folded-refused-start
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlItemFailureConformance } from './item-failures.conformance';
+import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
-import { stoppedItemRunsSql } from './item-stops';
+import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
 import { receiptBindingsSql } from './start-receipt-reads';
 import { listItemLinksSql } from './item-links';
-import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import {
+  OBSERVES_ITEM_METADATA_KEY,
+  RUN_FAILED_METADATA_KEY,
+} from '@archon/workflows/schemas/item-role';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import {
@@ -187,17 +192,28 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const scope of [undefined, { runs: ids(), items: ids() }]) {
         const params: unknown[] = [];
         const plan = await explain(stoppedItemRunsSql(params, scope), params);
-        // The later-step check seeks from the run's start, and the last-step seek and it
-        // read only steps: neither filters observing runs out after the lookup.
-        const later = node(plan, 'n');
-        expect(later).toContain('using idx_workflow_runs_item_steps');
-        expect(later).toMatch(/Index Cond: .*started_at >= r\.started_at/);
-        expect(later).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        if (scope !== undefined) {
-          const last = node(plan, 'l');
-          expect(last).toContain('using idx_workflow_runs_item_steps');
-          expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        }
+        // The seek for an item's newest step reads only steps: it filters no observing run out
+        // after the lookup.
+        const newest = node(plan, 'l');
+        expect(newest).toContain('using idx_workflow_runs_item_steps');
+        expect(newest).not.toContain(OBSERVES_ITEM_METADATA_KEY);
+      }
+      // Both reads of failures take each named item's open ones from the index of those alone.
+      const scopedFailures: typeof stoppedItemRunsSql = (params, scope) =>
+        runFailuresSql(params, ids(), scope);
+      for (const read of [stoppedItemRunsSql, scopedFailures]) {
+        const params: unknown[] = [];
+        const plan = await explain(read(params, { runs: ids(), items: ids() }), params);
+        const open = node(plan, 'f');
+        expect(open).toContain('using idx_workflow_runs_open_failures');
+        expect(open).not.toContain(RUN_FAILED_METADATA_KEY);
+      }
+      // On no item, the whole read visits open failures only, and a scoped one those of the named
+      // runs' timers.
+      for (const scope of [undefined, { runs: ids(), items: [] }]) {
+        const params: unknown[] = [];
+        const plan = (await explain(runFailuresSql(params, [], scope), params)).join('\n');
+        expect(plan).toContain('idx_workflow_runs_open_failures_no_item');
       }
       // An item's active links are read from each side's partial index, so its ended link
       // history costs nothing.
@@ -553,7 +569,9 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
+  describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);

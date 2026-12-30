@@ -634,9 +634,9 @@ export const runPauseResultSchema = z.object({
 });
 
 /**
- * Ask the executor that owns a running run to pause it at its next node boundary, or an
- * item's: its one running run, or with `all` each of them, in start order. Only the request
- * is recorded; the executor moves the run to `paused` itself.
+ * Ask the executor that owns a running run to pause it before its next node, loop round or
+ * list item, or an item's: its one running run, or with `all` each of them, in start order.
+ * Only the request is recorded; the executor moves the run to `paused` itself.
  */
 const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,

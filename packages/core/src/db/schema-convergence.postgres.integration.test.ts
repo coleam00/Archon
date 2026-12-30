@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
 import { EngineTablesLostError } from './postgres-tables';
+import { expectOpenFailuresUpgrade } from './open-failures-upgrade.contract';
 import { findMissingTables } from './schema-tables';
 import { APP_VERSION } from './schema-version';
 import { endPgPool } from '../test/end-pg-pool';
@@ -123,6 +124,19 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     } finally {
       await db.close();
     }
+  });
+
+  test('an upgrade ends the failures the earlier rule had closed for good, once', async () => {
+    // A database from before the stored end has neither index.
+    await scratch.query('DROP INDEX idx_workflow_runs_open_failures');
+    await scratch.query('DROP INDEX idx_workflow_runs_open_failures_no_item');
+    await expectOpenFailuresUpgrade({
+      query: async sql => (await scratch.query<Record<string, unknown>>(sql)).rows,
+      upgrade: async () => {
+        await scratch.query("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
+        await boot();
+      },
+    });
   });
 
   test('recreating tables on a complete store runs no DDL', async () => {

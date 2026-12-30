@@ -336,7 +336,10 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
     const resolved = await resolveOrder(deps.itemOrder, input);
     if (!resolved.ok) return refuse(resolved.refusal);
     const { order } = resolved;
-    const recorded = await recordOrder(deps, order, { priority: input.priority, caller });
+    const recorded = await recordOrder(deps, order, {
+      priority: input.priority,
+      caller: caller && { kind: 'run', ...caller },
+    });
     if (!recorded.ok) return refuse(recorded.refusal);
     const { receiptId, acceptance } = recorded;
     await started([acceptance]);

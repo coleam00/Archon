@@ -148,7 +148,7 @@ const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
   description:
-    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
+    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it.",
 });
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
@@ -158,7 +158,7 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
 const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({

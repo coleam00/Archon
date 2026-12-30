@@ -78,7 +78,7 @@ This rule runs a workflow every 30 minutes. Save it anywhere, for example as `re
 - `launch.cwd` is the absolute path of a registered project's checkout.
 - `isolation` is `default` (a worktree of its own, the usual choice), `in-place` (the checkout itself) or `worktree` with a `branch`.
 - `resource` names work that must not overlap. `overlap` is `queue` or `skip`. [Starts](/guides/starts/#limit-how-many-run-at-once) says what each does.
-- `inputs` are fixed values. An input the workflow does not declare refuses the start.
+- `inputs` are fixed values. An input the workflow does not declare refuses the start. A rule sends no message: when the workflow [requires one](/reference/workflow-language/#require-a-message), give the input it fills.
 
 Fire it once by hand before you install the timer:
 
@@ -87,7 +87,7 @@ archon trigger fire --binding refresh.json
 archon trigger schedule install --config refresh.json
 ```
 
-`trigger schedule status` and `trigger schedule remove` take the same `--config`.
+`trigger schedule status` and `trigger schedule remove` take the same `--config`. Use `--binding` for a fire by hand: `trigger fire --config refresh.json` is how the timer's own job fires, so Archon counts it as [a run of the timer](#what-a-timer-needs).
 
 ### At a time of day
 
@@ -115,6 +115,7 @@ archon event list                         # the next and the last time of every 
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
 - **A missed time starts once, late.** If nothing ran at 8, the work starts when a waker does. Of several missed times only the last one starts, however late. A workflow for which that matters reads `input` and decides.
 - **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
+- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you run `archon trigger schedule remove --config <file>`.
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
@@ -183,10 +184,39 @@ archon trigger remove report-failed-build       # by binding id
 
 ## What a timer needs
 
+- The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. With `trigger fire --binding`, each failure is an entry that you close yourself.
+- To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
 - Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.
 - Windows takes whole minutes, so `intervalSeconds` must be a multiple of 60.
 - A tick knows only `ARCHON_HOME`, the working directory, the `PATH` recorded at install, and what `~/.archon/.env` holds. Put other variables in that file. After a changed `PATH` or interval, remove the timer and install it again.
+
+## Fire a rule of your own pack by name
+
+A rule that a pack declares under `bindings:` is fired by its name. In a script of that pack:
+
+```ts
+import { input, trigger } from 'archon:script';
+
+const change = input('change');
+trigger.fire({ rule: 'review-by-hand' }, { change }, { deliveryId: `review-${change}` });
+```
+
+In a `bash:` node of the pack, and anywhere else:
+
+```bash
+archon trigger fire --rule review-by-hand --input change=42
+archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --input change=42
+```
+
+- In a run, the name means the pack of the node's own workflow, and the project of the run. Write `<pack>/<rule>` for a rule of another pack. An installed pack is `<owner>.<name>` there, but its own scripts leave that out.
+- `--project` names a project that `archon project list` shows. `pack bindings` does not register one: run `archon project add --path .` in the checkout first.
+- The rule must be [registered](#register-a-packs-rules). A timer counts only while it is installed, so add `--schedule`. Where Archon cannot install timers, as in most containers, fire the timer's file by hand with `--binding`, or let [your own scheduler](#what-a-timer-needs) run it.
+- No match, or more than one, is refused with the files that were found. A rule for several outcomes or options has a file for each: fire the one you mean with `--binding`.
+- A rule that starts from an event cannot be fired.
+- `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.
+
+A rule file that you [wrote yourself](#write-a-rule) belongs to no pack. Fire it by its path, with `--binding <file>` or `trigger.fire('<file>')`.
 
 ## Fire a rule from a script
 

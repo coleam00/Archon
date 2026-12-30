@@ -13,6 +13,7 @@ import { isRepairableChangeRead } from '@archon/workflows/hold-condition';
 import type { PullRequestAnswer, ReadPullRequest } from '@archon/workflows/pull-request-read';
 import { recordForgeMerge } from '@archon/workflows/item-merge-record';
 import type { DuePullRequest, PullRequestReadChange } from '@archon/workflows/resource-start-store';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
 
 const log = createLogger('awaited-pull-requests');
@@ -88,7 +89,10 @@ async function readOne(
   pass.merged = true;
   if ('failure' in answer.merge) return;
   for (const item of items)
-    await recordForgeMerge(store, item, answer.merge, { via: 'engine', fromRun: null });
+    await recordForgeMerge(store, item, answer.merge, {
+      via: ENGINE_RECORD_SURFACE,
+      fromRun: null,
+    });
 }
 
 const EVENTS = {

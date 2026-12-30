@@ -19,10 +19,12 @@ import {
   type NodeOutput,
 } from '../schemas';
 import {
+  DRY_RUN_ID,
   firstOperationalFailure,
   hasAuthoredStub,
   recordFailed,
   recordSkipped,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
 import { simulateAgentOrExec } from './nodes/agent-exec';
@@ -169,7 +171,7 @@ async function simulateNode(
           invocationId,
           repoPath: ctx.execWorkspace,
           execContext: { kind: 'host' },
-          logContext: { workflowRunId: 'dry-run', nodeId: node.id, invocationId },
+          logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
         });
     }
   } catch (error) {
@@ -271,14 +273,14 @@ async function publishTypedOutput(
   };
   if (ctx.execCode && !ctx.generatedOutputs.has(result)) {
     const { source: _source, text, ...artifact } = recorded;
-    await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: 'dry-run' }, text);
+    await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: DRY_RUN_ID }, text);
   }
   ctx.typedOutputs.push({ recorded, output: result });
 }
 
 function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext): void {
   ctx.nodeOutcomes.push({
-    node_id: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+    node_id: simulatedNodePath(node.id, ctx),
     state: result.state,
     ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
     ...(result.state === 'failed' ? { error: result.error } : {}),
@@ -308,12 +310,12 @@ async function simulatedExecution(
   const checkoutStart = await observeCheckout(
     ctx.execWorkspace,
     { kind: 'host' },
-    { runId: 'dry-run', artifactsDir: ctx.artifactsDir }
+    { runId: DRY_RUN_ID, artifactsDir: ctx.artifactsDir }
   );
   return executionMetadata(
     startNodeExecution({
-      runId: 'dry-run',
-      path: node.id,
+      runId: DRY_RUN_ID,
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: { ...newNodeInvocation(), checkoutStart },
       checkoutStart,

@@ -14,6 +14,7 @@ import {
   mappedItemKey,
   requestingRun,
   RUN_SOURCE_ACTOR,
+  TIMER_SOURCE_ACTOR,
   triggerConfigSchema,
   type ItemMapping,
   type ResourceStartBindingIntent,
@@ -71,8 +72,11 @@ export interface BindingFire {
    * `clock.input` names receives it; `eventInputs` and `deliveryId` are not read.
    */
   clockTime?: ClockTime;
-  /** The run and node the fire comes from, known to this store; null for a fire from outside a run. */
-  caller: { runId: string; nodePath: string } | null;
+  /**
+   * What fires it: the run and node it comes from, known to this store; the binding's timer, as
+   * for each time of its `clock`; or null for anyone else outside a run.
+   */
+  caller: { kind: 'run'; runId: string; nodePath: string } | { kind: 'timer' } | null;
 }
 
 /** A parsed trigger file a fire accepts; throws naming what is wrong. */
@@ -252,6 +256,20 @@ function occurrenceOf({ config, clockTime, eventInputs, deliveryId }: BindingFir
 }
 
 /**
+ * The receipt's source actor for a fire by `caller`: the started run and an operator can follow
+ * the chain from the run that fired, and a timer's failures are one entry in attention.
+ */
+function firedBy(
+  caller: BindingFire['caller'],
+  { binding }: TriggerConfig
+): SourceReceiptInput['sourceActor'] {
+  if (caller === null) return null;
+  return caller.kind === 'timer'
+    ? { source: TIMER_SOURCE_ACTOR, id: binding.bindingId }
+    : { source: RUN_SOURCE_ACTOR, id: caller.runId, display: caller.nodePath };
+}
+
+/**
  * Record the fire's start as a receipt, or replay the one its delivery already has.
  * @throws FireRefusedError when it cannot be recorded as asked.
  */
@@ -264,12 +282,7 @@ export async function fireBinding(
   const { deliveryId } = occurrence;
   const { store } = host.deps;
   assertOwnCheckout(file, config);
-  // The started run and an operator can follow the chain from the run that fired.
-  const sourceActor = caller && {
-    source: RUN_SOURCE_ACTOR,
-    id: caller.runId,
-    display: caller.nodePath,
-  };
+  const sourceActor = firedBy(caller, config);
   // A redelivery keeps the binding snapshot of its first acceptance, so today's users
   // must not turn a recorded delivery into a failure; the store answers replay or
   // conflict for it. This lookup is the only run-as gate before persistence. It holds

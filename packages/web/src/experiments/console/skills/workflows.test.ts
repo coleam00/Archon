@@ -32,8 +32,8 @@ describe('listWorkflows — declared inputs survive the wire mapping (#2554)', (
     const result = await listWorkflows('/repo');
 
     expect(result.workflows[0].inputs).toEqual([
-      { name: 'diff', required: true, default: null, description: null },
-      { name: 'style', required: false, default: 'strict', description: null },
+      { name: 'diff', required: true, default: null, description: null, fromMessage: false },
+      { name: 'style', required: false, default: 'strict', description: null, fromMessage: false },
     ]);
   });
 });

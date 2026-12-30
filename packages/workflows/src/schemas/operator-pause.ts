@@ -1,6 +1,7 @@
 /**
  * An operator's pause of a running run (`archon workflow pause`). The request is recorded
- * on the running run; the executor that owns it pauses the run at its next node boundary.
+ * on the running run; the executor that owns it pauses the run before its next node, loop
+ * round or list item (`OperatorPauseBoundary`).
  */
 import { z } from 'zod';
 import { claimHolderText } from './attention-claim';
@@ -47,7 +48,7 @@ export function readOperatorPauseRecord(
 
 /**
  * The operator pause a run is in, as surfaces show it: `requested` while the run still
- * runs the nodes it had started, `paused` once the executor stopped at the boundary.
+ * runs what it had started, `paused` once the executor stopped.
  */
 export const operatorPauseSchema = z.object({
   state: z.enum(['requested', 'paused']),
@@ -75,5 +76,5 @@ export function describeOperatorPause(pause: OperatorPause): string {
   const who = by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
   return pause.state === 'paused'
     ? `paused by an operator (${who}) at ${pause.pausedAt ?? at}`
-    : `pause requested by an operator (${who}) at ${at}; takes effect when the running nodes finish`;
+    : `pause requested by an operator (${who}) at ${at}; takes effect when the running nodes, loop rounds and list items finish`;
 }

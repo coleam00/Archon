@@ -3,6 +3,7 @@
  * waits it left, and the item it stopped. Each is built and read back only here. A run id is a
  * UUID, so no run ref takes any of these forms.
  */
+import type { RunTimer } from './schemas/item-role';
 
 const ASK_REF_PREFIX = 'ask:';
 
@@ -54,9 +55,17 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
 
 const RUN_FAILED_REF_PREFIX = 'run-failed:';
 
-/** The ref of a failed run that observes its item; nothing reads it back. */
+/** The ref of a failed run no stop shows; nothing reads it back. */
 export function runFailedRef(runId: string): string {
   return `${RUN_FAILED_REF_PREFIX}${runId}`;
+}
+
+/**
+ * The ref of a timer's failures on no item, the same however many there are; nothing reads it
+ * back. Each part is encoded, so no two timers share one.
+ */
+export function timerFailedRef({ sourceInstanceId, bindingId }: RunTimer): string {
+  return `${RUN_FAILED_REF_PREFIX}timer:${encodeURIComponent(sourceInstanceId)}:${encodeURIComponent(bindingId)}`;
 }
 
 const REFUSED_REF_PREFIX = 'refused:';

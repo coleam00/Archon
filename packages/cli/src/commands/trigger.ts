@@ -37,12 +37,13 @@ import {
 } from '@archon/workflows/schemas/binding-refusal';
 import {
   assertItemOptions,
-  fireBindingFile,
   fireStartOverrides,
+  fireTarget,
   readEventInputs,
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { CLIAdapter } from '../adapters/cli-adapter';
+import { unservedCommand } from '../routes/context';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import {
   claimDetachedRunProcessOwner,
@@ -51,8 +52,9 @@ import {
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { type CallingNode, readCallingNode } from '../utils/calling-node';
+import { type CallingNode, readCallingNode, readCallingPack } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
@@ -215,14 +217,18 @@ async function receiptAwaitingExecution(
 }
 
 /** The run and node a fire comes from, when it is made inside a workflow node; else null. */
-async function firingNode(host: WorkflowHost, env: NodeJS.ProcessEnv): Promise<CallingNode | null> {
+async function firingNode(
+  host: WorkflowHost,
+  env: NodeJS.ProcessEnv
+): Promise<(FiringRun & { node: CallingNode }) | null> {
   if (!env.WORKFLOW_ID) return null;
-  const caller = readCallingNode(env.WORKFLOW_ID, env);
-  if (!(await host.deps.store.getWorkflowRun(caller.runId)))
+  const node = readCallingNode(env.WORKFLOW_ID, env);
+  const run = await host.deps.store.getWorkflowRun(node.runId);
+  if (!run)
     throw new Error(
-      `The CLI opened a different store than the engine: it does not know WORKFLOW_ID ${caller.runId}`
+      `The CLI opened a different store than the engine: it does not know WORKFLOW_ID ${node.runId}`
     );
-  return caller;
+  return { node, run, pack: readCallingPack(env.WORKFLOW_ID, env) };
 }
 
 async function triggerFire(
@@ -230,28 +236,36 @@ async function triggerFire(
   options: TriggerOptions,
   dispatch: TriggerDispatch,
   env: NodeJS.ProcessEnv,
-  wait: PreparationWait
+  wait: PreparationWait,
+  schedules: NativeScheduleOptions
 ): Promise<void> {
-  const bindingFile = fireBindingFile(options);
-  if (bindingFile === undefined)
+  const fired = fireTarget(options);
+  if (fired === undefined)
     throw new Error(
-      'Usage: archon trigger fire --binding <timer-binding.json> [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
+      'Usage: archon trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
     );
+  const { target, layer } = fired;
   if (options.deliveryId !== undefined && options.deliveryId.length === 0)
     throw new Error('--delivery-id must not be empty.');
   const eventInputs = await readEventInputs(options);
   assertItemOptions(options);
-  const config = await loadFireConfig(bindingFile);
+  const firing = await firingNode(host, env);
+  const file =
+    target.kind === 'file'
+      ? target.file
+      : await registeredRuleFile(host, target, firing, schedules);
+  const config = await loadFireConfig(file);
+  const byTimer = target.kind === 'file' && target.asTimer && config.schedule !== undefined;
   const receipt = await fireBinding(host, {
-    file: bindingFile,
+    file,
     config,
     eventInputs,
     item: options.item,
     noItem: options.noItem,
     priority: options.priority,
     deliveryId: options.deliveryId,
-    startOverrides: recorded => fireStartOverrides(options, recorded),
-    caller: await firingNode(host, env),
+    startOverrides: recorded => fireStartOverrides(options, layer, recorded),
+    caller: firing ? { kind: 'run', ...firing.node } : byTimer ? { kind: 'timer' } : null,
   });
   await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);
@@ -535,7 +549,7 @@ export interface TriggerDependencies {
   dispatch?: TriggerDispatch;
   /** The environment `fire` reads the calling node's identity from; by default `process.env`. */
   env?: NodeJS.ProcessEnv;
-  /** The scheduler `check` and `schedule` use; by default this host's. */
+  /** The scheduler `check`, `schedule` and a `fire` by name use; by default this host's. */
   schedules?: NativeScheduleOptions;
   /** How long `fire` waits for another process preparing its binding; by default a minute. */
   preparationWait?: PreparationWait;
@@ -600,7 +614,8 @@ export async function triggerCommand(
         options,
         dispatch,
         dependencies.env ?? process.env,
-        dependencies.preparationWait ?? PREPARATION_WAIT
+        dependencies.preparationWait ?? PREPARATION_WAIT,
+        dependencies.schedules ?? {}
       );
     case 'drain':
       return triggerDrain(host, options, dispatch);
@@ -611,8 +626,6 @@ export async function triggerCommand(
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
-      throw new Error(
-        'Usage: archon trigger <fire|retry|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
-      );
+      return unservedCommand({ positionals: ['trigger', action ?? ''] });
   }
 }

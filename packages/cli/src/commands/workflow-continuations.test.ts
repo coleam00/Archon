@@ -625,6 +625,11 @@ async function withoutSleeps<T>(body: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Lets other work run until `met`, for at most a second. */
+async function until(met: () => boolean): Promise<void> {
+  for (const end = Date.now() + 1_000; !met() && Date.now() < end; ) await Bun.sleep(0);
+}
+
 test('the wake job names no sources file, whatever the installing shell names', () =>
   onPlatform('win32', async () => {
     const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-'));
@@ -1250,7 +1255,8 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
   try {
     await installed.promise;
     process.emit('SIGTERM');
-    await new Promise<void>(resolve => setImmediate(resolve));
+    // Well before the idle timer: only the pass's record is still being written.
+    await until(() => done);
     expect(done).toBe(true);
     expect(await command).toBe(0);
     expect(scan).toHaveBeenCalledTimes(1);
@@ -1810,6 +1816,83 @@ test('watch keeps observing at its interval while a resumed run is still running
       })
     );
   });
+});
+
+test('a watch passes again while a run it resumed goes on, and reports each started run once', async () => {
+  const long = Promise.withResolvers<{ success: true; workflowRunId: string }>();
+  const started: { runId: string; hostId: string }[] = [];
+  let done = false;
+  const accepted = (runId: string, settled: typeof long.promise) => [
+    { runId, kind: 'accepted' as const, run: makeTestWorkflowRun(), settled },
+  ];
+  scan
+    .mockImplementationOnce(async () => {
+      started.push({ runId: 'from-first-pass', hostId: 'host' });
+      return accepted('long', long.promise);
+    })
+    .mockImplementationOnce(async () => {
+      started.push({ runId: 'from-second-pass', hostId: 'host' });
+      return accepted('waiting', Promise.resolve({ success: true, workflowRunId: 'waiting' }));
+    })
+    .mockImplementationOnce(async () => {
+      // The second pass is reported although the first one's run still goes on.
+      expect(output).toMatchObject([{ outcomes: [{ runId: 'waiting', status: 'completed' }] }]);
+      process.emit('SIGTERM');
+      return [];
+    });
+  await withoutSleeps(async () => {
+    const command = workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      undefined,
+      undefined,
+      started
+    ).then(code => {
+      done = true;
+      return code;
+    });
+    await until(() => output.length === 2);
+    // Stopped, but the run it resumed has not ended.
+    expect(done).toBe(false);
+    started.push({ runId: 'from-run-end', hostId: 'host' });
+    long.resolve({ success: true, workflowRunId: 'long' });
+    expect(await command).toBe(0);
+  });
+  expect(scan).toHaveBeenCalledTimes(3);
+  const results = output as { outcomes: { runId: string }[]; startedRuns: { runId: string }[] }[];
+  expect(results.map(result => result.outcomes.map(({ runId }) => runId))).toEqual([
+    ['waiting'],
+    [],
+    ['long'],
+  ]);
+  expect(results.map(result => result.startedRuns.map(({ runId }) => runId))).toEqual([
+    ['from-first-pass', 'from-second-pass'],
+    [],
+    ['from-run-end'],
+  ]);
+});
+
+test('a watch whose result cannot be written waits for its resumed runs, then fails', async () => {
+  const long = Promise.withResolvers<{ success: true; workflowRunId: string }>();
+  scan.mockImplementationOnce(async () => [
+    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled: long.promise },
+  ]);
+  // The empty second pass fails to write its result, and the failure that says so.
+  const closed = async (): Promise<void> => {
+    throw new Error('stdout closed');
+  };
+  writeStdout.mockImplementationOnce(closed).mockImplementationOnce(async () => {
+    setImmediate(() => long.resolve({ success: true, workflowRunId: 'long' }));
+    return closed();
+  });
+  await withoutSleeps(async () => {
+    expect(await workflowContinuationCommand(host, [], { json: true, watch: true })).toBe(1);
+  });
+  expect(output).toMatchObject([
+    { action: 'wake', outcomes: [{ runId: 'long', status: 'completed' }] },
+    { ok: false, action: 'wake', error: 'stdout closed' },
+  ]);
 });
 
 test('a watch observes at once when a delivery rang, without waiting for its next pass', async () => {

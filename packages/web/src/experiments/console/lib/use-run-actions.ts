@@ -81,7 +81,7 @@ export interface RunActions {
   error: string | null;
   /**
    * What the server said a cancel, pause, resume or abandon did. A cancelled run stops at its
-   * executor's next check. A pause only takes effect once the running nodes finish, and a resumed
+   * executor's next check. A pause only takes effect once what is running finishes, and a resumed
    * run that fails again the same way leaves the page unchanged, so the click needs its own
    * acknowledgement. A cancel or an abandon also says what it left behind; an abandon that left
    * nothing says nothing, since the operator has just confirmed it.
@@ -124,7 +124,7 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
       return {
         notice: (await skill.pauseRun(runId)).alreadyRequested
           ? 'A pause was already requested.'
-          : 'Pause requested; the run pauses when its running nodes finish.',
+          : 'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.',
       };
     case 'resume':
       await refuseBesideRestart(runId);

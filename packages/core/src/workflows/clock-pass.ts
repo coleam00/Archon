@@ -44,7 +44,7 @@ export async function startOwedClockTimes(
         config: file.config,
         eventInputs: undefined,
         clockTime: last,
-        caller: null,
+        caller: { kind: 'timer' },
       });
       // A replay is another pass's start, which that pass hands on.
       if (replay) continue;

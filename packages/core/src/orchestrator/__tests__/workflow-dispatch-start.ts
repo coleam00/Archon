@@ -20,7 +20,8 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
   /** Dispatch `test-workflow` in the routing conversation, over deps that answer `answer`. */
   async function dispatchStart(
     answer: StartAnswer,
-    options: Pick<HandleMessageContext, 'pullRequest'> = {}
+    options: Pick<HandleMessageContext, 'pullRequest'> = {},
+    workflow: Parameters<typeof fixture.makeWorkflowResult>[0] = {}
   ) {
     const start = startOperatorDeps(makeCodebase(), makeDispatchConversation(), answer);
     const onRunStarted = mock((_started: RunStarted) => undefined);
@@ -30,7 +31,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       platform,
       'conv-1',
       makeDispatchConversation(),
-      fixture.makeWorkflowResult().workflow,
+      fixture.makeWorkflowResult(workflow).workflow,
       operator,
       { operatorDeps: start.deps, onRunStarted, ...options }
     );
@@ -126,6 +127,26 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     expect(text).toContain("start **test-workflow** with a value for 'diff'");
     expect(text).toContain('`invoke_workflow`');
     expect(onRunStarted).not.toHaveBeenCalled();
+  });
+
+  test("a start missing its message sends the table's text alone, which says what to type", async () => {
+    const problem = "Workflow 'test-workflow' needs a message.";
+    const answer = {
+      status: 'refused',
+      refusal: { reason: 'inputs_missing', inputs: ['task'], problem },
+    } as const satisfies StartAnswer;
+    const { platform } = await dispatchStart(
+      answer,
+      {},
+      {
+        inputs: { task: { required: true, from: 'message' } },
+      }
+    );
+
+    const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(text).toStartWith(problem);
+    expect(text).toContain('archon trigger inspect');
+    expect(text).not.toContain('Ask the assistant');
   });
 
   test('a start no host prepared yet says a hold may keep it and how to inspect it', async () => {

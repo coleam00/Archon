@@ -266,6 +266,36 @@ test('keeps prior-iteration question references without replaying body work', as
   expect(await Bun.file(counter).text()).toBe(`${literal}xx`);
 });
 
+test("a question in a loop group is filled with the run's id", async () => {
+  const store = createEscalationStore('run-7');
+  await executeDagWorkflow(
+    dagOptions({
+      deps: createMockDeps(store),
+      cwd,
+      workflow: ready(
+        workflowDefinitionSchema.parse({
+          name: 'loop-variables',
+          description: 'Asks with the run id',
+          nodes: [
+            {
+              id: 'grp',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'ask', wait: { attention: 'See archon workflow get $WORKFLOW_ID' } }],
+              },
+            },
+          ],
+        })
+      ),
+      workflowRun: makeWorkflowRun('run-7'),
+    })
+  );
+  expect(readAttentionWait(store.getState().metadata.wait).message).toBe(
+    'See archon workflow get run-7'
+  );
+});
+
 for (const reference of [undefined, '$LOOP_PREV.work.output']) {
   test(`legacy loop answer without snapshot: ${reference ?? 'literal question'}`, async () => {
     const workflow = ready(

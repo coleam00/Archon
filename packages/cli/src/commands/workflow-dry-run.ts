@@ -141,7 +141,11 @@ export async function runDryRun(
   // with the same errors (undeclared key, missing required) before any trace output.
   // Only the supplied entries travel; the simulator layers pack settings and declared
   // defaults under them through `resolveRunStartInputs`, the merge a real run starts with.
-  const dryRunInputs = resolveTopLevelInputs(workflow, await readSuppliedInputs(options));
+  const dryRunInputs = resolveTopLevelInputs(
+    workflow,
+    await readSuppliedInputs(options),
+    userMessage
+  );
 
   // Relative stub paths resolve from `--cwd`, as the CLI reference states.
   const stubsPath = resolveStubPath(cwd, options.stubsPath);

@@ -49,7 +49,7 @@ archon workflow run --workflow report --project my-app \
   --input week=2026-W40 --input-file notes=notes.md
 ```
 
-A missing required input, or one the workflow does not declare, refuses the start before anything runs. Use `--input-file` for long text. A single argument over 128 KiB fails on Linux, and arguments show in process lists. To avoid shell quoting altogether, pass the whole input as JSON with `--data-file`.
+A workflow can also [require the message](/reference/workflow-language/#require-a-message); `archon workflow list` then shows `Message (required)`. A missing required input or message, or an input the workflow does not declare, refuses the start before anything runs. Use `--input-file` for long text. A single argument over 128 KiB fails on Linux, and arguments show in process lists. To avoid shell quoting altogether, pass the whole input as JSON with `--data-file`.
 
 ## What the run works on
 

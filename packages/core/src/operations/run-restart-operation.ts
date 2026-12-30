@@ -202,11 +202,13 @@ async function isListedStop(
   run: WorkflowRun
 ): Promise<boolean> {
   if (run.item_id === null) return false;
-  const listed = [
-    ...(await store.listStoppedItemRuns({ runs: [], items: [run.item_id] })),
-    ...(await store.listRunFailures([run.id])),
-  ];
-  return listed.some(entry => !('type' in entry) && entry.id === run.id);
+  const scope = { runs: [run.id], items: [] };
+  const stops = await store.listStoppedItemRuns(scope);
+  const failures = await store.listRunFailures(scope);
+  return (
+    stops.some(entry => !('type' in entry) && entry.id === run.id) ||
+    failures.some(entry => !('type' in entry) && entry.run.id === run.id)
+  );
 }
 
 /** The engine's refusal of `actor` restarting `run`, or undefined when they may. */
