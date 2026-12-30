@@ -154,6 +154,36 @@ describe('executeDagWorkflow -- durable wait node', () => {
     );
   });
 
+  it("fills the run's variables in a question and its labels, and leaves an event name as written", async () => {
+    const pausedOn = async (wait: Record<string, unknown>) => {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          conversationId: 'conv-wait-variables',
+          cwd: testDir,
+          workflow: { name: 'wait-variables', nodes: [{ id: 'ask', kind: 'wait', wait } as never] },
+          workflowRun: makeWorkflowRun('run-7'),
+        })
+      );
+      return (store.pauseWorkflowRunForWait as ReturnType<typeof mock>).mock.calls[0]?.[1];
+    };
+
+    expect(
+      await pausedOn({
+        attention: 'Read it with: archon workflow get $WORKFLOW_ID (onto $BASE_BRANCH)',
+        labels: { run: '$WORKFLOW_ID' },
+      })
+    ).toMatchObject({
+      message: 'Read it with: archon workflow get run-7 (onto $BASE_BRANCH)',
+      labels: { run: 'run-7' },
+    });
+    expect(await pausedOn({ event: 'done:$WORKFLOW_ID', deadline_ms: 60_000 })).toMatchObject({
+      event: 'done:$WORKFLOW_ID',
+    });
+  });
+
   it('pauses an attention wait with a rendered message, a pause id and its form', async () => {
     const store = createMockStore();
     const platform = createMockPlatform();
@@ -929,6 +959,85 @@ describe('executeDagWorkflow -- durable wait node', () => {
 
   // A question built from a value that changes on every resume would otherwise be asked
   // forever. An answer to a question already re-asked once applies.
+  it('stores the deadline of a question under a key an older binary can ignore', async () => {
+    const store = createMockStore();
+    const before = Date.now();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        conversationId: 'conv-attention-deadline',
+        cwd: testDir,
+        workflow: {
+          name: 'attention-deadline-test',
+          nodes: [
+            {
+              id: 'ask',
+              kind: 'wait',
+              wait: { attention: 'Ship it?', form: 'approval', deadline_ms: 60_000 },
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('attention-deadline'),
+      })
+    );
+    const paused = store.pauseWorkflowRunForWait.mock.calls[0]?.[1] as WorkflowWaitContext;
+    if (paused.kind !== 'attention') throw new Error('Expected an attention wait');
+    expect(Date.parse(paused.deadlineAt ?? '')).toBeGreaterThanOrEqual(before + 60_000);
+    // `resumeAt` on an attention wait makes the whole wait unreadable to an older binary.
+    expect(paused).not.toHaveProperty('resumeAt');
+  });
+
+  it('completes an expired question as expired, even when the question changed since', async () => {
+    const store = createMockStore();
+    const persisted: WorkflowWaitContext = {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: '2026-08-24T10:00:00.000Z',
+      message: 'Ship it? prior says old',
+      pauseId: 'ask-1',
+      form: 'approval',
+      deadlineAt: '2026-08-24T10:05:00.000Z',
+      answer: { decision: 'expired', text: '' },
+      answeredVia: 'engine',
+      answeredAt: '2026-08-24T10:05:01.000Z',
+    };
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        conversationId: 'conv-attention-expired',
+        cwd: testDir,
+        workflow: {
+          name: 'attention-expired-test',
+          nodes: [
+            { id: 'prior', kind: 'exec', runtime: 'sh', script: 'printf new' },
+            {
+              id: 'ask',
+              kind: 'wait',
+              depends_on: ['prior'],
+              wait: {
+                attention: 'Ship it? prior says $prior.output',
+                form: 'approval',
+                deadline_ms: 300_000,
+              },
+            },
+          ],
+        },
+        priorCompletedNodes: new Map([['unrelated', { output: 'x' }]]),
+        workflowRun: makeWorkflowRun('attention-expired', { metadata: { wait: persisted } }),
+      })
+    );
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
+    expect(store.clearWorkflowWaitContext).toHaveBeenCalledWith(
+      'attention-expired',
+      persisted,
+      expect.objectContaining({
+        result: expect.objectContaining({ status: 'expired' }),
+        answer: { decision: 'expired', text: '' },
+      })
+    );
+  });
+
   it('applies the answer to a re-asked question even when the question changed again', async () => {
     const store = createMockStore();
     const persisted: WorkflowWaitContext = {

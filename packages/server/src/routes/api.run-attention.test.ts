@@ -637,12 +637,26 @@ describe('stopped items over HTTP', () => {
     metadata: { item_stopped: { summary: null } },
   });
 
-  test('lists a failed observing run with the lines the console draws it from', async () => {
+  test('lists a failed observing run and a timer that failed, with the lines the console draws them from', async () => {
     const observing = onItem('run-observing', 'inspect', {
       status: 'failed',
       metadata: { error: 'refused', observes_item: true, run_failed: true },
     });
-    mockListRunFailures.mockImplementation(async () => [observing]);
+    const nightly = onItem('run-nightly', 'nightly', {
+      status: 'failed',
+      item_id: null,
+      metadata: { error: 'refused', run_failed: true },
+    });
+    const timer = {
+      sourceInstanceId: 'reports',
+      bindingId: 'nightly',
+      count: 3,
+      firstFailedAt: '2026-11-29T10:00:00.000Z',
+    };
+    mockListRunFailures.mockImplementation(async () => [
+      { run: observing },
+      { run: nightly, timer },
+    ]);
     mockListAttentionQueueRows.mockImplementation(async () => []);
     try {
       const response = await makeApp().app.request('/api/runs/attention');
@@ -653,8 +667,17 @@ describe('stopped items over HTTP', () => {
           failedIn: { runId: 'run-observing' },
           failed: { error: 'refused' },
         },
+        {
+          kind: 'run_failed',
+          ref: 'run-failed:timer:reports:nightly',
+          failedIn: { runId: 'run-nightly' },
+          timer: { ...timer, lastFailedAt: ended.toISOString() },
+        },
       ]);
       expect(lines['run-failed:run-observing']).toContain('inspect failed: refused');
+      expect(lines['run-failed:timer:reports:nightly']).toContain(
+        'nightly failed 3 times since 2026-11-29T10:00:00.000Z, last: refused'
+      );
     } finally {
       mockListRunFailures.mockImplementation(async () => []);
       mockListAttentionQueueRows.mockReset();

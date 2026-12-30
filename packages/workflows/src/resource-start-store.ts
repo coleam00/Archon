@@ -601,7 +601,7 @@ export interface IResourceStartStore
   /**
    * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
    * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
-   * while the run is the item's newest step, unless the binding itself cannot start. A store
+   * while that stop is listed, unless the binding itself cannot start. A store
    * without items has none. One on no item is listed as `listStoredRefusedStarts` decides.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;

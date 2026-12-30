@@ -33,6 +33,7 @@ import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { executeFanOutWorkflowNode } from './fan-out';
+import { settleInterruptedChild } from './interrupted-child';
 import {
   childOutcomeFromRun,
   type ChildWorkflowOutcome,
@@ -55,7 +56,9 @@ const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchem
  * cross-process-safe:
  *  - no child yet        → start one in-process, interpret the outcome.
  *  - child completed     → thread its summary/cost and persist node_completed here.
- *  - child failed        → resume-through-parent ONCE, then re-interpret.
+ *  - child failed        → resume-through-parent ONCE, then re-interpret. A child whose
+ *    process is gone, or that never started, is first recorded as failed
+ *    (`settleInterruptedChild`) and so takes this row.
  *  - child cancelled     → fail the node, naming the reason a refused child recorded.
  *  - child paused/running → pause the PARENT on a `children` wait WITHOUT writing
  *    node_completed, so the node re-runs when the parent auto-resumes after the
@@ -188,9 +191,9 @@ export async function executeWorkflowNode(
   // answers the parent: the child is its own attention item, and its terminal hook
   // (`maybeResumeParentRun`) continues the parent. The node's `node_suspended` row
   // commits with the pause.
-  // A child still marked running lost its owner with the parent (a crash during the
-  // parent's first node, say) or is still being driven; resume refuses while an owner is
-  // live, so the notice names resume for that case, and the engine never ends it on a guess.
+  // A child still marked running here may have a live process, or one this host cannot
+  // check (`settleInterruptedChild` took the rest). Resume refuses while an owner is live, so
+  // the notice names resume for that case, and the engine never ends it on a guess.
   // A paused child's own attention read says how to answer it (`pause-answer.ts`).
   const pauseParentOnChild = async (
     childRunId: string,
@@ -289,8 +292,8 @@ export async function executeWorkflowNode(
   };
 
   // Re-entry: find THIS node's child (a parent may run several workflow: nodes, so
-  // filter by parent_node_id). At most one child per node in slice 1; if somehow
-  // several, the most recent wins.
+  // filter by parent_node_id), recorded as failed when it was interrupted. At most one
+  // child per node in slice 1; if somehow several, the most recent wins.
   let existing: WorkflowRun | undefined;
   try {
     existing = await findExistingChild(ctx, executionNodeId);
@@ -405,5 +408,6 @@ async function findExistingChild(
       readSubrunMetadata(c.metadata as Record<string, unknown> | undefined).parentNodeId ===
       executionNodeId
   );
-  return children.length > 0 ? children[children.length - 1] : undefined;
+  const latest = children.at(-1);
+  return latest && settleInterruptedChild(ctx.deps.store, latest);
 }

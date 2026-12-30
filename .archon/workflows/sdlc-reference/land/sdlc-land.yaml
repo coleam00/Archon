@@ -47,6 +47,8 @@ returns:
   waits: waits
   # A merged change finishes the item.
   ends: [merged]
+  # These stop it when the run leaves no wait or ask.
+  stops: [waiting, ask]
   summary: summary
   options:
     - { id: land, does: 'Approves the pull request at the commit the question names, and accepts the failed or missing checks it names. The land stage runs again and merges it, unless something new is wrong. It settles nothing else the question names, such as a wrong base branch or a CI run waiting for approval: do that on the forge first.', cost: 'The change lands on the branch everyone builds on.' }

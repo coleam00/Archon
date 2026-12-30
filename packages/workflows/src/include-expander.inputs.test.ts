@@ -400,6 +400,34 @@ describe('expandWorkflowIncludes — with vs declared inputs (#2470)', () => {
     expect(errors.find(e => e.filename === 'parent')?.error).toContain("requires input 'diff'");
   });
 
+  // An include has no message of its own: its caller fills the input through `with:`.
+  test.each([
+    { with: undefined, text: undefined },
+    { with: { task: '  ' }, text: undefined },
+    { with: { task: 'the bug' }, text: 'fix: the bug' },
+  ])('an included workflow that needs a message, given with: %p', ({ with: args, text }) => {
+    const block = wf('blk', [{ id: 'work', prompt: 'fix: $INPUTS.task' }], {
+      inputs: { task: { required: true, from: 'message' } },
+    });
+    const middle = wf('middle', [{ id: 'in', include: 'blk', ...(args ? { with: args } : {}) }]);
+    const outer = wf('outer', [{ id: 'mid', include: 'middle' }]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(block, middle, outer));
+    for (const [name, id] of [
+      ['middle', 'in__work'],
+      ['outer', 'mid__in__work'],
+    ] as const) {
+      const workflow = workflows.get(name);
+      if (text !== undefined) {
+        expect(inlinePrompt(nodeById(workflow!, id)!)).toBe(text);
+        continue;
+      }
+      expect(workflow).toBeUndefined();
+      expect(errors.find(e => e.filename === name)?.error).toContain(
+        "requires input 'task'. Pass it through 'with:'."
+      );
+    }
+  });
+
   test('errors on a caller with: key the block does not declare', () => {
     const block = wf('blk', [{ id: 'work', prompt: 'x' }], {
       inputs: { known: { default: 'v' } },

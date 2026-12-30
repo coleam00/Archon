@@ -267,7 +267,7 @@ describe('resumeWorkflow', () => {
       metadata: { error: 'remote could not be read', stop_reason: { reason: 'launch_failed' } },
     });
     const [entry] = await runFailedItems({
-      listRunFailures: async () => [run],
+      listRunFailures: async () => [{ run }],
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
@@ -276,7 +276,7 @@ describe('resumeWorkflow', () => {
       getItemMerge: async () => null,
       getHoldingItemEnd: async () => null,
       listItemStarts: async () => [],
-      openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
       listItemLinks: async () => [],
     } satisfies RunFailedItemStore);
     expect(entry).toMatchObject({ kind: 'run_failed', resumable: false });

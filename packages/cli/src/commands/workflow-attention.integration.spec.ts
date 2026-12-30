@@ -1594,7 +1594,9 @@ test('due continuations no waker passes are one item in every scope, with the co
   expect(text).toContain('no-waker  no waker  this install  no wake pass recorded');
   expect(text).toContain(`  ${waiting.id}  deliver  (no project)`);
   expect(text).toContain(`  ${quota.id}  review  (no project)`);
-  expect(text).toContain('archon workflow wake schedule install, or archon serve');
+  expect(text).toContain(
+    'archon workflow wake schedule install, archon serve, or archon workflow wake --watch'
+  );
   const { json } = await captured(() =>
     workflowAttentionCommand(host, root, undefined, { labels: [], json: true })
   );
@@ -1604,7 +1606,11 @@ test('due continuations no waker passes are one item in every scope, with the co
       kind: 'no_waker',
       ref: 'no-waker',
       lastPass: null,
-      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+      wakeWith: [
+        'archon workflow wake schedule install',
+        'archon serve',
+        'archon workflow wake --watch',
+      ],
     }),
   ]);
   // Exactly the runs a wake pass would take, by its own rule.
@@ -1642,6 +1648,69 @@ test('due continuations no waker passes are one item in every scope, with the co
   expect(await listed()).toContain(`  ${later.id}  deliver`);
   await recordWakePass('once', true, []);
   expect(await listed()).not.toContain('no waker');
+});
+
+test('a question shows its deadline, and past it waits for a waker without being answered by the read', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const ask = async (occurrence: string, deadlineAt?: string): Promise<string> => {
+    const { id } = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+    await store.claimPendingWorkflowRun(id);
+    await store.pauseWorkflowRunForWait(
+      id,
+      {
+        owner: 'node',
+        nodeId: 'ask',
+        kind: 'attention',
+        form: 'approval',
+        message: 'Ship it?',
+        pauseId: occurrence,
+        waitingSince: new Date().toISOString(),
+        ...(deadlineAt === undefined ? {} : { deadlineAt }),
+      },
+      { kind: 'started', stepName: 'ask' }
+    );
+    return id;
+  };
+  const read = async () => {
+    const options = { labels: [], all: true };
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    try {
+      expect(await workflowAttentionCommand(host, root, undefined, options)).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    const { json } = await captured(() =>
+      workflowAttentionCommand(host, root, undefined, { ...options, json: true })
+    );
+    return { text: lines.join('\n'), items: (json as { items: AttentionQueueItem[] }).items };
+  };
+  const ahead = new Date(Date.now() + 3_600_000).toISOString();
+  await ask('timed', ahead);
+  const open = await ask('open');
+  const first = await read();
+  expect(first.text.split('If nobody answers by')).toHaveLength(2);
+  expect(first.text).toContain(`If nobody answers by ${ahead}, the run goes on as \`expired\`.`);
+  const deadlines = first.items.map(item =>
+    item.kind === 'ask' ? [item.run?.occurrence, item.deadline] : [item.kind]
+  );
+  expect(deadlines.sort()).toEqual([
+    ['open', undefined],
+    ['timed', ahead],
+  ]);
+
+  const overdue = await ask('overdue', new Date(Date.now() - 1000).toISOString());
+  const waker = (await read()).items.find(item => item.kind === 'no_waker');
+  expect(waker?.kind === 'no_waker' && waker.continuations.map(run => run.runId)).toEqual([
+    overdue,
+  ]);
+  for (const id of [overdue, open])
+    expect((await store.getWorkflowRun(id))?.metadata.wait).not.toHaveProperty('answer');
 });
 
 test('a due run the wake pass gave up on is not listed as waiting for a waker', async () => {

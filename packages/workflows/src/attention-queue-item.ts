@@ -3,7 +3,7 @@
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
 import { unmetHoldSchema } from './schemas/hold';
-import { reportedOpenRestartSchema } from './schemas/start-acceptance';
+import { runTimerSchema } from './schemas/item-role';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -107,6 +107,8 @@ const askItemSchema = z
     ...itemBase,
     run: answerableRunSchema.optional(),
     message: z.string(),
+    /** The name its workflow gave an ask (`returns.names`), for code that acts on its answer. */
+    name: z.string().optional(),
     form: attentionFormSchema,
     /** An ask's options also say what each one costs. */
     options: z.array(attentionOptionSchema.extend({ cost: z.string().min(1).optional() })),
@@ -115,6 +117,8 @@ const askItemSchema = z
     recommendation: attentionRecommendationSchema.optional(),
     /** Why an ask has no recommendation, in its stage's words, when the stage gave a reason. */
     noRecommendation: z.string().min(1).optional(),
+    /** When the engine answers the question `expired` and its run goes on, if nobody has. */
+    deadline: z.string().datetime().optional(),
     /** An ask's context: what is at stake and why it came up. */
     context: z.string().optional(),
     /** Artifacts an ask points its answerer to. */
@@ -357,7 +361,7 @@ const stoppedItemSchema = z
     cause: z.string().optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
-    /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
+    /** Set when the run was cancelled before it ended, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
     /**
      * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with
@@ -368,16 +372,28 @@ const stoppedItemSchema = z
   .meta({
     id: 'AttentionQueueStoppedItem',
     description:
-      "An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume (`runResume`) or abandon (`runAbandon`).",
+      "An item one of whose steps (not a run that observes the item) failed after launch, or whose newest step completed starting no step and ending nothing, or was cancelled while it was live. The item's end or its merge closes it. A newer step closes one that is no failure as it starts; a failure stays until a later step on the item completes or the run is abandoned (`runAbandon`), and is not listed while a restart or resume of it waits or runs. For a failed run whose outcome is unknown, only its resume (`runResume`) or abandon closes it.",
   });
 
 const runFailedItemSchema = z
   .object({
     kind: z.literal('run_failed'),
     ...itemBase,
-    /** The failed run; `pausedAt` is when it ended. */
+    /** The failed run, for a timer its newest; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
+    /**
+     * Set when the entry is a timer's failures on no item, one included: the pair that names the
+     * timer, how many of its failures are open, and when the first and the newest of them ended.
+     * A failure whose restart or resume waits or runs is not counted while it does.
+     */
+    timer: runTimerSchema
+      .extend({
+        count: z.number().int().positive(),
+        firstFailedAt: z.string(),
+        lastFailedAt: z.string(),
+      })
+      .optional(),
     /**
      * Where the run is started again (`restartFrom`): from its record with
      * `workflow restart`, or, for a run on a pull request's head, from its binding.
@@ -390,16 +406,11 @@ const runFailedItemSchema = z
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
-    /**
-     * The restart of the run that waits or runs now (`openRestarts`); absent when none does.
-     * While it is set, restarting the run again answers with this one.
-     */
-    openRestart: reportedOpenRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
     description:
-      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it.",
+      "A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them.",
   });
 
 const refusedStartItemSchema = z
@@ -410,7 +421,7 @@ const refusedStartItemSchema = z
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once a later
-     * step moved it on, or always when the binding itself cannot start, when `binding` names
+     * step moved it on or its failure ended, or always when the binding itself cannot start, when `binding` names
      * the file, why and the fix. While a stop on its item is listed, it shows on that stop
      * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.

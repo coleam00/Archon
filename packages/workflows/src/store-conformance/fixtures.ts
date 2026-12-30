@@ -31,6 +31,11 @@ export const attentionWait: Extract<WorkflowWaitContext, { kind: 'attention' }> 
   form: 'select',
   options: [{ id: 'use-main' }, { id: 'use-dev' }],
 };
+/** `attentionWait` with a deadline, long past or `deadlineAt`. */
+export const questionDue = (deadlineAt = '2026-01-02T00:00:00.000Z'): typeof attentionWait => ({
+  ...attentionWait,
+  deadlineAt,
+});
 /** A call the engine raised as stalled on `streamId`. */
 export const stalledCall = (
   streamId: string,

@@ -74,7 +74,7 @@ export function describeResumeReductionConformance(getHarness: () => WorkflowSto
         new Map([['success', { output: 'ok', structuredOutput: { ok: true } }]])
       );
       expect(snapshot.fanOutSnapshots).toEqual(new Map([['fan', snapshots]]));
-      expect(snapshot.unresolvedNodeStarts).toEqual(new Set(['unfinished']));
+      expect([...snapshot.failedNodes.keys()]).toEqual(['failed']);
       expect(snapshot.tokens).toMatchObject({ input: 9, output: 12 });
       expect(snapshot.costUsd).toBe(1);
     });

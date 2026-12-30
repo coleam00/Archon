@@ -20,7 +20,7 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 ## Validate
 
-`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. Validation also warns about each outcome that would leave an [item](/guides/items-and-stages/) stopped. That is no problem for a workflow you only start by hand.
+`archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the item stopped, unless [`returns.stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) lists it.
 
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
@@ -48,11 +48,11 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 
 - A node that is reached without a stub fails the dry run. `--default-stubs` fills in placeholders for agent, `bash` and `script` nodes.
 - A `workflow:` node always needs a stub that you write: the scaffold leaves it out. With `fan_out`, give a list with one result per item.
-- A `wait:` node without a stub ends the walk as paused. The stub of a question is its answer. A stub for a wait on a time or an event is not used, so the walk always ends there: test what follows in a workflow of its own.
+- A `wait:` node without a stub ends the walk as paused. The stub of a question is its answer. The stub of a [wait on a time or an event](/guides/waits/) is the result it ends with, such as `{ status: satisfied, waited_ms: 3600000 }`. `waited_ms` is at least the wait's duration, or its deadline when the event expired.
 - A node from an included workflow is `<include>__<node>`. A node in a loop body keeps its own id.
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
-`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust.
+`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Two things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices, which it lists instead of sending.
 
 ## Keep tests as fixtures
 
@@ -68,7 +68,7 @@ fixture:
   reached: [implement, test]
 ```
 
-`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, without a word. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
+`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, and names it in the output. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
 
 A node that is reached without a stub fails the fixture. That is how you prove that a node stays skipped: leave out its stub.
 
@@ -81,12 +81,42 @@ The `fixture:` block takes these keys:
 | `authored` | The outcome the workflow must decide |
 | `reached` | Nodes that must complete. A node that is meant to fail goes in `fail-node`, not here |
 | `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check |
+| `outputs` | What a `bash` or `script` node that ran must return, or part of it; [see below](#check-what-a-script-returned) |
+| `returns` | What the workflow must return, or part of it; [see below](#check-what-a-script-returned) |
 | `inputs` | Values for the workflow's inputs |
 | `iteration-stubs` | One output per loop round; see below |
 | `wait-labels` | The exact labels of a wait, under its node's name: `{ base: { topic: base-branch } }` |
 | `session-continues` | Which node's session a `context: { resume }` node continues |
+| `state` | The state documents that code finds, by name. Needs `exec-code: true` |
 
 Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network.
+
+### Check what a script returned
+
+`authored` checks the outcome, not the values beside it. Take a workflow that accepts an answer only with its proof. Its script `check` must end `withheld` and return no answer when the quote is invented. A script that ends `withheld` and still hands the answer on would pass with `authored` alone. Name the field it must leave empty:
+
+```yaml
+ask: { answer: Refused answer, quote: Invented quote }
+fixture:
+  authored: withheld
+  outputs:
+    check: { answer: "" }
+  returns: { answer: "" }
+exec-code: true
+```
+
+`outputs` takes node ids. `returns` checks the workflow's own result, from the node its [`returns:`](/guides/results/#give-the-workflow-a-result) names. Here both read the same node, so one is enough. When the script hands the answer on, the fixture fails and says where:
+
+```text
+node 'check' output.answer: expected "", got "Refused answer"
+```
+
+- A mapping checks only the keys you write, at any depth. Everything else must be equal: a text, a number, `null`, a whole list. `{}` matches only an empty mapping.
+- A node without `output_format` returns text, also when the text is JSON.
+- In a loop, the last round counts.
+- Values that Archon knows as secrets are masked in the message.
+
+Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
 
 ### Loops
 
@@ -106,6 +136,38 @@ after: done
 
 The last entry repeats when there are more rounds.
 
+### Test steps that keep state
+
+Code that a dry run or a fixture executes gets [state documents](/reference/state/) of its own. They start empty, never with what your project has stored. Later steps see what earlier ones wrote, with the same revisions, conflicts and leases as in a run, and all of it is gone when the test ends.
+
+```yaml
+name: count-visits
+description: Count one visit and report the total
+nodes:
+  - id: count
+    runtime: bun
+    script: |
+      import { emit, state } from 'archon:script';
+      const { revision } = state.update('visits', (total: number | null) => (total ?? 0) + 1);
+      emit({ revision });
+  - id: report
+    depends_on: [count]
+    runtime: bun
+    script: |
+      import { state } from 'archon:script';
+      console.log(`${state.get('visits').value} visits`);
+```
+
+`archon workflow dry-run count-visits --exec-code` starts without the document and reports `1 visits`. A fixture can say what is there at the start. Each document then begins at revision 1:
+
+```yaml
+fixture:
+  state:
+    visits: 41
+  outputs: { report: 42 visits }
+exec-code: true
+```
+
 ## Prove that a test can fail
 
 A fixture that never failed proves little. Break the workflow once, for example by turning a condition around, and see the fixture fail. Then put it back.
@@ -114,4 +176,4 @@ A fixture that never failed proves little. Break the workflow once, for example 
 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
-`state` and `notice()` do not work in a dry run. To test them for free, as well as fan-outs and timed waits, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+To test a fan-out for free, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.

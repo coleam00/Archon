@@ -20,9 +20,11 @@ import {
   type RawSubprocessRejection,
 } from '../subprocess';
 import {
+  DRY_RUN_ID,
   bindingShellContext,
   firstOperationalFailure,
   resolveText,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
 import { writeDryRunInvocationListings } from './invocation-listings';
@@ -167,8 +169,8 @@ function probeExecution(
 ): ReturnType<typeof executionMetadata> {
   return executionMetadata(
     startNodeExecution({
-      runId: 'dry-run',
-      path: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+      runId: DRY_RUN_ID,
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(
         ctx.loopGroupPath.map(frame => ({

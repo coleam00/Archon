@@ -105,6 +105,49 @@ test('only a plugin with an update offers the update command', async () => {
   expect(root.textContent).toContain('needs Archon 9');
 });
 
+test('a pack from a folder shows its folder and files, and nothing of GitHub', async () => {
+  const fromFolder = (id: string, update: Installed['update']): Installed =>
+    plugin(id, {
+      kind: 'workflow-pack',
+      tag: null,
+      commit: null,
+      folder: { path: `/packs/${id}`, digest: 'd'.repeat(40) },
+      update,
+    });
+  const root = await page(
+    {
+      plugins: [
+        fromFolder('acme/edited', { state: 'available', folder: '/packs/acme/edited' }),
+        fromFolder('acme/moved', { state: 'blocked', folder: '/packs/acme/moved', reason: 'gone' }),
+        fromFolder('acme/same', { state: 'current' }),
+      ],
+    },
+    []
+  );
+  expect(root.textContent).toContain('/packs/acme/edited');
+  expect(root.textContent).toContain(`files ${'d'.repeat(12)}`);
+  expect(root.textContent).toContain("Can't update from the folder: gone");
+  expect(root.textContent).toContain('Up to date');
+  expect(root.textContent).not.toContain('commit');
+  expect(root.querySelectorAll('a[href*="github.com"]')).toHaveLength(0);
+  expect(commands(root)).toEqual(['archon plugin update acme/edited']);
+});
+
+test('a listed plugin does not read as installed when a pack from a folder has its id', async () => {
+  const folder = { path: '/packs/kit', digest: 'd'.repeat(40) };
+  const root = await page(
+    { plugins: [plugin('acme/kit', { tag: null, commit: null, folder }), plugin('acme/tool')] },
+    [listed('Acme/kit'), listed('acme/tool')]
+  );
+  const card = (id: string): string =>
+    [...root.querySelectorAll('li')].find(li => li.textContent?.includes(`About ${id}`))
+      ?.textContent ?? '';
+  expect(card('Acme/kit')).toContain('Not installed: a pack from a folder has this id');
+  expect(card('Acme/kit')).toContain('archon plugin remove acme/kit');
+  expect(card('acme/tool')).toEndWith('Installed');
+  expect(commands(root)).toEqual([]);
+});
+
 test('the marketplace offers an install only where it fits', async () => {
   const root = await page(
     {

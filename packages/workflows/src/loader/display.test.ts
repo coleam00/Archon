@@ -227,12 +227,12 @@ describe('display: phases, marks, results and replaces, and option labels', () =
     // The asks schema the model writes to is built from ids only, so a label never reaches it.
     const asks = parseItemAsks(
       [{ question: 'Q?', context: 'C', recommendation: null, artifacts: [] }],
-      workflow.result?.options
+      workflow.result
     );
     expect(asks).toMatchObject({
       asks: [{ options: [{ id: 'send-back', label: 'sent back' }, { id: 'drop' }] }],
     });
-    expect(JSON.stringify(itemAsksJsonSchema(workflow.result?.options))).not.toContain('sent back');
+    expect(JSON.stringify(itemAsksJsonSchema(workflow.result))).not.toContain('sent back');
   });
 
   it('drops a card or a mark naming a step the workflow lacks, and a step two cards cover', () => {

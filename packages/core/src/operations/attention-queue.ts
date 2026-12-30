@@ -200,8 +200,8 @@ export function attentionQueueSource<Store extends QueueStore>(
  * already offers the step and the end that close it. Both lists are final, every hold applied,
  * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
  * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
- * among them) is not repeated on it. When an item lists two stops (a failed run with an
- * unknown outcome stays listed after a later step), its refusals go on the newer. Joins on ids.
+ * among them) is not repeated. When an item lists several stops (a failure stays listed until a
+ * later step completes), a refusal none of them records goes on the newest. Joins on ids.
  */
 function foldRefusedStartsOntoStops(
   stops: readonly AttentionRead<StoppedQueueItem>[],
@@ -210,8 +210,18 @@ function foldRefusedStartsOntoStops(
   const folded = [...stops];
   // Stops are listed by start, so the last on an item is its newest.
   const stopAt = new Map<string, number>();
+  // What the listed stops of each item record, whichever of them does.
+  const recorded = new Set<string>();
+  const startKey = (itemId: string, start: { receiptId?: string; bindingId: string }) =>
+    JSON.stringify([itemId, start.receiptId, start.bindingId]);
   folded.forEach((stop, index) => {
-    if (!isAttentionDegraded(stop) && stop.item !== undefined) stopAt.set(stop.item.id, index);
+    if (isAttentionDegraded(stop) || stop.item === undefined) return;
+    stopAt.set(stop.item.id, index);
+    for (const start of [
+      ...(stop.limit === undefined ? [] : [stop.limit]),
+      ...(stop.refused ?? []),
+    ])
+      recorded.add(startKey(stop.item.id, start));
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
@@ -222,10 +232,7 @@ function foldRefusedStartsOntoStops(
       continue;
     }
     const { start } = entry;
-    const same = (recorded: { receiptId?: string; bindingId: string }) =>
-      recorded.receiptId === start.receiptId && recorded.bindingId === start.bindingId;
-    if ((stop.limit !== undefined && same(stop.limit)) || stop.refused?.some(same) === true)
-      continue;
+    if (entry.item !== undefined && recorded.has(startKey(entry.item.id, start))) continue;
     const withStart = {
       ...stop,
       refusedStarts: [...(stop.refusedStarts ?? []), start],
