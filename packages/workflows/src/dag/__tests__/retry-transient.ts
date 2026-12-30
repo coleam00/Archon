@@ -177,7 +177,6 @@ export function registerTransientTests() {
         completedNodeOutputs: new Map(),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set(),
         budget: { workUnits: 0, spendUsd: 0 },
         costUsd: 0,
         unfinishedInvocations: new Map([[nodeInvocationKey('work', []), original]]),
@@ -564,7 +563,7 @@ export function registerTransientTests() {
         ]);
         const snapshot = await foldDagResumeSnapshot(rows, run.id);
         expect(snapshot.failedNodes.has('my-node')).toBe(false);
-        expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+        expect(snapshot.completedNodeOutputs.has('my-node')).toBe(false);
         expect(buildRunNodeStates(run, rows)).toEqual([{ node_id: 'my-node', state: 'running' }]);
       } finally {
         execSpy.mockRestore();
@@ -808,10 +807,10 @@ export function registerTransientTests() {
       expect(error).toBeInstanceOf(ParentStatusReadError);
       expect(calls).toBe(1);
 
-      // The resume reads the stored rows: the node is unresolved, not a failure to replay.
+      // The resume reads the stored rows: the node is neither finished nor a failure to replay.
       const snapshot = await foldDagResumeSnapshot(persistedEvents(store), workflowRun.id);
       expect(snapshot.failedNodes.has('my-node')).toBe(false);
-      expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+      expect(snapshot.completedNodeOutputs.has('my-node')).toBe(false);
       await executeDagWorkflow(
         dagOptions({
           deps,

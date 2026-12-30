@@ -277,6 +277,7 @@ describe('resumeWorkflow', () => {
       getHoldingItemEnd: async () => null,
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
+      getWorkflowRunItemIds: async () => [],
       listItemLinks: async () => [],
     } satisfies RunFailedItemStore);
     expect(entry).toMatchObject({ kind: 'run_failed', resumable: false });

@@ -27,7 +27,13 @@ import {
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
-import { ACCEPTED_FLAGS, modeOf } from './accepted-flags';
+import {
+  ACCEPTED_FLAGS,
+  declaredCommand,
+  declaredPaths,
+  modeOf,
+  UNADVERTISED_PATHS,
+} from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
@@ -119,14 +125,37 @@ describe('help shows only flags the command accepts', () => {
   const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
     rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
+  /** The declared paths a help entry covers: its own, and those that extend it. */
+  const commandsOf = (entry: string): string[] =>
+    declaredPaths().filter(path => path === entry || path.startsWith(`${entry} `));
+
+  /** False for a bare group, as `trigger <list|schedule|...>` names one: its commands have entries. */
+  const namesNoGroup = (positionals: readonly string[]): boolean => {
+    const { path, runs } = declaredCommand(positionals);
+    return runs || path.length < positionals.length;
+  };
+
+  it('every declared command has a help entry', () => {
+    const covered = new Set(
+      helpEntries.flatMap(({ command, subcommand }) =>
+        commandsOf([command, ...(subcommand === undefined ? [] : [subcommand])].join(' '))
+      )
+    );
+    const missing = declaredPaths().filter(path => !covered.has(path));
+    expect(missing.filter(path => !UNADVERTISED_PATHS.includes(path))).toEqual([]);
+  });
+
   it('every owner of a listed flag accepts it, and a flag no command owns is shared', () => {
     const shared: readonly string[] = SHARED_FLAGS;
     for (const { spec, owners = [] } of orderedFlags)
       for (const name of flagsIn(spec)) {
         if (owners.length === 0) expect(shared, spec).toContain(name);
         for (const { command, subcommand } of owners) {
-          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
-          expect(refusal(positionals, [name]), spec).toBeUndefined();
+          const path = [command, ...(subcommand?.split(' ') ?? [])].join(' ');
+          const accepting = commandsOf(path).filter(
+            words => refusal(words.split(' '), [name]) === undefined
+          );
+          expect(accepting, `${path}: ${spec}`).not.toEqual([]);
         }
       }
   });
@@ -134,14 +163,14 @@ describe('help shows only flags the command accepts', () => {
   it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
-      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
+      expect(commandsOf(base.join(' ')), base.join(' ')).not.toEqual([]);
       const scopedFlags = entry.kind === 'command' ? (entry.scopedFlags ?? []) : [];
       for (const flag of [{ spec: entry.spec }, ...scopedFlags]) {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
         // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
         // its own test below: a synopsis may offer it in place of another flag.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
-        for (const positionals of invocationsOf(flag.spec, relativeTo))
+        for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
             refusal(
               positionals,
@@ -1295,7 +1324,7 @@ Commands:
   workflow list [name] [--full] [--json]
                              List compact workflow descriptions
                              Use <name> --full for one exact description
-  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
+  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias>=<provider>/<model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
                              Start a run as the console, the API and chat do: recorded for this install's host,
                              which admits, queues or refuses it, then follow its output to its end and exit with
                              its result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how
@@ -1475,12 +1504,16 @@ Commands:
   plugin check <folder|owner/repo[/path][@tag]> [--json]
                              For publishers: whether a plugin can be installed, on which platforms, and what to fix.
                              It never starts the plugin, so a pass does not prove that it runs
-  plugin add <owner/repo[/path][@tag]>
-                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
-  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
+  plugin add <folder|owner/repo[/path][@tag]>
+                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
+                             or a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are
+                             left out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken
+                             before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
+  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
+                             a pack from a folder, as the folder is now, without the files Git ignores
   plugin remove <id>         Delete the files an installed plugin wrote
   plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
-  plugin list [--json]       Show installed plugins with tag and commit
+  plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
   doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
                              each subscription login stored in Archon that has expired or expires within five minutes and
                              saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
@@ -1511,7 +1544,7 @@ Commands:
   telemetry no-match         Record an agent decision that no workflow fits
   docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
                              every page and example pack, or one page as Markdown
-  validate workflows [name] [--json] Validate workflow definitions and their references
+  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
   help [command] [subcommand] Show this help message
@@ -1638,7 +1671,7 @@ Examples:
 it('provider and plugin add help exposes the supported commands and plugin example', () => {
   expect(renderHelp('provider', 'add')).toContain('provider add <id...>');
   const plugin = renderHelp('plugin', 'add');
-  expect(plugin).toContain('plugin add <owner/repo[/path][@tag]>');
+  expect(plugin).toContain('plugin add <folder|owner/repo[/path][@tag]>');
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 

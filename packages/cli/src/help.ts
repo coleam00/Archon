@@ -310,10 +310,11 @@ interface HelpSlice {
  * The slice CLI positionals and the flags given with them name. A multi-word subcommand such
  * as `cleanup schedule` spans its words; otherwise the second positional is it. A flag beyond
  * the shared ones (`SHARED_FLAGS`), or a positional beyond the command's words, selects a mode as dispatch
- * selects it (`modeOf`); with neither, the help is the command's overview. So a slice always
- * has entries: an unknown command names the global index; a word that names none of a command's
- * subcommands names its overview and selects no mode; a command with no subcommands reads the
- * word as its positional (`chat <message>`).
+ * selects it (`modeOf`); with neither, the help is the command's overview. Unknown words are
+ * refused before help (`rejectWords`), so a slice always has entries: a word that groups
+ * subcommands without an entry of its own (`event source`) names its command's overview and
+ * selects no mode; the removed `continue`, which has no entry, names the global index; a command
+ * with no subcommands reads the word as its positional (`chat <message>`).
  */
 function sliceOf(
   positionals: readonly string[],

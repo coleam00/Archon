@@ -81,7 +81,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 | `budget` | A cap for the whole run: `max_work_units`, `max_spend_usd`. Not in a workflow with a loop, a `workflow:` node or a `fan_out`; see [when a node fails](/guides/failure-and-resume/#cap-what-a-run-may-use) |
 | `worktree` | `enabled: true` always uses a worktree and refuses `--no-worktree`. `enabled: false` always works in the checkout and refuses `--branch` and `--from`. Leave it out to let the start decide; the default is a worktree |
 | `container` | `enabled`, and `write_back: approve` or `auto`; see [containers](/guides/container-isolation/) |
-| `mutates_checkout` | `false` says that runs never write to their checkout, so several can share one. Default `true`: one run at a time |
+| `mutates_checkout` | `false` lets several runs work in one checkout at once; see [runs that share a folder](#runs-that-share-a-folder). Default `true`: one run at a time |
 | `resource` | A named slot each run holds, such as `resource: build` or `{ name: build, capacity: 3 }`. Starts queue while it is full; `--no-queue` refuses instead |
 | `requires` | `[github]` refuses the run unless the user who starts it connected a GitHub identity. Checked only where users connect their own |
 | `observes` | `true` says that the runs watch an item without being a stage of it; see [items and stages](/guides/items-and-stages/) |
@@ -96,7 +96,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 - **On a workflow it is your promise**, and nothing checks it. It lets several runs work in one folder at once.
 - **On a node it is a check** of the whole folder before and after the node. In a shared folder, a file that anything else changes meanwhile, such as another run, also fails the node.
 
-A workflow that writes documents into the project has two ways. Leave the field out, and its runs take turns in the folder. Or set it on the workflow only, and give every run file names of its own, such as one with `$WORKFLOW_ID` in it. A run in a worktree must end on its own branch, also with the field.
+A workflow that writes documents into the project has two ways. Leave the field out, and its runs take turns in the folder. Or set it on the workflow only, and [let one run at a time write each file](/guides/worktrees/#several-runs-in-one-folder). A run in a worktree must end on its own branch, also with the field.
 
 ## Node kinds
 
@@ -124,7 +124,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `timeout` | `bash`, `script`, `loop`, `loop_group` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
 | `on_timeout` | `bash`, `script` | `skip` makes a timed-out node skipped instead of failed |
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
-| `input` | `workflow` | One text, the child's `$ARGUMENTS` |
+| `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
 | `fan_out` | `include`, `workflow` | One copy for each item of a list |
 
@@ -205,12 +205,37 @@ An input takes these keys:
 | `required` | A start without the value is refused before anything runs |
 | `default` | The value when none is given: any JSON value. Not with `required: true` |
 | `description` | Shown where someone fills it in |
+| `from` | `message`: the start's message fills the input; see [below](#require-a-message) |
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
-`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, asks, options, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
+### Require a message
+
+A workflow that works on what its operator writes can refuse a start without it:
+
+```yaml
+name: fix
+description: Fix a bug
+inputs:
+  task: { required: true, from: message, description: The bug to fix }
+nodes:
+  - id: fix
+    prompt: Fix this bug. $INPUTS.task
+```
+
+A start without a message is refused before anything runs, and the refusal repeats the `description`. This holds for every way to start: the command line, HTTP, the console, chat, a trigger rule, a child run and a restart. `archon workflow list` and the console show that a message is needed. `archon validate workflows` gives an error for a pack's rule that never fills the input, and a warning for a `workflow:` node that does not.
+
+- **Read `$INPUTS.<name>`, not `$ARGUMENTS`.** The input can also be given directly, with `--input task=...`, by a trigger rule or with `with:`. `$ARGUMENTS` is empty then.
+- **Give the message or the input, not both.** A start with both is refused.
+- **Blank text counts as missing**, whichever way it is given.
+- Without `required: true` the message is optional, and a `default` stands in for a missing one.
+- One input takes the message. A mistake in an input with `from` fails the load.
+- On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
+- An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
+
+`returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
 
 ## Providers and models
 

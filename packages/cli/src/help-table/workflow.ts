@@ -163,7 +163,8 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --count-by: count the attention waits opened since then, answered or\n' +
             'still open, by the labels each opened with, and how many carried a\n' +
-            'recommendation and were answered as recommended',
+            'recommendation and were answered as recommended; one that expired counts\n' +
+            'as not answered',
         },
         {
           spec: '--watch',
@@ -215,7 +216,7 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--watch',
           description:
-            'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
+            'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
             'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
             'watch you ran by hand stays stopped until you start it',
         },
@@ -427,7 +428,7 @@ export const workflowHelp: HelpGroup = {
       description:
         'Run declared dry-run fixtures (fixtures/*.stubs.yaml) for a\nworkflow, a workflow folder or pack (by name or directory\npath); relative paths resolve from the invoking directory before the\nrepository root. With no target, runs every fixture. Never creates a\nrun or contacts a provider; exec-code fixtures execute in a\nscratch worktree of HEAD',
       prints:
-        'one result per fixture, then the totals and the workflows that failed to load;\nwith --json, { results, passed, failed, errors }',
+        'one result per fixture, the entries of fixtures/ it ignored, then the totals\nand the workflows that failed to load;\nwith --json, { results, passed, failed, errors }',
     },
     {
       kind: 'command',

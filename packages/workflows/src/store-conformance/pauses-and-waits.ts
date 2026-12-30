@@ -25,6 +25,7 @@ import {
   wait,
   attentionWait,
   answeredAttention,
+  questionDue,
   attentionAnswer,
   schedule,
   failWithSchedule,
@@ -490,6 +491,26 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await rejection(store.resumeWorkflowRun(run.id, cursor))).toBeInstanceOf(
         WorkflowNotResumableError
       );
+    });
+    test('a question with a deadline is due from then on, among the timed rows until it is answered', async () => {
+      const due = async (now: Date): Promise<string[]> =>
+        (await store.listDueWorkflowContinuations(now, 10)).map(run => run.id);
+      const at = (minutes: number): string =>
+        new Date(Date.parse(wait.resumeAt) + minutes * 60_000).toISOString();
+      const question = await running(store);
+      await pauseAtAttention(store, question.id, questionDue(at(1)));
+      const timed = async (minutes: number): Promise<string> => {
+        const { id } = await running(store);
+        const context = { ...wait, resumeAt: at(minutes) };
+        await store.pauseWorkflowRunForWait(id, context, { kind: 'started', stepName: 'wait' });
+        return id;
+      };
+      const [earlier, later] = [await timed(0), await timed(2)];
+      expect(await due(new Date(Date.parse(at(1)) - 1))).toEqual([earlier]);
+      const now = new Date(at(3));
+      expect(await due(now)).toEqual([earlier, question.id, later]);
+      expect(await store.expireAttentionWait(question.id, 'ask-1', now)).toEqual({ expired: true });
+      expect(await due(now)).toEqual([earlier, later, question.id]);
     });
     test('a pause an older version recorded is never due, and listing attention leaves it unchanged', async () => {
       // An answered approval gate and an event wait from before pause ids: shapes 0.20 no

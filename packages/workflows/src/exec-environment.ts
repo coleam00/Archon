@@ -2,19 +2,13 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { archonHomeEnv, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
-import type { NodeExecutionMetadata, NodeSimulation } from './schemas/node-execution';
+import type { NodeProcessIdentity } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
 
 /** The part of a node's execution record its own process may read. */
-export type NodeExecutionIdentity = Pick<
-  NodeExecutionMetadata,
-  'runId' | 'path' | 'invocation' | 'attempt'
-> & {
-  /** Set when a dry run executes the process, never by a run. */
-  simulation?: NodeSimulation;
-};
+export type NodeExecutionIdentity = Omit<NodeProcessIdentity, 'pack'>;
 
 /**
  * The engine key mapping each run value (input, binding, user-controlled variable) to the
@@ -93,14 +87,21 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
   return env;
 }
 
+/**
+ * The pack is read from the dispatch scope, as PACK_DIR is. A pack the run's source does not
+ * hold is still the node's pack.
+ */
 function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
-  return JSON.stringify({
+  const scope = currentPackDir();
+  const identity: NodeProcessIdentity = {
     runId: execution.runId,
     path: execution.path,
     invocation: execution.invocation,
     attempt: execution.attempt,
+    ...(scope === undefined || scope.kind === 'none' ? {} : { pack: { key: scope.pack.key } }),
     simulation: execution.simulation,
-  });
+  };
+  return JSON.stringify(identity);
 }
 
 /**

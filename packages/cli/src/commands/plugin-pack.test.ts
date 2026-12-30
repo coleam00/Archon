@@ -9,6 +9,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -17,6 +18,10 @@ import {
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
+import * as telemetry from '@archon/paths/telemetry';
+import { isPackReceipt, packRevision } from '@archon/plugin-manifest';
+import { installedWorkflowName, listInstalledPacks } from '@archon/workflows/workflow-source';
+import { reportInstalled } from './plugin-telemetry';
 import { packTreePath, readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginCommand } from './plugin';
@@ -332,7 +337,7 @@ describe('archon plugin: workflow packs', () => {
     const receipts = await readReceipts(env.pluginsDir);
     expect(receipts).toHaveLength(1);
     expect(receipts[0]).toMatchObject({ id: ID, commit: commit('head') });
-    expect(receipts[0].tag).toBeUndefined();
+    expect(receipts[0]).not.toHaveProperty('tag');
     expect((await readdir(env.pluginsDir)).sort()).toEqual(['installed', 'packs']);
     expect((await run(env, 'list')).out).toBe(
       `${ID}  workflow-pack  -  ${commit('head').slice(0, 12)}  archon any`
@@ -623,13 +628,20 @@ describe('archon plugin: workflow packs', () => {
     expect(await snapshot(env.pluginsDir)).toEqual({});
   });
 
-  describe('check on a folder', () => {
+  describe('from a folder', () => {
+    const packManifest = (more: Record<string, unknown> = {}): string =>
+      JSON.stringify({
+        ...JSON.parse(manifest('review-kit', { review: 'review/review.yaml' })),
+        owner: 'owner',
+        ...more,
+      });
+
     /** A sound pack folder at `<repo>/<path>`, with extra files, in a repository unless told otherwise. */
     async function packFolder(
       files: Record<string, string> = {},
       { path = '.', inGit = true }: { path?: string; inGit?: boolean } = {}
     ): Promise<{ folder: string; inRepo: (...args: string[]) => string }> {
-      const top = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-check-folder-')));
+      const top = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-pack-folder-')));
       const inRepo = (...args: string[]): string => {
         const result = Bun.spawnSync(['git', ...args], { cwd: top });
         if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -638,7 +650,7 @@ describe('archon plugin: workflow packs', () => {
       if (inGit) inRepo('init', '-q');
       const folder = join(top, path);
       const all = {
-        'archon-plugin.json': manifest('review-kit', { review: 'review/review.yaml' }),
+        'archon-plugin.json': packManifest(),
         'review/review.yaml': 'name: review\n',
         ...files,
       };
@@ -648,7 +660,20 @@ describe('archon plugin: workflow packs', () => {
       }
       return { folder, inRepo };
     }
-    const checkFolder = async (folder: string) => run(await environment(), 'check', folder);
+    /** What `check` says of a folder, once `add` was seen to agree. */
+    async function checkFolder(folder: string): Promise<{ code: number; err: string }> {
+      const env = await environment();
+      const { code, out, err } = await run(env, 'check', folder);
+      const added = await run(env, 'add', folder);
+      expect(added.code).toBe(code);
+      if (code !== 0) {
+        // Its own refusals are findings in the output; the tree's are errors, as `add` prints them.
+        const reason = (text: string): string => text.replaceAll(/\S*repo\.git/g, '<staging>');
+        if (err) expect(reason(added.err)).toBe(reason(err));
+        expect(await snapshot(env.pluginsDir)).toEqual({});
+      }
+      return { code, err: `${out}\n${err}\n${added.err}` };
+    }
 
     test.skipIf(process.platform === 'win32').each([
       [
@@ -685,10 +710,7 @@ describe('archon plugin: workflow packs', () => {
 
     test('compares names exactly, also on a disk that ignores case', async () => {
       const { folder } = await packFolder({
-        'archon-plugin.json': JSON.stringify({
-          ...JSON.parse(manifest('review-kit', { review: 'review/review.yaml' })),
-          document: 'readme.md',
-        }),
+        'archon-plugin.json': packManifest({ document: 'readme.md' }),
         'README.md': 'docs\n',
       });
       const { code, err } = await checkFolder(folder);
@@ -706,7 +728,6 @@ describe('archon plugin: workflow packs', () => {
       if (process.platform !== 'win32') await writeFile(join(folder, 'node_modules', 'a:b'), 'x');
       const before = [inRepo('status', '--porcelain'), inRepo('count-objects', '-v')];
       const sound = await checkFolder(folder);
-      expect(sound.err).toBe('');
       expect(sound.code).toBe(0);
       expect([inRepo('status', '--porcelain'), inRepo('count-objects', '-v')]).toEqual(before);
       // An entrypoint that is ignored is missing from the published pack.
@@ -782,6 +803,211 @@ describe('archon plugin: workflow packs', () => {
       expect((await checkFolder(folder)).code).toBe(0);
       await writeFile(join(folder, 'review', 'second.yaml'), 'name: second\n');
       expect((await checkFolder(folder)).err).toContain('must contain exactly one');
+    });
+
+    const forge = { kind: 'forge', executable: 'archon-forge-x' };
+    test.each([
+      ['a pack without an owner', { owner: undefined }, 'Add "owner"'],
+      ['a forge plugin', forge, 'Only a workflow pack installs from a folder. A forge plugin'],
+      ['a provider plugin', { kind: 'provider', executable: 'archon-provider-x' }, 'A provider'],
+      ['a chat plugin', { kind: 'chat', executable: 'archon-chat-x' }, 'A chat plugin'],
+      ['an older Archon', { compatibility: { archon: '>=99.0.0' } }, 'requires Archon >=99.0.0'],
+      ['no SKILL.md', { skill: { name: 'kit', path: 'skill' } }, 'has no SKILL.md'],
+      ['a missing entrypoint', { entrypoints: { go: 'go/go.yaml' } }, 'which is not in the pack'],
+    ])('check and add refuse %s', async (_case, more, reason) => {
+      const { folder } = await packFolder({ 'archon-plugin.json': packManifest(more) });
+      const { code, err } = await checkFolder(folder);
+      expect(code).toBe(1);
+      // Once from each command.
+      expect(err.split(reason)).toHaveLength(3);
+    });
+
+    test('check and add take the same targets as folders', async () => {
+      const { folder } = await packFolder({}, { path: 'owner/kit' });
+      const projectDir = join(folder, '..', '..');
+      for (const target of ['owner/kit', './owner/kit', folder]) {
+        const env = { ...(await environment()), projectDir };
+        expect((await run(env, 'check', target)).out).toContain(folder);
+        expect((await run(env, 'add', target)).out).toContain(folder);
+      }
+      const env = { ...(await environment()), projectDir };
+      for (const subcommand of ['check', 'add']) {
+        expect((await run(env, subcommand, './gone')).err).toContain(
+          `no folder at ${join(projectDir, 'gone')}`
+        );
+        expect((await run(env, subcommand, 'owner/gone')).err).toContain('/owner/gone.git');
+      }
+    });
+
+    const FOLDER_ID = 'owner/review-kit';
+    /** GitHub cannot be reached: whatever works here does not ask it. */
+    const offline = async (): Promise<PluginCommandEnvironment> => ({
+      ...(await environment()),
+      githubUrl: 'file:///nowhere',
+      rawUrl: 'http://127.0.0.1:1',
+    });
+    const installedTree = async (env: PluginCommandEnvironment): Promise<string> => {
+      const [receipt] = await readReceipts(env.pluginsDir);
+      if (!receipt || !isPackReceipt(receipt)) throw new Error('no pack is installed');
+      return packTreePath(env.pluginsDir, receipt.id, packRevision(receipt));
+    };
+    const updateState = async (env: PluginCommandEnvironment): Promise<unknown> =>
+      (await listed(env, { updates: true })).plugins[0]?.update;
+
+    test.each([
+      ['a repository', { path: '.', inGit: true }],
+      ['a subfolder of a repository', { path: 'packs/kit', inGit: true }],
+      ['a folder outside Git', { path: '.', inGit: false }],
+    ])('add, list, update and remove a pack from %s', async (_case, where) => {
+      const env = await offline();
+      const { folder } = await packFolder(
+        { '.gitignore': 'secret.txt\n', 'secret.txt': 'x', 'uncommitted.md': 'x' },
+        where
+      );
+      const added = await run(env, 'add', folder);
+      expect(added.err).toBe('');
+      expect(added.out).toContain('owner/review-kit:review');
+      const [receipt] = await readReceipts(env.pluginsDir);
+      expect(receipt).toMatchObject({
+        id: FOLDER_ID,
+        folder: { path: folder, digest: expect.stringMatching(/^[0-9a-f]{40}$/) },
+      });
+      expect(receipt).not.toHaveProperty('commit');
+      expect(receipt).not.toHaveProperty('tag');
+      const tree = await installedTree(env);
+      const files = await snapshot(tree);
+      expect(Object.keys(files)).toEqual([
+        '.gitignore',
+        'archon-plugin.json',
+        'review/review.yaml',
+        'uncommitted.md',
+      ]);
+      expect((await run(env, 'list')).out).toContain(folder);
+      expect(await updateState(env)).toEqual({ state: 'current' });
+
+      await writeFile(join(folder, 'review', 'review.yaml'), 'name: review\n# edited\n');
+      expect(await snapshot(tree)).toEqual(files);
+      expect(await updateState(env)).toEqual({ state: 'available', folder });
+      expect((await run(env, 'update', `${FOLDER_ID}@v1`)).err).toContain('has no tags');
+      expect((await run(env, 'update', FOLDER_ID)).err).toBe('');
+      const updated = await installedTree(env);
+      expect(await readFile(join(updated, 'review', 'review.yaml'), 'utf8')).toContain('# edited');
+      expect(await snapshot(tree)).toEqual({});
+
+      const before = await snapshot(env.pluginsDir);
+      expect((await run(env, 'update', FOLDER_ID)).out).toContain('is current');
+      expect(await snapshot(env.pluginsDir)).toEqual(before);
+
+      expect((await run(env, 'remove', FOLDER_ID)).code).toBe(0);
+      expect(await snapshot(env.pluginsDir)).toEqual({});
+    });
+
+    test.skipIf(process.platform === 'win32')('an executable bit alone is an update', async () => {
+      const env = await offline();
+      const { folder } = await packFolder();
+      await run(env, 'add', folder);
+      await chmod(join(folder, 'review', 'review.yaml'), 0o755);
+      expect(await updateState(env)).toEqual({ state: 'available', folder });
+    });
+
+    test('a folder that moved away or holds another pack blocks the update, not the pack', async () => {
+      const env = await offline();
+      const { folder } = await packFolder({}, { path: 'kit' });
+      await run(env, 'add', folder);
+      const before = await snapshot(env.pluginsDir);
+      await writeFile(join(folder, 'archon-plugin.json'), packManifest({ name: 'other' }));
+      expect((await run(env, 'update', FOLDER_ID)).err).toContain('now holds owner/other');
+      expect(await updateState(env)).toMatchObject({ state: 'blocked', folder });
+
+      await rename(folder, `${folder}-moved`);
+      const updated = await run(env, 'update', FOLDER_ID);
+      expect(updated.code).toBe(1);
+      expect(updated.err).toContain(`The folder ${folder} is no longer there`);
+      expect(await updateState(env)).toMatchObject({ state: 'blocked', folder });
+      expect(await snapshot(env.pluginsDir)).toEqual(before);
+
+      const live = { kind: 'receipts', pluginsDir: env.pluginsDir } as const;
+      expect((await listInstalledPacks(live)).packs).toHaveLength(1);
+      expect((await run(env, 'remove', FOLDER_ID)).code).toBe(0);
+      expect(await snapshot(env.pluginsDir)).toEqual({});
+    });
+
+    test('workflows and rules have the names of the published pack', async () => {
+      const { folder } = await packFolder();
+      const names = async (target: string): Promise<unknown> => {
+        const { pluginsDir, ...env } = await environment();
+        expect((await run({ ...env, pluginsDir }, 'add', target)).err).toBe('');
+        const { packs } = await listInstalledPacks({ kind: 'receipts', pluginsDir });
+        // The key names the pack's rules, settings and bindings.
+        return packs.map(pack => [
+          pack.key,
+          Object.keys(pack.manifest.entrypoints).map(name => installedWorkflowName(pack, name)),
+        ]);
+      };
+      expect(await names(folder)).toEqual(await names(ID));
+    });
+
+    test('a pack never silently replaces another of the same identity', async () => {
+      const { folder } = await packFolder();
+      const shouting = await packFolder({ 'archon-plugin.json': packManifest({ owner: 'Owner' }) });
+      const refuse = async (env: PluginCommandEnvironment, targets: string[]): Promise<void> => {
+        const before = await snapshot(env.pluginsDir);
+        for (const target of targets) {
+          const { code, err } = await run(env, 'add', target);
+          expect(code).toBe(1);
+          expect(err).toContain('archon plugin remove');
+        }
+        expect(await snapshot(env.pluginsDir)).toEqual(before);
+      };
+      const github = await environment();
+      expect((await run(github, 'add', ID)).code).toBe(0);
+      await refuse(github, [folder, shouting.folder]);
+
+      const local = await environment();
+      expect((await run(local, 'add', folder)).code).toBe(0);
+      const copy = await packFolder();
+      await refuse(local, [ID, FOLDER_ID, copy.folder, shouting.folder]);
+      expect((await run(local, 'add', folder)).err).toContain(`archon plugin update ${FOLDER_ID}`);
+
+      // One receipt file on a disk that ignores case, whatever the other plugin is.
+      const other = await environment();
+      const id = 'OWNER/review-kit';
+      await mkdir(dirname(receiptPath(other.pluginsDir, id)), { recursive: true });
+      await writeFile(
+        receiptPath(other.pluginsDir, id),
+        JSON.stringify({
+          schemaVersion: 1,
+          id,
+          manifest: { schemaVersion: 1, name: 'x', description: 'x', ...forge },
+          tag: 'v1',
+          commit: commit('v1'),
+          installedAt: new Date().toISOString(),
+          files: [{ path: 'archon-forge-x', sha256: 'b'.repeat(64) }],
+        })
+      );
+      await refuse(other, [folder]);
+    });
+
+    test('nothing about a pack from a folder goes to telemetry', async () => {
+      const capture = spyOn(telemetry, 'capturePluginInstalled').mockImplementation(
+        () => undefined
+      );
+      try {
+        // With the fixture's URLs no install is reported, whatever it came from.
+        const env = { ...(await environment()), githubUrl: undefined, rawUrl: undefined };
+        const { folder } = await packFolder();
+        expect((await run(env, 'add', folder)).code).toBe(0);
+        await writeFile(join(folder, 'new.md'), 'x');
+        expect((await run(env, 'update', FOLDER_ID)).out).toContain('Updated');
+        expect(capture).not.toHaveBeenCalled();
+        reportInstalled(
+          { pluginId: ID, kind: 'workflow-pack', action: 'add', readAnonymously: true },
+          env
+        );
+        expect(capture).toHaveBeenCalledTimes(1);
+      } finally {
+        capture.mockRestore();
+      }
     });
   });
 

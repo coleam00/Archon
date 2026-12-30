@@ -16,8 +16,7 @@ const track = trackTempRoots();
 // `DATABASE_URL` in `shared` names a server that is not there: the call must not open the
 // install's database, which on a PostgreSQL install that variable selects.
 const WORKFLOW = `name: remember
-description: One step writes a state document and a later one reads it
-provider: claude
+description: Steps write a state document and a later one reads it
 nodes:
   - id: write
     runtime: bun
@@ -34,33 +33,39 @@ nodes:
     depends_on: [write]
     bash: |
       echo '"dry"' | DATABASE_URL=postgres://127.0.0.1:1/none archon state put review/ledger --install --if-revision 0
-  - id: read
+  - id: update
     depends_on: [shared]
+    runtime: bun
+    script: |
+      import { emit, state } from 'archon:script';
+      const { revision } = state.update('review/ledger', ({ seen }) => ({ seen: [...seen, 9] }));
+      let none = 'written';
+      try { state.update('review/none', () => null); } catch (error) { none = error.message; }
+      emit({ revision, none });
+  - id: read
+    depends_on: [update]
     runtime: bun
     script: |
       import { emit, state } from 'archon:script';
       const { revision, value } = state.get('review/ledger');
       emit({ revision, value });
-  - id: report
-    depends_on: [read]
-    prompt: Report $read.output
 `;
 
 const FIXTURES = {
   written: `fixture:
-  resolved-text-contains: { report: '{"revision":2,"value":{"seen":[7,8]}}' }
+  outputs: { read: '{"revision":2,"value":{"seen":[7,8]}}' }
 exec-code: true
 shared: stubbed
-report: done
+update: stubbed
 `,
   seeded: `fixture:
   state:
     review/ledger: { seen: [1] }
-  resolved-text-contains: { report: '{"revision":1,"value":{"seen":[1]}}' }
+  outputs: { read: '{"revision":1,"value":{"seen":[1]}}' }
 exec-code: true
 write: stubbed
 shared: stubbed
-report: done
+update: stubbed
 `,
   moved: `fixture:
   expect: failed
@@ -122,14 +127,7 @@ test('scripts keep state for one dry run or fixture, by the rules of a run and a
   const before = await installState();
   expect(before).toMatchObject([[{ value: 'install' }], [{ value: 'install' }]]);
 
-  const dryRun = await cli(
-    'workflow',
-    'dry-run',
-    'remember',
-    '--exec-code',
-    '--default-stubs',
-    '--json'
-  );
+  const dryRun = await cli('workflow', 'dry-run', 'remember', '--exec-code', '--json');
   expect(dryRun.status, dryRun.output).toBe(0);
   const outputs = new Map(
     dryRunResultSchema
@@ -137,7 +135,14 @@ test('scripts keep state for one dry run or fixture, by the rules of a run and a
       .trace.map(entry => [entry.nodeId, entry.output])
   );
   expect(JSON.parse(outputs.get('write') ?? '')).toEqual({ stale: 'revision_moved', held: true });
-  expect(JSON.parse(outputs.get('read') ?? '')).toEqual({ revision: 2, value: { seen: [7, 8] } });
+  expect(JSON.parse(outputs.get('read') ?? '')).toEqual({
+    revision: 3,
+    value: { seen: [7, 8, 9] },
+  });
+  expect(JSON.parse(outputs.get('update') ?? '')).toEqual({
+    revision: 3,
+    none: expect.stringContaining('returned null'),
+  });
 
   const fixtures = await cli('workflow', 'test', 'remember', '--json');
   expect(fixtures.status, fixtures.output).toBe(0);

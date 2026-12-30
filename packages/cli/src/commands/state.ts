@@ -31,6 +31,8 @@ import {
   type StateScope,
   type StateWriter,
 } from '@archon/workflows/state-document-store';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
@@ -60,7 +62,7 @@ export interface StateCommandOptions {
 
 // Scripts branch on these, never on message text.
 const EXIT = COMMAND_EXITS.state;
-const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as const;
+const commands = OWN_DOCUMENT_SUBCOMMANDS.state;
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
 
@@ -113,7 +115,7 @@ function parseStateArguments(
   options: StateCommandOptions
 ) {
   const command = commands.find(candidate => candidate === subcommand);
-  if (!command) throw new Error(`Expected state ${commands.join('|')}`);
+  if (!command) throw new Error(wordRefusal(['state'], subcommand));
   const named = !unnamed.includes(command);
   if (args.length !== (named ? 1 : 0))
     throw new Error(
@@ -243,13 +245,15 @@ function stateDocuments({ deps: { store }, writers }: StateHost): StateDocuments
 }
 
 async function getStateDocument(store: StateDocuments, scope: StateScope, name: string) {
-  const row = await store.getStateDocument(scope, name);
-  if (row) return { scope, name, revision: row.revision, value: row.value, lease: row.lease };
+  // One read: between two, another run could create or delete the document, and the answer
+  // would pair one moment's value with another's revision.
+  const [latest] = await store.listStateRevisions(scope, name, { limit: 1 });
+  if (!latest) return { scope, name, revision: 0, value: null, lease: null };
+  const { revision, value, lease } = latest;
   // A deleted document's tombstone is the revision a recreating put must name.
-  const [tombstone] = await store.listStateRevisions(scope, name, { limit: 1 });
-  return tombstone
-    ? { scope, name, revision: tombstone.revision, value: null, lease: null, deleted: true }
-    : { scope, name, revision: 0, value: null, lease: null };
+  return value === null
+    ? { scope, name, revision, value, lease: null, deleted: true }
+    : { scope, name, revision, value, lease };
 }
 
 async function putStateDocument(

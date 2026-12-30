@@ -5,7 +5,8 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { rejectFlags } from './dispatch-guards';
+import { availableWords, rejectFlags, rejectWords } from './dispatch-guards';
+import { declaredCommand } from './accepted-flags';
 import {
   commandExit,
   resolveCliExitCode,
@@ -20,7 +21,14 @@ import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry
 import { leavesHomeUntouched } from './utils/home-untouched';
 import { resolve } from 'path';
 import { existsSync } from 'fs';
-import { type CliRouteContext, fail, getLog, printHelpFor, printUsageFor } from './routes/context';
+import {
+  type CliRouteContext,
+  fail,
+  getLog,
+  printHelpFor,
+  printUsageFor,
+  unservedCommand,
+} from './routes/context';
 import {
   closeDb,
   markDatabaseRouteLoaded,
@@ -31,7 +39,6 @@ import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
   operationOf,
-  operationSubcommands,
   operatorCliOperations,
   runOperation,
   type CliOperations,
@@ -146,19 +153,25 @@ async function runVersionRequest(json: boolean): Promise<PlainExit> {
   }
 }
 
-/** Parses global options, or reports the rejection and returns its exit code. */
 /** A compiled binary records its install, except for a command that leaves the home untouched. */
 function refreshInstallManifest(args: readonly string[]): void {
   if (!leavesHomeUntouched(args))
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
 }
 
-async function parseCliArgs(args: string[], operations: CliOperations): Promise<ParsedCliArgs | 1> {
+/**
+ * Parses argv, or reports the rejection and returns its exit code. The help after it is that of
+ * the command typed, or, where the words name none, the words that could follow. They are not
+ * called unknown: a word after a mistyped flag may be its value.
+ */
+async function parseCliArgs(
+  args: string[],
+  { declarations }: CliOperations
+): Promise<ParsedCliArgs | 1> {
+  const config = { args, options: cliArgOptionsServing(declarations), allowPositionals: true };
   try {
     return parseArgs({
-      args,
-      options: cliArgOptionsServing(operations.declarations),
-      allowPositionals: true,
+      ...config,
       // Strict mode rejects unknown flags so a mistyped option (e.g. `--dry-run`)
       // errors here instead of being silently dropped before command validation.
       strict: true,
@@ -170,8 +183,11 @@ async function parseCliArgs(args: string[], operations: CliOperations): Promise<
     const json = args.includes('--json');
     if (json) setLogLevel('silent');
     refreshInstallManifest(args);
-    await fail(json, `Error parsing arguments: ${err.message}`);
-    if (!json) await printUsageFor();
+    const { positionals } = parseArgs({ ...config, strict: false });
+    const { path, runs } = declaredCommand(positionals, declarations);
+    const refusal = `Error parsing arguments: ${err.message}`;
+    await fail(json, json || runs ? refusal : `${refusal}\n${availableWords(path, declarations)}`);
+    if (!json && runs) await printUsageFor(path);
     await shutdownTelemetry();
     return 1;
   }
@@ -238,6 +254,14 @@ async function runParsedCommand(
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
   refreshInstallManifest(args);
+
+  // Before help, so `--help` on a word that names no command does not answer as if it did.
+  const unknown = rejectWords(positionals, values, operations.declarations);
+  if (unknown !== undefined) {
+    await fail(json, unknown);
+    await shutdownTelemetry();
+    return 1;
+  }
 
   // Handle help flag — route through the scoped renderer using the already-
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
@@ -678,7 +702,7 @@ async function dispatchGatedCommand(
         case 'result':
           return await workflowRoutes.runWorkflowResult(route);
         default:
-          return await workflowRoutes.runUnknownWorkflowSubcommand(route);
+          return unservedCommand(route);
       }
     }
     case 'project':
@@ -694,22 +718,14 @@ async function dispatchGatedCommand(
     case 'doctor':
       return await routes.runDoctor(ctx);
     case 'auth':
-      return await routes.runAuth(ctx);
+      return await routes.runAuth();
     case 'ai':
       return await routes.runAi(ctx);
     case 'telemetry':
       return await routes.runTelemetry(ctx);
     case 'skill':
       return await routes.runSkill(ctx);
-    default: {
-      // Words only operations serve, with no next word or one none of them serves.
-      const under = operationSubcommands(operations.declarations, ctx.positionals);
-      if (under !== undefined)
-        return await fail(
-          ctx.json,
-          `Usage: archon ${under.prefix.join(' ')} <${under.next.join('|')}>`
-        );
-      return await routes.runUnknownCommand(ctx);
-    }
+    default:
+      return unservedCommand(ctx);
   }
 }

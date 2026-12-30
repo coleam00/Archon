@@ -5,8 +5,10 @@
  */
 import {
   answeredPauseContinuation,
+  overduePause,
   continuableSourceRelease,
   pendingWorkflowWaitDeadline,
+  readCapacityWait,
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitContextSchema,
   readWorkflowWaitContext,
@@ -24,6 +26,7 @@ import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/sc
 import {
   answeredAttentionWait,
   attentionLabeledEvent,
+  expiredAttentionWait,
   labeledAttentionWait,
   waitAnsweredEvent,
   waitCompletionEvents,
@@ -37,7 +40,7 @@ import {
   type WorkflowWaitPause,
 } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import { nodeFailureReader, type TransactionQuery } from './resource-slots';
+import { nodeFailureReader, runsKeptFromSlot, type TransactionQuery } from './resource-slots';
 import { readCredentialChoices } from '../credentials/selection';
 import { releasedUsageLimitRuns } from '@archon/workflows/provider-usage-limits';
 import { insertWorkflowEvent } from './workflow-events';
@@ -156,13 +159,17 @@ export function dueWorkflowContinuationsSql(): string {
   const scheduledResumeAt = metadataText('scheduled_resume.resumeAt');
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
   const retryAt = metadataText(CONTINUATION_RETRY_METADATA_KEY);
-  const answeredAttention = `status = 'paused' AND ${waitKind} = 'attention'
+  const answer = metadataText('wait.answer');
+  const deadlineAt = metadataText('wait.deadlineAt');
+  const dueAttention = `status = 'paused' AND ${waitKind} = 'attention'
                AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
                AND ${metadataText('wait.pauseId')} IS NOT NULL
-               AND ${metadataText('wait.answer')} IS NOT NULL`;
-  // Each row sorts by its own kind's time. A run resumed from a quota schedule keeps the
+               AND (${answer} IS NOT NULL OR ${deadlineAt} <= $1)`;
+  // Each row sorts by its own kind's time; an answered question has none, whatever its
+  // deadline was. A run resumed from a quota schedule keeps the
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
+               CASE WHEN status = 'paused' AND ${answer} IS NULL THEN ${deadlineAt} END,
                CASE WHEN status = 'failed' THEN ${scheduledResumeAt} END)`;
   // Every branch below implies this term, so it changes no result. It is the predicate of
   // `idx_workflow_runs_wake`, which holds paused runs and untriggered quota schedules only, so
@@ -184,7 +191,7 @@ export function dueWorkflowContinuationsSql(): string {
                -- which the typed filter decides (\`releasedUsageLimitRuns\`).
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1 OR ${waitKind} = 'quota'))
           OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
-          OR (${answeredAttention})
+          OR (${dueAttention})
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
        ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
@@ -194,9 +201,11 @@ export function dueWorkflowContinuationsSql(): string {
 /**
  * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
  * waits, usage-limit waits a switch of credential default released before their reset, due
- * quota resumes an older binary scheduled, answered attention waits, and runs released for an
- * unreadable source, but none asked to stop. The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
- * answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * quota resumes an older binary scheduled, attention waits answered or past their deadline, and
+ * runs released for an unreadable source, but none asked to stop, nor one other runs keep out of
+ * its slot (`keptFromSlot`). The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
+ * attention clause `continuablePause` and `overduePause`, which the host re-checks when it builds
+ * the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
   now: Date,
@@ -206,22 +215,16 @@ export async function listDueWorkflowContinuations(
   try {
     const due: WorkflowRun[] = [];
     let offset = 0;
+    let kept: ReadonlySet<string> | undefined;
     // SQL narrows the candidates; typed readers own the persisted cursor contract.
-    // Read past malformed candidates so they cannot consume the bounded due slots.
+    // Read past malformed and waiting candidates so they cannot consume the bounded due slots.
     while (true) {
       const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       const runs = decodeDueCandidates(result.rows);
       const released = await releasedQuotaWaits(runs, now);
-      for (const run of runs) {
-        const wait = pendingWorkflowWaitDeadline(run);
-        if (
-          run.status !== 'paused' ||
-          continuableSourceRelease(run) ||
-          (wait !== undefined && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) ||
-          answeredPauseContinuation(run)
-        )
-          due.push(run);
-      }
+      // Read once per call, and only when a candidate waits for its slot.
+      if (runs.some(run => readCapacityWait(run.metadata))) kept ??= await keptFromSlot();
+      due.push(...runs.filter(run => !kept?.has(run.id) && continuationDue(run, now, released)));
       if (result.rows.length < limit || due.length >= limit) return due.slice(0, limit);
       offset += result.rows.length;
     }
@@ -230,6 +233,14 @@ export async function listDueWorkflowContinuations(
     getLog().error({ err }, 'db.workflow_continuation_due_list_failed');
     throw new Error(`Failed to list due workflow continuations: ${err.message}`);
   }
+}
+
+/** Whether the typed readers find a due continuation on a candidate. */
+function continuationDue(run: WorkflowRun, now: Date, released: ReadonlySet<string>): boolean {
+  if (run.status !== 'paused' || continuableSourceRelease(run)) return true;
+  const wait = pendingWorkflowWaitDeadline(run);
+  if (wait && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) return true;
+  return (answeredPauseContinuation(run) ?? overduePause(run, now)) !== undefined;
 }
 
 /**
@@ -246,6 +257,20 @@ function decodeDueCandidates(rows: readonly WorkflowRunRow[]): WorkflowRun[] {
       return [];
     }
   });
+}
+
+/**
+ * The runs other runs keep out of their slot now (`runsKeptFromSlot`). When that cannot be read,
+ * such as over a broken `config.yaml`, none is: one bad record must not stop every continuation,
+ * so the claim decides each run, and one that fails on that record backs off as any failure does.
+ */
+async function keptFromSlot(): Promise<ReadonlySet<string>> {
+  try {
+    return await runsKeptFromSlot();
+  } catch (error) {
+    getLog().warn({ err: error as Error }, 'db.workflow_continuation_slots_unreadable');
+    return new Set();
+  }
 }
 
 /**
@@ -414,8 +439,7 @@ export async function answerAttentionWait(
       const ref = runItemRef(id, write.pauseId);
       const heldBy = await claimBlockingIn(query, ref, write.answeredBy ?? null);
       if (heldBy !== undefined) return { answered: false, heldBy };
-      await writeWaitContext(query, id, answered);
-      await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
+      await writeAnsweredWait(query, id, answered, write.fromRun);
       return { answered: true } as const;
     });
   } catch (error) {
@@ -424,6 +448,40 @@ export async function answerAttentionWait(
     getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_answer_failed');
     throw new Error(`Failed to answer attention wait: ${err.message}`);
   }
+}
+
+/** Atomically record the expiry of an overdue question (see `IWorkflowStore.expireAttentionWait`). */
+export async function expireAttentionWait(
+  id: string,
+  pauseId: string,
+  now: Date
+): Promise<{ expired: boolean }> {
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const row = await lockedRunRow(query, id);
+      const expired =
+        row && expiredAttentionWait({ status: row.status, metadata: row.metadata }, pauseId, now);
+      if (!expired) return { expired: false };
+      await writeAnsweredWait(query, id, expired, undefined);
+      return { expired: true };
+    });
+  } catch (error) {
+    if (error instanceof WorkflowStatusReadError) throw error;
+    const err = error as Error;
+    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_expire_failed');
+    throw new Error(`Failed to expire attention wait: ${err.message}`);
+  }
+}
+
+/** Store an answered wait and its audit row, in the transaction that decided the answer lands. */
+async function writeAnsweredWait(
+  query: TransactionQuery,
+  id: string,
+  wait: WorkflowAttentionWaitContext,
+  fromRun: AttentionAnswerWrite['fromRun']
+): Promise<void> {
+  await writeWaitContext(query, id, wait);
+  await insertWorkflowEvent(query, waitAnsweredEvent(id, wait, fromRun));
 }
 
 /** Atomically apply one label write to an open attention wait (see `IWorkflowStore.labelAttentionWait`). */

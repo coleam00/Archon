@@ -391,6 +391,12 @@ async function failOnNodeOutcome(
   const failMsg = noneCompleted
     ? noSuccessfulNodesMessage(workflow.name, nodeOutputs, nodeCounts.skipped)
     : partialFailureMessage(workflow.name, nodeOutputs);
+  // The message sent when nothing completed leaves the errors out; the run records them, so
+  // `workflow get` and a parent run read why it failed.
+  const recordedError =
+    noneCompleted && anyFailed
+      ? `DAG workflow '${workflow.name}' failed: ${failedNodeErrors(nodeOutputs)}`
+      : failMsg;
   await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
     (logErr: Error) => {
       getLog().error(
@@ -411,7 +417,7 @@ async function failOnNodeOutcome(
     // A first-node failure completes nothing, but it is still a node failure.
     noneCompleted && !anyFailed ? 'no_nodes_completed' : 'node_error',
     noneCompleted ? 'dag.no_nodes_completed_fail' : 'dag.node_failure_fail',
-    { changeSize, failedWorkflow: workflow }
+    { changeSize, failedWorkflow: workflow, recordedError }
   );
 }
 
@@ -442,11 +448,16 @@ function partialFailureMessage(
   workflowName: string,
   nodeOutputs: ReadonlyMap<string, NodeOutput>
 ): string {
-  const failedNodes = [...nodeOutputs.entries()]
-    .filter(([, o]) => o.state === 'failed')
-    .map(([id, o]) => `'${id}'${kindSuffix(o)}: ${o.state === 'failed' ? o.error : 'unknown'}`)
+  return `DAG workflow '${workflowName}' completed with failures: ${failedNodeErrors(nodeOutputs)}`;
+}
+
+/** Every failed node with its kind and whole error, as `'id' (kind): error; ...`. */
+function failedNodeErrors(nodeOutputs: ReadonlyMap<string, NodeOutput>): string {
+  return [...nodeOutputs]
+    .flatMap(([id, output]) =>
+      output.state === 'failed' ? [`'${id}'${kindSuffix(output)}: ${output.error}`] : []
+    )
     .join('; ');
-  return `DAG workflow '${workflowName}' completed with failures: ${failedNodes}`;
 }
 
 /**
