@@ -970,6 +970,17 @@ test('a stopped card whose run can be resumed offers Resume before Restart, and 
   }
 });
 
+test("a stopped card of a run on a pull request's head offers Resume where it can, and never Restart", async () => {
+  const lines = ['stage-build failed: exit 1'];
+  const resumable = stopped('run-7', 'pr-7', 'stage-build', lines, false, true);
+  const refused = stopped('run-8', 'pr-8', 'stage-build', lines);
+  const root = await mount('/console/p/web/needs-you', [], [resumable, refused]);
+  const buttons = ({ ref }: StoppedEntry) =>
+    [...root.querySelectorAll(`[data-attention-entry="${ref}"] button`)].map(b => b.textContent);
+  expect(buttons(resumable)).toEqual(['Resume']);
+  expect(buttons(refused)).toEqual([]);
+});
+
 test('a stopped card whose run can be resumed no longer offers Resume once its restart is queued', async () => {
   // The list read after the restart never answers, so only the restart can take the button away.
   const server = serveRestart(Response.json(queuedRestart));
