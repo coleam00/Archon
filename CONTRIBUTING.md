@@ -195,11 +195,10 @@ hop further from the terminal each time, up to `schtasks /Run`; its step summary
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
-count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
-`.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
-Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown page a test file names to run the suite, even when the mention is
-only in a comment. The test may name the page by its repository path, relative to the test file, or
+count as prose unless a test file names the page, `isPackMarkdown` matches it (pack `commands/` and
+`.shared/` documents), or `BUILD_INPUTS` lists it (bundled skills, generated docs, the docs
+manifest). `markdownNamedByTests` finds the pages tests name on each run, even when the mention is
+only in a comment, so a new page a test reads needs no entry. The test may name the page by its repository path, relative to the test file, or
 by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
 Bare filenames such as `README.md`, and paths split at any other folder
 (`join(root, 'docs', 'page.md')`), are not detected.

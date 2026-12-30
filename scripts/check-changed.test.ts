@@ -40,6 +40,7 @@ const graph: WorkspaceGraph = {
 const inputs: ClassifierInputs = {
   packRunner: new Set(['scripts/repo-tests.ts']),
   workspaceTest: new Set(['scripts/package-tests.ts']),
+  testPages: new Set(),
   shipped: new Map(),
 };
 
