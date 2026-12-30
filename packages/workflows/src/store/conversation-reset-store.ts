@@ -1,4 +1,5 @@
 import type { WorkflowRun } from '../schemas/workflow-run';
+import type { RunEndUsage } from './run-writes';
 
 /** Clearing a conversation's resumable runs, so its next message starts fresh (`/reset`). */
 export interface IConversationResetStore {
@@ -12,9 +13,11 @@ export interface IConversationResetStore {
    * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return
    * their pre-cancellation rows. Invoke assertMayCancel on the locked snapshot before any write;
    * a thrown refusal aborts the transaction and is rethrown as is.
+   * `usage` is what each run has spent, by run id (`runEndUsageWrite`).
    */
   cancelResumableRunsForConversation(
     conversationId: string,
-    assertMayCancel?: (runs: WorkflowRun[]) => void
+    assertMayCancel?: (runs: WorkflowRun[]) => void,
+    usage?: ReadonlyMap<string, RunEndUsage>
   ): Promise<WorkflowRun[]>;
 }

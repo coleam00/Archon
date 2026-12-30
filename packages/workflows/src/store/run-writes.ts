@@ -1,5 +1,8 @@
 import { hostname } from 'node:os';
-import { serializeNodeStateRecord } from '../node-record-serialization';
+import {
+  serializeNodeStateRecord,
+  type SerializedDeferredNodeUsageEvent,
+} from '../node-record-serialization';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { PAUSE_CAUSE_METADATA_KEY, type PauseCause } from '../schemas/pause-cause';
 import {
@@ -23,6 +26,11 @@ import {
   readRunStopRequest,
   type RunStopRequest,
 } from '../schemas/run-stop-request';
+import {
+  hasStoredRunUsage,
+  serializeReplacedRunUsage,
+  type RunUsageFigures,
+} from '../schemas/run-usage';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
   SOURCE_RELEASE_METADATA_KEY,
@@ -370,8 +378,34 @@ export type WorkflowCancellationEventDetails = {
   | { step_name?: string; reason: string; cancel_reason: 'precondition_failed' }
 );
 
+/**
+ * What a run has spent when it is ended while none of its nodes run (`readRunEndUsage`). A node
+ * that still runs reports its children's spend itself, so rows added under it count them twice.
+ */
+export interface RunEndUsage {
+  figures: RunUsageFigures;
+  /** One per unsettled `workflow:` node: its children, and what they spent beyond the run's rows. */
+  rows: readonly SerializedDeferredNodeUsageEvent[];
+}
+
+/**
+ * What a won cancellation writes of the run's spend, decided on the locked `run` as it was before
+ * the cancel: nothing for a run that had failed and stored a total, which it keeps. Every store
+ * commits it with the cancel, the rows before the terminal event.
+ */
+export function runEndUsageWrite(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  usage: RunEndUsage | undefined
+): { metadata: Record<string, unknown>; rows: RunEndUsage['rows'] } | undefined {
+  if (usage === undefined || (run.status === 'failed' && hasStoredRunUsage(run.metadata)))
+    return undefined;
+  return { metadata: serializeReplacedRunUsage(usage.figures), rows: usage.rows };
+}
+
 /** How a cancellation writes, besides its event details. */
 export interface WorkflowCancellationOptions {
+  /** What the run has spent, stored with a won cancel (`runEndUsageWrite`). */
+  usage?: RunEndUsage;
   /**
    * Cancel only a run still pending, so a caller that has not claimed the run never cancels one
    * another process claimed meanwhile; a mismatch writes nothing.

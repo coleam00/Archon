@@ -27,7 +27,9 @@ export interface WorkflowOperationsDeps {
   store: Pick<
     IWorkflowStore,
     | 'getWorkflowRun'
+    | 'getWorkflowRunsByIds'
     | 'findChildRuns'
+    | 'listUsageHistories'
     | 'getRunAncestry'
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'

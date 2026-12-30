@@ -413,14 +413,14 @@ export async function createFileWorkflowStore(
       write([id], view => view.failWorkflowRun(id, error, options), await observedRun(id)),
     cancelWorkflowRun: async (id, event, options) =>
       write([id], view => view.cancelWorkflowRun(id, event, options), await observedRun(id)),
-    cancelFanOutRun: async (id, reason) =>
-      write([id], view => view.cancelFanOutRun(id, reason), await observedRun(id)),
+    cancelFanOutRun: async (id, reason, options) =>
+      write([id], view => view.cancelFanOutRun(id, reason, options), await observedRun(id)),
     listResumableRunsForConversation: id =>
       query('all', view => view.listResumableRunsForConversation(id)),
-    cancelResumableRunsForConversation: async (id, assertMayCancel) =>
+    cancelResumableRunsForConversation: async (id, assertMayCancel, usage) =>
       write(
         'all',
-        view => view.cancelResumableRunsForConversation(id, assertMayCancel),
+        view => view.cancelResumableRunsForConversation(id, assertMayCancel, usage),
         await observed(await store.listResumableRunsForConversation(id))
       ),
     claimWriteback: id => write([id], view => view.claimWriteback(id)),

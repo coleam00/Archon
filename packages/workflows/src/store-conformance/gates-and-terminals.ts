@@ -4,10 +4,12 @@ import {
   executionClaim,
   type IWorkflowStore,
   type NodeStateEventInput,
+  type RunEndUsage,
   WorkflowNotResumableError,
 } from '../store';
 import { TERMINAL_WORKFLOW_STATUSES, isTerminalRunStatus } from '../schemas/workflow-run';
 import { terminalRecordSchema } from '../schemas/terminal-record';
+import { parseRunUsage } from '../schemas/run-usage';
 import { subrunSummaryMetadata } from '../schemas/run-metadata';
 import { childOutcomeFromRun } from '../dag/child-run';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -395,6 +397,73 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       expect(await rejection(store.recoverCancelledFanOutRun(run.id))).toBeInstanceOf(Error);
       expect(await types(store, run.id)).toEqual(['workflow_resumed', 'workflow_cancelled']);
     });
+    const spent = (id: string, figures: RunEndUsage['figures']): RunEndUsage => ({
+      figures,
+      rows: [
+        {
+          workflow_run_id: id,
+          step_name: 'sub',
+          event_type: 'node_deferred_usage',
+          data: { child_usage: [{ childRunId: 'child', costUsd: 0.02 }], cost_usd: 0.02 },
+        },
+      ],
+    });
+    test.each(['operator', 'fan_out', 'reset'] as const)(
+      "%s cancellation commits the run's spend only when it wins, and a failed run keeps its total",
+      async mode => {
+        const cancel = async (id: string, usage: RunEndUsage): Promise<void> => {
+          if (mode === 'operator') await store.cancelWorkflowRun(id, undefined, { usage });
+          else if (mode === 'fan_out') await store.cancelFanOutRun(id, 'fan_out_orphan', { usage });
+          else
+            await store.cancelResumableRunsForConversation(
+              CONFORMANCE_CONVERSATION_ID,
+              undefined,
+              new Map([[id, usage]])
+            );
+        };
+        const stale = { total_cost_usd: 0.01, total_tokens_in: 1, total_tokens_out: 1 };
+        const start = async (metadata: Record<string, unknown>): Promise<string> => {
+          const origin = { conversationId: CONFORMANCE_CONVERSATION_ID };
+          const { id } = await running(store, { origin });
+          await store.updateWorkflowRun(id, { metadata });
+          return id;
+        };
+        const totals = async (id: string) =>
+          parseRunUsage((await store.getWorkflowRun(id))?.metadata ?? {});
+
+        const paused = await start(stale);
+        await pauseAtAttention(store, paused);
+        await cancel(paused, spent(paused, { costUsd: 0.03 }));
+        // The tokens the last pause stored do not survive beside the new total.
+        expect(await totals(paused)).toEqual({ costUsd: 0.03, tokens: undefined });
+        expect((await types(store, paused)).slice(-2)).toEqual([
+          'node_deferred_usage',
+          'workflow_cancelled',
+        ]);
+
+        const unread = await start(stale);
+        await pauseAtAttention(store, unread);
+        await cancel(unread, { figures: { tokensUnknown: true }, rows: [] });
+        expect(await totals(unread)).toEqual({ costUsd: undefined, tokensUnknown: true });
+
+        const total = await start(stale);
+        await store.failWorkflowRun(total, 'failed');
+        await cancel(total, spent(total, { costUsd: 0.03 }));
+        expect(await totals(total)).toEqual({ costUsd: 0.01, tokens: { input: 1, output: 1 } });
+        expect(await types(store, total)).toEqual(['workflow_failed', 'workflow_cancelled']);
+
+        const none = await start({});
+        await store.failWorkflowRun(none, 'failed');
+        await cancel(none, spent(none, { costUsd: 0.03 }));
+        expect((await totals(none)).costUsd).toBe(0.03);
+
+        const completed = await start(stale);
+        await store.completeWorkflowRun(completed, { duration_ms: 1 });
+        await cancel(completed, spent(completed, { costUsd: 0.03 }));
+        expect((await totals(completed)).costUsd).toBe(0.01);
+        expect(await types(store, completed)).toEqual(['workflow_completed']);
+      }
+    );
     // `pending` is outside the schema's resumable set: neither backend may widen it locally.
     test('a pending run is neither resumed nor cancelled by conversation reset', async () => {
       const pending = await create(store, {
