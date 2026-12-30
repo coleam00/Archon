@@ -329,7 +329,7 @@ export function shouldRunPackTests(
  *   - The scripts that make the decision and judge the result.
  * The scripts that run the checks (`packRunnerInputs`) count too; the caller passes them.
  *
- * To run every job on any other branch, dispatch the workflow on it (`dispatchDecision`).
+ * To run every job on any other branch, dispatch the workflow on it.
  */
 const EVERY_JOB_INPUTS = [
   '.github/workflows/',
@@ -460,7 +460,6 @@ function decideFromDiff(
 export interface EventPayload {
   ref?: unknown;
   pull_request?: { base?: { sha?: unknown }; head?: { sha?: unknown } } | null;
-  inputs?: Record<string, unknown> | null;
 }
 
 function requireSha(value: unknown, field: string): string {
@@ -550,8 +549,11 @@ export type Mode = 'suite' | (typeof MODES)[keyof typeof MODES];
 const MAIN_PUSH_ONLY_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
 const MAIN_REF = 'refs/heads/main';
 
-/** The `test.yml` dispatch input that leaves out what a pull request's own run covers. */
+/** The input of a call to `test.yml` that leaves out what a pull request's own run covers. */
 export const ONLY_SKIPPED_INPUT = 'only-what-pull-requests-skip';
+
+/** How the deciding step passes `ONLY_SKIPPED_INPUT`: empty when `test.yml` was not called. */
+export const ONLY_SKIPPED_ENV = 'ONLY_WHAT_PULL_REQUESTS_SKIP';
 
 /**
  * The modes `ONLY_SKIPPED_INPUT` leaves out: the Linux tests, which the pull request runs, and the
@@ -560,19 +562,11 @@ export const ONLY_SKIPPED_INPUT = 'only-what-pull-requests-skip';
  */
 const LEFT_OUT_MODES: ReadonlySet<Mode> = new Set(['suite', 'workspace', 'windows-set']);
 
-/**
- * A manual dispatch runs every job on every platform, as a push to `main` does, unless
- * `ONLY_SKIPPED_INPUT` asks for less. The event file carries a boolean input as `true` or the
- * string `"true"`; any other value but `false`, `"false"` or an absent input is a wiring bug, so
- * it throws rather than publish a guess.
- */
-export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
-  const value = event.inputs?.[ONLY_SKIPPED_INPUT];
-  if (value === undefined || value === false || value === 'false') return true;
-  if (value === true || value === 'true') return !LEFT_OUT_MODES.has(mode);
-  throw new Error(
-    `The dispatch input ${ONLY_SKIPPED_INPUT} is ${JSON.stringify(value)}, not a boolean`
-  );
+/** A value that is not a boolean is a wiring bug, so it throws rather than publish a guess. */
+function onlySkippedAsked(value: string | undefined): boolean {
+  if (value === undefined || value === '' || value === 'false') return false;
+  if (value === 'true') return true;
+  throw new Error(`${ONLY_SKIPPED_ENV} is ${JSON.stringify(value)}, not a boolean`);
 }
 
 export type ScheduleCoverage = { covered: boolean; why: string };
@@ -667,8 +661,13 @@ async function main(): Promise<void> {
     throw new Error('GITHUB_EVENT_NAME and GITHUB_EVENT_PATH must both be set');
   }
   const event: EventPayload = JSON.parse(readFileSync(eventPath, 'utf8'));
+  if (onlySkippedAsked(process.env[ONLY_SKIPPED_ENV])) {
+    console.log(!LEFT_OUT_MODES.has(mode));
+    return;
+  }
+  // A manual dispatch runs every job on every platform, as a push to `main` does.
   if (eventName === 'workflow_dispatch') {
-    console.log(dispatchDecision(mode, event));
+    console.log(true);
     return;
   }
   if (eventName === 'schedule') {

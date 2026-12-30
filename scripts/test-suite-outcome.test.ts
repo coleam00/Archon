@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ONLY_SKIPPED_INPUT } from './should-run-test-suite';
+import { ONLY_SKIPPED_ENV, ONLY_SKIPPED_INPUT } from './should-run-test-suite';
 import { jobGates, testSuiteFailures, type NeedResult } from './test-suite-outcome';
 
 const SCRIPT = resolve(import.meta.dir, 'test-suite-outcome.ts');
@@ -155,7 +155,7 @@ describe('Test Suite aggregate outcome', () => {
     expect(testSuiteFailures(decided, GATED)).toEqual([]);
   });
 
-  describe('a dispatch of only what pull requests skip', () => {
+  describe('a call for only what pull requests skip', () => {
     const LEFT_OUT = [
       'postgres-parity',
       'schema-upgrade',
@@ -187,14 +187,6 @@ describe('Test Suite aggregate outcome', () => {
         ]);
       }
     );
-
-    // Readers take the newest check of a name at a commit, so under the name `Test Suite` this
-    // run would hide a failed one of the pull request.
-    test('reports under another name than Test Suite', () => {
-      expect(record(jobs['test-suite']).name).toBe(
-        `\${{ inputs.${ONLY_SKIPPED_INPUT} && 'Only what pull requests skip' || 'Test Suite' }}`
-      );
-    });
   });
 
   test('a job gated on several decisions may skip only when every one of them is false', () => {
@@ -288,6 +280,35 @@ describe('CI wiring', () => {
     expect(record(record(jobs.changes).outputs)['run-static']).toBe(
       `\${{ !inputs.${ONLY_SKIPPED_INPUT} }}`
     );
+  });
+
+  test('the deciding step passes the input a call sets', () => {
+    const decision = jobSteps(record(jobs.changes)).find(step => step.id === 'decision');
+    expect(record(decision?.env)[ONLY_SKIPPED_ENV]).toBe(`\${{ inputs.${ONLY_SKIPPED_INPUT} }}`);
+  });
+
+  // GitHub refuses the whole run at its start when a called job asks for more than the call
+  // grants, and only someone starting before-merge.yml would see that.
+  test('before-merge.yml asks for what pull requests skip and grants what the jobs need', () => {
+    const beforeMerge = record(
+      Bun.YAML.parse(
+        readFileSync(resolve(import.meta.dir, '../.github/workflows/before-merge.yml'), 'utf8')
+      )
+    );
+    const [call, ...others] = Object.values(record(beforeMerge.jobs)).map(record);
+    expect(others).toEqual([]);
+    expect(call.uses).toBe('./.github/workflows/test.yml');
+    expect(call.with).toEqual({ [ONLY_SKIPPED_INPUT]: true });
+    // The same group in both files is a deadlock.
+    expect(beforeMerge.concurrency).toBeUndefined();
+
+    const granted = record(call.permissions);
+    const refused = Object.entries(jobs).flatMap(([id, job]) =>
+      Object.entries(record(record(job).permissions ?? {})).flatMap(([scope, level]) =>
+        granted[scope] === 'write' || granted[scope] === level ? [] : [`${id}: ${scope}`]
+      )
+    );
+    expect(refused).toEqual([]);
   });
 
   // An undeclared or misspelled output reads as empty, and a step gated on it skips while the

@@ -10,8 +10,7 @@ import {
 import {
   changedFilesBetween,
   coverageFromScheduledRuns,
-  dispatchDecision,
-  ONLY_SKIPPED_INPUT,
+  ONLY_SKIPPED_ENV,
   markdownNamedByTests,
   packRunnerInputs,
   pullRequestRange,
@@ -33,7 +32,8 @@ function runDecision(
   eventName: string,
   payload: Record<string, unknown>,
   cwd = process.cwd(),
-  args: readonly string[] = []
+  args: readonly string[] = [],
+  env: Record<string, string> = {}
 ): { exitCode: number; stdout: string; stderr: string } {
   const eventDir = trackTempRoot(mkdtempSync(join(tmpdir(), 'run-suite-event-')));
   const eventPath = join(eventDir, 'event.json');
@@ -45,6 +45,7 @@ function runDecision(
       ...process.env,
       GITHUB_EVENT_NAME: eventName,
       GITHUB_EVENT_PATH: eventPath,
+      ...env,
     },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -591,42 +592,29 @@ describe('pack selection', () => {
   });
 
   test.each([
-    ['suite', false],
-    ['workspace', false],
-    ['windows-set', false],
-    ['macos', true],
-    ['windows-full-suite', true],
-    ['scheduled-tests', true],
-    ['docker-build', true],
-    ['serve-binary', true],
-  ] as const)(
-    'a dispatch runs %s, and with only what pull requests skip: %s',
-    (mode, whenOnlySkipped) => {
-      const asked = (value: unknown) =>
-        dispatchDecision(mode, { inputs: { [ONLY_SKIPPED_INPUT]: value } });
-      expect(dispatchDecision(mode, { inputs: null })).toBe(true);
-      expect(asked('false')).toBe(true);
-      expect(asked('true')).toBe(whenOnlySkipped);
-      expect(asked(true)).toBe(whenOnlySkipped);
-      expect(() => asked('yes')).toThrow('not a boolean');
-    }
-  );
-
-  test('the script reads the dispatch input from the event file', () => {
-    const inputs = { [ONLY_SKIPPED_INPUT]: 'true' };
-    const decide = (...args: string[]) =>
-      runDecision(track, 'workflow_dispatch', { inputs }, process.cwd(), args).stdout;
-    expect(decide()).toBe('false');
-    expect(decide('--macos')).toBe('true');
+    ['suite', [], false],
+    ['workspace', ['--workspace-tests'], false],
+    ['windows-set', ['--windows-set'], false],
+    ['macos', ['--macos'], true],
+    ['windows-full-suite', ['--windows-full-suite'], true],
+    ['scheduled-tests', ['--scheduled-tests'], true],
+    ['docker-build', ['--docker-build'], true],
+    ['serve-binary', ['--serve-binary'], true],
+  ])('a dispatch runs %s, and a call for only what pull requests skip', (_, args, whenCalled) => {
+    const decide = (onlySkipped: string) =>
+      runDecision(track, 'workflow_dispatch', { inputs: null }, process.cwd(), args, {
+        [ONLY_SKIPPED_ENV]: onlySkipped,
+      });
+    expect(decide('')).toMatchObject({ exitCode: 0, stdout: 'true' });
+    expect(decide('true')).toMatchObject({ exitCode: 0, stdout: String(whenCalled) });
   });
 
-  test('the dispatch input is declared in test.yml, off by default', () => {
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')
-    ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
-    expect(workflow.on.workflow_dispatch.inputs).toEqual({
-      [ONLY_SKIPPED_INPUT]: expect.objectContaining({ type: 'boolean', default: false }),
+  test('a call input that is not a boolean is fatal', () => {
+    const result = runDecision(track, 'workflow_dispatch', {}, process.cwd(), [], {
+      [ONLY_SKIPPED_ENV]: 'yes',
     });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain('not a boolean');
   });
 });
 
