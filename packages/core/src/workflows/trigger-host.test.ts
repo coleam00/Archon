@@ -269,6 +269,14 @@ describe('the hosts known while the triggers directory cannot be listed', () => 
     expect(readFileSync(path(), 'utf8')).toBe(kept);
   });
 
+  test('one trigger file that does not read leaves the list complete', async () => {
+    triggerFile('a', 'here');
+    writeFileSync(join(home, 'triggers', 'b.json'), '{');
+    const { hostIds, failures } = await installHosts(none);
+    expect(failures).toHaveLength(1);
+    expect(await knownDrainedHosts(none)).toEqual({ hostIds: new Set(hostIds), complete: true });
+  });
+
   test('with no trigger-host.json there are none but the pin, and the file is not created', async () => {
     const previous = process.env.ARCHON_TRIGGER_HOST;
     breakTriggers();
