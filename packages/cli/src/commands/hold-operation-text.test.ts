@@ -59,6 +59,61 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
   expect(lines.find(line => line.includes('other'))).toContain('which this install does not drain');
 });
 
+test("a withdrawal whose drain could not run says so, and does not call its waiting hosts another machine's", async () => {
+  const text = await HOLD_OPERATION_TEXT['holdWithdraw'].text(
+    {
+      withdrawn: 'hold',
+      hold,
+      setByOther: false,
+      allows: [],
+      stillHeld: [],
+      waitingHosts: ['own'],
+      drainedHosts: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error: 'the settings conflict.' }],
+      undrainedHosts: ['own'],
+    },
+    store
+  );
+  expect(text.split('\n').slice(1)).toEqual([
+    'The hold is withdrawn, but the drain after it could not run, so no waiting start was drained. Once its cause is fixed, run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.',
+    '  The cause: the settings conflict.',
+    'Work waits on host(s) own.',
+  ]);
+});
+
+test('removing an allow whose drain could not run says the allow is removed, not the hold', async () => {
+  const item = {
+    scope: 'item' as const,
+    item: { id: 'item-1', projectKey: 'repo', key: 'other', title: null },
+    project: null,
+  };
+  const text = await HOLD_OPERATION_TEXT['holdWithdraw'].text(
+    {
+      withdrawn: 'allow',
+      allows: [
+        {
+          target: item,
+          excepts: hold,
+          setBy: 'operator',
+          setAt: '2026-12-14T00:00:00.000Z',
+          reason: null,
+        },
+      ],
+      stillHeld: [],
+      waitingHosts: [],
+      drainedHosts: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error: 'the settings conflict.' }],
+      undrainedHosts: [],
+    },
+    store
+  );
+  expect(text).toStartWith('Removed the allow: ');
+  expect(text).toContain('The allow is removed, but the drain after it could not run');
+  expect(text).not.toContain('The hold is withdrawn');
+});
+
 test('hold list names the project of each item hold so equal item keys read apart', async () => {
   const holds = ['alpha', 'beta'].map((projectKey, index) => ({
     id: `hold-${String(index)}`,

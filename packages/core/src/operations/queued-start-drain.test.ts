@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ResourceStartDrainError } from '../workflows/resource-start-drain-error';
-import { drainFailureReasons, queuedStartDrainOf, undrainedHosts } from './queued-start-drain';
+import {
+  drainFailureReasons,
+  queuedStartDrainOf,
+  reportedDrain,
+  undrainedHosts,
+} from './queued-start-drain';
 
 const KEYS = ['GH_ENTERPRISE_TOKEN', 'SCHEME_TOKEN'] as const;
 const original = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
@@ -44,6 +49,21 @@ test('a failed host is reported by its inner reasons, not drained', () => {
     refusedStarts: [],
     failures: [{ hostId: 'b', error: 'clone failed' }],
   });
+});
+
+test('a drain that throws is a reported failure that drained no host, redacted', async () => {
+  process.env.SCHEME_TOKEN = 'scheme-secret';
+  expect(
+    await reportedDrain(async () => {
+      throw new Error('no host with scheme-secret');
+    })
+  ).toEqual({
+    hostIds: [],
+    refusedStarts: [],
+    failures: [{ notRun: true, error: 'no host with [REDACTED]' }],
+  });
+  const ran = { hostIds: ['a'], refusedStarts: [], failures: [] };
+  expect(await reportedDrain(async () => ran)).toEqual(ran);
 });
 
 test('a refused start is reported with its retry, and only the other failures of its host are left to drain again', () => {

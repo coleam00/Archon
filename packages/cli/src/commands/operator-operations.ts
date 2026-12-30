@@ -18,10 +18,7 @@ import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import {
-  queuedStartDrainOf,
-  type QueuedStartDrain,
-} from '@archon/core/operations/queued-start-drain';
+import { reportedDrain, type QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import {
   homeBackupInstall,
@@ -517,20 +514,23 @@ function refuseOnFileStore(capability: string): () => Promise<never> {
 /**
  * Drain every host this install covers (`installHosts`), after a hold withdrawal or allow or a
  * capacity change opened room, each failure as the operator reads it. Preparing a binding
- * start reads the trusted forge env, so the drain builds its own executing host.
+ * start reads the trusted forge env, so the drain builds its own executing host. Only such a
+ * host loads the GitHub App settings, so bad ones first throw here, after the write.
  */
-async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
-  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../utils/spawn-admitted'),
-    import('../utils/install-hosts'),
-  ]);
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  return queuedStartDrainOf(
-    await drainInstallHosts(host, {
+function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
+  return reportedDrain(async () => {
+    const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all(
+      [
+        import('../utils/workflow-host'),
+        import('../utils/spawn-admitted'),
+        import('../utils/install-hosts'),
+      ]
+    );
+    const host = await createCliWorkflowHost({ forgeTrustedEnv });
+    return drainInstallHosts(host, {
       dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
-    })
-  );
+    });
+  });
 }
 
 /**

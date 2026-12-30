@@ -20270,6 +20270,8 @@ export interface components {
       }[];
       failures: {
         hostId?: string;
+        /** @enum {boolean} */
+        notRun?: true;
         error: string;
       }[];
       slot: {
@@ -21504,6 +21506,8 @@ export interface components {
       }[];
       failures: {
         hostId?: string;
+        /** @enum {boolean} */
+        notRun?: true;
         error: string;
       }[];
       undrainedHosts: string[];
@@ -22000,6 +22004,8 @@ export interface components {
           }[];
           failures: {
             hostId?: string;
+            /** @enum {boolean} */
+            notRun?: true;
             error: string;
           }[];
           undrainedHosts: string[];
@@ -22405,6 +22411,8 @@ export interface components {
           }[];
           failures: {
             hostId?: string;
+            /** @enum {boolean} */
+            notRun?: true;
             error: string;
           }[];
           undrainedHosts: string[];
