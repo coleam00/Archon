@@ -46,12 +46,16 @@ test('a container this host cannot run is refused as container_unavailable, nami
 
 test('a start with no provider installed is refused as an install; one with providers as a default', () => {
   const none: ProviderRegistry = { get: () => undefined, list: () => [] };
-  expect(preparationRefusal(new NoDefaultProviderError(none), 'launch_preparation')).toEqual({
+  expect(
+    preparationRefusal(new NoDefaultProviderError('/home/config.yaml', none), 'launch_preparation')
+  ).toEqual({
     refusal: 'no_provider_installed',
   });
   const installed = processProviderRegistration(processFixture, [process.execPath, 'fixture.ts']);
   const one: ProviderRegistry = { get: () => undefined, list: () => [installed] };
-  expect(preparationRefusal(new NoDefaultProviderError(one), 'launch_preparation')).toEqual({
+  expect(
+    preparationRefusal(new NoDefaultProviderError('/home/config.yaml', one), 'launch_preparation')
+  ).toEqual({
     refusal: 'no_default_provider',
   });
   expect(refusalFixLines({ reason: 'no_provider_installed' })).toEqual([

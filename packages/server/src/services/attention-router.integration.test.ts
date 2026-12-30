@@ -216,7 +216,7 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
   expect((await listAttentionNotices([stale])).length).toBe(1);
   const snapshot = await getDagResumeSnapshot(current);
   expect(snapshot.completedNodeOutputs.size).toBe(0);
-  expect(snapshot.unresolvedNodeStarts.size).toBe(0);
+  expect(snapshot.failedNodes.size).toBe(0);
   expect(snapshot.costUsd).toBeUndefined();
 });
 

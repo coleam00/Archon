@@ -28,5 +28,8 @@ export function wakeScheduleInstallArgs(intervalSeconds: number | null = null): 
 /** `args` as the `archon` command an operator reads. Every word here is bare, so no quoting. */
 export const archonCommand = (args: readonly string[]): string => `archon ${args.join(' ')}`;
 
+/** The command that runs the wake watcher in the foreground, installing nothing. */
+export const WAKE_WATCH_COMMAND = archonCommand(WAKE_WATCH_ARGS);
+
 /** The command that installs the install's wake watcher job. */
 export const WAKE_SCHEDULE_INSTALL_COMMAND = archonCommand(wakeScheduleInstallArgs());
