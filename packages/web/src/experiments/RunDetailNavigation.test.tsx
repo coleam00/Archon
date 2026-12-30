@@ -7,8 +7,8 @@ import { K } from './console/store/keys';
 import { detailFixture } from './console/primitives/run.test-fixtures';
 import { toRun } from './console/primitives/run';
 import { toRunEvent } from './console/primitives/event';
-import type { Project } from './console/primitives/project';
 import type { WorkflowGraphNode } from './console/primitives/workflow-graph';
+import type { KnownPath } from './console/lib/run-paths';
 import { DETAIL_VIEWS, DETAIL_VIEW_LABELS } from './console/components/StreamToolbar';
 import { RunDetailPage } from './console/routes/RunDetailPage';
 
@@ -32,6 +32,9 @@ let root: ReturnType<typeof createRoot> | undefined;
 let router: ReturnType<typeof createMemoryRouter>;
 const container = document.createElement('div');
 const base = '/console/r/run-1';
+/** The fixture run records its workflow source, which is where the page reads its graph from. */
+const knownPaths: KnownPath[] = [{ kind: 'workflow_source', path: '/captures/run-1' }];
+const graphKey = K.runGraph('run-1', '/captures/run-1');
 const viewKey = 'archon.console.detailView';
 const nodeKey = 'archon.console.runNodeSelection';
 const originalFetch = globalThis.fetch;
@@ -53,7 +56,7 @@ beforeEach(() => {
       }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
-    knownPaths: detailFixture.run.known_paths,
+    knownPaths,
   });
   set(K.artifacts('run-1'), []);
   globalThis.fetch = Object.assign(
@@ -75,8 +78,7 @@ afterEach(async () => {
   container.remove();
   invalidate(K.run('run-1'));
   invalidate(K.artifacts('run-1'));
-  invalidate(K.project('project-1'));
-  invalidate('workflow-graph');
+  invalidate('run-graph');
   globalThis.fetch = originalFetch;
 });
 
@@ -121,22 +123,12 @@ function query(): URLSearchParams {
 
 function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void {
   set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+    run: toRun(detailFixture.run),
     events: detailFixture.events.map(toRunEvent),
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
-    knownPaths: detailFixture.run.known_paths,
+    knownPaths,
   });
-  set(K.project('project-1'), {
-    id: 'project-1',
-    name: 'Project',
-    path: '/project',
-    kind: 'folder',
-    defaultBranch: null,
-    repositoryUrl: null,
-    lastSyncedAt: null,
-    itemPacks: [],
-  } satisfies Project);
-  set('workflow-graph:review:/project', [
+  set(graphKey, [
     { id: 'outcome', kind: 'prompt', dependsOn: [] },
     { id: 'verify', kind: 'prompt', dependsOn: ['outcome'] },
   ] satisfies WorkflowGraphNode[]);
@@ -146,18 +138,13 @@ const retryReads = {
   run: {
     key: K.run('run-1'),
     path: '/api/workflows/runs/run-1',
-    success: { ...detailFixture, run: { ...detailFixture.run, codebase_id: 'project-1' } },
-  },
-  project: {
-    key: K.project('project-1'),
-    path: '/api/codebases/project-1',
-    success: { id: 'project-1', name: 'Project', default_cwd: '/project', kind: 'folder' },
+    success: { ...detailFixture, run: { ...detailFixture.run, known_paths: knownPaths } },
   },
   graph: {
-    key: 'workflow-graph:review:/project',
-    path: '/api/workflows?cwd=%2Fproject',
+    key: graphKey,
+    path: '/api/workflows/runs/run-1/graph',
     success: {
-      workflows: [{ workflow: { name: 'review', nodes: [{ id: 'outcome', kind: 'prompt' }] } }],
+      nodes: [{ id: 'outcome', kind: 'prompt', dependsOn: [], loopGroup: null }],
     },
   },
 };
@@ -385,7 +372,7 @@ test.each(['link', 'graph click'])(
     expect(container.querySelector('#node-transition-outcome')).toBeNull();
     await act(async () => {
       set(K.run('run-1'), {
-        run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+        run: toRun(detailFixture.run),
         events: [
           ...detailFixture.events.map(toRunEvent),
           toRunEvent({
@@ -395,7 +382,7 @@ test.each(['link', 'graph click'])(
           }),
         ],
         nodes: [...detailFixture.run.nodes, { node_id: 'verify', state: 'completed' }],
-        knownPaths: detailFixture.run.known_paths,
+        knownPaths,
       });
     });
     expect(query().get('node')).toBe('verify');
@@ -419,18 +406,18 @@ test('an obsolete stored node is validated after a delayed run load', async () =
 
 test('the node named all is distinct from all nodes across graph, log, history and preferences', async () => {
   seedGraph();
-  set('workflow-graph:review:/project', [
+  set(graphKey, [
     { id: 'all', kind: 'prompt', dependsOn: [] },
     { id: 'outcome', kind: 'prompt', dependsOn: ['all'] },
   ] satisfies WorkflowGraphNode[]);
   set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+    run: toRun(detailFixture.run),
     events: [
       ...detailFixture.events.map(toRunEvent),
       toRunEvent({ ...detailFixture.events[0], id: 'all-event', step_name: 'all' }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'all', state: 'completed' }],
-    knownPaths: detailFixture.run.known_paths,
+    knownPaths,
   });
   localStorage.setItem(viewKey, 'graph');
   await open(base);

@@ -1,6 +1,7 @@
 import { useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
 import dagre from '@dagrejs/dagre';
 import { useEntity } from '../store/cache';
+import { K } from '../store/keys';
 import * as skill from '../skills';
 import {
   deriveNodeStatuses,
@@ -14,8 +15,9 @@ import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
 
 interface RunGraphPanelProps {
-  workflowName: string;
-  projectCwd: string;
+  runId: string;
+  /** Where the run's workflow source is recorded (`K.runGraph`), null when it names none. */
+  sourceRoot: string | null;
   /** The engine's node states (`run.nodes`). */
   nodes: readonly RunNodeState[];
   /** False once the run's owner is not observed live: running nodes stop pulsing. */
@@ -184,8 +186,8 @@ const KIND_GLYPH = {
  * outer flex container (no internal border/aside).
  */
 export function RunGraphPanel({
-  workflowName,
-  projectCwd,
+  runId,
+  sourceRoot,
   nodes: nodeStates,
   live,
   selectedNodeId,
@@ -195,9 +197,7 @@ export function RunGraphPanel({
     data: rawNodes,
     error,
     refetch,
-  } = useEntity<WorkflowGraphNode[]>(`workflow-graph:${workflowName}:${projectCwd}`, () =>
-    skill.getWorkflowGraph(workflowName, projectCwd)
-  );
+  } = useEntity<WorkflowGraphNode[]>(K.runGraph(runId, sourceRoot), () => skill.getRunGraph(runId));
 
   const withStatus = useMemo(
     () => (rawNodes === undefined ? null : deriveNodeStatuses(rawNodes, nodeStates)),

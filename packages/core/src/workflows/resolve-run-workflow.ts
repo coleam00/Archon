@@ -14,7 +14,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 
 export async function resolveRunWorkflow(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
   run: WorkflowRun,
   workflowCwd: string,
   surface: WorkflowCommandSurface
