@@ -2,23 +2,32 @@
  * What `archon plugin update <id>` would install for each installed plugin, for
  * `archon plugin list --updates` and the console. It resolves through `resolveSource`, the installer's own
  * lookup, so the answer is current, covers plugins no catalog lists, and cannot disagree
- * with the update it describes. Nothing is downloaded or written, so the checks an install
+ * with the update it describes. Nothing is downloaded from GitHub, so the checks an install
  * makes on the downloaded files, such as who owns an executable, still happen in `update`.
+ * A pack from a folder is staged in a temporary directory with all of the update's checks.
  */
 import { executableName } from '@archon/forge/discovery';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { isReleaseBinary, resolveInstallKind } from '@archon/paths/install-kind';
-import type { PluginReceipt } from '@archon/plugin-manifest';
+import {
+  type FolderPackReceipt,
+  isFolderPackReceipt,
+  type PluginReceipt,
+} from '@archon/plugin-manifest';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import { assertCompatible, assertSameKind, type PluginEnvironment } from './common';
+import { inTemporaryDirectory, stageFolderUpdate } from './pack-source';
 import { parsePluginRef, resolveSource } from './source';
 import { pluginsToUpdate } from './first-party';
 
 /** `tag` is absent when the update would install a workflow pack's default branch head. */
-export interface UpdateTarget {
+export interface CommitTarget {
   tag?: string;
   commit: string;
 }
+
+/** `folder` is the path a pack was installed from, which an update reads again. */
+type UpdateTarget = CommitTarget | { folder: string };
 
 export type PluginUpdate =
   /** Already at the version `update` resolves to, and this Archon accepts it. */
@@ -35,7 +44,23 @@ export type PluginUpdate =
   | { state: 'runs-from-source' }
   | { state: 'unknown'; reason: string };
 
+async function folderUpdate(
+  receipt: FolderPackReceipt,
+  env: PluginEnvironment
+): Promise<PluginUpdate> {
+  const { path: folder, digest } = receipt.folder;
+  try {
+    const staged = await inTemporaryDirectory(staging =>
+      stageFolderUpdate(receipt, staging, env.archonVersion)
+    );
+    return staged.digest === digest ? { state: 'current' } : { state: 'available', folder };
+  } catch (error) {
+    return { state: 'blocked', folder, reason: (error as Error).message };
+  }
+}
+
 async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise<PluginUpdate> {
+  if (isFolderPackReceipt(receipt)) return folderUpdate(receipt, env);
   const { kind } = receipt.manifest;
   if (kind === 'workflow-pack' && receipt.tag !== undefined) return { state: 'pinned' };
   try {

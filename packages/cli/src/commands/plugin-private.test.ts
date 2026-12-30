@@ -192,7 +192,7 @@ test('a private pack is checked, installed, listed and removed at the default br
   expect(added.output).toContain('owner/kit:review');
   const [receipt] = await readReceipts(env.pluginsDir);
   expect(receipt).toMatchObject({ id: PACK, commit: head });
-  expect(receipt.tag).toBeUndefined();
+  expect(receipt).not.toHaveProperty('tag');
   expect((await run(env, 'list')).output).toContain(PACK);
   expect(await updateOf(env, PACK)).toEqual({ state: 'current' });
 
@@ -217,7 +217,7 @@ test('a private pack at a tag is checked, installed and updated to the default b
   expect((await run(env, 'update', PACK)).code).toBe(0);
   const [updated] = await readReceipts(env.pluginsDir);
   expect(updated).toMatchObject({ id: PACK, commit: head });
-  expect(updated.tag).toBeUndefined();
+  expect(updated).not.toHaveProperty('tag');
 });
 
 test('without a sign-in every lookup says so, and an outage is not called that', async () => {

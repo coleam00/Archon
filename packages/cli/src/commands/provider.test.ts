@@ -11,6 +11,7 @@ const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => ({
 }));
 mock.module('./plugin-install', () => ({
   replacePlugin,
+  addFolderPack: mock(),
   installPlugin: mock(),
   installPinnedPlugin: mock(),
 }));

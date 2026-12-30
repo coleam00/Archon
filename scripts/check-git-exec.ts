@@ -52,7 +52,7 @@ export const FETCH_FILE = 'packages/git/src/fetch.ts';
 /** Files that may fetch without the owner's wait, each with why. */
 export const FETCH_ALLOWED: ReadonlyMap<string, string> = new Map([
   [
-    'packages/cli/src/commands/plugin-pack.ts',
+    'packages/core/src/plugins/pack-source.ts',
     'fetches into a bare repository it has just created, which has no linked worktrees',
   ],
   [

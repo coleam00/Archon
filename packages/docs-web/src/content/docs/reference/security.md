@@ -100,7 +100,7 @@ In [GitHub App mode](/adapters/github-app-setup/) a run's token reaches only its
 
 ## Telemetry
 
-Archon sends anonymous usage events to PostHog: that it runs, which bundled workflows run and how they end, provider and model names, token counts, and the public name of a plugin you install. A workflow pack that needed your git sign-in to read, as one in a private repository does, is not reported. It never sends code, prompts, messages, paths, error text or the names of your own workflows.
+Archon sends anonymous usage events to PostHog: that it runs, which bundled workflows run and how they end, provider and model names, token counts, and the public name of a plugin you install. A workflow pack that needed your git sign-in to read, as one in a private repository does, is not reported, and neither is one from a folder. It never sends code, prompts, messages, paths, error text or the names of your own workflows.
 
 Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it off for itself, but not on again. `archon telemetry status` shows what applies where you are.
 
