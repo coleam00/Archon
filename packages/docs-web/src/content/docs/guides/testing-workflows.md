@@ -136,6 +136,8 @@ after: done
 
 The last entry repeats when there are more rounds.
 
+When the rounds run out, `archon workflow dry-run --exec-code` shows how the last `until_bash` check ended: its exit code and the end of what it printed, with secrets masked. That tells a check that said "not yet" from one that cannot run. `archon workflow test` shows only the exit code, also for a fixture that passes through `on_exhausted: complete`.
+
 ### Test steps that keep state
 
 Code that a dry run or a fixture executes gets [state documents](/reference/state/) of its own. They start empty, never with what your project has stored. Later steps see what earlier ones wrote, with the same revisions, conflicts and leases as in a run, and all of it is gone when the test ends.

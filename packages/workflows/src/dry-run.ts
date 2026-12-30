@@ -426,6 +426,7 @@ function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {
   const lines = [formatDryRunTraceLine({ ...entry, reason })];
   if (entry.state === 'skipped' && entry.diagnostic)
     lines.push(`  diagnostic: ${entry.diagnostic}`);
+  if (entry.lastCheck) lines.push(`  last check: ${entry.lastCheck.diagnostic}`);
   if (entry.resolution) lines.push(...formatDryRunResolution(entry.resolution));
   if (entry.session) {
     const dropped = entry.session.dropped ? ` (dropped ${entry.session.dropped.join(', ')})` : '';

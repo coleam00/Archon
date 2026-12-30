@@ -211,6 +211,11 @@ export interface FixtureCheckResult {
   readonly unusedStubs: readonly string[];
   /** Each node's status, kept only on a failed fixture so passing output stays short. */
   readonly trace?: readonly DryRunTraceSummary[];
+  /**
+   * On a passing fixture, the loops that completed although their last `until_bash` check
+   * exited nonzero: nothing else in the report tells a broken check from an unmet one.
+   */
+  readonly unpassedChecks?: readonly DryRunTraceSummary[];
 }
 
 export interface FixtureReport {
@@ -609,6 +614,9 @@ async function checkFixture(
       failureReason = `reached nodes without stubs: ${blockingMissingStubs.join(', ')}`;
     }
 
+    const unpassedChecks = result.trace
+      .filter(entry => entry.state !== 'failed' && entry.lastCheck !== undefined)
+      .map(summarizeTraceEntry);
     return {
       ...base,
       outcome: result.outcome,
@@ -622,6 +630,7 @@ async function checkFixture(
       toleratedMissingStubs: result.toleratedMissingStubs,
       unusedStubs: result.unusedStubs,
       ...(failureReason !== undefined ? { trace: result.trace.map(summarizeTraceEntry) } : {}),
+      ...(failureReason === undefined && unpassedChecks.length > 0 ? { unpassedChecks } : {}),
     };
   } catch (error) {
     return {
@@ -663,6 +672,9 @@ export function formatFixtureReport(report: FixtureReport): string {
     if (r.failureReason) lines.push(`    ${r.failureReason}`);
     lines.push(...(r.nodeFailures ?? []).map(({ nodeId, reason }) => `    ${nodeId}: ${reason}`));
     lines.push(...traceLines(r.trace));
+    lines.push(
+      ...(r.unpassedChecks ?? []).map(entry => `    note: ${formatDryRunTraceLine(entry)}`)
+    );
     if (r.unusedStubs.length > 0) {
       lines.push(`    warning: unused stubs — ${r.unusedStubs.join(', ')}`);
     }

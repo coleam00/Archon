@@ -1,5 +1,4 @@
 import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from '../../compiled-command';
-import { describeUnmetCompletion } from '../../executor-shared';
 import type { LoopNode, NodeOutput } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
@@ -12,7 +11,8 @@ import {
   withResolution,
   type DryRunContext,
 } from '../context';
-import { completionReason } from '../loop-completion';
+import { completionReason, unmetCompletionReason } from '../loop-completion';
+import type { LoopCheck } from '../schemas';
 import { completedOutput, generatedStubFor } from '../stubs';
 import { evaluateLoopCompletion } from '../until-bash';
 import { nodeTypeName } from '../../node-type-name';
@@ -67,6 +67,7 @@ export async function simulateLoop(
   const template = await loadLoopTemplate(node, ctx);
   let resolvedText = template;
   let last: NodeOutput | undefined;
+  let lastCheck: LoopCheck | undefined;
   let tolerated = false;
   for (let current = 1; current <= node.loop.max_iterations; current++) {
     // A parallel peer may already have failed the run; start no further round or probe.
@@ -96,7 +97,9 @@ export async function simulateLoop(
       );
       return;
     }
+    lastCheck = completion.check;
   }
+  const unmet = unmetCompletionReason(node.loop, lastCheck);
   if (node.loop.on_exhausted === 'complete' && last !== undefined) {
     recordLoopCompletion(
       node,
@@ -104,9 +107,10 @@ export async function simulateLoop(
       outputs,
       ctx,
       resolvedText,
-      `reached max iterations (${String(node.loop.max_iterations)}) ${describeUnmetCompletion(node.loop)}; completed with the last output (on_exhausted: complete)`,
+      `reached max iterations (${String(node.loop.max_iterations)}) ${unmet}; completed with the last output (on_exhausted: complete)`,
       tolerated,
-      iteration
+      iteration,
+      lastCheck
     );
     return;
   }
@@ -114,9 +118,10 @@ export async function simulateLoop(
     node,
     outputs,
     ctx,
-    `Loop exceeded max iterations (${String(node.loop.max_iterations)}) ${describeUnmetCompletion(node.loop)}`,
+    `Loop exceeded max iterations (${String(node.loop.max_iterations)}) ${unmet}`,
     resolvedText,
-    iteration
+    iteration,
+    { lastCheck }
   );
 }
 
@@ -128,7 +133,8 @@ function recordLoopCompletion(
   resolvedText: string,
   reason: string,
   tolerated: boolean,
-  iteration?: number
+  iteration?: number,
+  lastCheck?: LoopCheck
 ): void {
   if (tolerated) ctx.toleratedMissingStubs.add(node.id);
   outputs.set(node.id, hydrated);
@@ -140,6 +146,7 @@ function recordLoopCompletion(
     resolvedText,
     output: hydrated.output,
     ...(iteration ? { iteration } : {}),
+    ...(lastCheck ? { lastCheck } : {}),
     ...withResolution(node, ctx),
   });
 }

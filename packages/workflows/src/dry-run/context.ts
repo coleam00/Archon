@@ -309,7 +309,7 @@ export function recordFailed(
   reason: string,
   resolvedText?: string,
   iteration?: number,
-  kind?: 'operational'
+  details: Pick<Extract<DryRunTraceEntry, { state: 'failed' }>, 'kind' | 'lastCheck'> = {}
 ): void {
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
   ctx.trace.push({
@@ -317,7 +317,7 @@ export function recordFailed(
     nodeType: nodeTypeName(node),
     state: 'failed',
     reason,
-    ...(kind !== undefined ? { kind } : {}),
+    ...details,
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),
     // A node that failed for want of a stub is exactly the one an author is inspecting,

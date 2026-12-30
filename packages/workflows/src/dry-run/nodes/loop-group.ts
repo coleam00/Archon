@@ -1,6 +1,5 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph } from '../../graph-plan';
-import { describeUnmetCompletion } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
@@ -24,7 +23,8 @@ import {
   sourcesResumedWithin,
   type ResumeLineage,
 } from '../../dag/resume-lineage';
-import { completionReason } from '../loop-completion';
+import { completionReason, unmetCompletionReason } from '../loop-completion';
+import type { LoopCheck } from '../schemas';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
 import { nodeTypeName } from '../../node-type-name';
@@ -61,6 +61,7 @@ export async function simulateLoopGroup(
   const bodyCursors = new Map<string, SessionCursor>();
   let loopPrevOutputs: Map<string, NodeOutput> | undefined;
   let lastOutput: NodeOutput = { state: 'completed', output: '' };
+  let lastCheck: LoopCheck | undefined;
   for (let current = 1; current <= node.loop_group.max_iterations; current++) {
     loopPrevOutputs ??= new Map();
     const iterScope = loopBodyScope(bodyNodes, loopPrevOutputs, ctx.artifactsDir);
@@ -143,8 +144,9 @@ export async function simulateLoopGroup(
       });
       return;
     }
+    lastCheck = groupCompletion.check;
   }
-  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration, bodyCursors);
+  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration, bodyCursors, lastCheck);
 }
 
 /** Per source a node inside the group resumes, the lineage the group is reached with. */
@@ -219,8 +221,10 @@ function endExhaustedGroup(
   ctx: DryRunContext,
   lastOutput: NodeOutput,
   iteration: number | undefined,
-  bodyCursors: ReadonlyMap<string, SessionCursor>
+  bodyCursors: ReadonlyMap<string, SessionCursor>,
+  lastCheck: LoopCheck | undefined
 ): void {
+  const unmet = unmetCompletionReason(node.loop_group, lastCheck);
   if (node.loop_group.on_exhausted === 'complete') {
     publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
     outputs.set(node.id, lastOutput);
@@ -228,9 +232,10 @@ function endExhaustedGroup(
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'completed',
-      reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}; completed with the last output (on_exhausted: complete)`,
+      reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${unmet}; completed with the last output (on_exhausted: complete)`,
       output: lastOutput.output,
       ...(iteration ? { iteration } : {}),
+      ...(lastCheck ? { lastCheck } : {}),
       ...withResolution(node, ctx),
     });
     return;
@@ -239,8 +244,9 @@ function endExhaustedGroup(
     node,
     outputs,
     ctx,
-    `Loop group exceeded max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}`,
+    `Loop group exceeded max iterations (${String(node.loop_group.max_iterations)}) ${unmet}`,
     undefined,
-    iteration
+    iteration,
+    { lastCheck }
   );
 }
