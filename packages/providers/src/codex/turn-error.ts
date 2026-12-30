@@ -158,8 +158,8 @@ function exhaustedWindowReset(rateLimits: RateLimitSnapshot | undefined): string
 export const MANAGED_CHATGPT_TOKEN_REJECTED =
   'The ChatGPT access token Archon delivered from the connected subscription was rejected ' +
   '(expired or revoked), and Archon cannot refresh it during a turn. Resuming the run, or ' +
-  'sending the chat message again, delivers a fresh token; if this repeats, reconnect with ' +
-  '`archon ai login openai`.';
+  'sending the chat message again, delivers a fresh token; if this repeats, store it again with ' +
+  '`archon ai login openai --name <name>`.';
 
 // Maps slugs that ChatGPT-plan accounts now reject (previously shipped as Archon
 // suggestions/defaults) to a current, plan-accepted slug to suggest instead. The target

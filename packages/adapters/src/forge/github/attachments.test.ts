@@ -14,7 +14,9 @@ const name = `${createHash('sha256').update(Buffer.from(content, 'base64')).dige
  * branch. `moveOnce` lets another writer create or advance the branch, adding
  * `other.png`, just before the first ref write lands, so that write is refused with 422.
  */
-function gitGitHub(options: { push?: boolean; moveOnce?: boolean } = {}) {
+function gitGitHub(
+  options: { push?: boolean; viewerPermission?: string | null; moveOnce?: boolean } = {}
+) {
   const commits = new Map<string, { tree: string; parents: string[] }>();
   const trees = new Map<string, string[]>();
   let branch: string | null = null;
@@ -73,6 +75,15 @@ function gitGitHub(options: { push?: boolean; moveOnce?: boolean } = {}) {
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     if (method === 'GET') return read(String(input));
+    if (String(input) === 'https://api.github.com/graphql')
+      return json({
+        data: {
+          repository: {
+            viewerPermission:
+              options.viewerPermission === undefined ? 'READ' : options.viewerPermission,
+          },
+        },
+      });
     return write(String(input), method, JSON.parse(String(init?.body)) as Record<string, unknown>);
   }) as typeof globalThis.fetch;
   return { fetch, writes, commits, trees, branch: () => branch };
@@ -145,6 +156,16 @@ describe('attachment.put', () => {
       mutation: { op: 'attachment.put', outcome: 'refused' },
     });
     expect(github.writes).toEqual([]);
+  });
+
+  test('a GitHub App token, which REST shows without push, stores the attachment', async () => {
+    // REST reports every role flag false for an App; GraphQL `viewerPermission` is null for it.
+    const github = gitGitHub({ push: false, viewerPermission: null });
+    expect(await run(github)).toMatchObject({
+      ok: true,
+      result: { value: { outcome: 'applied', changed: true } },
+    });
+    expect(github.writes.at(-1)).toBe('POST /git/refs');
   });
 
   test('a refused ref write is reported as GitHub refused it, with its status, and not tried again', async () => {

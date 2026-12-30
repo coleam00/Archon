@@ -1,13 +1,22 @@
-import { GitFailure } from './errors';
+import {
+  CheckoutNotMovedError,
+  exitedUnclassified,
+  GitFailure,
+  RemoteUnreadableError,
+} from './errors';
 import { gitCredentialOptions, sanitizeGitError } from './credentials';
 import { inspectRemoteBranch, ConfiguredBaseBranchNotFoundError } from './remote-branches';
 import { existsSync } from 'fs';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
+import { setTimeout as sleep } from 'timers/promises';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
-import { waitOutGitLocks } from './lock-wait';
-import { getDefaultBranch } from './branch';
+import { fetchWithRetry } from './fetch';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
+import { LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
+import { PREVIOUS_REMOTE } from './remote-urls';
+import { countCommitsOnNoRemoteBranch, getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
@@ -16,6 +25,7 @@ import type {
   WorkspaceSyncResult,
   WorkspaceSyncMode,
   WorkspaceSyncState,
+  WorktreePath,
 } from './types';
 import { toRepoPath } from './types';
 
@@ -27,31 +37,41 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Fetch is repeatable, but Git has no distinct ref-contention exit status.
- * Bound recovery for exited subprocess failures without guessing their cause
- * from stderr. Known failures and spawn/termination errors propagate immediately.
+ * Fetch `branch` into its remote-tracking ref, and probe the remote when the fetch fails: one
+ * that does not have the branch throws the typed `ConfiguredBaseBranchNotFoundError`, and one
+ * that cannot be read a `RemoteUnreadableError` with the fetch's own message and kind. Any
+ * other failure propagates as it is.
  */
-export async function fetchWithRetry(
+export async function fetchBranch(
   repoPath: RepoPath,
-  fetchArgs: string[],
-  options: { timeout: number; env?: NodeJS.ProcessEnv }
+  remote: string,
+  branch: BranchName,
+  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], options);
-      return;
-    } catch (error) {
-      if (
-        !(error instanceof GitFailure) ||
-        error.kind !== 'unclassified' ||
-        typeof error.code !== 'number' ||
-        error.code <= 0
-      )
-        throw error;
-      if (attempt === 2) throw error;
-      getLog().warn({ err: error, repoPath, attempt: attempt + 1 }, 'git.fetch_retry');
-      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-    }
+  try {
+    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
+    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
+    await fetchWithRetry(
+      repoPath,
+      [remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`],
+      options
+    );
+  } catch (error) {
+    const inspection = await inspectRemoteBranch(
+      { kind: 'local', repoPath, remote, env: options.env },
+      branch
+    ).catch((inspectionError: unknown) => {
+      getLog().warn(
+        { err: inspectionError, repoPath, remote },
+        'workspace.fetch_failure_inspection_failed'
+      );
+      return null;
+    });
+    if (inspection?.status === 'available' && !inspection.exists)
+      throw new ConfiguredBaseBranchNotFoundError(branch, remote, undefined, { cause: error });
+    if (inspection?.status === 'unavailable' && error instanceof GitFailure)
+      throw new RemoteUnreadableError(error.kind, error.message, error);
+    throw error;
   }
 }
 
@@ -71,13 +91,12 @@ export async function findRepoRoot(startPath: string): Promise<RepoPath | null> 
     return toRepoPath(stdout.trim());
   } catch (error) {
     const err = error as Error & { stderr?: string };
+    const missing = !existsSync(startPath);
     // A missing start path also reads as no repository; callers rely on this
-    // function to refuse it rather than treat it as a folder.
-    if (error instanceof GitFailure && error.kind === 'not_repository' && existsSync(startPath))
-      return null;
-
-    // Unexpected error - surface it
-    getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
+    // function to refuse it rather than treat it as a folder. That refusal is
+    // expected, so only a failure on an existing path is logged as unexpected.
+    if (error instanceof GitFailure && error.kind === 'not_repository' && !missing) return null;
+    if (!missing) getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
     throw new Error(`Failed to find repo root for ${startPath}: ${err.message}`, { cause: error });
   }
 }
@@ -122,10 +141,12 @@ export type RemoteChoice =
 export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
-  const remotes = stdout
+  const listed = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
+  // Counting the remote a follow holds for a moment would make a sole other remote ambiguous.
+  const remotes = listed.length === 1 ? listed : listed.filter(r => r !== PREVIOUS_REMOTE);
   if (remotes.length === 0) return { kind: 'none' };
   if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
   if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };
@@ -146,10 +167,9 @@ export async function getDefaultRemote(repoPath: RepoPath): Promise<string | nul
  * Fetches the base branch from the remote, then updates local state according to mode.
  *
  * Modes:
- * - fast-forward (default): fetch, classify state, and fast-forward only when safe.
+ * - fast-forward (default): fetch, then move the checkout as `fastForwardCheckout` does,
+ *   whose `CheckoutNotMovedError` means the fetch succeeded.
  * - fetch-only: fetch and classify without touching the working tree.
- * - reset: fetch and hard-reset to <remote>/<branch>. This is destructive and must be
- *   requested explicitly by callers that own the checkout.
  *
  * Branch resolution:
  * - If baseBranch is provided: Uses that branch (from config). Fails with actionable
@@ -170,77 +190,104 @@ export async function syncWorkspace(
   options?: {
     mode?: WorkspaceSyncMode;
     remote?: string;
-    /** What the fetch authenticates with; this process's env when unset. */
+    /**
+     * What every remote read (default-branch detection, the fetch) authenticates with; this
+     * process's env when unset.
+     */
     env?: NodeJS.ProcessEnv;
   }
 ): Promise<WorkspaceSyncResult> {
   const mode = options?.mode ?? 'fast-forward';
   const remote = options?.remote ?? 'origin';
-  const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote));
+  const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote, options?.env));
 
   await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
-  const previousHead = await readShortSha(workspacePath, 'HEAD');
-
-  if (mode !== 'reset') {
-    const state = await classifyWorkspaceState(workspacePath, branchToSync, remote);
-
-    if (mode === 'fetch-only' || state !== 'behind') {
-      return unchangedSyncResult(branchToSync, mode, state, previousHead);
-    }
-
-    const currentBranch = await getCurrentBranch(workspacePath);
-    if (currentBranch !== branchToSync) {
-      return unchangedSyncResult(branchToSync, mode, state, previousHead);
-    }
-
-    try {
-      await execFileAsync(
-        'git',
-        ['-C', workspacePath, 'merge', '--ff-only', `${remote}/${branchToSync}`],
-        {
-          timeout: 30000,
-        }
-      );
-    } catch (error) {
-      const err = error as Error;
-      throw new Error(`Fast-forward to ${remote}/${branchToSync} failed: ${err.message}`, {
-        cause: err,
-      });
-    }
-  } else {
-    // Hard-reset local working tree to match the remote — only safe for Archon-managed
-    // clones, never for a user's local working directory. Two runs starting on one
-    // project reset the same clone at once; the second waits for the first's index lock.
-    try {
-      await waitOutGitLocks(
-        () =>
-          execFileAsync(
-            'git',
-            ['-C', workspacePath, 'reset', '--hard', `${remote}/${branchToSync}`],
-            {
-              timeout: 30000,
-            }
-          ),
-        { event: 'workspace_sync_reset', path: workspacePath }
-      );
-    } catch (error) {
-      const err = error as Error;
-      throw new Error(`Reset to ${remote}/${branchToSync} failed: ${err.message}`, { cause: err });
-    }
-  }
-
-  const newHead = await readShortSha(workspacePath, 'HEAD');
+  const checkout =
+    mode === 'fetch-only'
+      ? await classifyCheckout(
+          workspacePath,
+          branchToSync,
+          remote,
+          await readsAsModified(workspacePath)
+        )
+      : await fastForwardCheckout(workspacePath, branchToSync, remote);
+  const { previousHead, newHead } = checkout;
 
   return {
     branch: branchToSync,
     synced: true,
     mode,
-    state: 'in_sync',
-    previousHead,
-    newHead,
+    ...checkout,
     updated: previousHead !== newHead && previousHead !== '',
   };
+}
+
+/** A checkout's state against its remote branch, and its HEAD before and after a sync. */
+type CheckoutPosition = Pick<WorkspaceSyncResult, 'state' | 'previousHead' | 'newHead'>;
+
+/**
+ * Bring a checkout up to the fetched `<remote>/<branch>`, the one way a sync moves it: only
+ * when `branch` is checked out, no tracked file is modified and it has no commit of its own.
+ * Otherwise the checkout stays as it is. A move git refuses throws `CheckoutNotMovedError`.
+ */
+async function fastForwardCheckout(
+  workspacePath: RepoPath,
+  branch: BranchName,
+  remote: string
+): Promise<CheckoutPosition> {
+  const position = await classifyCheckout(
+    workspacePath,
+    branch,
+    remote,
+    await hasTrackedModifications(workspacePath)
+  );
+  if (position.state !== 'behind') return position;
+  if ((await getCurrentBranchStrict(workspacePath)) !== branch) return position;
+
+  const target = `${remote}/${branch}`;
+  try {
+    // Two starts on one project fast-forward the same clone at once. Merging again converges:
+    // once the other start has moved HEAD, git answers that it is up to date.
+    await waitOutGitLocks(
+      () =>
+        execFileAsync('git', ['-C', workspacePath, 'merge', '--ff-only', target], {
+          timeout: 30000,
+        }),
+      { event: 'workspace_fast_forward', path: workspacePath },
+      LOCK_WAIT_MS,
+      whileIndexIsLocked(workspacePath)
+    );
+  } catch (error) {
+    throw new CheckoutNotMovedError(branch, target, error);
+  }
+  return { ...position, state: 'in_sync', newHead: await readShortSha(workspacePath, 'HEAD') };
+}
+
+/**
+ * Which failed merges are worth repeating. Git exits alike for a held lock and for a file in
+ * the way, so the lock file tells them apart. Without one a merge is repeated once, since the
+ * lock may have gone between the failure and this look.
+ */
+function whileIndexIsLocked(workspacePath: RepoPath): (error: unknown) => Promise<boolean> {
+  let repeatedUnlocked = false;
+  return async error => {
+    if (!exitedUnclassified(error, [1, 128])) return false;
+    const lock = await indexLockPath(workspacePath);
+    if (existsSync(lock)) return true;
+    if (repeatedUnlocked) return false;
+    repeatedUnlocked = true;
+    return true;
+  };
+}
+
+async function indexLockPath(workspacePath: RepoPath): Promise<string> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', workspacePath, 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock'],
+    { timeout: 10000 }
+  );
+  return stdout.trim();
 }
 
 async function fetchWorkspaceBranch(
@@ -251,52 +298,16 @@ async function fetchWorkspaceBranch(
   env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
-    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
-    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
-    await fetchWithRetry(
-      workspacePath,
-      [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000, env }
-    );
+    await fetchBranch(workspacePath, remote, branchToSync, { timeout: 60000, env });
   } catch (error) {
     const err = error as Error;
-    if (baseBranch) {
-      const inspection = await inspectRemoteBranch(
-        { kind: 'local', repoPath: workspacePath, remote, env },
-        baseBranch
-      ).catch((inspectionError: unknown) => {
-        getLog().warn(
-          { err: inspectionError, workspacePath, remote },
-          'workspace.fetch_failure_inspection_failed'
-        );
-        return null;
-      });
-      if (inspection?.status === 'available' && !inspection.exists) {
-        throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
-      }
-    }
-
+    // Only a configured base is reported as a missing base branch; a default branch that
+    // cannot be fetched is an ordinary sync failure.
+    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
     throw new Error(`Sync fetch from ${remote}/${branchToSync} failed: ${err.message}`, {
       cause: error,
     });
   }
-}
-
-function unchangedSyncResult(
-  branch: BranchName,
-  mode: WorkspaceSyncMode,
-  state: WorkspaceSyncState,
-  head: string
-): WorkspaceSyncResult {
-  return {
-    branch,
-    synced: true,
-    mode,
-    state,
-    previousHead: head,
-    newHead: head,
-    updated: false,
-  };
 }
 
 async function readShortSha(workspacePath: RepoPath, ref: string): Promise<string> {
@@ -320,27 +331,59 @@ async function readSha(workspacePath: RepoPath, ref: string): Promise<string> {
   return stdout.trim();
 }
 
-async function getCurrentBranch(workspacePath: RepoPath): Promise<BranchName | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', workspacePath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { timeout: 10000 }
-    );
-    const branch = stdout.trim();
-    return branch && branch !== 'HEAD' ? (branch as BranchName) : null;
-  } catch {
-    return null;
+/** How long after the index lock is gone git may still be moving HEAD to match the files. */
+const HEAD_MOVE_MS = 200;
+
+/**
+ * Whether tracked files differ from HEAD. While another process fast-forwards the checkout,
+ * git shows the files it is moving as modified, until HEAD follows just after the index lock
+ * is released. So a dirty reading is taken again once that is over, and the second one counts.
+ */
+async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean> {
+  if (!(await readsAsModified(workspacePath))) return false;
+
+  const lock = await indexLockPath(workspacePath);
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (existsSync(lock)) {
+    if (Date.now() > deadline) {
+      getLog().warn({ workspacePath, lock }, 'workspace.index_lock_held');
+      break;
+    }
+    await sleep(HEAD_MOVE_MS);
   }
+  await sleep(HEAD_MOVE_MS);
+  return readsAsModified(workspacePath);
 }
 
-async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean> {
+/** One reading of whether tracked files differ from HEAD, true also while git moves them. */
+async function readsAsModified(workspacePath: RepoPath): Promise<boolean> {
   const { stdout } = await execFileAsync(
     'git',
     ['-C', workspacePath, 'status', '--porcelain', '--untracked-files=no'],
     { timeout: 10000 }
   );
   return stdout.trim().length > 0;
+}
+
+/** What a clone holds that no remote has: commits on its HEAD, and edits to tracked files. */
+export interface LocalWork {
+  /** The checked-out branch; null when HEAD is detached. */
+  branch: BranchName | null;
+  /** HEAD as eight hex digits. */
+  head: string;
+  /** Commits on HEAD that are on no remote branch, as last fetched. */
+  commits: number;
+  uncommitted: boolean;
+}
+
+export async function readLocalWork(workspacePath: RepoPath): Promise<LocalWork> {
+  const uncommitted = await hasTrackedModifications(workspacePath);
+  return {
+    branch: await getCurrentBranchStrict(workspacePath),
+    head: await readShortSha(workspacePath, 'HEAD'),
+    commits: await countCommitsOnNoRemoteBranch(workspacePath),
+    uncommitted,
+  };
 }
 
 async function isAncestor(
@@ -371,29 +414,53 @@ async function isAncestor(
   }
 }
 
-async function classifyWorkspaceState(
+/**
+ * The commit where `a` and `b` meet in the repository at `cwd`, or null when they share no
+ * history, which git says by exit 1. Any other failure throws: git did not answer.
+ */
+export async function mergeBase(
+  cwd: RepoPath | WorktreePath,
+  a: string,
+  b: string
+): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, 'merge-base', a, b]);
+    return stdout.trim();
+  } catch (error) {
+    if (error instanceof GitFailure && error.code === 1) return null;
+    throw error;
+  }
+}
+
+/**
+ * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
+ * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
+ * The remote branch is read first: one that is missing throws whatever the checkout's state.
+ * `modified` is the caller's reading of the tracked files: one that acts on the state passes
+ * the settled `hasTrackedModifications`, and one that only fetches need not wait for it.
+ */
+async function classifyCheckout(
   workspacePath: RepoPath,
-  branchToSync: BranchName,
-  remote = 'origin'
-): Promise<WorkspaceSyncState> {
-  if (await hasTrackedModifications(workspacePath)) {
-    return 'dirty';
+  branch: BranchName,
+  remote: string,
+  modified: boolean
+): Promise<CheckoutPosition> {
+  const at = (state: WorkspaceSyncState, head: string): CheckoutPosition => ({
+    state,
+    previousHead: head,
+    newHead: head,
+  });
+  const remoteSha = await readSha(workspacePath, `${remote}/${branch}`);
+  if (modified) {
+    return at('dirty', await readShortSha(workspacePath, 'HEAD'));
   }
 
   const localSha = await readSha(workspacePath, 'HEAD');
-  const remoteRef = `${remote}/${branchToSync}`;
-  const remoteSha = await readSha(workspacePath, remoteRef);
-
-  if (localSha === remoteSha) {
-    return 'in_sync';
-  }
-  if (await isAncestor(workspacePath, localSha, remoteSha)) {
-    return 'behind';
-  }
-  if (await isAncestor(workspacePath, remoteSha, localSha)) {
-    return 'ahead';
-  }
-  return 'diverged';
+  const head = localSha.slice(0, 8);
+  if (localSha === remoteSha) return at('in_sync', head);
+  if (await isAncestor(workspacePath, localSha, remoteSha)) return at('behind', head);
+  if (await isAncestor(workspacePath, remoteSha, localSha)) return at('ahead', head);
+  return at('diverged', head);
 }
 
 /**
@@ -484,20 +551,21 @@ function stderrOf(error: unknown): string {
 }
 
 /**
- * Git reports these causes only as stderr lines, not exit codes. Matching whole
- * fatal lines keeps a URL, path, or branch name from changing the result. An
- * HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
- * precedes it. The cause only chooses the guidance a GitResult reports; it
- * never decides retry.
+ * Git reports these causes only as stderr lines, not exit codes. Anchoring each
+ * match to its line keeps a URL, path, or branch name from changing the result.
+ * An HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
+ * precedes it. Git ends most SSH and file:// failures with "Could not read from
+ * remote repository." whatever the cause, so that line must not be matched. The
+ * cause only chooses the guidance a GitResult reports; it never decides retry.
  */
 function reportedCause(error: unknown): 'missing' | 'denied' | 'no_space' | undefined {
   const stderr = stderrOf(error);
-  if (/^fatal: repository '.*' not found\r?$/m.test(stderr)) return 'missing';
+  if (/^(?:fatal: repository '.*' not found|ERROR: Repository not found\.)\r?$/m.test(stderr))
+    return 'missing';
   if (
     /^fatal: (?:Authentication failed for|could not read (?:Username|Password) for) '/m.test(
       stderr
     ) ||
-    /^fatal: Could not read from remote repository\.\r?$/m.test(stderr) ||
     /^fatal: .*The requested URL returned error: 403\r?$/m.test(stderr)
   )
     return 'denied';
@@ -531,7 +599,7 @@ export async function cloneRepository(
     // GIT_TERMINAL_PROMPT=0 turns any missing-creds scenario into an
     // immediate, readable error instead of a hung stdin credential prompt.
     await execFileAsync('git', args, {
-      timeout: 120000,
+      timeout: GIT_CLONE_TIMEOUT_MS,
       env,
     });
     return { ok: true, value: undefined };
@@ -542,12 +610,7 @@ export async function cloneRepository(
       { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
-    // GitHub over SSH prints this before the generic "Could not read from remote
-    // repository" line. Dev reported it as not found on clone but as denied on
-    // fetch, so only clone reads it.
-    const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
-      ? 'missing'
-      : reportedCause(error);
+    const cause = reportedCause(error);
     if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
@@ -557,12 +620,13 @@ export async function cloneRepository(
 }
 
 /**
- * Sync a repository to match a remote branch.
- * Runs sequential fetch + reset --hard. If fetch fails, reset is skipped.
+ * Fetch a repository's remote and bring its checkout up to `branch` as `fastForwardCheckout`
+ * does. A checkout that stays where it is, because it holds local work or git refuses the
+ * move, is not a failure.
  * Uses execFileAsync (no shell interpolation) for safety.
  *
  * @param repoPath - Path to the local repository
- * @param branch - Branch to sync to (e.g., 'main')
+ * @param branch - Branch to bring it up to (e.g., 'main')
  * @param remote - Remote name to fetch from (default: 'origin')
  * @returns GitResult<void>
  */
@@ -587,19 +651,23 @@ export async function syncRepository(
   }
 
   try {
-    await execFileAsync('git', ['reset', '--hard', `${remote}/${branch}`], {
-      cwd: repoPath,
-      timeout: 30000,
-    });
+    await fastForwardCheckout(repoPath, branch, remote);
   } catch (error) {
     const err = error as Error;
+    if (error instanceof CheckoutNotMovedError) {
+      getLog().warn({ err, repoPath, branch, remote }, 'sync_repository_checkout_not_moved');
+      return { ok: true, value: undefined };
+    }
     if (
       stderrOf(err).startsWith(`fatal: ambiguous argument '${remote}/${branch}': unknown revision`)
     ) {
       return { ok: false, error: { code: 'branch_not_found', branch } };
     }
-    getLog().error({ err, repoPath, branch, remote }, 'sync_repository_reset_failed');
-    return { ok: false, error: { code: 'unknown', message: `Reset failed: ${err.message}` } };
+    getLog().error({ err, repoPath, branch, remote }, 'sync_repository_checkout_failed');
+    return {
+      ok: false,
+      error: { code: 'unknown', message: `Checkout update failed: ${err.message}` },
+    };
   }
 
   return { ok: true, value: undefined };

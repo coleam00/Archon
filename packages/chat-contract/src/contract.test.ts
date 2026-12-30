@@ -147,15 +147,7 @@ test('bidirectional requests preserve messages, every action result, send, foote
     const responses: ChatRunActionResponse[] = [
       { status: 'done', result: { kind: 'answered', resumed: true } },
       { status: 'done', result: { kind: 'resumed', resumed: false } },
-      { status: 'done', result: { kind: 'cooperative', cancelled: false } },
-      {
-        status: 'done',
-        result: {
-          kind: 'cooperative',
-          cancelled: true,
-          cleanupWarnings: ['Possible untracked background work.'],
-        },
-      },
+      { status: 'done', result: { kind: 'stopping', cascadeFailures: 0 } },
       {
         status: 'done',
         result: {

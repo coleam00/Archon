@@ -18,7 +18,8 @@ export async function releaseUnreadableRunSource(
   let beforePublish: (() => Promise<void>) | undefined;
   let outcome: ContainerSuspendOutcome | undefined;
   try {
-    // Three Docker calls at most must fit within the file store's 10s lock wait.
+    // Four Docker calls at most (ownership probe, chown, stop, inspect) must fit
+    // within the file store's 10s lock wait.
     const suspend = await containerCtx.backend.prepareSuspend(
       containerCtx.envId,
       execContext.containerId,

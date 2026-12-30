@@ -3,6 +3,7 @@ import { ActiveRunCard } from './ActiveRunCard';
 import { ActiveRunRows } from './ActiveRunRows';
 import { DraftRunCard } from './DraftRunCard';
 import { RecentRunRow } from './RecentRunRow';
+import { CardResults, runCard, type KeepResult } from '../lib/action-results';
 import type { Run } from '../primitives/run';
 
 interface SectionHeaderProps {
@@ -44,7 +45,12 @@ export interface RunsFeedProps {
   expanded: boolean;
   /** Shown in place of the runs while none are known (loading, or the load failed). */
   notice: ReactElement | null;
+  /** Holds what an active run's actions did, for when it ends and its actions go. */
+  keep: KeepResult;
 }
+
+/** Whether the feed draws the run with its actions; an ended one is a plain row. */
+export const isActive = (run: Run): boolean => run.status === 'running' || run.status === 'paused';
 
 /**
  * Feed split into Active (running + paused) and Recent (completed / failed /
@@ -68,8 +74,9 @@ export function RunsFeed({
   view,
   expanded,
   notice,
+  keep,
 }: RunsFeedProps): ReactElement {
-  const active = runs.filter(r => r.status === 'running' || r.status === 'paused');
+  const active = runs.filter(isActive);
   const recent = runs.filter(
     r => r.status === 'completed' || r.status === 'failed' || r.status === 'cancelled'
   );
@@ -91,16 +98,18 @@ export function RunsFeed({
                 showProject={showProject}
                 selectedRunId={selectedRunId}
                 expanded={expanded}
+                keep={keep}
               />
             ) : (
               active.map(run => (
-                <ActiveRunCard
-                  key={run.id}
-                  run={run}
-                  showProject={showProject}
-                  selected={run.id === selectedRunId}
-                  expanded={expanded}
-                />
+                <CardResults key={run.id} card={runCard(run)} keep={keep}>
+                  <ActiveRunCard
+                    run={run}
+                    showProject={showProject}
+                    selected={run.id === selectedRunId}
+                    expanded={expanded}
+                  />
+                </CardResults>
               ))
             )}
           </div>

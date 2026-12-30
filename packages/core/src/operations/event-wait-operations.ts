@@ -2,13 +2,14 @@
  * Signal an event wait by its ref: the implementation of the `waitSignal` declaration in
  * `./operator-declarations`. The ref is the one a run shows wherever it shows its wait
  * (`eventWaitRef`): its run and the wait's occurrence. Signalling records the event and its
- * data on the wait, and the surface's `continueSignaledWait` then continues the run, or says
- * who will: the CLI continues it at once, and a server reports that its wake pass will.
+ * data on the wait. A host with a `continueSignaledWait`, the CLI, then continues the run at
+ * once; any other, a server, leaves it to a waker and reports who continues it
+ * (`runContinuation`).
  */
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait, type WorkflowEventWaitContext } from '@archon/workflows/schemas/run-wait';
 import { removedPauseRefusal, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { continuablePauseCursor, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import {
   attentionRefusals,
@@ -18,37 +19,33 @@ import {
   unknownRef,
 } from './attention-operations';
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
+import { runContinuation, runContinuationSchema, type HostWakingDeps } from './answer-continuation';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { settledOutcomeSchema } from '../workflows/continuation-outcome';
-import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
+import { settledOutcomeSchema, type SettledOutcome } from '../workflows/continuation-outcome';
+import { RunActionForbiddenError, type RunActor } from './run-authorization';
 import type { WorkflowOperations } from './workflow-operations';
 
 /**
  * How a signalled run continues. A host that ran the continuation itself reports its settled
- * outcome. A host that leaves it to a wake pass reports one of two kinds:
- * - `scheduled`: this host's next wake pass takes the run up, since a signalled wait is due at
- *   once. It says who continues the run, not that the continuation succeeds: the pass can
- *   still refuse it, for capacity or a platform it cannot deliver to.
- * - `not_scheduled`: this host wakes no runs, so the install's waker (`archon serve` without
- *   `--no-wake`, or `archon workflow wake`) continues it.
+ * outcome. A host that leaves it to a waker reports who continues it, as an answer does
+ * (`runContinuationSchema`), beside the run's id.
  */
 export const signalContinuationSchema = z.union([
   ...settledOutcomeSchema.options,
-  z.object({ runId: z.string(), kind: z.literal('scheduled') }),
-  z.object({ runId: z.string(), kind: z.literal('not_scheduled') }),
+  ...runContinuationSchema.options.map(option => option.extend({ runId: z.string() })),
 ]);
 export type SignalContinuation = z.infer<typeof signalContinuationSchema>;
 
-export interface SignalDeps {
+export interface SignalDeps extends HostWakingDeps {
   queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   /**
-   * Continue, or say who continues, run `runId` whose wait at `ref` the operation just
-   * signalled. It never throws: the signal stands whatever it reports, so a continuation that
-   * failed is result data, not a refusal.
+   * Continue run `runId`, whose wait at `ref` the operation just signalled, in this process.
+   * Absent on a host that leaves a signalled run to a waker. It never throws: the signal
+   * stands whatever it reports, so a continuation that failed is result data, not a refusal.
    */
-  continueSignaledWait(ref: string, runId: string): Promise<SignalContinuation>;
+  continueSignaledWait?(ref: string, runId: string): Promise<SettledOutcome>;
 }
 
 export const signalEventWaitInputSchema = z.strictObject({
@@ -74,8 +71,6 @@ type AttentionItemRead = Awaited<ReturnType<typeof readAttentionItem>>;
 
 /** Why `actor` may not signal `run`'s wait, or undefined when they may. */
 async function signalRefusedFor(deps: SignalDeps, run: WorkflowRun, actor: RunActor, ref: string) {
-  // Not knowing who asks is a failure to report, never a refusal.
-  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   try {
     await deps.operations.assertRunActionAllowed(run, actor, 'signal');
     return undefined;
@@ -83,6 +78,17 @@ async function signalRefusedFor(deps: SignalDeps, run: WorkflowRun, actor: RunAc
     if (error instanceof RunActionForbiddenError) return notPermitted(ref, error.message);
     throw error;
   }
+}
+
+/** How signalled `run` continues: what this host's own continuation did, or who does it. */
+async function signalContinuation(
+  deps: SignalDeps,
+  ref: string,
+  run: WorkflowRun
+): Promise<SignalContinuation> {
+  if (deps.continueSignaledWait !== undefined) return deps.continueSignaledWait(ref, run.id);
+  const continues = continuablePauseCursor(run) !== undefined;
+  return { runId: run.id, ...(await runContinuation(deps, run.id, continues)) };
 }
 
 /** Signal `wait`, the event wait `run` sits at and `ref` names. */
@@ -106,7 +112,7 @@ async function signalWait(
         action: 'signal' as const,
         runId: run.id,
         event: wait.event,
-        continuation: await deps.continueSignaledWait(ref, run.id),
+        continuation: await signalContinuation(deps, ref, run),
       },
     };
   // The store pins the exact wait, so the run changed since the read: say how.

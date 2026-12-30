@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
 import { terminateTree } from '@archon/paths/plugin-process';
 import { descriptor } from '@archon/providers/codex/descriptor';
 import { ProcessAgentProvider } from './process-provider';
@@ -12,21 +12,11 @@ function pids(directory: string): number[] {
   return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map(Number) : [];
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
-}
-
 async function expectStopped(directory: string): Promise<void> {
   const recorded = pids(directory);
   expect(recorded.length).toBeGreaterThan(0);
-  for (let i = 0; i < 100 && recorded.some(alive); i++) await Bun.sleep(10);
-  expect(recorded.filter(alive)).toEqual([]);
+  for (let i = 0; i < 100 && !recorded.every(processHasExited); i++) await Bun.sleep(10);
+  expect(recorded.filter(pid => !processHasExited(pid))).toEqual([]);
 }
 
 const modes = ['credential', 'query', 'split', 'complete'] as const;
@@ -45,7 +35,7 @@ async function cancelCredential(
   const pending = provider.checkCredential({ env, signal: abort.signal }).catch(error => error);
   for (let i = 0; i < 300 && pids(directory).length === 0; i++) await Bun.sleep(10);
   expect(pids(directory)).toHaveLength(2);
-  expect(pids(directory).every(alive)).toBe(true);
+  expect(pids(directory).some(processHasExited)).toBe(false);
   abort.abort(new Error('cancel native initialization'));
   expect(await pending).toBeInstanceOf(Error);
 }
@@ -86,13 +76,13 @@ async function cleanup(directory: string): Promise<void> {
   const recorded = pids(directory);
   if (existsSync(plugin)) {
     const pid = Number(readFileSync(plugin, 'utf8'));
-    if (alive(pid) || recorded.some(alive)) await terminateTree(pid);
+    if (!processHasExited(pid) || !recorded.every(processHasExited)) await terminateTree(pid);
   }
   // Also clean detached native groups if the ownership regression returns.
   for (let i = 0; i < recorded.length; i += 2) {
-    if (recorded.slice(i, i + 2).some(alive)) await terminateTree(recorded[i]);
+    if (!recorded.slice(i, i + 2).every(processHasExited)) await terminateTree(recorded[i]);
   }
-  for (const pid of recorded) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  for (const pid of recorded) if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
   await removeTempTree(directory);
 }
 

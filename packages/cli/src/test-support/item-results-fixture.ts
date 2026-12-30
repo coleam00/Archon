@@ -1,11 +1,12 @@
 import { expect, setDefaultTimeout } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { itemReadSchema, type ItemRun } from '@archon/workflows/item-read';
 import type { CommandOutput } from './command';
 import { type CliRoute, route, runRoute } from './cli-route';
+import { settle } from './in-process-executor';
+import { readArchonDb, writeArchonDb } from './archon-db';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -16,9 +17,13 @@ setDefaultTimeout(60_000);
 /**
  * The project and workflows the item-results specs share: a run on an item reads what an
  * earlier run on that item returned. Every command runs in this process through its CLI
- * route; `spawnCli` is for a case whose subject is the process boundary. A file that imports
- * this must start with `// @archon-test-isolated`.
+ * route, and every start runs in this process too (`in-process-executor`); `spawnCli` is for
+ * a case whose subject is the process boundary. A file that imports this must start with
+ * `// @archon-test-isolated`.
  */
+
+/** The name the fixture registers its project under. */
+export const PROJECT = 'project';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 
@@ -135,6 +140,10 @@ nodes:
     output_format: { type: object, properties: { read: {} }, required: [read] }
 `;
 
+export interface StartOutput extends CommandOutput {
+  executed: number;
+}
+
 export interface Fixture {
   /** The project checkout every run works in. */
   projectRoot: string;
@@ -153,6 +162,20 @@ export interface Fixture {
     extraEnv?: Record<string, string>,
     cwd?: string
   ) => Promise<CommandOutput>;
+  /**
+   * Start `args` (a `workflow run` with no `--project`) in the registered project `project`
+   * from `cwd`, then run the start in this process. Returns the start's output followed by its
+   * executor's, the executor's exit code and how many runs were executed: none for a start
+   * that was queued. A refused start returns the refusal.
+   */
+  attemptStart: (args: string[], project?: string, cwd?: string) => Promise<StartOutput>;
+  /**
+   * `attemptStart` in the fixture's project; returns its stdout. Throws with the start's output
+   * when it exits non-zero, or when no run started.
+   */
+  start: (args: string[]) => Promise<string>;
+  /** Register `path` as a project named `name`, as `archon project add` does. */
+  register: (path: string, name: string) => Promise<void>;
   /** Spawn the real CLI from `cwd` (the project by default), for a test whose subject is the process boundary. */
   spawnCli: (args: string[], cwd?: string) => Promise<CommandOutput>;
 }
@@ -202,6 +225,38 @@ export async function makeFixture(
       throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
     return stdout;
   };
+  const attemptStart = async (
+    args: string[],
+    project = PROJECT,
+    cwd = projectRoot
+  ): Promise<StartOutput> => {
+    // Never follow in process: nothing executes the run until `settle`.
+    const started = await attempt(
+      route.run,
+      [...args, '--project', project, '--no-follow'],
+      {},
+      cwd
+    );
+    if (started.exitCode !== 0) return { ...started, executed: 0 };
+    const ran = await settle(env, cwd);
+    return {
+      exitCode: ran.find(output => output.exitCode !== 0)?.exitCode ?? 0,
+      stdout: started.stdout + ran.map(output => output.stdout).join(''),
+      stderr: started.stderr + ran.map(output => output.stderr).join(''),
+      executed: ran.length,
+    };
+  };
+  const start = async (args: string[]): Promise<string> => {
+    const { exitCode, stdout, stderr, executed } = await attemptStart(args);
+    if (exitCode !== 0)
+      throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
+    if (executed === 0) throw new Error(`archon ${args.join(' ')} started no run: ${stdout}`);
+    return stdout;
+  };
+  const register = async (path: string, name: string): Promise<void> => {
+    await cli(route.run, ['project', 'add', '--path', path, '--name', name]);
+  };
+  await register(projectRoot, PROJECT);
   const spawnCli = async (args: string[], cwd = projectRoot): Promise<CommandOutput> => {
     const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
       cwd,
@@ -217,45 +272,40 @@ export async function makeFixture(
     ]);
     return { exitCode, stdout, stderr };
   };
-  const rows = () => {
-    const database = new Database(join(root, 'home', 'archon.db'), { readonly: true });
-    try {
-      return database
+  const rows = () =>
+    readArchonDb(join(root, 'home'), database =>
+      database
         .query<{ id: string; status: string; metadata: string }, []>(
           'SELECT id, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
         )
-        .all();
-    } finally {
-      database.close();
-    }
-  };
+        .all()
+    );
   const corruptTerminalEvent = (runId: string, data: string): void => {
-    const database = new Database(join(root, 'home', 'archon.db'));
-    try {
+    writeArchonDb(join(root, 'home'), database =>
       database
         .query(
           "UPDATE remote_agent_workflow_events SET data = ? WHERE workflow_run_id = ? AND event_type = 'workflow_completed'"
         )
-        .run(data, runId);
-    } finally {
-      database.close();
-    }
+        .run(data, runId)
+    );
   };
   return {
     projectRoot,
     home: join(root, 'home'),
     cli,
     attempt,
+    attemptStart,
+    start,
+    register,
     spawnCli,
     rows,
     corruptTerminalEvent,
   };
 }
 
+/** A start of `workflow` on item `issue-1`, for `start` or `attemptStart` to name the project. */
 export const run = (workflow: string, ...inputs: string[]): string[] => [
-  'workflow',
-  'run',
-  workflow,
+  ...['workflow', 'run', '--workflow', workflow],
   '--no-worktree',
   '--item',
   'issue-1',
@@ -422,7 +472,7 @@ export async function makeLandFixture(
     return read.exitCode === 0 ? read.stdout : null;
   };
   const land = async (...inputs: string[]) => {
-    await fixture.cli(route.run, run('land', ...inputs));
+    await fixture.start(run('land', ...inputs));
     const last = (await itemRuns(fixture)).at(-1);
     expect(last?.workflow).toBe('land');
     return (await detail(fixture, last?.id)).terminal_record.returns.value as {

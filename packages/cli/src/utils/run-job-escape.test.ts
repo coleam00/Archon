@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
@@ -11,10 +12,13 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import {
   acceptRelayConnection,
   isDetachedLaunch,
+  parseTriggerExecutorArgs,
   relayOutsideRunJob,
   RUN_JOB_ESCAPE_BUN_CONFIG_ARG,
   RUN_JOB_ESCAPE_ENV,
   serveRunJobEscape,
+  type TriggerExecutorCommand,
+  triggerExecutorArgs,
   waitForRunJobEscapeBroker,
 } from './run-job-escape';
 
@@ -51,6 +55,31 @@ function brokerPipe(): string {
     : join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-escape-'))), 'broker.sock');
 }
 
+const CLI_PATH = join(import.meta.dir, '..', 'cli.ts');
+
+/** The env a spawned CLI runs with: a scratch home, and no run identity a node would carry. */
+function cliEnv(home: string): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    ARCHON_HOME: home,
+    ARCHON_TELEMETRY_DISABLED: '1',
+    DATABASE_URL: '',
+    BUN_OPTIONS: '',
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+  };
+}
+
+/** Register `path` as the folder project `name`: a start names a registered project. */
+function addFolderProject(env: Record<string, string | undefined>, path: string, name: string) {
+  const added = Bun.spawnSync(
+    [process.execPath, CLI_PATH, 'project', 'add', '--path', path, '--folder', '--name', name],
+    { cwd: path, env, stdout: 'pipe', stderr: 'pipe' }
+  );
+  expect(added.exitCode, added.stdout.toString() + added.stderr.toString()).toBe(0);
+}
+
 describe('run job escape', () => {
   // The broker's Windows-only part is where it runs, which the Windows integration spec
   // covers. The relay itself is plain IPC, so it runs on every platform.
@@ -64,7 +93,7 @@ describe('run job escape', () => {
       const exit = await relayOutsideRunJob(
         pipe,
         {
-          argv: [...program, 'workflow', 'run', 'build', '--detach'],
+          argv: [...program, 'workflow', 'resume', '--run', 'run-id'],
           cwd: process.cwd(),
           env: { ...process.env, [RUN_JOB_ESCAPE_ENV]: pipe, ARCHON_RELAY_TEST: 'preserved' },
         },
@@ -78,7 +107,7 @@ describe('run job escape', () => {
         }
       );
       expect(exit).toBe(3);
-      // A relayed `--detach` that still carried the marker would relay itself forever.
+      // A relayed resume that still carried the marker would relay itself forever.
       expect(JSON.parse(Buffer.concat(stdout).toString())).toEqual({
         marker: null,
         cwd: process.cwd(),
@@ -90,75 +119,63 @@ describe('run job escape', () => {
     }
   });
 
-  for (const launch of [
-    ['run', 'build', '--detach'],
-    ['resume', '--run', 'run-id'],
-  ]) {
-    it(`relays detached workflow ${launch[0]} through the broker`, async () => {
-      const pipe = brokerPipe();
-      const program = stubProgram();
-      const server = await serveRunJobEscape(pipe, program);
-      try {
-        expect(
-          await relayOutsideRunJob(
-            pipe,
-            {
-              argv: [...program, 'workflow', ...launch],
-              cwd: process.cwd(),
-              env: {},
-            },
-            { stdout: async () => {}, stderr: async () => {} }
-          )
-        ).toBe(3);
-      } finally {
-        await server.close();
-      }
-    });
-  }
-
   // On Windows, Bun keeps a process's event loop alive after it spawns a detached child with
   // file stdio, so a test process that runs the broker in-process never exits and hangs its
   // test group. The real broker and CLI end through an explicit exit and are not affected.
   it.skipIf(process.platform === 'win32')(
-    'starts a trigger executor detached with its log and answers once it has started',
+    'starts each trigger executor command detached with its log and answers once it has started',
     async () => {
       // A trigger executor is another run's owner, so the broker must not tie it to the
       // relay: it answers 0 on spawn, while the stub itself exits 3.
       const pipe = brokerPipe();
       const program = stubProgram();
       const server = await serveRunJobEscape(pipe, program);
-      const log = join(
-        trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-executor-log-'))),
-        'run.log'
-      );
+      const logs = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-executor-log-')));
+      const log = join(logs, 'run.log');
       try {
-        expect(
-          await relayOutsideRunJob(
-            pipe,
-            {
-              argv: [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id'],
-              cwd: process.cwd(),
-              env: { ...process.env, [RUN_JOB_ESCAPE_ENV]: pipe, ARCHON_RELAY_TEST: 'preserved' },
-              log,
-            },
-            { stdout: async () => {}, stderr: async () => {} }
-          )
-        ).toBe(0);
-        let output = '';
-        for (let tries = 0; !output.includes('relayed') && tries < 200; tries++) {
-          await Bun.sleep(25);
-          output = existsSync(log) ? readFileSync(log, 'utf8') : '';
+        const commands: TriggerExecutorCommand[] = [
+          { kind: 'execute', requestId: 'request-id', hostId: 'host-id' },
+          // The run-end hand-off to an engine the install replaced during the run.
+          { kind: 'drain', hostId: 'host-id' },
+        ];
+        for (const command of commands) {
+          const commandLog = join(logs, `${command.kind}.log`);
+          expect(
+            await relayOutsideRunJob(
+              pipe,
+              {
+                argv: [...program, ...triggerExecutorArgs(command)],
+                cwd: process.cwd(),
+                env: {
+                  ...process.env,
+                  [RUN_JOB_ESCAPE_ENV]: pipe,
+                  ARCHON_RELAY_TEST: 'preserved',
+                },
+                log: commandLog,
+              },
+              { stdout: async () => {}, stderr: async () => {} }
+            )
+          ).toBe(0);
+          let output = '';
+          for (let tries = 0; !output.includes('relayed') && tries < 200; tries++) {
+            await Bun.sleep(25);
+            output = existsSync(commandLog) ? readFileSync(commandLog, 'utf8') : '';
+          }
+          expect(JSON.parse(output.split('\n')[0] ?? '')).toEqual({
+            marker: null,
+            cwd: process.cwd(),
+            value: 'preserved',
+          });
         }
-        expect(JSON.parse(output.split('\n')[0] ?? '')).toEqual({
-          marker: null,
-          cwd: process.cwd(),
-          value: 'preserved',
-        });
         for (const argv of [
           [...program, 'trigger', 'fire', 'request-id', '--host', 'host-id'],
           [...program, 'trigger', 'execute', 'request-id'],
           [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id', '--extra'],
-          [...program, 'workflow', 'run', 'build', '--detach'],
+          [...program, 'trigger', 'fire', '--host', 'host-id'],
+          [...program, 'trigger', 'drain', '--host', 'host-id', '--extra'],
+          [...program, 'trigger', 'drain', '--host', '-x'],
+          [...program, 'trigger', 'drain', 'host-id'],
+          [...program, 'workflow', 'resume', '--run', 'run-id'],
         ]) {
           const [command, ...args] = argv;
           if (command === undefined) throw new Error('Empty test invocation');
@@ -235,7 +252,7 @@ describe('run job escape', () => {
         relayOutsideRunJob(
           pipe,
           {
-            argv: [...program, 'workflow', 'run', 'build', '--detach'],
+            argv: [...program, 'workflow', 'resume', '--run', 'run-id'],
             cwd: process.cwd(),
             env: {},
           },
@@ -254,29 +271,27 @@ describe('run job escape', () => {
     const server = await serveRunJobEscape(pipe, program);
     const refused = [
       [process.execPath, '-e', 'process.exit(0)'],
-      ['another-executable', ...program.slice(1), 'workflow', 'run', 'build', '--detach'],
-      [process.execPath, 'another-cli.ts', 'workflow', 'run', 'build', '--detach'],
+      ['another-executable', ...program.slice(1), 'workflow', 'resume', '--run', 'run-id'],
+      [process.execPath, 'another-cli.ts', 'workflow', 'resume', '--run', 'run-id'],
       [
         process.execPath,
         '--eval',
         'process.exit(0)',
         ...program.slice(1),
         'workflow',
-        'run',
-        'build',
-        '--detach',
+        'resume',
+        '--run',
+        'run-id',
       ],
-      [...program, 'trigger', 'fire', '--detach'],
+      [...program, 'trigger', 'fire', 'request-id'],
       ...['answer', 'cancel', 'abandon', 'wake', 'unknown'].map(action => [
         ...program,
         'workflow',
         action,
         'run-id',
-        '--detach',
       ]),
-      [...program, 'workflow', 'run', 'build'],
-      [...program, 'workflow', 'run', 'build', '--', '--detach'],
-      [...program, 'workflow', 'run', 'build', 'ship --detach later'],
+      // A start drains into an executor the CLI hands to the broker itself.
+      [...program, 'workflow', 'run', '--workflow', 'build', '--project', 'p', '--no-follow'],
     ];
     try {
       for (const argv of refused) {
@@ -298,13 +313,12 @@ describe('run job escape', () => {
   it('uses the real CLI prefix by default', async () => {
     const pipe = brokerPipe();
     const server = await serveRunJobEscape(pipe);
-    const program = join(import.meta.dir, '..', 'cli.ts');
     try {
       expect(
         await relayOutsideRunJob(
           pipe,
           {
-            argv: [process.execPath, program, 'workflow', 'run', '--detach', '--help'],
+            argv: [...archonCliInvocation(), 'workflow', 'resume', '--help'],
             cwd: process.cwd(),
             env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
           },
@@ -313,7 +327,7 @@ describe('run job escape', () => {
       ).toBe(0);
       await expect(
         relayOutsideRunJob(pipe, {
-          argv: [...stubProgram(), 'workflow', 'run', 'build', '--detach'],
+          argv: [...stubProgram(), 'workflow', 'resume', '--run', 'run-id'],
           cwd: process.cwd(),
           env: {},
         })
@@ -338,14 +352,7 @@ describe('run job escape', () => {
           await relayOutsideRunJob(
             pipe,
             {
-              argv: [
-                process.execPath,
-                join(import.meta.dir, '..', 'cli.ts'),
-                'workflow',
-                'run',
-                '--detach',
-                '--help',
-              ],
+              argv: [...archonCliInvocation(), 'workflow', 'resume', '--help'],
               cwd: dir,
               env,
             },
@@ -384,46 +391,30 @@ nodes:
 `
     );
     const store = await createFileWorkflowStore({ root: join(home, 'store') });
+    const env = cliEnv(home);
+    addFolderProject(env, dir, 'hold');
     const pipe = brokerPipe();
     const server = await serveRunJobEscape(pipe);
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
     let runId: string | undefined;
     try {
-      const exit = await relayOutsideRunJob(
-        pipe,
-        {
-          argv: [
-            process.execPath,
-            join(import.meta.dir, '..', 'cli.ts'),
-            'workflow',
-            'run',
-            'hold',
-            '--folder',
-            '--detach',
-            '--json',
-          ],
-          cwd: dir,
-          env: {
-            ...process.env,
-            ARCHON_HOME: home,
-            ARCHON_TELEMETRY_DISABLED: '1',
-            DATABASE_URL: '',
-            BUN_OPTIONS: '',
-          },
-        },
-        {
-          stdout: async data => {
-            stdout.push(Buffer.from(data));
-          },
-          stderr: async data => {
-            stderr.push(Buffer.from(data));
-          },
-        }
+      // A start made inside a Windows run hands its executor to the run's broker.
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          CLI_PATH,
+          ...['workflow', 'run', '--workflow', 'hold', '--project', 'hold'],
+          ...['--no-follow', '--json'],
+        ],
+        { cwd: dir, env: { ...env, [RUN_JOB_ESCAPE_ENV]: pipe }, stdout: 'pipe', stderr: 'pipe' }
       );
+      const [exit, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
       expect(existsSync(marker)).toBe(false);
-      expect(exit, Buffer.concat(stdout).toString() + Buffer.concat(stderr).toString()).toBe(0);
-      const ack: { runId: string } = JSON.parse(Buffer.concat(stdout).toString());
+      expect(exit, stdout + stderr).toBe(0);
+      const ack: { runId: string } = JSON.parse(stdout);
       runId = ack.runId;
       const deadline = Date.now() + 15_000;
       while (!existsSync(ready) || (await probeRunOwner(runId)) !== 'answers') {
@@ -463,32 +454,17 @@ nodes:
     script: ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'done');`)}
 `
     );
+    const env = cliEnv(home);
+    addFolderProject(env, project, 'finish');
     const child = Bun.spawn(
       [
         process.execPath,
         '--config=./config.toml',
-        join(import.meta.dir, '..', 'cli.ts'),
-        'workflow',
-        'run',
-        'finish',
-        '--folder',
-        '--detach',
-        '--json',
-        '--cwd',
-        project,
+        CLI_PATH,
+        ...['workflow', 'run', '--workflow', 'finish', '--project', 'finish'],
+        ...['--no-follow', '--json', '--cwd', project],
       ],
-      {
-        cwd: dir,
-        env: {
-          ...process.env,
-          ARCHON_HOME: home,
-          ARCHON_TELEMETRY_DISABLED: '1',
-          DATABASE_URL: '',
-          BUN_OPTIONS: '',
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      }
+      { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' }
     );
     const [exit, stdout, stderr] = await Promise.all([
       child.exited,
@@ -541,14 +517,21 @@ nodes:
     expect(broker.killed).toBe(false);
   });
 
+  it('parses back every trigger executor command it renders', () => {
+    const commands: TriggerExecutorCommand[] = [
+      { kind: 'execute', requestId: 'request-id', hostId: 'host-id' },
+      { kind: 'drain', hostId: 'host-id' },
+    ];
+    for (const command of commands)
+      expect(parseTriggerExecutorArgs(triggerExecutorArgs(command))).toEqual(command);
+  });
+
   it('relays only detached launches', () => {
     // A resume always continues its run in a detached owner.
     expect(isDetachedLaunch(['workflow', 'resume', '--run', 'run-id'])).toBe(true);
-    expect(isDetachedLaunch(['workflow', 'run', 'build'])).toBe(false);
-    expect(isDetachedLaunch(['workflow', 'answer', '--ref', 'r:p', '--detach'])).toBe(false);
-    expect(isDetachedLaunch(['workflow', 'run', 'build', '--detach', '--json'])).toBe(true);
-    expect(isDetachedLaunch(['workflow', 'run', 'build', 'ship --detach later'])).toBe(false);
-    expect(isDetachedLaunch(['workflow', 'run', 'build', '--', '--detach'])).toBe(false);
-    expect(isDetachedLaunch(['trigger', 'fire', '--detach'])).toBe(false);
+    expect(isDetachedLaunch(['workflow', 'run', '--workflow', 'build', '--no-follow'])).toBe(false);
+    expect(isDetachedLaunch(['workflow', 'answer', '--ref', 'r:p'])).toBe(false);
+    expect(isDetachedLaunch(['workflow', 'run', 'resume'])).toBe(false);
+    expect(isDetachedLaunch(['trigger', 'fire', 'resume'])).toBe(false);
   });
 });

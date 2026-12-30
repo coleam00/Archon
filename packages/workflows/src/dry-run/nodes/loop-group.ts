@@ -1,5 +1,5 @@
 import { loopBodyAdmission } from '../../interaction-admission';
-import { planGraph, resolvedBodyNodes } from '../../graph-plan';
+import { planGraph } from '../../graph-plan';
 import { describeUnmetCompletion } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
@@ -35,7 +35,7 @@ export async function simulateLoopGroup(
   ctx: DryRunContext,
   iteration?: number
 ): Promise<void> {
-  const bodyNodes = resolvedBodyNodes(node.loop_group);
+  const bodyNodes = node.loop_group.nodes;
   // The executor builds the body's per-iteration context from the group's OWN resolved
   // provider and model (dag/dispatch.ts), so the body must simulate against those rather
   // than the enclosing workflow's scope. Everything the executor leaves alone — the

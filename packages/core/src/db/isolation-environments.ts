@@ -18,6 +18,7 @@ import type {
   CreateEnvironmentParams,
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { mergeMetadata } from './metadata-merge';
 import { normalizeMetadata } from './workflow-run-normalization';
 import { emptyMetadataStoredAs, observedMetadataJson } from '@archon/isolation/types';
 import {
@@ -90,11 +91,6 @@ type EnvironmentWithCodebasePath = IsolationEnvironmentRow & {
 type EnvironmentWithCodebase = EnvironmentWithCodebasePath & {
   codebase_repository_url: string | null;
 };
-
-function normalizeEnvironmentWithCodebase<T extends EnvironmentWithCodebasePath>(row: T): T {
-  assertAbsoluteDefaultCwd(row.codebase_default_cwd, row.codebase_name);
-  return normalizeEnvironmentRow(row);
-}
 
 /**
  * Get an isolation environment by UUID
@@ -404,9 +400,10 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
   const claimed = await retryPastRemovalClaim(
     () => getById(observed.id),
     async () => {
-      const result = await pool.query(
+      const result = await mergeMetadata(
+        { table: 'remote_agent_isolation_environments', id: observed.id },
         `UPDATE remote_agent_isolation_environments
-         SET metadata = ${claimMetadataSql(2)}
+         SET metadata = ${getDialect().jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'active'${predicate.sql}`,
         [
           observed.id,
@@ -418,20 +415,6 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     }
   );
   if (!claimed) throw new WorktreeRegistrationChangedError(observed.id);
-}
-
-/**
- * The removal claim's metadata write. Stored metadata that is not an object reads as {},
- * so the claim replaces it with the owner instead of merging: PostgreSQL's `||` would make
- * an array with no top-level owner, which the settle step and other writers cannot see.
- * This is the one exception to "stored metadata is not rewritten": reads never write, but
- * this claim may replace a non-object value, and a removal that fails then leaves {}. Every
- * reader already reads that value as {}, so nothing a reader sees is lost.
- */
-function claimMetadataSql(param: number): string {
-  const sqlite = getDatabaseType() === 'sqlite';
-  const isObject = sqlite ? "json_type(metadata) = 'object'" : "jsonb_typeof(metadata) = 'object'";
-  return `CASE WHEN ${isObject} THEN ${getDialect().jsonMerge('metadata', param)} ELSE $${String(param)}${sqlite ? '' : '::jsonb'} END`;
 }
 
 /** Drop this process's claim, retiring the registration in the same write when asked. */
@@ -460,7 +443,8 @@ export async function updateMetadata(
 ): Promise<void> {
   const predicate = observed ? observedRegistrationPredicate(observed, 3) : undefined;
   const write = async () => {
-    const result = await pool.query(
+    const result = await mergeMetadata(
+      { table: 'remote_agent_isolation_environments', id },
       `UPDATE remote_agent_isolation_environments
        SET metadata = ${getDialect().jsonMerge('metadata', 1)}
        WHERE id = $2${predicate ? ` AND status = 'active'${predicate.sql}` : ''}`,
@@ -499,7 +483,7 @@ export function isSettleableRunStatus(status: string): boolean {
  */
 export async function findStaleEnvironments(
   staleDays = 14
-): Promise<readonly EnvironmentWithCodebasePath[]> {
+): Promise<readonly IsolationEnvironmentRow[]> {
   const dialect = getDialect();
   // Both conditions use the same staleDays value but need separate placeholders
   const staleActivityThreshold = dialect.nowMinusDays(1);
@@ -513,10 +497,9 @@ export async function findStaleEnvironments(
     ? `AND e.created_by_platform IN (${sqlInList(params, ageBasedIds)})`
     : 'AND 1 = 0';
 
-  const result = await pool.query<EnvironmentWithCodebasePath>(
-    `SELECT e.*, c.default_cwd as codebase_default_cwd, c.name as codebase_name
+  const result = await pool.query<IsolationEnvironmentRow>(
+    `SELECT e.*
      FROM remote_agent_isolation_environments e
-     JOIN remote_agent_codebases c ON e.codebase_id = c.id
      WHERE e.status = 'active'
        AND e.created_by_platform IS NOT NULL
        ${retentionFilter}
@@ -528,32 +511,38 @@ export async function findStaleEnvironments(
        AND e.created_at < ${staleCreationThreshold}`,
     params
   );
-  return result.rows.map(normalizeEnvironmentWithCodebase);
+  return result.rows.map(normalizeEnvironmentRow);
 }
 
 /**
- * Find an active isolation environment by branch name.
- * Returns the environment row joined with its codebase's default_cwd,
- * or null if no active environment matches.
+ * The active environment on `branchName` in `codebaseId`, whichever workflow type created it,
+ * joined with its codebase's default_cwd; null when none is. A branch is checked out in one
+ * worktree at a time, so the newest active row is the one. Throws when that project's stored
+ * path is not absolute: the caller is about to use the checkout.
  */
 export async function findActiveByBranchName(
+  codebaseId: string,
   branchName: string
 ): Promise<EnvironmentWithCodebasePath | null> {
   const result = await pool.query<EnvironmentWithCodebasePath>(
     `SELECT e.*, c.default_cwd as codebase_default_cwd, c.name as codebase_name
      FROM remote_agent_isolation_environments e
      JOIN remote_agent_codebases c ON e.codebase_id = c.id
-     WHERE e.branch_name = $1 AND e.status = 'active'
+     WHERE e.codebase_id = $1 AND e.branch_name = $2 AND e.status = 'active'
      ORDER BY e.created_at DESC
      LIMIT 1`,
-    [branchName]
+    [codebaseId, branchName]
   );
   const row = result.rows[0];
-  return row ? normalizeEnvironmentWithCodebase(row) : null;
+  if (!row) return null;
+  assertAbsoluteDefaultCwd(row.codebase_default_cwd, row.codebase_name);
+  return normalizeEnvironmentRow(row);
 }
 
 /**
- * List all active environments with their codebase info (for cleanup)
+ * List all active environments with their codebase info (for listing and cleanup).
+ * `codebase_default_cwd` is as stored, so one project's relative path cannot stop a read over
+ * every project: check it with `assertAbsoluteDefaultCwd` or `defaultCwdProblem` before use.
  */
 export async function listAllActiveWithCodebase(): Promise<readonly EnvironmentWithCodebase[]> {
   const result = await pool.query<EnvironmentWithCodebase>(
@@ -563,7 +552,7 @@ export async function listAllActiveWithCodebase(): Promise<readonly EnvironmentW
      WHERE e.status = 'active'
      ORDER BY e.created_at DESC`
   );
-  return result.rows.map(normalizeEnvironmentWithCodebase);
+  return result.rows.map(normalizeEnvironmentRow);
 }
 
 /**
@@ -618,10 +607,7 @@ export async function listActiveContainerEnvironments(): Promise<
   return result.rows.map(normalizeEnvironmentRow);
 }
 
-/**
- * Create an IIsolationStore adapter from the DB query functions.
- * Used by IsolationResolver for dependency injection.
- */
+/** The IIsolationStore over the DB query functions. */
 export function createIsolationStore(): IIsolationStore {
   return {
     getById,

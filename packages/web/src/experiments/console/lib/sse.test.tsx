@@ -127,7 +127,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
 
     // The open set the page's first read already holds, then `ready`: nothing to refetch.
     await act(async () => {
-      stream.send({ type: 'attention', needs: 'answer', item: { kind: 'attention' } });
+      stream.send({ type: 'attention', needs: 'answer', item: { kind: 'ask' } });
       stream.send({ type: 'attention', needs: 'look', item: { kind: 'stopped' } });
       stream.send({ type: 'ready', cursor: 'c1' });
       await settle();
@@ -149,7 +149,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
     expect(loadAttention).toHaveBeenCalledTimes(2);
 
     await act(async () => {
-      stream.send({ type: 'attention', needs: 'answer', item: { kind: 'attention' } });
+      stream.send({ type: 'attention', needs: 'answer', item: { kind: 'ask' } });
       await settle();
     });
     expect(loadAttention).toHaveBeenCalledTimes(3);
@@ -166,7 +166,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
     // The reopened stream's replay refetches nothing more; its changes do.
     if (!reopened) throw new Error('Attention stream was not reopened');
     await act(async () => {
-      reopened.send({ type: 'attention', needs: 'answer', item: { kind: 'attention' } });
+      reopened.send({ type: 'attention', needs: 'answer', item: { kind: 'ask' } });
       reopened.send({ type: 'ready', cursor: 'c2' });
       await settle();
     });
@@ -180,7 +180,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
     // The browser's own reconnect gets the open set and `ready` again: a replay, not news.
     await act(async () => {
       reopened.reconnect();
-      reopened.send({ type: 'attention', needs: 'answer', item: { kind: 'attention' } });
+      reopened.send({ type: 'attention', needs: 'answer', item: { kind: 'ask' } });
       reopened.send({ type: 'ready', cursor: 'c3' });
       await settle();
     });
@@ -265,7 +265,7 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     labels: {},
     pausedAt: null,
   });
-  const ask = { ...entry('ask:a'), kind: 'attention', message: 'Go?', form: 'select', options: [] };
+  const ask = { ...entry('ask:a'), kind: 'ask', message: 'Go?', form: 'select', options: [] };
   const lost = {
     ...entry('lost-1'),
     kind: 'owner_lost',

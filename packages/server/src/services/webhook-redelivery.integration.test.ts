@@ -7,22 +7,33 @@
  * content, so the redelivery is the only thing that can bring the event back.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { createHmac } from 'node:crypto';
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash, createHmac } from 'node:crypto';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { sourceBells } from '@archon/core/db/source-bells';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
-import { loadWebhookSourceEntries } from '@archon/core/workflows/source-plugins';
+import {
+  loadTestSourceHost,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { getEventsPath } from '@archon/core/workflows/event-files';
+import { withdrawSameFault } from '@archon/core/workflows/withdraw-start';
+import type { WebhookSourceHostDependencies } from '@archon/core/workflows/source-plugins';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 
+const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const GITHUB_SECRET = 'redelivery-secret';
 const STANDARD_SECRET = `whsec_${Buffer.from('standard-redelivery-secret').toString('base64')}`;
@@ -41,10 +52,13 @@ beforeEach(async () => {
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
     [USER_ID]
   );
-  // A registered project, so a wake has items to look for its waits on.
+  // A registered project whose checkout has the events' repository as a remote, so a wake has
+  // items to look for its waits on.
+  execFileSync('git', ['-C', root, 'init', '-q']);
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/owner/repo.git']);
   await getDatabase().query(
     `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'project', $2, 'claude')`,
-    ['33333333-3333-4333-8333-333333333333', root]
+    [PROJECT_ID, root]
   );
 });
 
@@ -80,25 +94,35 @@ function checkBinding(overrides: Record<string, JsonValue>) {
   });
 }
 
-/** The receive host for a GitHub source with `bindings`: loading it again is the fix. */
-function github(bindings: JsonValue[]) {
-  return loadWebhookSourceEntries(
-    [
-      {
-        sourceInstanceId: 'github',
-        module: 'archon:github',
-        config: { version: 1, webhookSecretEnv: 'REDELIVERY_GITHUB', host: 'github.com', bindings },
-      },
-    ],
+/** A receive host over the install's owned files. */
+const receiveHost = (overrides: Partial<WebhookSourceHostDependencies> = {}) =>
+  loadTestSourceHost(
+    getEventsPath(),
     {
       acceptReceipt: input => store().acceptStartReceipt(input),
       isKnownUser: async id => id === USER_ID,
       hasDeliveryReceipt: (source, delivery) =>
         store().hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => store().getStartReceipt(id),
+      bells: sourceBells,
+      ...overrides,
     },
     { bundled: bundledSourcePlugins }
   );
+
+/** The receive host for a GitHub source with `bindings`: writing them again is the fix. */
+async function github(bindings: ReturnType<typeof binding>[]) {
+  await writeEventFiles([
+    {
+      sourceInstanceId: 'github',
+      module: 'archon:github',
+      config: { version: 1, webhookSecretEnv: 'REDELIVERY_GITHUB', host: 'github.com' },
+      // Nothing observes here; a source with a binding a read serves must declare it.
+      observe: { everySeconds: 180 },
+      bindings: bindings.map(binding => ({ binding })),
+    },
+  ]);
+  return receiveHost();
 }
 
 const checkRun = JSON.stringify({
@@ -159,10 +183,21 @@ async function preparationError(receiptId: string): Promise<string | undefined> 
   return row.rows[0]?.preparation_error;
 }
 
+/** The delivery a body is, whatever id GitHub sends it under. */
+const deliveryOf = (body: string): string =>
+  `payload:${createHash('sha256').update(body).digest('hex')}`;
+
+/** The reason of a check wake that looked for its wait and found none open. */
+const NO_OPEN_WAIT =
+  "no open wait 'checks' about 'build' from 'host' on item 'check-build' in github.com/owner/repo";
+
 const refusedStarts = async () =>
   (
     await listAttentionQueue(
-      attentionQueueSource(store(), { findLatestByCodebaseAndWorkingPath: async () => null })
+      attentionQueueSource(store(), {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      })
     )
   ).filter(item => 'kind' in item && item.kind === 'refused_start');
 
@@ -172,6 +207,7 @@ interface MappingCase {
   broken: Record<string, JsonValue>;
   fixed: Record<string, JsonValue>;
   reason: string;
+  fault: MappingFault;
   started: 'pending' | 'unmatched';
 }
 
@@ -182,6 +218,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { item: { field: 'check.result' } },
       fixed: {},
       reason: "Item: field 'check.result' is missing",
+      fault: { kind: 'item', field: 'check.result', problem: 'missing' },
       // Mapped now, the start is recorded for preparation.
       started: 'pending',
     },
@@ -190,6 +227,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { inputMapping: { result: { source: 'field', field: 'check.result' } } },
       fixed: { inputMapping: { name: { source: 'field', field: 'check.unit.name' } } },
       reason: "Input 'result': Required event field check.result is unavailable",
+      fault: { kind: 'input', input: 'result', field: 'check.result', problem: 'missing' },
       started: 'pending',
     },
     {
@@ -197,12 +235,13 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.result' } } },
       fixed: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } } },
       reason: "Wake: field 'check.result' is missing",
-      // Mapped now, the wake meets the open waits; with none open it starts nothing.
+      fault: { kind: 'wake', field: 'check.result', problem: 'missing' },
+      // About the commit now, the wake is left to the source's read of it.
       started: 'unmatched',
     },
   ])(
     'fixing its $what mapping and redelivering it evaluates it once',
-    async ({ broken, fixed, reason, started }) => {
+    async ({ broken, fixed, reason, fault, started }) => {
       const refusing = await github([checkBinding(broken)]);
       expect(await refusing.receive('github', delivery('d-1'))).toBe('accepted');
       const [refused] = await receipts();
@@ -210,7 +249,12 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       // The refusal names the route that works for its source.
       expect(await bindingOf(refusedId)).toEqual({
         status: 'rejected',
-        refusal: { reason: 'rejected_by_source', route: { kind: 'redeliver', deliveryId: 'd-1' } },
+        refusal: {
+          reason: 'rejected_by_source',
+          route: { kind: 'redeliver', deliveryId: 'd-1' },
+          fault,
+          problem: reason,
+        },
       });
       expect(await preparationError(refusedId)).toBe(reason);
 
@@ -223,12 +267,37 @@ describe('a GitHub delivery refused while its event was mapped', () => {
         retries_receipt_id: refusedId,
       });
       expect((await bindingOf(retry?.id ?? '')).status).toBe(started);
+      if (started === 'unmatched')
+        expect(await preparationError(retry?.id ?? '')).toBe('left_to_read');
 
       // A second redelivery after the one that evaluated it is a replay.
       expect(await fixedHost.receive('github', delivery('d-1'))).toBe('accepted');
       expect(await receipts()).toHaveLength(2);
     }
   );
+
+  test('a refused binding that does not read fails the redelivery, after its sibling is evaluated', async () => {
+    const broken = { item: { field: 'check.result' } };
+    const refusing = await github([
+      checkBinding(broken),
+      checkBinding({ ...broken, bindingId: 'other' }),
+    ]);
+    await refusing.receive('github', delivery('d-1'));
+    const [refused] = await receipts();
+    const refusedId = refused?.id ?? '';
+    // A refused binding stores no intent; one that is no JSON does not read.
+    await getDatabase().query(
+      "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1 AND binding_id = 'react'",
+      [refusedId]
+    );
+
+    const fixed = await github([checkBinding({}), checkBinding({ bindingId: 'other' })]);
+    await expect(fixed.receive('github', delivery('d-1'))).rejects.toThrow(
+      `Unreadable start binding 'react' of receipt '${refusedId}'`
+    );
+    const [, ...retries] = await receipts();
+    expect(retries).toMatchObject([{ delivery_id: `${refusedId}:other` }]);
+  });
 
   test('attention and trigger retry name the redelivery, not a retry or a fire', async () => {
     const refusing = await github([
@@ -237,7 +306,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     await refusing.receive('github', delivery('d-1'));
     const [refused] = await receipts();
     const route =
-      "fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
+      "fix what the refusal names, where a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart; then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
     const items = await refusedStarts();
     expect(items).toEqual([
       expect.objectContaining({
@@ -307,7 +376,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     await getDatabase().query('DELETE FROM remote_agent_codebases');
     const host = await github([
       checkBinding({
-        wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } },
+        wake: { workflow: 'host', wait: 'checks', about: { field: 'check.unit.name' } },
       }),
     ]);
     await host.receive('github', delivery('d-1'));
@@ -315,7 +384,11 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     const refusedId = refused?.id ?? '';
     expect(await bindingOf(refusedId)).toEqual({
       status: 'rejected',
-      refusal: { reason: 'rejected_by_source', route: { kind: 'redeliver', deliveryId: 'd-1' } },
+      refusal: {
+        reason: 'rejected_by_source',
+        route: { kind: 'redeliver', deliveryId: 'd-1' },
+        problem: expect.stringContaining('is in no registered project'),
+      },
     });
     const retried = await retryRefusedStart(createSqlWorkflowHost(), refusedId);
     expect(retried).toEqual({
@@ -327,24 +400,28 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     // The project registered, the redelivery resolves the wake again: no wait is open.
     await getDatabase().query(
       `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'project', $2, 'claude')`,
-      ['33333333-3333-4333-8333-333333333333', root]
+      [PROJECT_ID, root]
     );
     await host.receive('github', delivery('d-1'));
     await host.receive('github', delivery('d-1'));
     const all = await receipts();
     expect(all.map(entry => entry.retries_receipt_id)).toEqual([null, refusedId]);
     expect((await bindingOf(all[1]?.id ?? '')).status).toBe('unmatched');
+    expect(await preparationError(all[1]?.id ?? '')).toBe(NO_OPEN_WAIT);
   });
 
-  test('a redelivery with a different body under the same id is a conflict', async () => {
-    await (await github([checkBinding({ item: { field: 'check.result' } })])).receive(
-      'github',
-      delivery('d-1')
-    );
-    const fixed = await github([checkBinding({})]);
+  test('a delivery is its body: another body is another delivery, whatever id it comes under', async () => {
+    const host = await github([checkBinding({})]);
     const changed = JSON.stringify({ ...JSON.parse(checkRun), action: 'completed' });
-    expect(await fixed.receive('github', delivery('d-1', changed))).toBe('conflict');
-    expect(await receipts()).toHaveLength(1);
+    await host.receive('github', delivery('d-1'));
+    // Sent again as it was, under its own id and under a new one, it starts nothing more.
+    await host.receive('github', delivery('d-1'));
+    await host.receive('github', delivery('d-2'));
+    expect(await host.receive('github', delivery('d-1', changed))).toBe('accepted');
+    expect((await receipts()).map(entry => entry.delivery_id)).toEqual([
+      deliveryOf(checkRun),
+      deliveryOf(changed),
+    ]);
   });
 });
 
@@ -363,7 +440,10 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
     await fixed.receive('github', delivery('d-1'));
     const all = await receipts();
     // Only the refused binding is retried; the started one stays a replay.
-    expect(all.map(entry => entry.delivery_id)).toEqual(['d-1', `${recorded?.id}:other`]);
+    expect(all.map(entry => entry.delivery_id)).toEqual([
+      deliveryOf(checkRun),
+      `${recorded?.id}:other`,
+    ]);
   });
 
   test('one refused at preparation', async () => {
@@ -380,31 +460,20 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
 });
 
 describe('a Standard Webhooks message refused while its event was mapped', () => {
-  function standard(pointer: string) {
-    return loadWebhookSourceEntries(
-      [
-        {
-          sourceInstanceId: 'standard',
-          module: 'archon:standard-webhooks',
-          config: {
-            version: 1,
-            signingSecretEnv: 'REDELIVERY_STANDARD',
-            bindings: [binding({ inputMapping: { name: pointer } })],
-          },
-        },
-      ],
+  async function standard(pointer: string) {
+    await writeEventFiles([
       {
-        acceptReceipt: input => store().acceptStartReceipt(input),
-        isKnownUser: async id => id === USER_ID,
-        hasDeliveryReceipt: (source, id) => store().hasStartReceiptForDelivery(source, id),
-        getReceipt: id => store().getStartReceipt(id),
+        sourceInstanceId: 'standard',
+        module: 'archon:standard-webhooks',
+        config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
+        bindings: [{ binding: binding({ inputMapping: { name: pointer } }) }],
       },
-      { bundled: bundledSourcePlugins }
-    );
+    ]);
+    return receiveHost();
   }
 
-  function message(id: string) {
-    const body = JSON.stringify({ data: { name: 'build' } });
+  function message(id: string, data: Record<string, JsonValue> = { name: 'build' }) {
+    const body = JSON.stringify({ data });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const key = Buffer.from(STANDARD_SECRET.slice('whsec_'.length), 'base64');
     const signature = createHmac('sha256', key)
@@ -426,7 +495,12 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     const [refused] = await receipts();
     expect(await bindingOf(refused?.id ?? '')).toEqual({
       status: 'rejected',
-      refusal: { reason: 'rejected_by_source', route: { kind: 'resend', messageId: 'msg-1' } },
+      refusal: {
+        reason: 'rejected_by_source',
+        route: { kind: 'resend', messageId: 'msg-1' },
+        fault: { kind: 'input', input: 'name', field: '/data/missing', problem: 'missing' },
+        problem: "Input 'name': pointer /data/missing did not resolve",
+      },
     });
     const fixed = await standard('/data/name');
     expect(await fixed.receive('standard', message('msg-1'))).toBe('accepted');
@@ -434,5 +508,117 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     const all = await receipts();
     expect(all.map(entry => entry.retries_receipt_id)).toEqual([null, refused?.id]);
     expect((await bindingOf(all[1]?.id ?? '')).status).toBe('pending');
+  });
+
+  /** The entries attention lists for the project the binding launches in. */
+  const entries = async () =>
+    (await refusedStarts()).flatMap(item =>
+      item.kind === 'refused_start' && item.project?.codebaseId === PROJECT_ID ? [item] : []
+    );
+  const withdraw = (request: string) =>
+    withdrawSameFault(store(), { via: 'cli', by: null, byProof: null, fromRun: null }, request);
+  const MARKER = 'body-text-that-must-not-leak';
+
+  test('messages without the field are one entry in the project of the rule, until each is resent after the fix', async () => {
+    const broken = await standard('/data/service');
+    await broken.receive('standard', message('msg-1', { note: MARKER }));
+    const [entry] = await entries();
+    expect(entry).toMatchObject({
+      messages: { source: 'standard', count: 1 },
+      start: {
+        bindingId: 'react',
+        workflow: 'react',
+        fault: { kind: 'input', input: 'name', field: '/data/service', problem: 'missing' },
+        retryable: false,
+      },
+    });
+    const cameFirst = entry?.messages?.firstReceivedAt;
+
+    // One that fits starts its own run and answers none of the others.
+    await broken.receive('standard', message('msg-2', { note: MARKER }));
+    await broken.receive('standard', message('good', { service: 'api' }));
+    await broken.receive('standard', message('msg-3', { note: MARKER }));
+    // Sent again before the fix, a message is refused again and still counts once.
+    await broken.receive('standard', message('msg-1', { note: MARKER }));
+    const three = await entries();
+    expect(three).toMatchObject([
+      { ref: entry?.ref, messages: { count: 3, firstReceivedAt: cameFirst } },
+    ]);
+    expect((await receipts()).length).toBe(5);
+
+    const fixed = await standard('/data/note');
+    await fixed.receive('standard', message('msg-1', { note: MARKER }));
+    await fixed.receive('standard', message('msg-1', { note: MARKER }));
+    expect(await receipts()).toHaveLength(6);
+    expect(await entries()).toMatchObject([{ ref: entry?.ref, messages: { count: 2 } }]);
+  });
+
+  test('one withdrawal closes the entry; a withdrawn message sent again starts nothing, and a new one opens it', async () => {
+    const host = await standard('/data/service');
+    await host.receive('standard', message('msg-1'));
+    await host.receive('standard', message('msg-2'));
+    const [entry] = await entries();
+    expect(await withdraw(entry?.start.receiptId ?? '')).toMatchObject({ messages: 2 });
+    expect(await entries()).toEqual([]);
+    expect(await host.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await receipts()).toHaveLength(2);
+    expect(await entries()).toEqual([]);
+    await host.receive('standard', message('msg-3'));
+    expect(await entries()).toMatchObject([{ ref: entry?.ref, messages: { count: 1 } }]);
+  });
+
+  test('a message withdrawn while it is being sent again is answered as ever and starts nothing', async () => {
+    await (await standard('/data/service')).receive('standard', message('msg-1'));
+    const [refused] = await receipts();
+    await standard('/data/name');
+    // The withdrawal lands after the resend read the refusal, before it records its retry.
+    const fixed = await receiveHost({
+      getReceipt: async id => {
+        const read = await store().getStartReceipt(id);
+        await withdraw(refused?.id ?? '');
+        return read;
+      },
+    });
+    expect(await fixed.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await receipts()).toHaveLength(1);
+    expect(await entries()).toEqual([]);
+  });
+
+  test('no text of a message reaches attention or a log, also from a plugin that quotes it and names no fault', async () => {
+    const logged: string[] = [];
+    const sink = setLogSink(line => logged.push(line));
+    const previous = getLogLevel();
+    setLogLevel('trace');
+    try {
+      await (await standard('/data/service')).receive('standard', message('m', { note: MARKER }));
+      const module = join(root, 'quoting.mjs');
+      await writeFile(
+        module,
+        `export default ({ sourceInstanceId, bindings }) => ({
+          bindings: [{ bindingId: 'react', event: 'x', workflow: 'react', cwd: ${JSON.stringify(root)}, reads: [], delivered: true, unserved: 'x' }],
+          receive: async ({ body, receivedAt }) => ({ status: 'received', acceptance: {
+            receipt: { id: crypto.randomUUID(), sourceInstanceId, deliveryId: 'q-1', contentDigest: 'q', receivedAt, occurredAt: null, sourceActor: null },
+            outcome: 'unmatched', bindings: [],
+            evaluatedBindings: [{ bindingId: 'react', bindingRevision: null, status: 'rejected', reason: 'cannot use ' + body }],
+          } }),
+        });`
+      );
+      await writeEventFiles([
+        { sourceInstanceId: 'quoting', module, config: {}, bindings: [{ binding: binding({}) }] },
+      ]);
+      await (await receiveHost()).receive('quoting', message('q', { note: MARKER }));
+      const items = await refusedStarts();
+      const faults = items.flatMap(item =>
+        item.kind === 'refused_start' ? [item.start.fault?.kind] : []
+      );
+      expect(faults.sort()).toEqual(['input', 'unnamed']);
+      const shown = items.map(item => ('run' in item ? [] : attentionItemWithoutRunLines(item)));
+      expect(JSON.stringify([items, shown])).not.toContain(MARKER);
+    } finally {
+      setLogLevel(previous);
+      setLogSink(sink);
+    }
+    expect(logged).not.toEqual([]);
+    expect(logged.join('')).not.toContain(MARKER);
   });
 });

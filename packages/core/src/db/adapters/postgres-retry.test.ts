@@ -17,7 +17,7 @@ mock.module('pg', () => ({
         query: async (sql: string) => {
           if (sql === 'SELECT inventory') return statement();
           if (sql === 'ROLLBACK') await rollback();
-          return { rows: [{ current: true }], rowCount: 1 };
+          return { rows: [{ completed: true, missing: [], current: true }], rowCount: 1 };
         },
         release() {
           releases++;

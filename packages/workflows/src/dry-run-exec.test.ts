@@ -3,7 +3,7 @@ import { describe, expect, test, spyOn } from 'bun:test';
 import * as git from '@archon/git';
 import { applyRunEnvironment } from './run-preflight';
 import { existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
-import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
+import { buildExecNodeEnvironment } from './exec-environment';
 import { join, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
@@ -12,6 +12,23 @@ import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
 
 const { temporaryDirectory } = useDryRunFiles();
+
+/** What ARCHON_RUN_ENV_KEYS lists for a node without inputs. */
+const runEnvKeys = Object.keys(
+  buildExecNodeEnvironment({
+    artifactsDir: '',
+    stateDir: '',
+    logDir: '',
+    workflowId: '',
+    baseBranch: '',
+    userMessage: '',
+    loopPrevOutput: '',
+    typedArtifactsFile: '',
+    nodeOutcomesFile: '',
+    nodeExecution: null,
+    inputEnvKeys: [],
+  })
+);
 
 describe('dry-run code execution', () => {
   test('releases each node scratch before a dependent checks out the same branch', async () => {
@@ -116,7 +133,7 @@ describe('dry-run code execution', () => {
     expect(failureResult.outcome).toBe('failed');
     expect(failureResult.trace[0]).toMatchObject({
       state: 'failed',
-      reason: "Bash node 'code' failed [exit 7]: nope",
+      reason: `Bash node 'code' failed [exit 7] running '${git.resolveBashPath()}': nope`,
     });
   });
 
@@ -220,7 +237,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7]: no diagnostic output`,
+      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7] running '${runtime === 'sh' ? git.resolveBashPath() : runtime}': no diagnostic output`,
     });
   });
 
@@ -252,7 +269,7 @@ process.exit(9);`,
       });
       expect(result.outcome).toBe('failed');
       expect(result.trace[0]?.reason).toBe(
-        "Script node 'code' failed [exit 7]: no diagnostic output"
+        `Script node 'code' failed [exit 7] running '${runtime}': no diagnostic output`
       );
     }
   );
@@ -305,6 +322,54 @@ process.exit(9);`,
       execCode: true,
     });
     expect(result).toMatchObject({ outcome: 'completed', summary: '{"run":"dry-run"}' });
+  });
+
+  // On Linux (the CI test job) an env string over 128 KiB fails execve with E2BIG; this is
+  // the spawn that failed before large values were delivered by file.
+  test('a node spawns with an input over the env limit, and a literal shell read is refused', async () => {
+    const big = 'x'.repeat(200_000);
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'large-input',
+        inputs: { big: { required: true } },
+        nodes: [
+          {
+            id: 'reads',
+            runtime: 'bun',
+            script:
+              "import { emit, input } from 'archon:script';\nemit({ length: input('big').length });",
+          },
+          { id: 'literal', bash: 'echo "${#INPUTS_BIG}"' },
+        ],
+      }),
+      inputs: { big },
+      execCode: true,
+    });
+    const trace = (id: string) => result.trace.find(entry => entry.nodeId === id);
+    expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
+    expect(trace('literal')).toMatchObject({ state: 'failed' });
+    expect(trace('literal')?.reason).toContain(
+      "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
+    );
+  });
+
+  // The documented bash read, exactly as the reference and the refusal message give it.
+  test.each([5, 200_000])('a bash node reads a %i-byte input whole from its file', async size => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'file-read',
+        inputs: { plan: { required: true } },
+        nodes: [
+          {
+            id: 'read',
+            bash: 'plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"\necho "${#plan}"',
+          },
+        ],
+      }),
+      inputs: { plan: 'x'.repeat(size) },
+      execCode: true,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', summary: String(size) });
   });
 
   test.each([
@@ -395,14 +460,18 @@ process.exit(9);`,
     expect(result.trace[0]?.state).toBe('failed');
     expect(result.trace[0]?.reason).toBe(
       process.platform === 'win32'
-        ? "Script node 'code' failed [exit 1]: no diagnostic output"
-        : "Script node 'code' failed: no diagnostic output [signal SIGTERM]"
+        ? "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"
+        : "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]"
     );
   });
 
   test.each([
-    [null, 'SIGTERM', "Script node 'code' failed: no diagnostic output [signal SIGTERM]"],
-    [1, null, "Script node 'code' failed [exit 1]: no diagnostic output"],
+    [
+      null,
+      'SIGTERM',
+      "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]",
+    ],
+    [1, null, "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"],
   ] as const)('reports termination code %s and signal %s', async (code, signal, reason) => {
     const script = 'process.kill(process.pid, "SIGTERM");';
     const spawn = spyOn(git, 'execFileAsync').mockRejectedValueOnce(
@@ -518,22 +587,20 @@ process.exit(9);`,
     }
   );
 
-  test('redacts declared token inputs from failed subprocess diagnostics', async () => {
-    const secret = 'synthetic-input-credential-4353';
+  test('keeps a declared input named token readable in failed subprocess diagnostics', async () => {
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
-        name: 'input-credential',
+        name: 'input-named-token',
         inputs: { token: { required: true } },
         nodes: [{ id: 'code', bash: 'printf "%s" "$INPUTS_TOKEN"; exit 7' }],
       }),
-      inputs: { token: secret },
+      inputs: { token: 'PROJ-12' },
       execCode: true,
     });
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({ state: 'failed' });
     expect(result.trace[0]?.reason).toContain('[exit 7]');
-    expect(result.trace[0]?.reason).toContain('[REDACTED]');
-    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(result.trace[0]?.reason).toContain('PROJ-12');
   });
 
   test.each(['bash', 'script'] as const)(
@@ -586,6 +653,41 @@ process.exit(9);`,
         if (previous === undefined) delete process.env.ARCHON_DIAGNOSTIC_ACCOUNT;
         else process.env.ARCHON_DIAGNOSTIC_ACCOUNT = previous;
       }
+    }
+  );
+
+  test.each([
+    ['config', { POSTHOG_HOST: 'https://repo.test' }, {}, undefined],
+    ['stored project variables', {}, { POSTHOG_HOST: 'https://repo.test' }, undefined],
+    ['the run config', {}, {}, { envVars: { POSTHOG_HOST: 'https://repo.test' } }],
+  ])(
+    'a script reads the POSTHOG_HOST that %s sets, with telemetry off for the archon it runs',
+    async (_source, envVars, stored, layer) => {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'project-posthog',
+          nodes: [
+            {
+              id: 'code',
+              runtime: 'bun',
+              script:
+                'console.log(`${process.env.POSTHOG_HOST} ${process.env.ARCHON_TELEMETRY_PARENT_OFF}`)',
+            },
+          ],
+        }),
+        config: applyRunEnvironment(
+          {
+            assistant: undefined,
+            assistants: { claude: {}, codex: {} },
+            commands: {},
+            envVars,
+          },
+          stored,
+          layer
+        ),
+        execCode: true,
+      });
+      expect(result).toMatchObject({ outcome: 'completed', summary: 'https://repo.test 1' });
     }
   );
 
@@ -699,7 +801,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('completed');
     expect(JSON.parse(result.trace[0]?.output ?? 'null')).toEqual({
       value: 'bound value',
-      keys: [...EXEC_NODE_ENVIRONMENT_NAMES, key],
+      keys: [...runEnvKeys, key],
     });
   });
 
@@ -793,7 +895,33 @@ process.exit(9);`,
     expect(fields[3]).toContain(`${sep}dry-run-`);
     expect(fields[3]).toEndWith(`${sep}logs`);
     expect(fields[4]).toBe('');
-    expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
+    expect(JSON.parse(fields[5] ?? 'null')).toEqual(runEnvKeys);
+  });
+
+  test("exec-code keeps the operator's home whatever the project's env names", async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'project-home',
+        nodes: [
+          {
+            id: 'code',
+            bash: `printf '%s|%s|%s' "$ARCHON_HOME" "$ARCHON_DOCKER" "$WORKSPACE_PATH"`,
+          },
+        ],
+      }),
+      config: {
+        assistant: undefined,
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+        envVars: {
+          ARCHON_HOME: '/project/home',
+          ARCHON_DOCKER: 'true',
+          WORKSPACE_PATH: '/workspace',
+        },
+      },
+      execCode: true,
+    });
+    expect(result.trace[0]?.output).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
   });
 
   test('a dry run that executes nothing creates no temp directory', async () => {

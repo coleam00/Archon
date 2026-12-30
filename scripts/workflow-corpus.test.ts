@@ -12,6 +12,7 @@ import {
 import { discoverWorkflowsWithConfig } from '../packages/workflows/src/workflow-discovery';
 import {
   validateWorkflowResources,
+  workflowTargetIssues,
   type ValidationIssue,
 } from '../packages/workflows/src/validator';
 
@@ -64,14 +65,10 @@ async function validateCorpus(
       if (typeof value.name === 'string') fileByName.set(value.name, file);
     }
   }
-  const discovered = await discoverWorkflowsWithConfig(
-    cwd,
-    async () => ({
-      ...config,
-      envVars: config.env,
-    }),
-    providerRegistry
-  );
+  const discovered = await discoverWorkflowsWithConfig(cwd, async () => ({
+    ...config,
+    envVars: config.env,
+  }));
   const findings: Finding[] = discovered.errors.map(error => ({
     file:
       files.find(file => file.endsWith('/' + error.filename) || file === error.filename) ??
@@ -81,6 +78,7 @@ async function validateCorpus(
   const checkedFiles = new Set(findings.map(finding => finding.file));
   // Workflows validate independently; most of each one's cost is resource lookups
   // on disk, so they run concurrently rather than one after another.
+  const targets = workflowTargetIssues(discovered.workflows.map(entry => entry.workflow));
   const validated = await Promise.all(
     discovered.workflows.map(async ({ workflow, source }) => {
       const file = fileByName.get(workflow.name);
@@ -97,7 +95,7 @@ async function validateCorpus(
         },
         config.assistant
       );
-      return issues
+      return [...issues, ...(targets.get(workflow.name) ?? [])]
         .filter(issue => issue.level === 'error' || issue.code === 'shell_output_ref')
         .map(issue => ({ file, issue }));
     })
@@ -121,7 +119,7 @@ test(
   async () => {
     const { findings, files } = await validateCorpus(repo, 'claude');
     expect(files.length).toBeGreaterThan(0);
-    expect(files.some(file => file.startsWith('sdlc/'))).toBe(true);
+    expect(files.some(file => file.startsWith('sdlc-reference/'))).toBe(true);
     expect(findings).toEqual([]);
   },
   testTimeout(Math.max(5_000, corpusFiles.length * 200))

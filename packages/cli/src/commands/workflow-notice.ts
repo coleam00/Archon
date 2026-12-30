@@ -1,20 +1,22 @@
 /**
  * `archon workflow notice`: a node of a run says what the run did, for whoever watches
  * the attention stream at the notices level. It is valid only inside a workflow node:
- * the engine names the run and node in the node's environment, as it does for `state`.
+ * the engine names the run and node in the node's environment, as it does for `state`. In a
+ * dry run `host` holds the simulation's store, and the dry run lists what was recorded there.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliCommandHost } from '../utils/command-host';
 import { parseAttentionLabelPairs } from '@archon/workflows/attention-query';
-import { emitWorkflowNotice, WorkflowNoticeRefusedError } from '@archon/workflows/workflow-notice';
-import { readCallingNode } from '../utils/calling-node';
+import { WorkflowNoticeRefusedError } from '@archon/workflows/workflow-notice';
+import { readCallingNode, readCallingSimulation } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 async function emit(
-  host: Pick<WorkflowHost, 'deps'>,
+  host: Pick<CliCommandHost, 'deps' | 'writers'>,
   text: string,
   labels: readonly string[],
   env: NodeJS.ProcessEnv
-): Promise<Awaited<ReturnType<typeof emitWorkflowNotice>>> {
+): ReturnType<CliCommandHost['writers']['emitWorkflowNotice']> {
   const runId = env.WORKFLOW_ID;
   if (!runId)
     throw new Error(
@@ -23,7 +25,7 @@ async function emit(
   const { nodePath } = readCallingNode(runId, env);
   if ((await host.deps.store.getWorkflowRun(runId)) === null)
     throw new Error(`This install's store does not know run ${runId}.`);
-  return emitWorkflowNotice(host.deps.store, {
+  return await host.writers.emitWorkflowNotice({
     runId,
     node: nodePath,
     text,
@@ -32,18 +34,18 @@ async function emit(
 }
 
 export async function workflowNoticeCommand(
-  host: Pick<WorkflowHost, 'deps'>,
+  host: Pick<CliCommandHost, 'deps' | 'writers'>,
   text: string,
   labels: readonly string[],
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env
-): Promise<number> {
+): Promise<PlainExit> {
   try {
-    const result = await emit(host, text, labels, env);
-    if (json) await writeJsonLine({ ok: true, action: 'notice', ...result });
+    const receipt = await emit(host, text, labels, env);
+    if (json) await writeJsonLine({ ok: true, action: 'notice', ...receipt });
     else
       console.log(
-        `Notice recorded (${String(result.count)} of ${String(result.limit)} for this run).`
+        `${readCallingSimulation(env) === undefined ? 'Notice recorded' : 'Dry run: notice listed, not recorded'} (${String(receipt.count)} of ${String(receipt.limit)} for this run).`
       );
     return 0;
   } catch (error) {

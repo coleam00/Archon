@@ -453,6 +453,16 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id, provider)
       );
 
+      -- Named operator tokens, stored as the SHA-256 of the token; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        user_id TEXT,
+        expires_at TEXT
+      );
+
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,
       -- and default assistant. NON-encrypted — model names are not secrets
       -- (mirrors codebase_env_vars, not the provider-key store). One row per
@@ -470,6 +480,36 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id)
       );
 
+      -- Named AI credentials and the defaults that pick one per vendor (#6520);
+      -- see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        api_key_encrypted TEXT,
+        oauth_creds_encrypted TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(vendor, name)
+      );
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        project_key TEXT,
+        credential_name TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+        ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+        ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+        source_id TEXT PRIMARY KEY,
+        adopted_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       -- Codebases table
       CREATE TABLE IF NOT EXISTS remote_agent_codebases (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -479,6 +519,7 @@ export class SqliteAdapter implements IDatabase {
         default_branch TEXT,
         ai_assistant_type TEXT DEFAULT 'claude',
         kind TEXT NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+        storage_key TEXT,
         commands TEXT DEFAULT '{}',
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
@@ -606,6 +647,7 @@ export class SqliteAdapter implements IDatabase {
         text TEXT,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -623,6 +665,7 @@ export class SqliteAdapter implements IDatabase {
         reason TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -688,6 +731,7 @@ export class SqliteAdapter implements IDatabase {
         kind TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -695,6 +739,7 @@ export class SqliteAdapter implements IDatabase {
         ended_at TEXT,
         ended_by_declared TEXT,
         ended_by_user_id TEXT,
+        ended_by_proof TEXT,
         ended_via TEXT,
         ended_from_run_id TEXT,
         ended_from_node_path TEXT,
@@ -720,12 +765,17 @@ export class SqliteAdapter implements IDatabase {
         closed_via TEXT,
         closed_by_declared TEXT,
         closed_by_user_id TEXT,
+        closed_by_proof TEXT,
         closed_from_run_id TEXT,
         closed_from_node_path TEXT,
         replaced_by_run_id TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_asks_open ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
+      -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, by_proof TEXT, lease_ends_at TEXT NOT NULL);
+      -- Each host's attention observer lease; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (host_id TEXT PRIMARY KEY, holder TEXT NOT NULL, lease_ends_at TEXT NOT NULL, observed TEXT);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -754,10 +804,22 @@ export class SqliteAdapter implements IDatabase {
         replaced_by_run_id TEXT,
         subject_kind TEXT,
         subject_number INTEGER,
-        about_kind TEXT NOT NULL DEFAULT 'commit'
+        about_kind TEXT NOT NULL DEFAULT 'commit',
+        since_commit TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
+      -- What a delivery says to read now; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
+        source_instance_id TEXT NOT NULL,
+        repo_host TEXT NOT NULL,
+        repo_path TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ring_id TEXT NOT NULL,
+        rung_at TEXT NOT NULL,
+        PRIMARY KEY (source_instance_id, repo_host, repo_path, kind, name)
+      );
 
       CREATE TABLE IF NOT EXISTS remote_agent_state_revisions (
         project_key TEXT NOT NULL,
@@ -790,6 +852,8 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
         retries_receipt_id TEXT,
+        fired_source TEXT,
+        answer_owed INTEGER,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -813,6 +877,38 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
         PRIMARY KEY (receipt_id, binding_id)
+      );
+
+      -- The runs a refused start saw on its item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+        receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        execution_claim TEXT,
+        PRIMARY KEY (receipt_id, binding_id, run_id),
+        FOREIGN KEY (receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
+      -- An operator's grant of one more start past a start limit; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+        refusal_receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        retry_receipt_id TEXT NOT NULL,
+        limit_name TEXT NOT NULL,
+        request_id TEXT UNIQUE,
+        by_declared TEXT,
+        by_user_id TEXT,
+        by_proof TEXT,
+        via TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (refusal_receipt_id, binding_id),
+        UNIQUE (retry_receipt_id, binding_id),
+        FOREIGN KEY (retry_receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
@@ -844,6 +940,32 @@ export class SqliteAdapter implements IDatabase {
         ON remote_agent_holds(project_key) WHERE scope = 'project';
       CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
         ON remote_agent_holds(item_id) WHERE scope = 'item';
+      -- A condition on an item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        kind TEXT NOT NULL,
+        awaited_item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        pull_request TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+        ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
+      -- What the forge last said of an awaited pull request; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
+        pull_request TEXT PRIMARY KEY,
+        url TEXT,
+        state TEXT,
+        failure_kind TEXT,
+        failure TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        asks_since TEXT,
+        read_at TEXT,
+        next_read_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_item_changes_change ON remote_agent_item_changes(change);
       CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
         id TEXT PRIMARY KEY,
         scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
@@ -859,7 +981,25 @@ export class SqliteAdapter implements IDatabase {
         CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
       );
 
+      -- The engine's hold on one ended run; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+        run_id TEXT PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+        set_id TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT NOT NULL
+      );
+
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
+
+      -- Host drain outcomes; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+        host_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+        cause TEXT,
+        outcome_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+      );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
         queue_position INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1023,13 +1163,16 @@ export const sqliteDialect: SqlDialect = {
     return "datetime('now')";
   },
 
+  timestamp(at: Date): string {
+    return at.toISOString().replace('T', ' ').replace('Z', '');
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
-    // Top-level, as Postgres `||`: json_patch is RFC 7396, which recurses and deletes a
-    // null at any depth, so a stored input that resolved to null was lost (#5939).
-    // `->` copies each kept value whole; $N (not ?) lets convertPlaceholders bind each use.
+    // Top-level, as Postgres `||` (#5939); non-object values merge as {}.
+    const base = `CASE WHEN (CASE WHEN json_valid(${column}) THEN json_type(${column}) END) = 'object' THEN ${column} ELSE '{}' END`;
     const patch = `$${String(paramIndex)}`;
     return `(SELECT json_group_object(key, json(v)) FROM (
-      SELECT key, ${column} -> fullkey AS v FROM json_each(${column})
+      SELECT key, ${column} -> fullkey AS v FROM json_each(${base})
         WHERE key NOT IN (SELECT key FROM json_each(${patch}))
       UNION ALL SELECT key, ${patch} -> fullkey FROM json_each(${patch}) WHERE type <> 'null'))`;
   },

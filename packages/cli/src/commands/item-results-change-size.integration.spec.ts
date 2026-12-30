@@ -83,7 +83,7 @@ test('each run that ended at a commit shows the size of its own change over the 
   git('commit', '-q', '-m', 'base');
   const cutFrom = git('rev-parse', 'HEAD');
   const inWorktree = (workflow: string, inputs: string[], flags: string[] = []) =>
-    fixture.attempt(route.run, [
+    fixture.attemptStart([
       ...run(workflow, ...inputs).filter(arg => arg !== '--no-worktree'),
       ...flags,
     ]);
@@ -103,7 +103,7 @@ test('each run that ended at a commit shows the size of its own change over the 
   const landed = git('rev-parse', 'HEAD');
   expect((await inWorktree('merge', [], ['--adopt', String(first?.id)])).exitCode).toBe(0);
   // A run in place on release measures against release itself: nothing of its own.
-  await fixture.cli(route.run, run('review'));
+  await fixture.start(run('review'));
 
   const runs = await itemRuns(fixture);
   const built = { base: cutFrom, files: 2, added: 40, removed: 1 };

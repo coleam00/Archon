@@ -12,7 +12,7 @@ description: |
   real regression. The deliberately-failing counterpart is `e2e-fanout-allsuccess`,
   which is expected to fail — see its header.
 
-  Usage: archon workflow run e2e-joins ""
+  Usage: archon workflow run --workflow e2e-joins --project <project> --message ""
 mutates_checkout: false
 
 nodes:

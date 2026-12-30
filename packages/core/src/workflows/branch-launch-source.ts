@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { getArchonTempPath } from '@archon/paths';
 
 export async function withBranchLaunchSource<T>(
@@ -23,6 +24,7 @@ export async function withBranchLaunchSource<T>(
     await mkdir(snapshot);
     await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, commit], {
       cwd: repo,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     await execFileAsync('tar', ['-xf', archive, '-C', snapshot]);
     return await prepare(snapshot);

@@ -12,11 +12,75 @@ const CHANGE = {
 } as const;
 
 export const itemDeclarations = declareOperations({
+  itemOrder: {
+    resource: 'item',
+    action: 'order',
+    // The start runs as its binding's user, whoever orders, so only the operator or an admin may.
+    permission: 'admin',
+    readOnly: false,
+    deletes: null,
+    cli: {
+      input: {
+        url: {
+          kind: 'string',
+          required: true,
+          value: '<url>',
+          description: "The issue's or pull request's web URL; it names the project and the item",
+        },
+        priority: { kind: 'boolean', description: 'Give the item priority with the order' },
+        inputs: {
+          kind: 'pairs',
+          flag: 'input',
+          value: '<name=value>',
+          description: 'A further input the order binding accepts; repeatable',
+        },
+      },
+      noProjectScope: 'an order: its URL names the project.',
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work",
+      failure: 'Failed to order the item',
+    },
+  },
+  itemList: {
+    resource: 'item',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name|key>',
+          description: 'The project, by project id, project name or project key',
+        },
+        state: {
+          kind: 'strings',
+          value: '<state>',
+          description:
+            'Keep the items standing in this state; repeatable. Without it, every state but done and resting',
+        },
+      },
+      noProjectScope: "a list of a project's items: it names its project with --project.",
+    },
+    http: {
+      // POST: a query value is one string, and `state` is a list.
+      method: 'post',
+      summary:
+        "List a project's items, run or not, by where they stand now, most recently active first; without state, every item not done or resting",
+      failure: 'Failed to list the items',
+    },
+  },
   itemConfigSet: {
     resource: 'item',
     action: 'configSet',
     // The config decides which providers and accounts the items' runs spend.
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'config'],
@@ -54,6 +118,8 @@ export const itemDeclarations = declareOperations({
     // An end has no starter, and it changes how every reader sees an item other users' runs
     // are on.
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -70,7 +136,7 @@ export const itemDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it',
+        'End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned',
       failure: 'Failed to end the item',
     },
   },
@@ -80,6 +146,8 @@ export const itemDeclarations = declareOperations({
     // An item has no starter, so only the operator or an admin writes it, though a title is
     // only what readers see.
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...ITEM_TARGET,
@@ -103,6 +171,8 @@ export const itemDeclarations = declareOperations({
     action: 'prioritySet',
     // An item has no starter, and its priority reorders every user's queued starts.
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -115,6 +185,8 @@ export const itemDeclarations = declareOperations({
     resource: 'item',
     action: 'priorityWithdraw',
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -128,6 +200,8 @@ export const itemDeclarations = declareOperations({
     action: 'changeRecord',
     // No starter owns an item, so only the operator or an admin records its forge facts.
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: {
       input: { ...ITEM_TARGET, change: CHANGE },
       noProjectScope: ITEM_SCOPE,
@@ -143,6 +217,8 @@ export const itemDeclarations = declareOperations({
     resource: 'item',
     action: 'mergeRecord',
     permission: 'admin',
+    readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...ITEM_TARGET,
@@ -157,6 +233,12 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           value: '<sha>',
           description: 'The full merge commit, when the forge gave one',
+        },
+        branch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch the change landed on; recorded as the item's landing when it has none",
         },
       },
       noProjectScope: ITEM_SCOPE,

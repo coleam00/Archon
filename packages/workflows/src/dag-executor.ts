@@ -43,7 +43,7 @@ import { isTierName, selectModelRef } from './model-validation';
 import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
-import { RunSourceUnreadableError } from './dag/node-source';
+import { RunSourceUnreadableError, settledValuesOrThrow } from './dag/node-source';
 import {
   type RunInputs,
   type RunLayersContext,
@@ -61,6 +61,7 @@ import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
+import { RunEnding } from './dag/run-ending';
 import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
@@ -167,7 +168,8 @@ export async function executeDagWorkflow(
     'dag_workflow_starting'
   );
 
-  const runCtx = await createRunContext(options, execContext, restored, replayPlan);
+  const ending = new RunEnding(deps, workflowRun.id);
+  const runCtx = await createRunContext(options, execContext, restored, replayPlan, ending);
   const { runBudget } = runCtx;
 
   /** Log both figures when the run total and its node events disagree; never fails the run. */
@@ -356,10 +358,11 @@ export async function executeDagWorkflow(
   };
 
   /**
-   * Pause the run for the operator's request the walk stopped for. Every node it started
-   * has settled. The transition compares status and execution claim, so a cancel, an
-   * abandon or another executor that moved the row first wins; the outcome reader then
-   * reports whatever the row says. A container is suspended first, as at a wait.
+   * Pause the run for the operator's request the walk stopped for. Every node, loop
+   * round and list item it started has settled. The transition compares status and execution
+   * claim, so a cancel, an abandon or another executor that moved the row first wins; the
+   * outcome reader then reports whatever the row says. A container is suspended first, as at
+   * a wait.
    */
   const pauseForOperator = async (): Promise<void> => {
     const container =
@@ -388,15 +391,17 @@ export async function executeDagWorkflow(
     await safeSendMessage(
       platform,
       conversationId,
-      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
+      `⏸️ Paused by an operator after what was running finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
       { workflowId: workflowRun.id }
     );
   };
 
-  const pauseBoundary = new OperatorPauseBoundary(deps.store, workflowRun.id);
   let sourceUnreadable: RunSourceUnreadableError | undefined;
   try {
-    await runLayers(runCtx, pauseBoundary);
+    // Both settle before either throws: a walk that failed still records the end a node decided.
+    const [walked] = await Promise.allSettled([runLayers(runCtx)]);
+    const [ended] = await Promise.allSettled([ending.record()]);
+    settledValuesOrThrow([ended, walked], workflowRun.id);
   } catch (error) {
     const unwound = await unwindRunLayers(error);
     if (unwound === 'budget_failed') return;
@@ -420,7 +425,7 @@ export async function executeDagWorkflow(
     };
   }
   const boundary = runCtx.containerPause;
-  // A run that ended during the pass (a failure whose outcome is unknown ends it at once) is
+  // A run that ended during the pass (a node ended it, or something else did) is
   // not suspended for a pause a sibling staged: the tally sees it ended.
   if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun)))
     return finishRun({
@@ -447,7 +452,7 @@ export async function executeDagWorkflow(
     });
   }
 
-  if (pauseBoundary.reached) {
+  if (runCtx.operatorPause?.reached) {
     await pauseForOperator();
     return undefined;
   }
@@ -577,10 +582,11 @@ async function createRunContext(
   options: ExecuteDagWorkflowOptions,
   execContext: ExecutionContext,
   restored: RestoredRunState,
-  replayPlan: ReplayPlan
+  replayPlan: ReplayPlan,
+  ending: RunEnding
 ): Promise<RunLayersContext> {
+  const { deps } = ending;
   const {
-    deps,
     platform,
     conversationId,
     cwd,
@@ -626,9 +632,11 @@ async function createRunContext(
     containerPause: execContext.kind === 'container' && containerCtx ? {} : undefined,
     providerLimitDeadline: createProviderLimitDeadlineResolver(),
     toolAttention: createRunToolCallAttention({ store: deps.store, runId: workflowRun.id }),
+    ending,
     unfinishedInvocations,
     reportedChildUsage: resumeSnapshot?.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot?.unattributedChildUsagePaths,
+    operatorPause: new OperatorPauseBoundary(deps.store, workflowRun.id),
     runBudget,
     deps,
     platform,

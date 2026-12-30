@@ -9,9 +9,12 @@ import { providerFailureSchema } from '@archon/provider-contract';
 import type { NodeOutput } from './schemas/workflow-run';
 import { fanOutOutcomeSchema } from './schemas/fan-out-outcome';
 import { nodeSkipReasonSchema, skipCauseSchema } from './schemas/node-state';
+import { bodySessionCursorsSchema, namedSessionRecordSchema } from './schemas/run-wait';
 import {
   childUsageSchema,
   executionBindingSchema,
+  loopCheckpointSchema,
+  nodeCredentialSchema,
   executionSpendSchema,
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
@@ -61,10 +64,12 @@ export const serializedNodeDataSchema = z.object({
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
   failure_provider: z.string().optional(),
+  failure_credential: nodeCredentialSchema.optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
   suspend_point: z.string().optional(),
+  items_left: z.array(z.number().int().nonnegative()).optional(),
   node_output: z.string().optional(),
   node_output_truncated: z.boolean().optional(),
   node_output_original_bytes: z.number().optional(),
@@ -108,6 +113,12 @@ export const serializedNodeDataSchema = z.object({
   skills_unavailable: z.array(skillUnavailableSchema).optional(),
   /** The full provider session id; only this durable row carries it. */
   session_id: z.string().optional(),
+  /** `NodeExecutionRecord.sessionRecord`; with `session_id`, a named owner's whole cursor. */
+  session_record: namedSessionRecordSchema.optional(),
+  /** `NodeExecutionRecord.sessionExports`, keyed as the enclosing body's owner cursors are. */
+  session_exports: bodySessionCursorsSchema.optional(),
+  /** `NodeExecutionRecord.loopCheckpoint`; only this durable row carries it. */
+  loop_checkpoint: loopCheckpointSchema.optional(),
 });
 export type SerializedNodeData = z.infer<typeof serializedNodeDataSchema>;
 
@@ -329,6 +340,9 @@ function serializeExecutionData(record: NodeExecutionRecord): SerializedNodeData
     ...(record.output !== undefined ? outputFields(record.output) : {}),
     ...(record.diagnostics !== undefined ? diagnosticFields(record.diagnostics) : {}),
     ...(record.sessionId !== undefined ? { session_id: record.sessionId } : {}),
+    ...(record.sessionRecord !== undefined ? { session_record: record.sessionRecord } : {}),
+    ...(record.sessionExports !== undefined ? { session_exports: record.sessionExports } : {}),
+    ...(record.loopCheckpoint !== undefined ? { loop_checkpoint: record.loopCheckpoint } : {}),
   };
 }
 
@@ -395,11 +409,17 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
         ...(lifecycle.failureProvider !== undefined
           ? { failure_provider: lifecycle.failureProvider }
           : {}),
+        ...(lifecycle.failureCredential !== undefined
+          ? { failure_credential: lifecycle.failureCredential }
+          : {}),
       };
     case 'skipped':
       return { reason: lifecycle.reason, cause: lifecycle.cause };
     case 'suspended':
-      return { suspend_point: lifecycle.point };
+      return {
+        suspend_point: lifecycle.point,
+        ...(lifecycle.itemsLeft !== undefined ? { items_left: lifecycle.itemsLeft } : {}),
+      };
     case 'started':
     case 'completed':
       return {};

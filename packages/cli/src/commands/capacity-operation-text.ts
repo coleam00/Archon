@@ -1,20 +1,34 @@
 /**
- * How the capacity operations (`capacity list`, `capacity set`) read as CLI text. The
+ * How the capacity operations (`capacity list`, `capacity set`, `capacity release`) read as CLI text. The
  * command itself is the operator table's (`./operator-operations`).
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { drainFailureAdvice } from '../utils/install-hosts';
+import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
+import { namedId } from './queued-start-text';
 
 const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
   install_config: 'install config',
   start: 'from its starts (what they declare, or the default)',
 };
 
-/** One resource on one line: how many runs hold it of its limit, and how many wait. */
-function slotLine(slot: ResourceSlotInspection): string {
-  return `${slot.resource}: ${String(slot.holders.length)} of ${String(slot.limit)} held (${SOURCE_TEXT[slot.source]}), ${String(slot.queued.length)} queued`;
+/**
+ * One resource: how many runs hold it of its limit, how many paused runs wait for it and how many
+ * starts are queued, then each waiting run in the order they go. A waiting run keeps new starts
+ * out while it holds nothing, so it is named.
+ */
+function slotLines({ resource, limit, source, ...slot }: ResourceSlotInspection): string[] {
+  const { holders, waiters, queued } = slot;
+  const waiting =
+    waiters.length === 0 ? '' : ` ${String(waiters.length)} paused waiting to continue,`;
+  return [
+    `${resource}: ${String(holders.length)} of ${String(limit)} held (${SOURCE_TEXT[source]}),${waiting} ${String(queued.length)} queued`,
+    ...waiters.map(
+      ({ runId, workflowName, since }) =>
+        `  run ${namedId(runId, workflowName)} waits to continue, first refused ${since}`
+    ),
+  ];
 }
 
 type CapacityEntries = typeof capacityOperationEntries;
@@ -27,27 +41,28 @@ export const CAPACITY_OPERATION_TEXT: {
     text: async ({ resources }) =>
       resources.length === 0
         ? 'No resource has a slot or a number in the install config yet.'
-        : resources.map(slotLine).join('\n'),
+        : resources.flatMap(slotLines).join('\n'),
   },
   capacitySet: {
-    text: async ({ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }) => {
+    text: async result => {
+      const { resource, limit, previous, drainedHosts, slot, undrainedHosts } = result;
       const lines = [
         `Set ${resource} to ${String(limit)} runs at once in the install config (${previous === null ? 'it had no number there' : `was ${String(previous)}`}).`,
       ];
       // A failed host is in `failures`, not `drainedHosts`: its retry advice below covers it.
       if (drainedHosts.length > 0) lines.push(`Drained host(s) ${drainedHosts.join(', ')}.`);
-      else if (failures.length === 0)
-        lines.push('No trigger file on this install names a host to drain.');
       if (slot !== null) {
-        lines.push(slotLine(slot));
+        lines.push(...slotLines(slot));
         if (undrainedHosts.length > 0)
           lines.push(
             `Starts queued for host(s) ${undrainedHosts.join(', ')} wait for that host's drain.`
           );
       }
-      for (const failure of failures)
-        lines.push(drainFailureAdvice(failure, `${resource} is set to ${String(limit)}`));
+      lines.push(...queuedStartDrainLines(result, `${resource} is set to ${String(limit)}`));
       return lines.join('\n');
     },
+  },
+  capacityRelease: {
+    text: async ({ attempt }) => `Released provider attempt ${attempt}.`,
   },
 };

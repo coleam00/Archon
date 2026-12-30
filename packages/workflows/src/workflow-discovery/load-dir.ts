@@ -1,4 +1,3 @@
-import { type ProviderRegistry } from '@archon/provider-contract';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
@@ -11,7 +10,7 @@ import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
 import { packFilesAt } from '../pack-file-source';
 import type { WorkflowSourceRoots } from '../workflow-source/roots';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
-import { parseWorkflow } from '../loader';
+import { parseWorkflow, type ParseContext } from '../loader';
 import { qualifyWorkflowResources, type WorkflowResourceOwner } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import type { WorkflowFiles } from './files';
@@ -25,9 +24,7 @@ import {
 } from './pack-layout';
 
 /** What parsing a workflow file needs beyond its content. */
-export interface WorkflowParseContext {
-  providers: ProviderRegistry;
-  /** Env names the exec env-read checker treats as supplied. */
+export interface WorkflowParseContext extends ParseContext {
   configuredEnvNames: ReadonlySet<string>;
   /**
    * The roots discovery reads, when it has them. A pack inside a run's capture reads the
@@ -231,7 +228,7 @@ async function loadDirEntry(
   if (!isYamlFile(entry)) return;
 
   const content = await context.files.readFile(entryPath);
-  const result = parseWorkflow(content, entry, context.providers, context.configuredEnvNames);
+  const result = parseWorkflow(content, entry, context);
   if (!result.workflow) {
     into.errors.push(result.error);
     return;
@@ -343,13 +340,7 @@ async function loadPackWorkflowFile(
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }
-  const parsed = parseWorkflow(
-    content,
-    filename,
-    pack.providers,
-    pack.configuredEnvNames,
-    packContext
-  );
+  const parsed = parseWorkflow(content, filename, pack, packContext);
   if (!parsed.workflow) return { ...parsed.error, filename: errorFilename };
   return {
     folder,

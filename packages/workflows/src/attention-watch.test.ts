@@ -17,7 +17,7 @@ import {
   heldRunOf,
 } from './attention-queue';
 import { emitWorkflowNotice } from './workflow-notice';
-import { stalledCall } from './store-conformance/fixtures';
+import { pauseAtAttention, stalledCall } from './store-conformance/fixtures';
 import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
@@ -36,9 +36,6 @@ import {
   workflowEventCursor,
   type IWorkflowStore,
 } from './store';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const host: AttentionWatchHost = { branchOf: async () => null };
@@ -366,9 +363,16 @@ describe('watchAttentionQueue', () => {
           if (boundary === 'run' && id === a) fault();
           return store.getWorkflowRun(id);
         };
-        failing.getCodebase = async id => {
+        failing.getProjectIdentity = async id => {
           if (boundary === 'codebase') fault();
-          return { id, name: 'alpha', repository_url: null, default_cwd: '/alpha', kind: 'repo' };
+          return {
+            id,
+            name: 'alpha',
+            repository_url: null,
+            default_cwd: '/alpha',
+            storage_key: null,
+            kind: 'repo',
+          };
         };
         const stream = await watch(
           failing,
@@ -899,6 +903,25 @@ describe('watchAttentionQueue', () => {
     });
     expect(JSON.stringify(stream.lines)).not.toContain('missing remote');
     expect(JSON.stringify(stream.lines)).not.toContain('sensitive-marker');
+    await store.resumeWorkflowRun(run.id);
+    const replay = await watch(store, { after: before });
+    expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);
+    await replay.close();
+  });
+
+  test('a start refused in preflight carries its own message, including replay after resume', async () => {
+    const store = await makeStore();
+    const run = await store.createWorkflowRun({ workflow_name: 'launch', user_message: '' });
+    const before = await store.getWorkflowEventHead();
+    const stream = await watch(store);
+    await store.failWorkflowRun(run.id, 'not logged in\n\n  log in first', {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+      preflightRefusal: true,
+    });
+    const terminal = await stream.next(ofRun(run.id, 'terminal'));
+    await stream.close();
+    expect(terminal).toMatchObject({ cause: null, reason: ['not logged in', 'log in first'] });
     await store.resumeWorkflowRun(run.id);
     const replay = await watch(store, { after: before });
     expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);
@@ -1503,6 +1526,34 @@ describe('watchAttentionQueue', () => {
     expect(about(slow)).toHaveLength(1);
   });
 
+  test('a question of a cancelled run closes once its owner is gone, and one nobody cancelled stays', async () => {
+    const store = await makeStore();
+    const [cancelled, waiting] = [await running(store), await running(store)];
+    const stream = await watch(
+      store,
+      {},
+      {
+        ...host,
+        // Every owner is gone: a paused run is only watched for one when it was asked to stop.
+        ownerLoss: async () => ({ observedStatus: 'paused' }),
+      }
+    );
+    const isQuestion = (runId: string) => (line: AttentionStreamLine) =>
+      line.type === 'attention' && line.item.ref === `${runId}:ask-1`;
+    try {
+      for (const runId of [cancelled, waiting]) {
+        await pauseAtAttention(store, runId);
+        await stream.next(isQuestion(runId));
+      }
+      await store.requestRunStop(cancelled, { at: '2026-12-07T04:00:00.000Z', by: null });
+      await stream.next(line => line.type === 'resolved' && line.ref === `${cancelled}:ask-1`);
+    } finally {
+      await stream.close();
+    }
+    expect(stream.lines.some(ofRun(cancelled, 'owner_lost'))).toBe(true);
+    expect(stream.lines.some(ofRun(waiting, 'resolved'))).toBe(false);
+  });
+
   test("an unreadable run keeps its stall and does not keep another lost run's open", async () => {
     const store = await makeStore();
     const unreadable = await running(store);
@@ -1559,65 +1610,6 @@ describe('watchAttentionQueue', () => {
     }
   });
 
-  test('a paused parent is not reported while a resumed sub-run is the one to name', async () => {
-    const store = await makeStore();
-    const parent = await running(store);
-    const child = (
-      await store.createWorkflowRun({
-        workflow_name: 'alpha',
-        user_message: '',
-        parent_run_id: parent,
-      })
-    ).id;
-    await store.claimPendingWorkflowRun(child);
-    await store.failWorkflowRun(child, 'boom');
-    await store.pauseWorkflowRunForWait(
-      parent,
-      {
-        owner: 'node',
-        nodeId: 'work',
-        kind: 'children',
-        pauseId: randomUUID(),
-        waitingSince: new Date().toISOString(),
-        childRunIds: [child],
-        unspawnedItems: 0,
-      },
-      { kind: 'started', stepName: 'work' }
-    );
-    const died = Promise.withResolvers<void>();
-    let checks = 0;
-    const stream = await watch(
-      store,
-      { bookmarkIntervalMs: 0 },
-      {
-        ...host,
-        // The parent's watch, armed while the sub-run was failed, follows the resumed sub-run.
-        ownerLoss: async (runId, signal) => {
-          if (runId !== parent)
-            return new Promise(resolve => signal.addEventListener('abort', () => resolve(null)));
-          checks++;
-          await died.promise;
-          return { observedStatus: 'paused' };
-        },
-      }
-    );
-    try {
-      await stream.next(line => line.type === 'ready');
-      await store.resumeWorkflowRun(child);
-      died.resolve();
-      await emitWorkflowNotice(store, { runId: child, node: 'work', text: 'on', labels: {} });
-      await stream.next(line => line.type === 'notice');
-      expect(checks).toBe(1);
-      expect(stream.lines.some(ofRun(parent, 'owner_lost'))).toBe(false);
-      // Once the sub-run ends, the parent is the run to name again.
-      await store.completeWorkflowRun(child, { duration_ms: 1 });
-      await stream.next(ofRun(parent, 'owner_lost'));
-      expect(checks).toBe(2);
-    } finally {
-      await stream.close();
-    }
-  });
-
   test('a running row whose project cannot be read does not keep the watch from other runs', async () => {
     const store = await makeStore();
     // The scan sees nothing until all three rows exist, so it meets them in one read.
@@ -1627,10 +1619,10 @@ describe('watchAttentionQueue', () => {
       const page = await store.listWorkflowRuns(options);
       return held ? { ...page, runs: [], total: 0 } : page;
     };
-    failing.getCodebase = async id =>
+    failing.getProjectIdentity = async id =>
       id === 'unreadable'
         ? Promise.reject(new Error('database unavailable'))
-        : store.getCodebase(id);
+        : store.getProjectIdentity(id);
     const stream = await watch(
       failing,
       { bookmarkIntervalMs: 0 },
@@ -1847,7 +1839,7 @@ describe('watchAttentionQueue', () => {
       const broken = { ...page.runs[0], id: 'broken', codebase_id: 'missing' };
       return { ...page, runs: [...page.runs, broken], total: page.total + 1 };
     };
-    failing.getCodebase = () => Promise.reject(new Error('database unavailable'));
+    failing.getProjectIdentity = () => Promise.reject(new Error('database unavailable'));
     const rejected = await watchAttentionQueue(
       failing,
       {
@@ -1976,7 +1968,7 @@ test('an item no run holds is listed, read by its ref, streamed and resolved, wi
   const paused = await pausedAtAsk(store);
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,
@@ -2043,7 +2035,7 @@ test('an open ask whose row turns unreadable stays open, with one degraded line'
   const store = await makeStore();
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,
@@ -2085,7 +2077,6 @@ describe('items runs stopped', () => {
     pausedAt: '2026-11-13T00:00:00.000Z',
     stoppedIn: { runId, workflow: 'wf', outcome: null },
     summary: null,
-    checkout: null,
   });
   /**
    * A source that narrows its stops to a scope the way the queue does: the stops of the shown
@@ -2165,6 +2156,90 @@ describe('items runs stopped', () => {
       source.stops = [stop('r2')];
       await stream.next(about('stopped:r1', 'resolved'));
       expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a tick reads what commits no event only after a move', async () => {
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      // The snapshot and the first tick read; later quiet ticks do not, however long the
+      // clock runs on between them.
+      await ticks(source.scopes, 1);
+      await Bun.sleep(50);
+      setSystemTime(new Date(Date.now() + 10_000));
+      try {
+        await Bun.sleep(50);
+      } finally {
+        setSystemTime();
+      }
+      expect(source.scopes).toHaveLength(2);
+      source.stops = [];
+      const movedAt = Date.now();
+      move();
+      await stream.next(about('stopped:r1', 'resolved'));
+      // The move read it at once.
+      expect(Date.now() - movedAt).toBeLessThan(500);
+      expect(source.scopes).toHaveLength(3);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a stop its move did not name shows at the sweep, with no other move', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      // As a withdrawn restart does: the move is read by a scope that does not cover the stop.
+      source.stops = [stop('r1')];
+      move();
+      await ticks(source.scopes, 1);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      setSystemTime(new Date(start + 30_000));
+      await stream.next(about('stopped:r1', 'attention'));
+      // The sweep owes nothing, so a quiet install is not read again.
+      const read = source.scopes.length;
+      setSystemTime(new Date(start + 90_000));
+      await Bun.sleep(50);
+      expect(source.scopes).toHaveLength(read);
+    } finally {
+      await stream.close();
+      setSystemTime();
+    }
+  });
+
+  test('with an attention signal, a tick that delivers events reads their runs without a move', async () => {
+    // The move an event's commit rings can be consumed by a read that ran before the event
+    // committed; the page that delivers it must still read its run.
+    const store = await makeStore();
+    store.subscribeAttention = async () => async () => undefined;
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      const runId = await running(store);
+      source.stops = [stop(runId)];
+      await event(store, runId);
+      await stream.next(about(`stopped:${runId}`, 'attention'));
+      expect(source.scopes).toContainEqual({ shown: [], changed: [runId] });
     } finally {
       await stream.close();
     }

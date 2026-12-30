@@ -16,7 +16,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { ORPHAN_MIN_AGE_MS } from '@archon/core/services/cleanup/run-files';
 import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
 import { homeStatusCommand } from './home-status';
-import { formatBytes } from './workflow-cleanup';
+import { formatBytes } from './run-cleanup-operation-text';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -71,6 +71,8 @@ function inspection(): StoreInspection {
         throw new Error('a report never removes events');
       },
       getCodebase: async () => null,
+      getProjectByKey: async key =>
+        key === 'owner/repo' ? { id: 'cb-1', name: 'owner/renamed' } : null,
       getWorkflowRun: async runId =>
         [id(1), id(2), id(3)].includes(runId) ? ({ id: runId } as never) : null,
     },
@@ -113,19 +115,19 @@ test('prints each category with its parts, the paths it does not follow, and wha
 
   expect(await homeStatusCommand(inspection(), { json: false })).toBe(0);
   expect(err).toEqual([]);
-  expect(row('All projects', 'logs').slice(3, 6)).toEqual(row('owner/repo', 'logs').slice(3, 6));
-  expect(row('All projects', 'worktrees')[1]).not.toBe(row('owner/repo', 'worktrees')[1]);
+  expect(row('All projects', 'logs').slice(3, 6)).toEqual(row('owner/renamed', 'logs').slice(3, 6));
+  expect(row('All projects', 'worktrees')[1]).not.toBe(row('owner/renamed', 'worktrees')[1]);
   // kind, total, held, eligible, orphan, recent
-  expect(row('owner/repo', 'logs').slice(3, 6)).toEqual([
+  expect(row('owner/renamed', 'logs').slice(3, 6)).toEqual([
     formatBytes(1000),
     formatBytes(500),
     formatBytes(0),
   ]);
-  const worktrees = row('owner/repo', 'worktrees');
+  const worktrees = row('owner/renamed', 'worktrees');
   expect(worktrees[0]).toBe('worktrees');
   expect(worktrees[1]).toBe(worktrees[2]);
   expect(worktrees.slice(3, 6)).toEqual([formatBytes(0), formatBytes(0), formatBytes(0)]);
-  expect(row('owner/repo', 'source')[0]).toBe('source');
+  expect(row('owner/renamed', 'source')[0]).toBe('source');
   const text = out.join('\n');
   expect(text).toContain(join(root, 'artifacts', 'runs', id(8)));
   expect(text).toContain(relocated);
@@ -136,7 +138,7 @@ test('prints each category with its parts, the paths it does not follow, and wha
   expect(storeLine).toMatch(/\b12\b/);
   // The next pass's event count, from its dry run.
   expect(storeLine).toMatch(/\b7\b/);
-  expect(out.find(line => line.startsWith('owner/repo:'))).toMatch(/\b12\b/);
+  expect(out.find(line => line.startsWith('owner/renamed:'))).toMatch(/\b12\b/);
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
@@ -152,7 +154,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     } finally {
       await chmod(locked, 0o755);
     }
-    expect(row('owner/repo', 'logs').slice(1, 4)).toContain(formatBytes(1000));
+    expect(row('owner/renamed', 'logs').slice(1, 4)).toContain(formatBytes(1000));
     expect(err.join('\n')).toContain(join(root, 'worktrees'));
     expect(err.join('\n')).toContain('EACCES');
   }

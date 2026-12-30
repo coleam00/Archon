@@ -25,6 +25,7 @@ import {
   type ProcessOwner,
 } from '@archon/paths/process-owner';
 import {
+  OWED_START_BINDING_STATUSES,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
@@ -34,6 +35,11 @@ import { getDatabase, getDialect, pool } from './connection';
 import { toIsoTimestamp } from './timestamps';
 import { hasAnyAttentionNotice, insertWorkflowEvent } from './workflow-events';
 import { sqlInList } from './sql-in-list';
+
+/** The ledger's destination id for a tracked project. */
+export function itemTrackerDestinationId(projectKey: string): string {
+  return `tracker:${projectKey}`;
+}
 
 export type TrackerStatus = 'started' | 'terminal';
 export const TRACKER_RESULT_KEY = 'result';
@@ -213,18 +219,21 @@ export async function listTrackerItemsOwingComments(
 }
 
 /**
- * True when the end of one of `runIds` started a next stage that has no run yet: a
- * run-ended or run-failed binding matched it and is still being prepared, or its start waits in the
- * resource queue. Admission creates the run in the same write that ends both states.
+ * True when the end of one of `runIds` started a next stage that has no run yet: a run-ended
+ * or run-failed binding matched it and its start is still owed (waiting to be prepared or
+ * being prepared), or its start waits in the resource queue. Admission creates the run in the
+ * same write that ends both states.
  */
 export async function runEndStageOwed(runIds: readonly string[]): Promise<boolean> {
   if (runIds.length === 0) return false;
   const params: unknown[] = [];
+  const delivered = sqlInList(params, runIds);
+  const owed = sqlInList(params, OWED_START_BINDING_STATUSES);
   const result = await pool.query<{ source_actor: string | null }>(
     `SELECT r.source_actor FROM remote_agent_start_receipts r
-      WHERE r.outcome = 'matched' AND r.delivery_id IN (${sqlInList(params, runIds)})
+      WHERE r.outcome = 'matched' AND r.delivery_id IN (${delivered})
         AND (EXISTS (SELECT 1 FROM remote_agent_start_receipt_bindings b WHERE b.receipt_id = r.id
-              AND b.preparation_status IN ('pending', 'preparing'))
+              AND b.preparation_status IN (${owed}))
           OR EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.receipt_id = r.id
               AND q.status = 'queued'))`,
     params

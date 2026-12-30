@@ -11,12 +11,15 @@ describe('lintSteps', () => {
     expect(steps.map(step => step.args.join(' '))).toEqual([
       'bun run scripts/check-test-cleanup-drift.ts',
       'bun run scripts/check-mock-modules.ts',
+      'bun run scripts/check-cli-spec-sqlite.ts',
       'bun run scripts/check-pack-portability.ts',
       'bun run scripts/check-workflow-persistence.ts',
       'bun run scripts/check-sdk-type-drift.ts',
       'bun run scripts/check-web-api-types.ts',
       'bun run scripts/check-console-tokens.ts',
       'bun run scripts/check-openapi-receivers.ts',
+      'bun run scripts/check-operator-surface.ts',
+      'bun run scripts/check-git-exec.ts',
       'bun x biome lint --error-on-warnings .',
     ]);
   });

@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, expect, it, spyOn, test } from 'bun:test';
+import { describe, expect, it, setSystemTime, spyOn, test } from 'bun:test';
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,15 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
 import * as processTools from '@archon/paths/plugin-process';
+import * as windowsTree from '@archon/paths/windows-process-tree';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
 import { registerSecret } from '@archon/paths/credential-redaction';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
+import { forgetRunTrees, keepForRun } from './run-trees';
 import {
   buildSubprocessDockerArgs,
   execOwnedProcessGroup,
   containerCommandName,
+  endRunProcessTrees,
   isSubprocessTimeout,
   NODE_OUTPUT_MAX_BYTES,
   recordNodeProcessTrees,
@@ -64,14 +68,69 @@ posixOnly('an owned probe group reports a surviving tree even after root success
   }
 });
 
+/**
+ * The Windows process table showing `pids`: the root of the stubbed tree, or children of it.
+ * They stay for `reads` reads, always by default. Each read takes 2 s on a clock the caller
+ * restores with `setSystemTime()`, so the wait for them to leave ends without passing.
+ */
+function listsWindowsProcesses(pids: readonly number[], reads = Infinity) {
+  let read = 0;
+  return spyOn(windowsTree, 'readWindowsProcesses').mockImplementation(() => {
+    setSystemTime(new Date(Date.now() + 2000));
+    const listed = read++ < reads ? pids : [];
+    return {
+      takenAt: windowsTree.toFileTime(Date.now()),
+      rows: listed.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: null })),
+    };
+  });
+}
+
+/** What a run's end reports of a Windows node whose root exited and left process 77 listed. */
+async function endWindowsLeftover(reads?: number): Promise<{ left: string[]; read: number }> {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const child = Object.defineProperties(new childProcess.ChildProcess(), {
+    pid: { value: 424242 },
+    exitCode: { value: 0 },
+  });
+  const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+  const table = listsWindowsProcesses([77], reads);
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  const run = { runId: 'windows-leftover', nodeId: 'build' };
+  try {
+    const tree = spawnOwnedTree('mock-node', [], { stdio: ['ignore', 'pipe', 'pipe'] });
+    await keepForRun({ ...run, pgid: 424242, tree, killed: false, outputHeld: false });
+    return { left: await endRunProcessTrees(run.runId), read: table.mock.calls.length };
+  } finally {
+    forgetRunTrees(run.runId);
+    Object.defineProperty(process, 'platform', platform);
+    table.mockRestore();
+    spawn.mockRestore();
+    setSystemTime();
+  }
+}
+
+test('a Windows leftover that is only exiting is confirmed gone at the run end', async () => {
+  // Listed when the node ended and once more at the run's end, then gone.
+  expect(await endWindowsLeftover(2)).toEqual({ left: [], read: 3 });
+});
+
+test('a Windows leftover still listed after the wait is reported with its pid', async () => {
+  const { left, read } = await endWindowsLeftover();
+  expect(left).toEqual([
+    'process group 424242 of node build (its root exited, and the tree can no longer be reached: 77)',
+  ]);
+  // Read as the node ended, then more than once while the run's end waited.
+  expect(read).toBeGreaterThan(2);
+});
+
 test.each([
-  { exit: 'running', terminationFails: false },
-  { exit: 'code', terminationFails: false },
-  { exit: 'running', terminationFails: true },
-  { exit: 'code', terminationFails: true },
-  { exit: 'signal', terminationFails: false },
-  { exit: 'signal', terminationFails: true },
-])('ending Windows node trees: %j', async ({ exit, terminationFails }) => {
+  { exit: 'running', terminationFails: false, left: [] },
+  { exit: 'running', terminationFails: true, left: [424242] },
+  { exit: 'code', terminationFails: false, left: [] },
+  { exit: 'code', terminationFails: false, left: [77] },
+  { exit: 'signal', terminationFails: false, left: [] },
+  { exit: 'signal', terminationFails: false, left: [77] },
+])('ending Windows node trees: %j', async ({ exit, terminationFails, left }) => {
   const exited = exit !== 'running';
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   const child = Object.defineProperties(new childProcess.ChildProcess(), {
@@ -84,6 +143,7 @@ test.each([
   const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
+  const table = listsWindowsProcesses(left);
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   const trees = recordNodeProcessTrees();
   const run = () =>
@@ -101,22 +161,13 @@ test.each([
       child.emit('exit', child.exitCode, child.signalCode);
     }
 
+    const reason = exited
+      ? 'its root exited, and the tree can no longer be reached'
+      : 'termination failed';
+    expect(await trees.end()).toEqual(
+      left.map(pid => `process group 424242 (${reason}: ${String(pid)})`)
+    );
     if (exited) {
-      await expect(trees.end()).rejects.toThrow(
-        'could not end node process trees: 424242 (root exited before output closed; descendants may still be running)'
-      );
-    } else if (terminationFails) {
-      await expect(trees.end()).rejects.toThrow(
-        'could not end node process trees: 424242 (termination failed)'
-      );
-    } else {
-      await trees.end();
-    }
-    if (exited) {
-      expect(terminate).not.toHaveBeenCalled();
-      child.emit('close', 0, null);
-      await pending;
-      await trees.end();
       expect(terminate).not.toHaveBeenCalled();
     } else
       expect(terminate).toHaveBeenCalledWith(
@@ -130,11 +181,13 @@ test.each([
     expect(spawn).toHaveBeenCalledTimes(1);
   } finally {
     child.emit('close', 0, null);
-    await pending;
     trees.release();
+    await pending;
     Object.defineProperty(process, 'platform', platform);
+    table.mockRestore();
     terminate.mockRestore();
     spawn.mockRestore();
+    setSystemTime();
   }
 });
 
@@ -155,6 +208,7 @@ test.each([false, true])(
     const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
+    const table = listsWindowsProcesses(terminationFails ? [424242] : []);
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     const trees = recordNodeProcessTrees();
     const pending: ReturnType<typeof runSubprocess>[] = [];
@@ -173,13 +227,9 @@ test.each([false, true])(
       await pending[0];
       expect(spawn).toHaveBeenCalledTimes(2);
 
-      if (terminationFails) {
-        await expect(trees.end()).rejects.toThrow(
-          'could not end node process trees: 424242 (termination failed)'
-        );
-      } else {
-        await trees.end();
-      }
+      expect(await trees.end()).toEqual(
+        terminationFails ? ['process group 424242 (termination failed: 424242)'] : []
+      );
       expect(terminate).toHaveBeenCalledTimes(1);
       expect(terminate).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 424242 }),
@@ -187,11 +237,13 @@ test.each([false, true])(
       );
     } finally {
       for (const child of children) child.emit('close', 0, null);
-      await Promise.all(pending);
       trees.release();
+      await Promise.all(pending);
       Object.defineProperty(process, 'platform', platform);
+      table.mockRestore();
       terminate.mockRestore();
       spawn.mockRestore();
+      setSystemTime();
     }
   }
 );
@@ -205,15 +257,6 @@ function runHostBash(script: string, timeout?: number): ReturnType<typeof runSub
     env: {},
     retention: { standalone: true },
   });
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
 }
 
 async function waitUntil(label: string, check: () => boolean): Promise<void> {
@@ -239,10 +282,11 @@ posixOnly('ending recorded node trees ends the in-flight node and its descendant
     );
     const descendant = Number(readFileSync(pidFile, 'utf8'));
 
-    await trees.end();
+    expect(await trees.end()).toEqual([]);
 
+    expect(processHasExited(descendant)).toBe(true);
+    trees.release();
     expect(await settled).toBe('rejected');
-    await waitUntil('the descendant to exit', () => !processExists(descendant));
   } finally {
     trees.release();
   }
@@ -263,9 +307,10 @@ posixOnly('a node whose root exited stays endable while its job holds the output
     );
     const descendant = Number(readFileSync(pidFile, 'utf8'));
 
-    await trees.end();
+    expect(await trees.end()).toEqual([]);
 
-    await waitUntil('the descendant to exit', () => !processExists(descendant));
+    expect(processHasExited(descendant)).toBe(true);
+    trees.release();
     expect(await settled).toBe('settled');
   } finally {
     trees.release();
@@ -309,10 +354,10 @@ posixOnly('a node that completes releases its tree and leaves its job running', 
     await node;
 
     await waitUntil('the keeper to exit', () => !keeperHolds(root));
-    expect(processExists(job)).toBe(true);
+    expect(processHasExited(job)).toBe(false);
   } finally {
     trees.release();
-    if (job !== undefined && processExists(job)) process.kill(job, 'SIGKILL');
+    if (job !== undefined && !processHasExited(job)) process.kill(job, 'SIGKILL');
   }
 });
 
@@ -372,10 +417,10 @@ posixOnly('a recorded node timeout without endTreeOnTimeout ends its root only',
     );
     expect(error && isSubprocessTimeout(error)).toBe(true);
     job = Number(readFileSync(pidFile, 'utf8'));
-    expect(processExists(job)).toBe(true);
+    expect(processHasExited(job)).toBe(false);
   } finally {
     trees.release();
-    if (job !== undefined && processExists(job)) process.kill(job, 'SIGKILL');
+    if (job !== undefined && !processHasExited(job)) process.kill(job, 'SIGKILL');
   }
 });
 

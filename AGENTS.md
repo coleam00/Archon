@@ -97,7 +97,7 @@ This file is the canonical project guidance for coding agents. Keep it short, du
 
 ## Workflow-language boundary
 
-The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [`.archon/workflow-language-constitution.md`](.archon/workflow-language-constitution.md) before changing the YAML surface. Read [`.archon/workflows/sdlc/CONSTITUTION.md`](.archon/workflows/sdlc/CONSTITUTION.md) before changing the SDLC pack.
+The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [`.archon/workflow-language-constitution.md`](.archon/workflow-language-constitution.md) before changing the YAML surface. Read [`.archon/workflows/sdlc-reference/CONSTITUTION.md`](.archon/workflows/sdlc-reference/CONSTITUTION.md) before changing the SDLC reference pack.
 
 - YAML should expose only what the engine must see to govern a run: topology, gates, joins, retries, sessions, artifacts, durable waits, and reusable structure.
 - Computation belongs inside a `bash:`, `script:`, or `prompt:` node. Choosing a script instead of a prompt is an ordinary reliability and maintainability decision, not a constitutional rule.
@@ -114,7 +114,7 @@ The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [
 - Workflow execution depends on injected contracts, not on core database or adapter implementations.
 - Platform-specific parsing and authorization belong inside the owning adapter. Core receives normalized intent and identity.
 - The Web client consumes generated API types through its local API layer; it does not import server or workflow runtime packages.
-- The engine (`packages/`) and the bundled SDLC pack (`.archon/workflows`, `.archon/scripts`) don't import each other's code, in source or in tests. They meet through the workflow language, the CLI, the `archon:script` module a workflow script imports, and the provider and forge contracts.
+- The engine (`packages/`) and the bundled reference pack (`.archon/workflows`) don't import each other's code, in source or in tests. They meet through the workflow language, the CLI, the `archon:script` module a workflow script imports, and the provider and forge contracts.
 - Shared schemas are the source of truth for persisted and API shapes. Keep OpenAPI generation and runtime validation on the same schema path.
 
 ## Data and compatibility
@@ -132,7 +132,7 @@ The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [
 - `main` is the release branch and `dev` is the working base. Never commit directly to either for feature work, and never force-push `main` or `master`.
 - Preserve user changes, including untracked files. Do not use `git clean -fd`, destructive resets, or broad cleanup commands on user-owned workspaces.
 - Let git report conflicts and dirty state. Do not hide or automatically resolve a state the operator owns.
-- Hard reset is allowed only for an explicit reset mode on an Archon-owned checkout.
+- Never hard-reset a managed clone or a checkout registered in place. Bring it up to date by fast-forward.
 - Run artifacts, logs, and state belong outside the repository under the Archon workspace. Do not stage them.
 - When stopping a process, target the recorded PID or exact bound port. Never kill by a broad process-name match.
 - Keep commits and pull requests focused. Do not mix unrelated cleanup into the requested outcome.
@@ -165,16 +165,16 @@ what you changed — a thin brief is cheaper to correct before a run than after 
 ## Tests and validation
 
 - Add tests for meaningful behavior and failure modes. Do not preserve deleted features through regression-test clutter.
-- The engine tests what it owns (the workflow language, script nodes, state, waits, resume) with its own minimal fixtures, never with a pack workflow. The pack tests only its own scripts at a tool boundary and never retests the engine's behavior.
+- The engine tests what it owns (the workflow language, script nodes, state, waits, resume) with its own minimal fixtures, never with a pack workflow. The bundled reference pack tests only the rule that guards its merge; its agents' judgment is checked by outcome on real items, and its wiring by `archon validate workflows`, `archon pack bindings` and `archon trigger check`.
 - Prefer deterministic, cheap tests. Remove accidental I/O and unnecessary subprocesses before increasing timeouts.
 - A test file over 10 seconds, or heavy on memory or the network, most likely should not exist. When it guards something only a real boundary proves, mark it `// @archon-test-scheduled` so only CI's daily scheduled run runs it; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how.
-- Remove test temp trees with `removeTempTree` or `trackTempRoots`: from `@archon/paths/test-utils` in engine and `scripts/` tests, and from the pack's own `.archon/scripts/__tests__/temp-roots.ts` in pack tests.
+- Remove test temp trees with `removeTempTree` or `trackTempRoots`: from `@archon/paths/test-utils` in engine and `scripts/` tests.
 - Spawn a subprocess only when the subprocess is the subject under test. To suppress an inherited env key for a Bun child, pass it as `''`; deleting it allows `.env` loading to restore it.
 - Bun's module mocks pollute the process cache. Use the package test scripts that preserve isolation; do not run `bun test` from the repository root.
 - Run lint through `bun run lint`. Besides Biome, it runs the repository checks Biome cannot express, such as the workflow persistence boundary.
 - While building and before you push, run `bun run check:changed` against a fetched `origin/dev`. It type-checks and tests the packages your change touches plus every package that depends on them, runs lint and the ratchet, and prints what it checked and what it skipped. `--list` prints the scope without running it. For a single test file, `bun run test <path>` is enough. Do not run a repository-wide type-check or test suite yourself: when a change reaches everything, such as a lockfile or CI change, `check:changed` says so and runs it.
 - Before each commit, run `bun x biome check --write` on the files you stage and stage them again. `bun run lint` does not check formatting, and the pre-commit hook refuses a staged file Biome would change.
-- CI is the full validation. Don't run `bun run validate` to finish a change. `scripts/validate.ts` owns the check list and CI selects from it; workflow fixtures run locally only through `--only`. CI also covers what `check:changed` leaves out: generated files, package boundaries, format, the other platforms, and couplings the manifests do not declare.
+- CI is the full validation. Don't run `bun run validate` to finish a change. `scripts/validate.ts` owns the check list and CI selects from it. CI also covers what `check:changed` leaves out: generated files, package boundaries, format, the other platforms, and couplings the manifests do not declare.
 - Schema changes also need the PostgreSQL upgrade check. [`CONTRIBUTING.md`](CONTRIBUTING.md) lists it with its command.
 - For visual or runtime behavior, add direct evidence when static tests cannot prove the outcome.
 - Destructive verification, including DDL, migrations, and data writes, runs only against a scratch database you create and drop. A configured live DSN is read-only at most; when only a live resource exists, stop and surface it to the operator.
@@ -199,5 +199,5 @@ Do not expand this file with copied reference material. Use the owning source:
 - Engineering craft and review values: [`.archon/engineering.md`](.archon/engineering.md)
 - CLI: [`packages/docs-web/src/content/docs/reference/cli.md`](packages/docs-web/src/content/docs/reference/cli.md) and `archon --help`
 - Workflow authoring: [`packages/docs-web/src/content/docs/reference/workflow-language.md`](packages/docs-web/src/content/docs/reference/workflow-language.md) and workflow schemas
-- Database behavior: [`packages/docs-web/src/content/docs/reference/database.md`](packages/docs-web/src/content/docs/reference/database.md), migrations, and adapter tests
+- Database behavior: [`packages/docs-web/src/content/docs/contributing/database.md`](packages/docs-web/src/content/docs/contributing/database.md), migrations, and adapter tests
 - Available commands and generated-file checks: root and package `package.json` scripts

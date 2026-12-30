@@ -22,14 +22,15 @@ import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { maintainedDescriptors } from '@archon/providers';
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const { receiptPath, scanReceipts } = await import('@archon/plugin-manifest/store');
 const { providerCommand } = await import('./provider');
 const { pluginCommand } = await import('./plugin');
 const { installBinaryPlugin } = await import('./plugin-binary');
-const { parsePluginRef } = await import('./plugin-source');
+const { replacePlugin } = await import('./plugin-install');
+const { parsePluginRef } = await import('@archon/core/plugins/source');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());
@@ -301,6 +302,20 @@ integration.each([2, 4])(
     await assertUpgraded(env, 'claude');
   },
   testTimeout(15_000)
+);
+
+// Only an added provider is reported as an install; `archon update` replaces installed ones.
+integration(
+  'replacing a provider counts as adding it only when no receipt was there, readable or old',
+  async () => {
+    const claude = `${maintainedProviderPluginId('claude')}@${tag}`;
+    const fresh = await environment([]);
+    expect((await replacePlugin(claude, fresh)).added).toBe(true);
+    expect((await replacePlugin(claude, fresh)).added).toBe(false);
+    const old = await environment(['claude']);
+    expect((await replacePlugin(claude, old)).added).toBe(false);
+  },
+  testTimeout(30_000)
 );
 
 integration.each(['provider add', 'plugin update'] as const)(

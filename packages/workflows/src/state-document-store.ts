@@ -539,4 +539,6 @@ export interface IStateDocumentStore {
   /** The latest revision of every live document, values included, ordered by name. */
   getStateDocuments(scope: StateScope, options?: { prefix?: string }): Promise<StateRevision[]>;
   pruneStateRevisions(olderThanDays: number): Promise<{ count: number }>;
+  /** How many revisions `pruneStateRevisions(olderThanDays)` would remove now; reads only. */
+  countPrunableStateRevisions(olderThanDays: number): Promise<{ count: number }>;
 }

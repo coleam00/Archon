@@ -6,7 +6,6 @@
  */
 import { makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import { lstat, mkdir, realpath, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
@@ -39,12 +38,7 @@ afterEach(async () => {
 async function launch(store: InMemoryStore): Promise<{ root: string; key: string | undefined }> {
   const deps = makeDeps(store);
   const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    providerRegistry,
-    prepared.roots
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, prepared.roots);
   const echo = workflows.find(w => w.workflow.name === 'echo')?.workflow;
   if (echo === undefined) throw new Error('echo not discovered from the capture');
   const result = await executeWorkflow(

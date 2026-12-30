@@ -1,10 +1,10 @@
 import {
   answeredPauseContinuation,
   continuablePause,
+  continuableSourceRelease,
   isContainerRun,
   pendingScheduledResume,
   pendingWorkflowWaitDeadline,
-  readSourceRelease,
   type SourceRelease,
   type WorkflowRun,
 } from '../schemas/workflow-run';
@@ -17,7 +17,7 @@ export type WorkflowResumeCursor =
   | { kind: 'quota'; attempt: number; resumeAt: string }
   /** An answered attention wait (`answeredPauseContinuation`). */
   | { kind: 'answered'; nodeId: string; pauseId: string }
-  /** A run released after a host-local source read failure (`readSourceRelease`). */
+  /** A run released after a host-local source read failure (`continuableSourceRelease`). */
   | ({ kind: 'source' } & Omit<SourceRelease, 'path'>);
 
 declare const runOwnerLeaseBrand: unique symbol;
@@ -105,7 +105,11 @@ export function requireOwnerlessLease(id: string, cursor: ResumeClaimCursor | un
   }
 }
 
-/** How long an unaccepted continuation, or a run released for unreadable source, waits before the next claim. */
+/**
+ * How long an unaccepted continuation, or a run released for unreadable source, waits before the
+ * next claim. One refused because its slot is full waits for the slot instead
+ * (`IWorkflowStore.listDueWorkflowContinuations`).
+ */
 export const CONTINUATION_RETRY_MS = 60_000;
 
 /**
@@ -135,9 +139,8 @@ export function resumeCursorMatches(
       return answered?.nodeId === cursor.nodeId && answered.pauseId === cursor.pauseId;
     }
     case 'source': {
-      const release = readSourceRelease(run.metadata);
+      const release = continuableSourceRelease(run);
       return (
-        run.status === 'paused' &&
         release?.nodeId === cursor.nodeId &&
         release.releasedAt === cursor.releasedAt &&
         release.releaseId === cursor.releaseId

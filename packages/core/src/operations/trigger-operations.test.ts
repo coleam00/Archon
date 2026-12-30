@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { TriggerRetryDeps } from './trigger-operations';
+import type { TriggerRetryDeps } from './trigger-retry';
 
 const SECRET = 'ghp_retrysecret0123456789abcdefABCDEF';
 // An untyped error, as a failed fetch throws it, whose text holds a credential.
@@ -30,17 +30,21 @@ beforeAll(async () => {
   // Loaded only now, so the database they open is the scratch home's.
   const { createWorkflowDeps, createWorkflowStore } = await import('../workflows/store-adapter');
   const { createWorkflowHostStore } = await import('../workflows/sql-host');
-  const { triggerRetryDeps } = await import('./trigger-operations');
+  const { triggerRetryDeps } = await import('./trigger-retry');
   store = createWorkflowStore();
   // Stands in for a surface whose preparation of the retried start failed, as the CLI's
   // `startWrittenStarts` records it: the binding is refused at the launch stage.
   const started = async (written: readonly SourceReceiptAcceptance[]): Promise<void> => {
     for (const { receipt } of written) await failLaunchPreparation(receipt.id);
   };
-  deps = triggerRetryDeps(
-    { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
-    started
-  );
+  deps = {
+    ...triggerRetryDeps(
+      { deps: { ...createWorkflowDeps(), store }, records: createWorkflowHostStore() },
+      started
+    ),
+    hostWaking: 'wakes_none',
+    drainsHost: () => false,
+  };
 });
 
 afterAll(async () => {
@@ -59,7 +63,6 @@ async function failLaunchPreparation(receiptId: string): Promise<void> {
     throw new Error('the start was not claimed');
   await store.failStartBindingPreparation({
     ...identity,
-    retryable: false,
     error: preparationStageFailure('launch_preparation'),
     ...preparationRefusal(failure, 'launch_preparation'),
   });
@@ -110,7 +113,7 @@ test('a retry its preparation refuses again names what failed, masked as trigger
 
   const outcome = await invokeOperation(
     triggerOperationEntries.triggerRetry,
-    { ...deps, roleOf: async () => undefined },
+    { ...deps, userOf: async () => null },
     { receipt: refusedId },
     { kind: 'operator' },
     'test'

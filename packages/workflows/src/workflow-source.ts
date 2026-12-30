@@ -33,7 +33,7 @@
  * still change shape across a resume. Bundled content is selected by the same inventory
  * in source and binary builds, then written into the run's capture so an engine upgrade
  * cannot replace its executable source. Installed workflow packs are copied too, each at
- * the commit its receipt records, so `archon plugin update` or `remove` affects only
+ * the revision its receipt records, so `archon plugin update` or `remove` affects only
  * runs that start afterwards.
  *
  * Runtime `workflow:` children are deliberately NOT part of the closure. A child is not a
@@ -76,6 +76,7 @@ export {
   capturedSourceReadGuard,
   isSourceReadFailure,
   isSystemError,
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
 } from './workflow-source/integrity';
@@ -86,13 +87,15 @@ export {
   sourcePackFolder,
   type SourcePackFolder,
 } from './workflow-source/source-pack';
+export { PACK_SETTINGS_DIR } from './pack-key';
 export { captureWorkflowSource } from './workflow-source/capture';
 export {
+  assertWithdrawable,
   publishCapture,
   unreferencedEntries,
   withdrawUnreferencedEntries,
 } from './workflow-source/store';
-export { projectSourceDirs } from './workflow-source/tree';
+export { PROJECT_CONFIG_FILE, projectDefinitionPaths } from './workflow-source/tree';
 export {
   changedPaths,
   commitView,
@@ -106,13 +109,20 @@ export {
 } from './workflow-source/definition-views';
 export {
   assertWorkflowSourceIntegrity,
+  baseRefName,
+  frozenPackSettingsSource,
   loadWorkflowSource,
+  preparedPackSettings,
   preparedSourceConfigRoot,
+  recordedPackSettings,
+  recordedSourceGone,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
+  runPackSettings,
   runProjectConfigRoot,
   resolveRecordedRunSource,
   resolveRunSourceCapture,
   RunFilesRetiredError,
+  type FrozenPackSettings,
 } from './workflow-source/load';

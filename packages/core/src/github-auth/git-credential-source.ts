@@ -16,13 +16,12 @@
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { parseOwnerRepo } from '@archon/paths/archon-paths';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { type GitHubHost, resolveGitHubHost } from '@archon/git';
 import { githubAppProject } from '@archon/workflows/run-credential-env';
 import {
   type GitHubTokenProject,
   ENGINE_GIT_CREDENTIAL_HOLDER,
-  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   formatGitCredential,
   gitCredentialMatches,

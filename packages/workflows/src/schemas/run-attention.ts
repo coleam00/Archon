@@ -4,7 +4,8 @@
 import { z } from 'zod';
 import { readChildBlock } from './child-block';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
-import { isContainerRun, readSourceRelease } from './run-metadata';
+import { isContainerRun, readSourceRelease, type SourceRelease } from './run-metadata';
+import { runStopRequest } from './run-stop-request';
 import { readContinuationGiveUp } from './continuation-give-up';
 import { runItemRef } from './run-item-ref';
 import {
@@ -121,6 +122,8 @@ const nonTerminalRunAttentionSchemas = [
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
     other: z.literal(true).optional(),
     recommendation: attentionRecommendationSchema.optional(),
+    /** When the engine answers it `expired`, if nobody has. */
+    deadline: z.string().datetime().optional(),
   }),
   z.object({
     kind: z.literal('usage_limit'),
@@ -163,7 +166,8 @@ export const runAttentionSchema = createRunAttentionSchema(z.date());
  *
  * `runAttention` returns null for ordinary progress without an advisory, including
  * an answered attention wait awaiting its continuation, a `wait:` node whose timer or
- * event has not fired, and a run an operator paused.
+ * event has not fired, a run an operator paused, and a run asked to stop (`runStopRequest`):
+ * it takes no answer and only its executor, or an abandon, ends it.
  * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
  * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
  *
@@ -238,6 +242,7 @@ export function runAttention(run: RunAttentionInput, now = Date.now()): RunAtten
   if (isTerminalRunStatus(run.status)) {
     return { kind: 'terminal', runId: run.id, status: run.status, at: run.completed_at ?? null };
   }
+  if (runStopRequest(run) !== undefined) return null;
   if (run.status === 'running') return runningAttention(run, now);
   if (run.status !== 'paused') return null;
   return pausedAttention(run);
@@ -385,6 +390,7 @@ export function openAttention(
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
     ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
+    ...(wait.deadlineAt !== undefined ? { deadline: wait.deadlineAt } : {}),
   };
 }
 
@@ -440,23 +446,29 @@ export interface PauseContinuation {
 
 /**
  * The attention wait a paused run sits at, if the continuation host continues it once it
- * is answered. `answered` says whether that has happened. This is the one place that
+ * is answered. `answered` says whether that has happened, and `deadlineAt` when the engine
+ * answers it by itself, if it has a deadline. This is the one place that
  * decides which answerable pauses the engine continues by itself.
  *
- * Excluded: any container run (the host cannot resume one), a run released for its source
- * or paused by an operator (its wait is history, `pauseContextsAreHistory`), and a wait
+ * Excluded: any container run (the host cannot resume one), a run released for its source,
+ * paused by an operator or asked to stop (its wait is history, `pauseContextsAreHistory`), and a wait
  * from before `pauseId` existed (no identity to claim against). Time and event waits
  * continue on their deadline instead (`pendingWorkflowWaitDeadline`).
  */
 export function continuablePause(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
-): (PauseContinuation & { answered: boolean }) | undefined {
+): (PauseContinuation & { answered: boolean; deadlineAt?: string }) | undefined {
   if (run.status !== 'paused' || isContainerRun(run) || pauseContextsAreHistory(run))
     return undefined;
   const wait = run.metadata.wait;
   if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || wait.pauseId === undefined)
     return undefined;
-  return { nodeId: wait.nodeId, pauseId: wait.pauseId, answered: wait.answer !== undefined };
+  return {
+    nodeId: wait.nodeId,
+    pauseId: wait.pauseId,
+    answered: wait.answer !== undefined,
+    ...(wait.deadlineAt !== undefined ? { deadlineAt: wait.deadlineAt } : {}),
+  };
 }
 
 /**
@@ -469,4 +481,33 @@ export function answeredPauseContinuation(
 ): PauseContinuation | undefined {
   const pause = continuablePause(run);
   return pause?.answered === true ? { nodeId: pause.nodeId, pauseId: pause.pauseId } : undefined;
+}
+
+/**
+ * The unanswered question a paused run sits at whose deadline has passed, if any: a wake
+ * pass records its expiry (`expiredAttentionWait`) and then continues the run as an answered one.
+ */
+export function overduePause(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  now: Date
+): PauseContinuation | undefined {
+  const pause = continuablePause(run);
+  return pause?.answered === false &&
+    pause.deadlineAt !== undefined &&
+    Date.parse(pause.deadlineAt) <= now.getTime()
+    ? { nodeId: pause.nodeId, pauseId: pause.pauseId }
+    : undefined;
+}
+
+/**
+ * The source release of a paused run a continuation host claims by itself, if it has one.
+ * Excluded: any container run, which is only resumed by hand, and a run asked to stop, whose
+ * resume would undo the cancel.
+ */
+export function continuableSourceRelease(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): SourceRelease | undefined {
+  if (run.status !== 'paused' || isContainerRun(run) || runStopRequest(run) !== undefined)
+    return undefined;
+  return readSourceRelease(run.metadata);
 }

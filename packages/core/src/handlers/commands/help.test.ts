@@ -5,13 +5,7 @@ import { WORKFLOW_SUBCOMMANDS } from './workflow';
 import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS } from './removed';
 import { helpCommand } from './help';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import {
-  operator,
-  mockGetCodebaseCommands,
-  restoreSpies,
-  baseConversation,
-  resetCommandHandlerMocks,
-} from './test-harness';
+import { operator, restoreSpies, baseConversation, resetCommandHandlerMocks } from './test-harness';
 
 describe('CommandHandler', () => {
   beforeEach(resetCommandHandlerMocks);
@@ -42,6 +36,10 @@ describe('CommandHandler', () => {
         }
         expect(message).toContain('`archon workflow cancel --run <run-id>`');
         expect(message).toContain('`archon isolation list`');
+        // A command that takes the conversation's id names this conversation's.
+        expect(message).toContain(
+          '`archon workflow reset-sessions --workflow <name> --scope conv-123`'
+        );
         expect(message).toContain('Web UI');
       });
 
@@ -66,7 +64,7 @@ describe('CommandHandler', () => {
           '`/workflow list` or `/workflow ls`',
           '`/workflow reload`',
           '`/workflow run <name> [message]`',
-          '`/register-project <name> <path>`',
+          '`/remove-project <id|name>`',
           '`/init`',
           '`/commands`',
         ]) {
@@ -82,15 +80,27 @@ describe('CommandHandler', () => {
           CLI_WORKFLOW_SURFACE
         );
 
-        expect(message).toContain('`/workflow reset-sessions <workflow-name> [<node-id>]`');
         expect(message).toContain('`/workflow reload`');
         expect(message).toContain('`/workflow list` or `/workflow ls`');
+      });
+
+      test('in CLI chat, says how to choose the project instead of offering /setproject', async () => {
+        const { message } = await handleCommand(
+          baseConversation,
+          '/help',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
+
+        expect(message).not.toContain('/setproject');
+        expect(message).toContain(`**Projects**\n- ${CLI_WORKFLOW_SURFACE.projectChoice}\n`);
       });
 
       test('shows a command in the workflows group under its own name', () => {
         const { message } = helpCommand(
           { formatWorkflowChatCommand: c => `/archon-workflow ${c}` },
-          [{ name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' }]
+          [{ name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' }],
+          'conv-123'
         );
 
         expect(message).toContain('`/workflow-catalog <name>` — Browse');
@@ -102,40 +112,6 @@ describe('CommandHandler', () => {
         const result = await handleCommand(baseConversation, '/commands', operator);
         expect(result.success).toBe(false);
         expect(result.message).toContain('No codebase');
-      });
-
-      test('should list registered commands', async () => {
-        const conversation = { ...baseConversation, codebase_id: 'cb-123' };
-        mockGetCodebaseCommands.mockResolvedValue({
-          plan: { path: '.claude/commands/plan.md', description: 'Plan command' },
-          execute: { path: '.claude/commands/execute.md', description: 'Execute command' },
-        });
-
-        const result = await handleCommand(conversation, '/commands', operator);
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('plan');
-        expect(result.message).toContain('execute');
-      });
-
-      test('should show message when no commands registered', async () => {
-        const conversation = { ...baseConversation, codebase_id: 'cb-123' };
-        mockGetCodebaseCommands.mockResolvedValue({});
-
-        const result = await handleCommand(conversation, '/commands', operator);
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('No commands registered');
-      });
-
-      test('should handle commands as JSON string from SQLite', async () => {
-        const conversation = { ...baseConversation, codebase_id: 'cb-123' };
-        mockGetCodebaseCommands.mockResolvedValue({
-          plan: { path: '.claude/commands/plan.md', description: 'Plan command' },
-        });
-
-        const result = await handleCommand(conversation, '/commands', operator);
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('plan');
-        expect(result.message).not.toContain('undefined');
       });
     });
   });

@@ -16,6 +16,7 @@
 import type { StoppedLimit } from '@archon/workflows/schemas/run-metadata';
 import { z } from 'zod';
 import type { ItemStartLimits } from '@archon/workflows/resource-start-store';
+import { refusalStandingText } from '@archon/workflows/schemas/start-grant';
 import type {
   ResourceStartBindingIntent,
   StartLimit,
@@ -31,6 +32,7 @@ import {
 } from '@archon/workflows/start-limit';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
+import { refusalStanding } from './refused-starts';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 
@@ -138,6 +140,7 @@ interface StartLimitRequestRow {
   ended_unstarted: boolean | number;
   start_limit: unknown;
   grants_limit: unknown;
+  operator_grant: string | null;
 }
 
 /**
@@ -148,11 +151,13 @@ interface StartLimitRequestRow {
  */
 const startLimitRowsSql =
   (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
+       g.limit_name AS operator_grant,
        CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
              AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
             THEN 1 ELSE 0 END AS ended_unstarted
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id
+       LEFT JOIN remote_agent_start_grants g ON g.request_id = q.id
       WHERE q.item_id = $1 AND (q.start_limit IS NOT NULL OR q.grants_limit IS NOT NULL)
       ORDER BY q.queue_position`;
 
@@ -167,7 +172,9 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
       row.start_limit == null
         ? null
         : storedStartLimitSchema.parse(parseStoredJson(row.start_limit)),
-    grant: typeof row.grants_limit === 'string' ? row.grants_limit : null,
+    grants: [row.grants_limit, row.operator_grant].filter(
+      (name): name is string => typeof name === 'string'
+    ),
   };
 }
 
@@ -177,15 +184,26 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * what the start's request records, or why it is refused. A limited start on no item is
  * refused: the count is per item, and letting it through would start it without a limit.
  * A grant on no item raises nothing. A start refused at its limit may stop its item
- * (`recordRefusedStartStop`). `start` names the receipt, the binding and the refused start's
- * stored intent.
+ * (`recordRefusedStartStop`). `start` names the receipt, the binding, the request admission
+ * writes and the refused start's stored intent.
+ *
+ * At a used-up limit, an operator's grant of this start (`archon trigger retry --grant`, in
+ * `remote_agent_start_grants`) lets it through once, while the refusal it retries still stops
+ * the item (`refusalStanding`): the grant is marked used by request `start.requestId` here, in
+ * the transaction that writes the request, and the count reads it as granted. One whose refusal
+ * no longer stands is refused at the limit and stays unused. With room left, no grant is read.
  */
 export async function countStartLimits(
   query: Query,
   item: { id: string; key: string } | null,
   limit: StartLimit | undefined,
   grants: string | undefined,
-  start: { receiptId: string; bindingId: string; persisted: ResourceStartBindingIntent }
+  start: {
+    receiptId: string;
+    bindingId: string;
+    requestId: string;
+    persisted: ResourceStartBindingIntent;
+  }
 ): Promise<StartLimitColumns | { refused: string; limit?: StoppedLimit }> {
   const grantsLimit = item === null ? null : (grants ?? null);
   if (limit === undefined) return { startLimit: null, grantsLimit };
@@ -201,7 +219,8 @@ export async function countStartLimits(
     rows,
     await lastStartLimitReset(query, item.id, limit.resetOn)
   );
-  if (standing.left === 0) {
+  const notGranted = standing.left === 0 ? await useStartGrant(query, item, limit, start) : null;
+  if (notGranted !== null) {
     const { name, starts, granted, used } = standing;
     const { bindingId, persisted } = start;
     const stop = {
@@ -215,9 +234,55 @@ export async function countStartLimits(
     await recordRefusedStartStop(query, start.receiptId, {
       limit: { ...stop, receiptId: start.receiptId },
     });
-    return { refused: startLimitRefusal(standing, item.key), limit: stop };
+    const refused = startLimitRefusal(standing, item.key);
+    return {
+      refused:
+        notGranted === 'no_grant' ? refused : `${refused} Its grant was not used: ${notGranted}.`,
+      limit: stop,
+    };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit };
+}
+
+/**
+ * Use the operator's grant of `start` past `limit`, or say why not: `no_grant` when there is
+ * none to use, or, in words, why the refusal it retries no longer stops the item. Null once used.
+ */
+async function useStartGrant(
+  query: Query,
+  item: { id: string; key: string },
+  limit: StartLimit,
+  start: {
+    receiptId: string;
+    bindingId: string;
+    requestId: string;
+    persisted: ResourceStartBindingIntent;
+  }
+): Promise<string | null> {
+  const grant = (
+    await query<{ retries: string }>(
+      `SELECT CAST(r.retries_receipt_id AS TEXT) AS retries
+         FROM remote_agent_start_grants g
+         JOIN remote_agent_start_receipts r ON r.id = g.retry_receipt_id
+        WHERE g.retry_receipt_id = $1 AND g.binding_id = $2 AND g.item_id = $3
+          AND g.limit_name = $4 AND g.request_id IS NULL`,
+      [start.receiptId, start.bindingId, item.id, limit.name]
+    )
+  ).rows[0];
+  if (grant === undefined) return 'no_grant';
+  const standing = await refusalStanding(query, {
+    receiptId: grant.retries,
+    bindingId: start.bindingId,
+    itemId: item.id,
+    workflow: start.persisted.launch.workflowName,
+  });
+  if (standing.state !== 'outstanding') return refusalStandingText(standing, item.key);
+  await query(
+    `UPDATE remote_agent_start_grants SET request_id = $3
+      WHERE retry_receipt_id = $1 AND binding_id = $2 AND request_id IS NULL`,
+    [start.receiptId, start.bindingId, start.requestId]
+  );
+  return null;
 }
 
 /** See `IResourceStartStore.readItemStartLimits`. Each limit stands by its latest recorded spec. */

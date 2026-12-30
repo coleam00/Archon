@@ -71,15 +71,7 @@ describe('a stage woken by a wait, on the checkout the waiting run left', () => 
     ]);
     if (landing.exitCode !== 0) throw new Error(landing.stderr || landing.stdout);
 
-    const built = await fixture.cli(route.run, [
-      'workflow',
-      'run',
-      'build-for',
-      '--item',
-      'issue-1',
-      '--input',
-      'land_on=dev',
-    ]);
+    const built = await fixture.run('build-for', '--item', 'issue-1', '--input', 'land_on=dev');
     if (built.exitCode !== 0) throw new Error(built.stderr || built.stdout);
     const [, build, waiting] = await settledRuns(fixture, 3);
     expect(waiting?.workflow_name).toBe('host');

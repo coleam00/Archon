@@ -18,6 +18,11 @@ import { composeFanOutNodeSchema } from './include-node';
 import { effortLevelSchema } from './effort';
 import { tierNameSchema } from './model-binding';
 import { nodeSkipReasonSchema, skipCauseSchema, suspendReasonSchema } from './node-state';
+import {
+  bodySessionCursorsSchema,
+  namedSessionRecordSchema,
+  sessionCursorSchema,
+} from './run-wait';
 import { checkoutObservationSchema } from './checkout-observation';
 
 export const unavailableMeasurementSchema = z.object({
@@ -132,8 +137,22 @@ export const nodeInvocationSchema = z.object({
 });
 export type NodeInvocation = z.infer<typeof nodeInvocationSchema>;
 
+/**
+ * The credential a node's provider spent for its vendor at this start or resume: a stored
+ * credential by name, or the provider's own login (`native`). Never a value. A usage limit is
+ * recorded against it, so a switch of the default can release the limit
+ * (`provider-usage-limits.ts`).
+ */
+export const nodeCredentialSchema = z.discriminatedUnion('source', [
+  z.object({ vendor: z.string(), source: z.literal('archon'), name: z.string() }),
+  z.object({ vendor: z.string(), source: z.literal('native') }),
+]);
+export type NodeCredential = z.infer<typeof nodeCredentialSchema>;
+
 export const executionBindingSchema = z.object({
   provider: z.string().optional(),
+  /** Absent when the provider names no vendor, and on records written before it existed. */
+  credential: nodeCredentialSchema.optional(),
   model: z
     .object({
       requested: z.string().optional(),
@@ -193,6 +212,8 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
      * it in its binding instead.
      */
     failureProvider: z.string().optional(),
+    /** The credential that provider spent, forwarded beside `failureProvider`. */
+    failureCredential: nodeCredentialSchema.optional(),
     /** Numeric exit code from the subprocess, when one was available. Absent for spawn failures, timeouts, and cancellations. */
     exitCode: z.number().optional(),
   }),
@@ -200,6 +221,12 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('suspended'),
     point: z.union([suspendReasonSchema, z.literal('wait')]),
+    /**
+     * At `fan_out`: the positions of the items the pass had still to run. One of them may read
+     * `failed` from an earlier pass, and only this says it was to run again. Absent on records
+     * written before this field existed.
+     */
+    itemsLeft: z.array(z.number().int().nonnegative()).optional(),
   }),
 ]);
 
@@ -274,8 +301,8 @@ export const executionDiagnosticsSchema = z.object({
   /** Cumulative child totals covered by this node's incremental spend. */
   childUsage: z.array(childUsageSchema).optional(),
   /**
-   * The node FAILED because this child run is still live and ownership is ambiguous;
-   * abandoning that run is what unblocks the parent. Distinct from `childRunId` so a
+   * The node FAILED because this child run no longer has an item in the fan-out's list and a
+   * process may still run it; ending that run is what unblocks the parent. Distinct from `childRunId` so a
    * reader never turns "the child this node ran" into advice to abandon it.
    */
   blockedOnChildRunId: z.string().optional(),
@@ -316,6 +343,21 @@ export const nodeExecutionMetadataSchema = z.object({
 });
 export type NodeExecutionMetadata = z.infer<typeof nodeExecutionMetadataSchema>;
 
+/**
+ * What a node's own process reads of itself in `ARCHON_NODE_EXECUTION`: part of its execution
+ * record, and `pack`, the pack of the workflow that authored the node, absent outside a pack.
+ * The record does not keep the pack. `simulation` is set only when a dry run executes the
+ * process: the root of the file store that holds its run, which a command it calls opens instead
+ * of the install's store. No stored record holds it.
+ */
+export const nodeProcessIdentitySchema = nodeExecutionMetadataSchema
+  .pick({ runId: true, path: true, invocation: true, attempt: true })
+  .extend({
+    pack: z.object({ key: z.string().min(1) }).optional(),
+    simulation: z.object({ storeRoot: z.string().min(1) }).optional(),
+  });
+export type NodeProcessIdentity = z.infer<typeof nodeProcessIdentitySchema>;
+
 /** Run identity comes from the event envelope; lifecycle is reconstructed from its type. */
 export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.omit({
   runId: true,
@@ -327,6 +369,14 @@ export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.om
 export const nodeCostScopeSchema = z.enum(['own', 'total']);
 export type NodeCostScope = z.infer<typeof nodeCostScopeSchema>;
 
+/** Where a loop an operator paused between two rounds goes on. */
+export const loopCheckpointSchema = z.object({
+  nextIteration: z.number().int().positive(),
+  /** The conversation the finished rounds left for the next one, when there is one. */
+  session: sessionCursorSchema.optional(),
+});
+export type LoopCheckpoint = z.infer<typeof loopCheckpointSchema>;
+
 export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
   output: executionOutputSchema.optional(),
   diagnostics: executionDiagnosticsSchema.optional(),
@@ -336,6 +386,22 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    * of the transcript and the emitter.
    */
   sessionId: z.string().min(1).optional(),
+  /**
+   * For a completed `context: { resume }` turn: what its session was forked from and the
+   * branches it gave up. It names full session ids, so like `sessionId` only the durable
+   * row stores it.
+   */
+  sessionRecord: namedSessionRecordSchema.optional(),
+  /**
+   * For a completed loop group inside another group's body that can export a session: the
+   * exports it added to that body's owner cursors, possibly none. Durable row only.
+   */
+  sessionExports: bodySessionCursorsSchema.optional(),
+  /**
+   * For a loop suspended at `iteration`: where its resume goes on. It names a full session
+   * id, so like `sessionId` only the durable row stores it.
+   */
+  loopCheckpoint: loopCheckpointSchema.optional(),
 });
 export type NodeExecutionRecord = z.infer<typeof nodeExecutionRecordSchema>;
 

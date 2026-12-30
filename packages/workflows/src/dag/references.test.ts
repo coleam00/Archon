@@ -70,9 +70,31 @@ describe('output reference errors name the reference as written', () => {
         inputs: { x: { from: '$a.output' } },
       };
       const outputs = new Map([['a', makeOutput(state)]]);
-      expect(inputEnvVars(node, ctx(outputs), undefined).INPUTS_X).toBe('local');
+      expect(inputEnvVars(node, ctx(outputs), undefined).env.INPUTS_X).toBe('local');
     }
   );
+
+  // The inputs of an included block follow the rule of every other `with:` value (#8609).
+  it('a composed input that reads a whole output follows its producer', () => {
+    const inputOf = (output: NodeOutput): string | undefined => {
+      const node = dagNodeSchema.parse({ id: 'use__run', bash: 'true' }) as DagNode &
+        NodeWithComposedMeta;
+      node[COMPOSED_NODE] = {
+        origin: 'blk',
+        nodeId: 'run',
+        includes: ['use'],
+        inputs: { x: '$a.output' },
+      };
+      return inputEnvVars(node, ctx(new Map([['a', output]])), undefined).env.INPUTS_X;
+    };
+    expect(() => inputOf(makeOutput('skipped'))).toThrow(
+      "Node 'use__run' binding 'x' reads '$a.output', but node 'a' did not run"
+    );
+    expect(inputOf(makeOutput('completed', ''))).toBe('');
+    expect(inputOf({ state: 'completed', output: '{"n":[1]}', structuredOutput: { n: [1] } })).toBe(
+      '{"n":[1]}'
+    );
+  });
 
   it('unknown producers in current and prior templates', () => {
     expect(() => substituteNodeOutputRefs('x $ghost.output.a', new Map())).toThrow(

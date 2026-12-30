@@ -1,4 +1,6 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
 import type { StoredAiPrefProblem } from '@archon/core/schemas/stored-ai-pref-problem';
@@ -34,6 +36,9 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
   installHasDistinctUsers: () => false,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---
@@ -123,15 +128,15 @@ mock.module('@archon/core', () => ({
   cloneRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   registerRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   ConversationNotFoundError: class ConversationNotFoundError extends Error {},
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: noopLogger,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
-  listUserProviderKeys: mock(async () => []),
-  deleteUserProviderKey: mock(async () => {}),
+  removeCredential: mock(async () => false),
+  installCredentialKinds: mock(async () => []),
   listConnectableVendors: () => ['anthropic'],
   buildAgentCredentialMatrix: () => [],
   normalizeCredentialVendor: (id: string) => id,
@@ -164,13 +169,17 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  getArchonHome: () => '/tmp/.archon',
+  getArchonWorkspacesPath,
+  getArchonHome,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -179,7 +188,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mock(async () => []),
   findConversationByPlatformId: mock(async () => null),
@@ -190,7 +198,7 @@ mock.module('@archon/core/db/conversations', () => ({
 }));
 
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => []),
+  listCodebaseClaims: mock(async () => []),
   getCodebase: mock(async () => null),
   deleteCodebase: mock(async () => {}),
 }));
@@ -203,6 +211,8 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -213,6 +223,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -224,10 +235,6 @@ mock.module('@archon/core/db/workflow-events', () => ({
 mock.module('@archon/core/db/messages', () => ({
   addMessage: mock(async () => ({ id: 'm' })),
   listMessages: mock(async () => []),
-}));
-
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
 }));
 
 import { registerApiRoutes } from './api';
@@ -257,6 +264,8 @@ function makeApp(): OpenAPIHono {
 
 const ALICE = { 'X-Archon-User': 'alice' };
 const JSON_HEADERS = { ...ALICE, 'Content-Type': 'application/json' };
+
+useProxyHeader();
 
 beforeEach(() => {
   prefsByUser = {};

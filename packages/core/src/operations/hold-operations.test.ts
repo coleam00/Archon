@@ -7,13 +7,21 @@
 import { describe, expect, test } from 'bun:test';
 import type { HeldStart, Hold } from '@archon/workflows/schemas/hold';
 import { holdOperationEntries, openedBy, type HoldDeps } from './hold-operations';
-import { invokeOperation } from './operation';
+import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
 const NOW = '2026-12-11T00:00:00.000Z';
 
 function hold(id: string): Hold {
-  return { id, target: { scope: 'install' }, setBy: 'operator', setAt: NOW, reason: null };
+  return {
+    id,
+    target: { scope: 'install' },
+    setBy: 'operator',
+    setAt: NOW,
+    reason: null,
+    setId: id,
+    until: null,
+  };
 }
 
 function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
@@ -52,20 +60,28 @@ describe('openedBy', () => {
   });
 });
 
+const notRead = async (): Promise<never> => {
+  throw new Error('not called');
+};
+
 describe('who a hold records as its setter', () => {
   const set = holdOperationEntries.holdSet;
 
-  function deps(): HoldDeps & { written: string[]; roleOf: () => Promise<'admin'> } {
+  function deps(): HoldDeps & PermissionDeps & { written: string[] } {
     const written: string[] = [];
     return {
       written,
-      roleOf: async () => 'admin',
+      userOf: async () => ({ role: 'admin', display_name: null, email: null }),
       holds: {
-        codebases: { listCodebases: async () => [] },
+        readPullRequest: notRead,
+        codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async ({ setBy }) => {
             written.push(setBy);
             return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
+          },
+          setCondition: async () => {
+            throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
           withdrawHold: async () => ({ withdrawn: null }),
@@ -73,7 +89,7 @@ describe('who a hold records as its setter', () => {
           listHeldStarts: async () => [],
         },
       },
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
     };
   }
 
@@ -81,7 +97,7 @@ describe('who a hold records as its setter', () => {
     const fake = deps();
     return {
       fake,
-      outcome: invokeOperation(set, fake, {}, actor, 'api'),
+      outcome: invokeOperation(set, fake, { install: true }, actor, 'api'),
     };
   };
 
@@ -105,17 +121,19 @@ describe('a withdrawal drains the queued starts after the write', () => {
   const withdraw = holdOperationEntries.holdWithdraw;
   const install = hold('install');
 
-  function deps(
-    withdrawn: boolean
-  ): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
+  function deps(withdrawn: boolean): HoldDeps & PermissionDeps & { calls: string[] } {
     const calls: string[] = [];
     return {
       calls,
-      roleOf: async () => undefined,
+      userOf: async () => null,
       holds: {
-        codebases: { listCodebases: async () => [] },
+        readPullRequest: notRead,
+        codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async () => {
+            throw new Error('not called');
+          },
+          setCondition: async () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
@@ -132,22 +150,30 @@ describe('a withdrawal drains the queued starts after the write', () => {
       },
       drainQueuedStarts: async () => {
         calls.push('drain');
-        return { hostIds: ['h1'], failures: [{ hostId: 'h2', error: 'the queue did not read' }] };
+        return {
+          hostIds: ['h1'],
+          refusedStarts: [],
+          failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+        };
       },
     };
   }
 
   test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the withdrawal stands', async () => {
     const fake = deps(true);
-    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
+    expect(
+      await invokeOperation(withdraw, fake, { install: true }, { kind: 'operator' }, 'cli')
+    ).toEqual({
       ok: true,
       result: {
         withdrawn: 'hold',
         hold: install,
+        setByOther: true,
         allows: [],
         stillHeld: [],
         waitingHosts: ['h1', 'h2', 'h3'],
         drainedHosts: ['h1'],
+        refusedStarts: [],
         failures: [{ hostId: 'h2', error: 'the queue did not read' }],
         undrainedHosts: ['h3'],
       },
@@ -157,10 +183,23 @@ describe('a withdrawal drains the queued starts after the write', () => {
 
   test('a refused withdrawal drains nothing', async () => {
     const fake = deps(false);
-    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
+    expect(
+      await invokeOperation(withdraw, fake, { install: true }, { kind: 'operator' }, 'cli')
+    ).toMatchObject({
       ok: false,
       refusal: { code: 'nothing_to_withdraw' },
     });
     expect(fake.calls).toEqual(['withdraw']);
+  });
+
+  test('says when the hold it withdrew was set under another name than the caller records', async () => {
+    const by = async (actor: RunActor) => {
+      const outcome = await invokeOperation(withdraw, deps(true), { install: true }, actor, 'mcp');
+      if (!outcome.ok || outcome.result.withdrawn !== 'hold') throw new Error('not withdrawn');
+      return outcome.result.setByOther;
+    };
+    // The hold was set as `operator`.
+    expect(await by({ kind: 'operator', declared: 'operator' })).toBe(false);
+    expect(await by({ kind: 'operator', declared: 'another agent' })).toBe(true);
   });
 });

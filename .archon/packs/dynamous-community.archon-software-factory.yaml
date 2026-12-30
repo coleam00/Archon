@@ -2,6 +2,7 @@
 # Each policy file is what this project's maintainers hold that stage to; a stage reads
 # the pack's default first and this project's file after it, and this project's line wins.
 settings:
+  triage_policy: .archon/factory/policy/triage.md
   plan_policy: .archon/factory/policy/plan.md
   build_policy: .archon/factory/policy/build.md
   review_policy: .archon/factory/policy/review.md

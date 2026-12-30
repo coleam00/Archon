@@ -15,7 +15,7 @@ afterEach(() => {
 /** An open ask on `key`, recommending its first option. */
 function ask(ref: string, key: string, options: ItemAsk['options'] = OPTIONS): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
@@ -39,10 +39,12 @@ const OPTIONS: ItemAsk['options'] = [
 function read(key: string, partOf: string | null = null): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: null },
+    project: null,
     standing: { runId: `run-${key}`, state: 'waiting', pack: null },
     runs: [],
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],

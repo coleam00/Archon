@@ -3,12 +3,33 @@
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
-import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
-import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
+import {
+  type AttentionQueueSource,
+  type RefusedStartQueueItem,
+  type StoppedQueueItem,
+} from '@archon/workflows/attention-queue';
+import { stopCause } from '@archon/workflows/attention-text';
+import {
+  isAttentionDegraded,
+  type AttentionRead,
+} from '@archon/workflows/schemas/attention-degraded';
+import type { OwnerObserver } from '@archon/workflows/owner-observation';
+import { projectRef, projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
+// Type-only: answer-continuation imports this file at runtime.
+import type { HostWaking } from './answer-continuation';
 import {
   noWakerItems,
+  wakerCommands,
+  type NoWakerQueueItem,
+} from '@archon/workflows/no-waker-item';
+import {
+  overdueClockItems,
+  type OverdueClockQueueItem,
+} from '@archon/workflows/overdue-clock-item';
+import {
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -25,26 +46,53 @@ import {
   usageLimitedStartItems,
   type UnreadableStartItemStore,
   type UsageLimitedStartItemStore,
+  eventSourcesItems,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
+import {
+  undrainedStartItems,
+  type UndrainedStartItemStore,
+} from '@archon/workflows/undrained-start-items';
+import { unmetHoldItems, type UnmetHoldItemStore } from '@archon/workflows/unmet-hold-items';
+import {
+  drainFailedItems,
+  waitingStartsByHost,
+  type WaitingStart,
+  type WaitingStartStore,
+} from '@archon/workflows/drain-failed-items';
+import {
+  containerLeakedItems,
+  type ContainerLeakedItemStore,
+} from '@archon/workflows/container-leaked-item';
+import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
+import { resolveProjectReference } from '../services/project-reference';
 import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-  unknownProjectMessage,
-} from '../services/project-reference';
-import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
+  observeRunOwner,
+  observeStartExecutor,
+  type RunExecutorReadStore,
+} from '../services/run-attention-watch';
 import {
   awaitingExecution,
   type StartExecutorObserver,
 } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
-import { wakerAbsence } from '../workflows/wake-last-pass';
+import { overdueClockRules } from '../workflows/clock-rules';
+import {
+  type ClockBinding,
+  getTriggersPath,
+  readClockBindings,
+  readOnBindings,
+} from '../workflows/trigger-files';
+import { readObservedRules } from '../workflows/event-files';
+import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
+import { eventSourceReports } from '../workflows/events-read';
+import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
+import { drainedHosts } from '../workflows/trigger-host';
+import { wakerStanding } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 /** What a host's queue source reads from the store. */
@@ -56,10 +104,21 @@ type QueueStore = AttentionQueueSource['store'] &
   PreparingItemStore &
   RefusedStartItemStore &
   UnreadableStartItemStore &
+  UndrainedStartItemStore &
+  UnmetHoldItemStore &
+  WaitingStartStore &
   UsageLimitedStartItemStore &
-  Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
+  ContainerLeakedItemStore &
+  OverdueClockStore &
+  Pick<
+    IWorkflowStore,
+    'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns' | 'listFailedHostDrains'
+  >;
 
-type QueueIsolation = Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+type QueueIsolation = Pick<
+  IWorkflowHostStore['isolation'],
+  'findLatestByCodebaseAndWorkingPath' | 'listActive'
+>;
 
 /** A host's queue source: the queue's, keeping the store's type, with what item reads add. */
 type HostQueueSource<Store> = AttentionQueueSource & {
@@ -84,17 +143,37 @@ export function attentionQueueSource<Store extends QueueStore>(
 ): HostQueueSource<Store> {
   return {
     store,
-    itemsWithoutRun: async (scope, reads) => [
-      ...(await openAskItems(store)),
-      ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store, scope)),
-      ...(await runFailedItems(store, scope)),
-      ...(await refusedStartItems(store)),
-      ...(await preparationLostItems(store, reads?.preparing)),
-      ...(await unreadableStartItems(store)),
-      ...(await usageLimitedStartItems(store)),
-      ...unreadTriggerFilesItems(await unreadTriggerFiles()),
-    ],
+    itemsWithoutRun: async (scope, reads) => {
+      // One read of the failed drains: an unreadable start carries its host's, and
+      // `drainFailedItems` lists only the hosts no such item carries.
+      const failedDrains = await store.listFailedHostDrains();
+      const unreadable = await unreadableStartItems(store, failedDrains);
+      // A refused start shows on its item's stop while one is listed.
+      const { stops, refused } = foldRefusedStartsOntoStops(
+        await stoppedItems(store, scope),
+        await refusedStartItems(store)
+      );
+      return [
+        ...(await openAskItems(store)),
+        ...(await overdueWaitItems(store)),
+        ...stops,
+        ...(await runFailedItems(store, scope)),
+        ...refused,
+        ...(await preparationLostItems(store, reads?.preparing)),
+        ...unreadable,
+        ...(await undrainedStartItems(store, await drainedHosts(store))),
+        ...(await unmetHoldItems(store)),
+        ...(await drainFailedItems(store, failedDrains, unreadable)),
+        ...(await usageLimitedStartItems(store)),
+        ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+        ...(await installOverdueClockItems(store)),
+        ...eventSourcesItems(await eventSourceReports()),
+        ...(await containerLeakedItems(
+          store,
+          (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
+        )),
+      ];
+    },
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
         ? null
@@ -105,14 +184,7 @@ export function attentionQueueSource<Store extends QueueStore>(
               new Date()
             )
           )?.branch_name ?? null),
-    ownerLost: {
-      runs: () => store.listUnfinishedRuns(),
-      observe: run => observeRunOwner(store, run),
-      awaitingExecution: async run =>
-        awaitingExecution(await store.getResourceStartRequest(run.id), run, {
-          observe: pending => observeStartExecutor(store, pending),
-        }),
-    },
+    ownerLost: hostOwnerObserver(store),
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
@@ -135,18 +207,87 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
- * The install's trigger files with `on` that do not read, for its `unread_trigger_files`
+ * The listed stops and refused starts with each refused start moved onto its item's listed
+ * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
+ * already offers the step and the end that close it. Both lists are final, every hold applied,
+ * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
+ * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
+ * among them) is not repeated. When an item lists several stops (a failure stays listed until a
+ * later step completes), a refusal none of them records goes on the newest. Joins on ids.
+ */
+function foldRefusedStartsOntoStops(
+  stops: readonly AttentionRead<StoppedQueueItem>[],
+  refused: readonly RefusedStartQueueItem[]
+): { stops: AttentionRead<StoppedQueueItem>[]; refused: RefusedStartQueueItem[] } {
+  const folded = [...stops];
+  // Stops are listed by start, so the last on an item is its newest.
+  const stopAt = new Map<string, number>();
+  // What the listed stops of each item record, whichever of them does.
+  const recorded = new Set<string>();
+  const startKey = (itemId: string, start: { receiptId?: string; bindingId: string }) =>
+    JSON.stringify([itemId, start.receiptId, start.bindingId]);
+  folded.forEach((stop, index) => {
+    if (isAttentionDegraded(stop) || stop.item === undefined) return;
+    stopAt.set(stop.item.id, index);
+    for (const start of [
+      ...(stop.limit === undefined ? [] : [stop.limit]),
+      ...(stop.refused ?? []),
+    ])
+      recorded.add(startKey(stop.item.id, start));
+  });
+  const kept: RefusedStartQueueItem[] = [];
+  for (const entry of refused) {
+    const at = entry.item === undefined ? undefined : stopAt.get(entry.item.id);
+    const stop = at === undefined ? undefined : folded[at];
+    if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
+      kept.push(entry);
+      continue;
+    }
+    const { start } = entry;
+    if (entry.item !== undefined && recorded.has(startKey(entry.item.id, start))) continue;
+    const withStart = {
+      ...stop,
+      refusedStarts: [...(stop.refusedStarts ?? []), start],
+      // A stop dates from its latest refusal, as a refusal it records does.
+      pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
+    };
+    folded[at] = { ...withStart, cause: stopCause(withStart) };
+  }
+  return { stops: folded, refused: kept };
+}
+
+const laterTime = (a: string | null, b: string | null): string | null =>
+  a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a;
+
+/**
+ * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
+ * items and the host's attention observer (`services/attention-observer.ts`).
+ */
+export function hostOwnerObserver(
+  store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'> &
+    RunExecutorReadStore
+): OwnerObserver {
+  return {
+    runs: () => store.listUnfinishedRuns(),
+    observe: run => observeRunOwner(store, run),
+    awaitingExecution: async run =>
+      awaitingExecution(await store.getResourceStartRequest(run.id), run, {
+        observe: pending => observeStartExecutor(store, pending),
+      }),
+  };
+}
+
+/**
+ * The install's trigger files with `on` or `clock` that do not read, for its `unread_trigger_files`
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
-async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
+export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
-    return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({
-      file,
-      reason,
-      fix,
-    }));
+    return [await readOnBindings(directory), await readClockBindings(directory)]
+      .flatMap(({ unread }) => unread)
+      .map(({ file, reason, fix }) => ({ file, reason, fix }));
   } catch (error) {
     return [
       {
@@ -158,35 +299,172 @@ async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   }
 }
 
+/** The clock rules that read; none when the directory cannot be listed, which `unreadTriggerFiles` lists. */
+const clockFiles = (): Promise<ClockBinding[]> =>
+  readClockBindings(getTriggersPath()).then(
+    ({ bindings }) => bindings,
+    () => []
+  );
+
+/** Whether a process that watches events runs on this install; it starts clock times too. */
+const eventsWatched = async (now: Date): Promise<boolean> =>
+  (await readEventWatchers()).some(
+    ({ watcher }) => eventWatcherStanding(watcher, now) === 'running'
+  );
+
+/** What the install's `overdue_clock` item reads from the store. */
+type OverdueClockStore = Parameters<typeof overdueClockRules>[0];
+
+/**
+ * The install's `overdue_clock` item: the clock times that passed and have no start
+ * (`overdueClockRules`). Its commands leave no `--no-wake` server out, as `no_waker` does: such a
+ * server starts clock times.
+ */
+export async function installOverdueClockItems(
+  store: OverdueClockStore,
+  now = new Date()
+): Promise<OverdueClockQueueItem[]> {
+  const overdue = await overdueClockRules(store, await clockFiles(), now);
+  return overdueClockItems(
+    overdue.map(({ file: { file, sourceInstanceId, binding, clock }, last }) => ({
+      bindingId: binding.bindingId,
+      sourceInstanceId,
+      file,
+      workflow: binding.launch.workflowName,
+      hostId: binding.hostId,
+      scheduledFor: last.scheduledFor,
+      timeZone: clock.timeZone,
+    })),
+    {
+      watched: () => eventsWatched(now),
+      startWith: () => installWakerCommands('wakes_none'),
+    }
+  );
+}
+
 /**
  * The queue every operator surface lists and reads through: the CLI's attention list and the
  * operator table's deps on the CLI and the server, which the chat agent's operation tools run
  * over too. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
- * no run holds: the due continuations a wake pass would take, while the wakers' records
- * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
+ * no run holds (`installNoWakerItems`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
+ * The item names wakers as `hostWaking` does, the same list an answer on this host reports.
  */
-export function operatorAttentionQueue<
-  Store extends QueueStore & Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
->(store: Store, isolation: QueueIsolation): HostQueueSource<Store> {
+export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
+  store: Store,
+  isolation: QueueIsolation,
+  hostWaking: HostWaking
+): HostQueueSource<Store> {
   const source = attentionQueueSource(store, isolation);
   const { itemsWithoutRun } = source;
   return {
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await noWakerItems(store, {
-        absence: async now => {
-          const verdict = await wakerAbsence(now);
-          return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
-        },
-        // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
-      })),
+      ...(await installNoWakerItems(store, hostWaking)),
     ],
   };
+}
+
+/** What the install's `no_waker` item reads from the store. */
+type NoWakerStore = Pick<
+  IWorkflowStore,
+  | 'getProjectIdentity'
+  | 'listDueWorkflowContinuations'
+  | 'listDrainableStarts'
+  | 'listFailedHostDrains'
+> &
+  WaitingStartStore &
+  HeldStartsReader['deps']['store'];
+
+/**
+ * The starts a drain of this install's hosts would move now, while nothing running makes one:
+ * none while a run is live, since its end drains every one of those hosts. A queued request is
+ * one only when admission says its next drain admits it (`listDrainableStarts`), so a start
+ * that waits for a hold, a usage limit, the run limit or an unfinished run, a paused one
+ * included, is left out: no waker could start it. A binding start not yet prepared is moved by
+ * any drain unless a hold keeps it. What `drain_failed` lists is left out, so a start is listed
+ * once: each on a host whose last drain failed, and one that says why it was not prepared.
+ */
+async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart[]> {
+  const failed = new Set((await store.listFailedHostDrains()).map(({ hostId }) => hostId));
+  const hosts = [...(await drainedHosts(store))].filter(hostId => !failed.has(hostId));
+  const waiting = [...(await waitingStartsByHost(store, hosts)).values()].flat();
+  if (waiting.length === 0 || (await listLiveRuns({ deps: { store } })).live.length > 0) return [];
+  const drainable = new Set(await store.listDrainableStarts());
+  const bindingKey = (start: { receiptId: string; bindingId: string }): string =>
+    JSON.stringify([start.receiptId, start.bindingId]);
+  const held = new Set(
+    (await store.listHeldStarts()).flatMap(start =>
+      start.kind === 'trigger' && start.holds.length > 0 ? [bindingKey(start)] : []
+    )
+  );
+  // A damaged receipt document is on every host; it is listed once.
+  const documents = new Set<string>();
+  return waiting.filter(start => {
+    switch (start.kind) {
+      case 'queued':
+        return drainable.has(start.requestId);
+      case 'trigger':
+        return start.reason === null && !held.has(bindingKey(start));
+      case 'damaged_receipt':
+        return !documents.has(start.document) && documents.add(start.document);
+    }
+  });
+}
+
+/**
+ * The install's `no_waker` item, when it has one: the due continuations a wake pass would
+ * take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
+ * that watches events runs either, the event and clock rules nothing runs and the starts nothing
+ * drains. The two facts differ: a server started with `--no-wake` is no waker, and yet it runs
+ * the rules and drains the starts.
+ */
+export function installNoWakerItems(
+  store: NoWakerStore,
+  hostWaking: HostWaking
+): Promise<NoWakerQueueItem[]> {
+  return noWakerItems(store, {
+    absence: async now => {
+      const verdict = await wakerStanding(now);
+      return verdict.standing === 'absent' ? { lastPass: verdict.lastPass } : undefined;
+    },
+    // Every due run, not one pass's batch, so each reader can find their own among them.
+    due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    eventsWatched,
+    rules: async () => [
+      ...(await readObservedRules()),
+      ...(await clockFiles()).map(({ file, sourceInstanceId, binding }) => ({
+        sourceInstanceId,
+        bindingId: binding.bindingId,
+        file,
+      })),
+    ],
+    starts: () => undrainedInstallStarts(store),
+    // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+    wakeWith: () => installWakerCommands(hostWaking),
+  });
+}
+
+/**
+ * The install's store kind, loaded lazily: reading it reads the install config, which an
+ * ordinary queue read or answer never needs.
+ */
+async function installStoreKind() {
+  return (await import('../config/store-selection')).loadStoreSelection();
+}
+
+/**
+ * The commands that start a waker on this install, as host `hostWaking` names them
+ * (`wakerCommands` for the install's store). The one place a host fact becomes commands: the
+ * `no_waker` item and an answer's or signal's continuation (`runContinuation`) all read it, so
+ * on one host they cannot disagree. It reads the install config, so call it only once the
+ * commands are needed.
+ */
+export async function installWakerCommands(hostWaking: HostWaking): Promise<string[]> {
+  return wakerCommands(await installStoreKind(), {
+    noWakeServer: hostWaking === 'no_wake_server',
+  });
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */
@@ -199,52 +477,50 @@ export function watchSource(
   };
 }
 
-/** The project a codebase row names, keyed the way `archon state` keys it. */
-export function projectRefForCodebase(codebase: Codebase): ProjectRef {
-  return projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase);
+/** A project that has a codebase row: what a project spec resolves to. */
+export type RegisteredProjectRef = ProjectRef & { codebaseId: string };
+
+/**
+ * The project a codebase row names, keyed the way `archon state` keys it. A row with no key of
+ * its own (a stored path such as `.`) has nothing filed under it, so it refuses with its repair.
+ */
+export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef {
+  const project = projectRefForIdentity(codebase);
+  if (project === null)
+    throw new InvalidCodebaseDefaultCwdError(codebase.name, codebase.default_cwd);
+  return { ...project, codebaseId: codebase.id };
 }
 
-/** What a project spec names: a project, several codebases sharing the name, or nothing. */
+/** What a project spec names: a project, several codebases it could mean, or nothing. */
 export type ProjectSpecLookup =
-  | { kind: 'found'; project: ProjectRef }
+  | { kind: 'found'; project: RegisteredProjectRef }
   | { kind: 'ambiguous'; candidates: readonly Codebase[] }
   | { kind: 'not_found' };
 
 /**
- * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
- * own project key (which differs from its name for a folder or `_local` project, and is what
- * Archon prints back as `--project`), then a project key with no codebase row, which is how an
- * unregistered directory's project is named. A name or key two codebases share is ambiguous
- * rather than guessed.
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name or by its
+ * own project key (which differs from its name for a folder, `_local` or renamed project, and
+ * is what Archon prints back as `--project`). Text that several codebases answer to, as a name
+ * or as a key, is ambiguous rather than guessed. A key no codebase has is not found, even
+ * where it is an unregistered directory's project: a mistyped key would otherwise read as a
+ * project with nothing in it. Such a directory's runs are reached without a project, or from
+ * the directory itself ({@link attentionProjectForCwd}).
+ *
+ * It reads the rows as stored, so a project whose stored path cannot be used still counts as a
+ * match and never stops another project's lookup. A caller that uses the checkout validates it.
  */
 export async function projectRefOf(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
+  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const registered = await codebases.listCodebases();
-  const reference = resolveProjectReference(registered, spec);
-  if (reference.kind === 'found')
-    return { kind: 'found', project: projectRefForCodebase(reference.project) };
-  if (reference.kind === 'ambiguous') return reference;
-  if (!stateProjectKeySchema.safeParse(spec).success) return { kind: 'not_found' };
-  const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
-  if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
-  const [keyed] = byKey;
-  return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
-}
-
-/** {@link projectRefOf}, throwing when the spec names no one project. */
-export async function resolveAttentionProject(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
-  spec: string
-): Promise<ProjectRef> {
-  const lookup = await projectRefOf(codebases, spec);
-  if (lookup.kind === 'found') return lookup.project;
-  throw new Error(
-    lookup.kind === 'ambiguous'
-      ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec, { byKey: true })
+  const reference = resolveProjectReference(
+    await codebases.listCodebaseClaims(),
+    spec,
+    storageKeyToRecord
   );
+  return reference.kind === 'found'
+    ? { kind: 'found', project: projectRefForCodebase(reference.project) }
+    : reference;
 }
 
 /**

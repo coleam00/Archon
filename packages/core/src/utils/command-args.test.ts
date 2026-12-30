@@ -29,7 +29,7 @@ describe('parseSlashCommand', () => {
 
   test('parses a quoteCommandArg value back to the same string', () => {
     const name = 'Bob"s \\Ops';
-    const result = parseSlashCommand(`/update-project ${quoteCommandArg(name)} /new/path`);
+    const result = parseSlashCommand(`/remove-project ${quoteCommandArg(name)} /new/path`);
     expect(result.args).toEqual([name, '/new/path']);
   });
 

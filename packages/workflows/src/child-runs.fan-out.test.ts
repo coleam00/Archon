@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import {
   makeProvider,
+  goneOwner,
   makeDeps,
   makePlatform,
   makeFanResolver,
@@ -8,7 +9,6 @@ import {
   fanChildCond,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import {
   isTerminalRunStatus,
   readRunDispatchMetadata,
@@ -68,7 +68,6 @@ describe('workflow: sub-run fan-out (#2121 slice 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -261,7 +260,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.some(w => w.workflow.name === 'fan-parent-caller-schema')).toBe(false);
@@ -672,6 +670,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
@@ -758,6 +757,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
@@ -828,6 +828,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
@@ -840,9 +841,10 @@ nodes:
       user_message: 'from the 1:1 era',
       parent_run_id: parentRun.id,
       working_path: join(cwd, 'legacy'),
-      metadata: { parent_node_id: 'work' }, // no child_index
+      // No child_index, and the process that ran it has exited.
+      metadata: { parent_node_id: 'work', execution_owner: goneOwner() },
     });
-    await store.updateWorkflowRun(legacy.id, { status: 'running' });
+    await store.updateWorkflowRun(legacy.id, { status: 'paused' });
 
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
     const r = await executeWorkflow(
@@ -1514,6 +1516,7 @@ nodes:
         cwd,
         envId: 'test-child',
         branchName: 'test-child',
+        creationWarnings: [],
         baseBranch: 'child-release',
       };
     });
@@ -1637,8 +1640,6 @@ nodes:
     );
     try {
       const store = new InMemoryStore();
-      const failing: Pick<IWorkflowStore, 'failWorkflowRun'> = store;
-      const fail = spyOn(failing, 'failWorkflowRun');
       const deps = makeDeps(store);
       const parent = await discover('fan-alldone');
       const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
@@ -1649,12 +1650,9 @@ nodes:
       expect(runs.find(r => r.workflow_name === 'fan-alldone')?.status).toBe('completed');
       const children = runs.filter(r => r.workflow_name === 'fan-child-cond');
       expect(children.map(r => r.status).sort()).toEqual(['completed', 'failed']);
-      // The engine failed the child with the stop reason attention lists it by (this test
-      // store keeps no stop reason; the store conformance suite proves the stores do).
+      // The engine failed the child with the stop reason attention lists it by.
       const failed = children.find(r => r.status === 'failed');
-      expect(
-        fail.mock.calls.filter(([id]) => id === failed?.id).map(([, , o]) => o?.exitReason)
-      ).toEqual(['outcome_unknown']);
+      expect(failed?.metadata.stop_reason).toEqual({ reason: 'outcome_unknown' });
     } finally {
       spy.mockRestore();
     }
@@ -1761,6 +1759,72 @@ nodes:
         settlingProvider(provider)
       ) as unknown as WorkflowDeps['getAgentProvider'],
     };
+  }
+
+  // A child whose first step fails completes nothing, so only its recorded error can say why.
+  for (const [shape, fanOut] of [
+    ['one child', ''],
+    ['all_success', '\n    fan_out: { items: \'["x"]\', join: all_success }'],
+    ['all_done', '\n    fan_out: { items: \'["x"]\', join: all_done }'],
+  ] as const) {
+    it(`a parent reads its child's own message when its first step fails: ${shape}`, async () => {
+      await writeWorkflow(
+        'child-begin-fails',
+        `
+name: child-begin-fails
+description: its only step fails
+mutates_checkout: false
+nodes:
+  - id: begin
+    bash: |
+      printf 'line one\\nline two\\nfix it: run setup first\\n' >&2
+      exit 3
+`
+      );
+      await writeWorkflow(
+        'parent-reads',
+        `
+name: parent-reads
+description: reads why its child failed
+nodes:
+  - id: work
+    workflow: child-begin-fails${fanOut}
+  - id: last
+    depends_on: [work]
+    bash: exit 4
+`
+      );
+      const store = new InMemoryStore();
+      const deps = makeDeps(store);
+      const parent = await discover('parent-reads');
+      const drive = (opts?: Awaited<ReturnType<typeof hydrateResumableRun>>) =>
+        executeWorkflow(
+          ...([deps, makePlatform(), 'conv-plat', cwd, parent, 'goal'] as const),
+          { conversationId: 'conv-db' },
+          opts
+        );
+      const reasons = () =>
+        store.events
+          .filter(e => e.step_name === 'work')
+          .flatMap(({ event_type, data }) => {
+            if (event_type === 'node_failed') return [String(data?.error)];
+            if (event_type !== 'node_completed') return [];
+            return (JSON.parse(String(data?.node_output)) as { error: string }[]).map(
+              marker => marker.error
+            );
+          });
+
+      const parentId = (await drive()).workflowRunId!;
+      expect(reasons()).toHaveLength(1);
+      expect(reasons()[0]).toContain('line one\nline two\nfix it: run setup first');
+      expect(reasons()[0]!.split('fix it: run setup first')).toHaveLength(2);
+      if (shape === 'all_done') return;
+
+      // A resumed parent drives the failed child again and reads its message the same way.
+      await drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
+      expect(reasons()).toHaveLength(2);
+      expect(reasons()[1]).toBe(reasons()[0]!);
+    });
   }
 
   // #2469 (R1) — the 1:1 topology, not just fan-out. The fan-out `failResult` has

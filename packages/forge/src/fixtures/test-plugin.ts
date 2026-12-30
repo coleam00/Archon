@@ -13,6 +13,7 @@ const command = args.find(value => value === 'metadata' || value === 'op');
 if (command === 'metadata') {
   if (process.env.ARCHON_FORGE_TOKEN) throw new Error('metadata received credential');
   if (process.env.GITHUB_URL) throw new Error('metadata received GitHub origin');
+  if (process.env.ARCHON_FORGE_CACHE_DIR) throw new Error('metadata received cache directory');
   if (mode === 'bad-metadata') process.stdout.write('{');
   else
     process.stdout.write(
@@ -29,7 +30,7 @@ if (command === 'metadata') {
                 'resolve',
                 'checks.state',
                 ...(mode === 'normalized-resolve' ? ['repo.labels.list'] : []),
-                ...(mode === 'access' ? ['pr.view'] : []),
+                ...(mode === 'access' || mode === 'no-login' ? ['pr.view'] : []),
                 ...(mode === 'branch-heads' ? ['checks.commit'] : []),
               ],
         token_env: mode === 'token' || mode === 'access' ? ['TEST_FORGE_TOKEN'] : [],
@@ -48,6 +49,11 @@ if (mode === 'environment') {
       token: process.env.ARCHON_FORGE_TOKEN ? 'present' : 'absent',
       original: process.env.TEST_FORGE_TOKEN ?? null,
     })
+  );
+} else if (mode === 'echo-head') {
+  // A reply whose head holds the value of a secret-named env key and which echoes the forge token.
+  process.stdout.write(
+    JSON.stringify({ head: 'abc-feature', token: process.env.ARCHON_FORGE_TOKEN ?? null })
   );
 } else if (mode === 'hang-child') {
   const pidFileAt = args.indexOf('--pid-file');
@@ -133,6 +139,17 @@ if (mode === 'environment') {
     );
     process.exit(0);
   }
+  if (mode === 'no-login') {
+    // A plugin that declares no variable, reads its own login and finds none.
+    process.stdout.write(
+      JSON.stringify({
+        operationId: input.operationId,
+        ok: false,
+        error: { kind: 'no_credential', message: 'not logged in' },
+      })
+    );
+    process.exit(1);
+  }
   if (mode === 'access') {
     // A forge that accepts only the token `accepted`, and has no repository `missing/repo`.
     // It answers the check's reads and nothing else.
@@ -211,6 +228,18 @@ if (mode === 'environment') {
       })
     );
     process.exit(0);
+  }
+  // Answers like `ok`, below, and reports a problem that did not stop it.
+  if (mode === 'degraded') process.stderr.write('cache not updated\n');
+  if (mode === 'cache-dir') {
+    process.stdout.write(
+      JSON.stringify({
+        operationId: input.operationId,
+        ok: false,
+        error: { kind: 'forge_error', message: process.env.ARCHON_FORGE_CACHE_DIR ?? 'absent' },
+      })
+    );
+    process.exit(1);
   }
   if (mode === 'github-origin' || mode === 'other-origin') {
     process.stdout.write(

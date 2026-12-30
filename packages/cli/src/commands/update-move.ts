@@ -8,7 +8,9 @@
  * A move hands the update structured `Command`s, the argv and directory it runs; the update
  * shows every command an operator is told to run through `showOperation`, the one renderer.
  */
+import { powershellString, shellWord } from '@archon/paths/shell-word';
 import type { CommandResult } from './update';
+import type { VersionRange } from './update-pages';
 import type { Command, Step, StepStatus } from './update-report';
 
 /** Thrown to end the update at a step; the report records it. */
@@ -49,21 +51,6 @@ export function tail(result: CommandResult): string {
 
 export const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
-
-/** A PowerShell string literal: single quotes, in which only `'` needs escaping. */
-export function powershellString(text: string): string {
-  return `'${text.replaceAll("'", "''")}'`;
-}
-
-/**
- * A word as the platform's shell reads it: PowerShell on Windows, sh elsewhere. PowerShell
- * reads a comma as an array and a leading `@` as splatting, so fewer words stay bare there.
- */
-function shellWord(word: string, platform: NodeJS.Platform): string {
-  if (platform === 'win32')
-    return /^[A-Za-z0-9_+=:./-][A-Za-z0-9_@+=:./-]*$/.test(word) ? word : powershellString(word);
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
-}
 
 /** A command as PowerShell runs it: a cmdlet as is, anything else through the call operator. */
 function powershellCommand({ argv, kind }: Command): string {
@@ -145,6 +132,11 @@ export interface Move {
    * `from` means there.
    */
   resolve(): Promise<void>;
+  /**
+   * The release versions the resolved move goes between; `report.from` and `report.target` can
+   * be commits or kegs. Throws when a version cannot be read.
+   */
+  versions(): Promise<VersionRange>;
   /** Reads only, once there is something to move: refuses what would stop the move itself. */
   ready(): Promise<void>;
   /** Preflight's lines about the move. */

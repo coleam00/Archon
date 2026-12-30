@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from './command-host';
 import type { UserAiPrefsError, UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
 import { resolveCliUser } from './cli-user';
@@ -8,7 +8,7 @@ import { resolveCliUser } from './cli-user';
  * the file store or without a CLI identity.
  */
 export async function readCliUserAiPrefs(
-  host: WorkflowHost
+  host: CliReaders
 ): Promise<UserAiPrefsLayer | UserAiPrefsError> {
   if (!host.deps.getUserAiPrefs) return {};
   // A read: an identity with no user yet has no preferences, and gets no user row.

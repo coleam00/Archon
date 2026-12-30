@@ -17,7 +17,7 @@ import { GitHubSetupFixture } from './setup-github-fixture';
 
 describe('GitHub setup wizard', () => {
   const fixture = new GitHubSetupFixture();
-  const blankAppCases = (['add', 'update', 'fresh'] as const).flatMap(mode =>
+  const blankAppCases = (['add', 'update'] as const).flatMap(mode =>
     [false, true].flatMap(force =>
       (['path', 'inline'] as const).flatMap(source =>
         ['', '   '].flatMap(blank =>
@@ -95,7 +95,7 @@ describe('GitHub setup wizard', () => {
   );
 
   const effectivePatCases = GITHUB_APP_CREDENTIAL_KEYS.flatMap(key =>
-    (['add', 'update', 'fresh'] as const).map(mode => ({ key, mode }))
+    (['add', 'update'] as const).map(mode => ({ key, mode }))
   );
 
   it.each(effectivePatCases)(

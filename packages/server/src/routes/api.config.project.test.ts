@@ -72,6 +72,7 @@ beforeEach(() => {
     kind: 'repo',
     repository_url: null,
     default_cwd: project,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     commands: {},

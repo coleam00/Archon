@@ -3,19 +3,21 @@
  * nearest item it is `part_of`, so a work order's members land where the work order lands.
  * Every reader (a start, the item read) resolves through here, so they cannot disagree.
  */
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import type { ResolvedItemLanding } from './schemas/item-landing';
+import { projectSelector } from './schemas/registered-project';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
 /** The landing branch cannot be told: a row on the way does not read, or two parents disagree. */
-export class ItemLandingUnresolvedError extends Error {
+export class ItemLandingUnresolvedError extends RunPreflightRefusedError {
   constructor(message: string) {
     super(message);
     this.name = 'ItemLandingUnresolvedError';
   }
 }
 
-type LandingStore = Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks'>;
+type LandingStore = Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks' | 'getProjectByKey'>;
 
 async function recordedBranch(store: LandingStore, item: WorkflowItem): Promise<string | null> {
   const landing = await store.getItemLanding(item.id);
@@ -95,10 +97,12 @@ async function landingAtDepth(
   const [first] = found;
   if (first === undefined) return null;
   const other = found.find(entry => entry.branch !== first.branch);
-  if (other !== undefined)
+  if (other !== undefined) {
+    const project = projectSelector(item.projectKey, await store.getProjectByKey(item.projectKey));
     throw new ItemLandingUnresolvedError(
-      `Item '${item.key}' is part of '${first.item.key}', which lands on '${first.branch}', and of '${other.item.key}', which lands on '${other.branch}'. Record the branch on '${item.key}' itself with 'archon landing record --project ${item.projectKey} --item ${item.key} --branch <branch>'.`
+      `Item '${item.key}' is part of '${first.item.key}', which lands on '${first.branch}', and of '${other.item.key}', which lands on '${other.branch}'. Record the branch on '${item.key}' itself with 'archon landing record --project ${project} --item ${item.key} --branch <branch>'.`
     );
+  }
   return { branch: first.branch, from: { kind: 'part_of', item: first.item } };
 }
 

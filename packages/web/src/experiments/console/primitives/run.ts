@@ -82,13 +82,15 @@ export interface Run {
    */
   startWait?: components['schemas']['StartWait'] | null;
   /**
-   * What the server observes about a running run's execution owner. Null or absent when it
-   * makes no claim: the run is not running, or the payload carries no observation.
+   * What the server observes about the execution owner of a run that needs one. Null or absent
+   * when it makes no claim: the run needs no owner now, or the payload carries no observation.
    */
   ownerObservation?: components['schemas']['DashboardWorkflowRun']['owner_observation'];
   attention: components['schemas']['WorkflowRun']['attention'];
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
+  /** The run was asked to stop, and its executor has not recorded it cancelled yet. */
+  stopping?: boolean;
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
@@ -103,7 +105,10 @@ export interface Run {
   /** workflow_runs.working_path — used to join against worktrees. */
   workingPath: WorkflowRun['working_path'];
   userMessage: NonNullable<WorkflowRun['user_message']>;
-  /** The inputs the run was invoked with, by name; a re-run restores these. */
+  /**
+   * The inputs the run was invoked with, by name; a re-run restores these. A list row carries
+   * none, so a re-run reads the run detail first.
+   */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
@@ -117,6 +122,11 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /**
+   * Why the run's record alone refuses a resume, as the server derives it
+   * (`resume_refusal`); null when the record allows one.
+   */
+  resumeRefusal: WorkflowRun['resume_refusal'];
   /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
   cancelledByNode?: {
     nodeId: CancelledByNodeMetadata['node_id'];
@@ -134,6 +144,12 @@ export interface Run {
   adoptedBy?: DetailRun['adopted_by'];
   /** The item's live asks and waits; undefined only on an older detail response. */
   currentItem?: DetailRun['current_item'];
+  /**
+   * The run's restart that waits or runs now, which an abandon leaves alone, as of this read of
+   * the run detail: on a list row its absence says nothing. While a failed run has one, the
+   * console offers and sends no resume of that run (`restartReplacing`).
+   */
+  openRestart?: DetailRun['open_restart'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -192,9 +208,11 @@ type RawWorkflowRun = Pick<
       | 'supplied_inputs'
       | 'attention'
       | 'operator_pause'
+      | 'stop_request'
       | 'parent_run_id'
       | 'last_activity_at'
       | 'adopted_from_run_id'
+      | 'resume_refusal'
     >
   > &
   Partial<
@@ -220,6 +238,7 @@ type RawWorkflowRun = Pick<
       | 'continued_from_run_id'
       | 'adopted_by'
       | 'current_item'
+      | 'open_restart'
     >
   >;
 
@@ -287,9 +306,9 @@ export function readOutcome(
   return raw.completed_outcome ?? (raw.status === 'completed' ? (raw.outcome ?? null) : null);
 }
 
-/** The wait the run is paused at; a wait beside an operator pause is history. */
+/** The wait the run is paused at; a wait beside an operator pause or a stop request is history. */
 function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
-  if (raw.operator_pause?.state === 'paused') return null;
+  if (raw.operator_pause?.state === 'paused' || raw.stop_request != null) return null;
   // The server could not read this pause, so there is no wait here to draw from it.
   if (raw.attention?.kind === 'unreadable') return null;
   const wait = raw.metadata?.wait;
@@ -299,6 +318,11 @@ function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
 /** The run's queued nodes; a run from a server that predates them has none. */
 function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
   return raw.queued_nodes ?? [];
+}
+
+/** Why the run's record refuses a resume; a server that predates the field refuses none. */
+function readResumeRefusal(raw: RawWorkflowRun): Run['resumeRefusal'] {
+  return raw.resume_refusal ?? null;
 }
 
 export function toRun(raw: RawWorkflowRun): Run {
@@ -321,9 +345,11 @@ export function toRun(raw: RawWorkflowRun): Run {
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
+    stopping: raw.stop_request != null,
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     currentItem: raw.current_item,
+    openRestart: raw.open_restart,
     startedAt: raw.started_at,
     lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
@@ -336,6 +362,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     wait: readCurrentWait(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    resumeRefusal: readResumeRefusal(raw),
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
 }
@@ -360,11 +387,11 @@ export interface ListRunsOptions {
 type AttentionResponse = components['schemas']['RunsNeedingAttentionResponse'];
 type AttentionQueueItem = components['schemas']['AttentionQueueItem'];
 
-/** An ask a completed run left on its item: an attention item no run holds. */
-export type ItemAsk = Extract<AttentionQueueItem, { kind: 'attention' }> & { run?: undefined };
+/** An ask a completed run left on its item: an ask no run holds. */
+export type ItemAsk = Extract<AttentionQueueItem, { kind: 'ask' }> & { run?: undefined };
 
 export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
-  return item.kind === 'attention' && item.run === undefined;
+  return item.kind === 'ask' && item.run === undefined;
 }
 
 /**
@@ -423,6 +450,14 @@ function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'comma
       command: `archon trigger execute ${item.start.requestId} --host ${item.start.hostId}`,
       resumable: false,
     };
+  // The process that would have recorded the cancel is gone; only abandon ends the run.
+  if (item.stopRequested !== undefined)
+    return {
+      label,
+      reason: 'Cancelled, but the process that would stop it is gone.',
+      command: null,
+      resumable: false,
+    };
   // A run that never began has nothing to resume.
   const began = item.observedStatus !== 'pending';
   return {
@@ -455,15 +490,13 @@ type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
- * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
- * answer form fits it.
+ * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or work
+ * that waits for a waker while none passes. No answer form fits it.
  */
-type EntryItem =
-  | Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>
-  | StalledItem;
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
 
 function isEntryItem(item: AttentionQueueItem): item is EntryItem {
-  return item.kind === 'stalled' || (item.kind !== 'attention' && !('run' in item));
+  return item.kind === 'stalled' || (item.kind !== 'ask' && !('run' in item));
 }
 
 interface EntryFacts {
@@ -488,23 +521,29 @@ export interface TextEntry extends EntryFacts {
 
 /**
  * A stopped item: its card draws the server's text, links the run that stopped it, and offers
- * its restart where the text does (`restartable`).
+ * its resume and its restart where the text does (`resumeAfterFix`, `restartable`).
  */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
   lines: string[];
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
-   * The run failed with a known outcome, the stop whose text names `archon workflow restart`
-   * (`failedLines`); an unknown outcome is resumed or abandoned instead.
+   * The stop offers restarting its run (`restartable` on the item): it failed with a known
+   * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
    */
   restartable: boolean;
+  /**
+   * The run's error says to fix and then resume it (`failed.resumeAfterFix` on the item): its
+   * text leads with `archon workflow resume`, the restart second.
+   */
+  resumeAfterFix: boolean;
 }
 
 /**
  * A failed run that stopped no item, one that observes its item or one on no item: its card
  * draws the server's text, links the run and offers resume, restart from its record and
- * abandon, as the entry allows.
+ * abandon, as the entry allows. A timer's failures on no item are one entry, with the newest as
+ * the run.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
@@ -512,6 +551,8 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   resumable: RunFailedItem['resumable'];
   restart: RunFailedItem['restart'];
+  /** The timer whose failures these are, with how many are open; absent for any other run. */
+  timer: RunFailedItem['timer'];
 }
 
 /**
@@ -532,6 +573,8 @@ export type AttentionEntry =
   | TextEntry;
 
 export interface RunsAttention {
+  /** When this read was sent (`performance.now()`): it knows of everything answered before. */
+  askedAt: number;
   runs: Run[];
   stuck: StuckRun[];
   asks: ItemAsk[];
@@ -566,18 +609,18 @@ export function toAttentionEntries(
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
       const { runId, workflow } = item.stoppedIn;
-      const restartable = item.failed !== undefined && item.failed.outcomeUnknown === undefined;
       return {
         ...entry,
         kind: item.kind,
         lines: text,
         stoppedIn: { runId, workflow },
-        restartable,
+        restartable: item.restartable === true,
+        resumeAfterFix: item.failed?.resumeAfterFix === true,
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable, restart } = item;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart };
+      const { failedIn, resumable, restart, timer } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, timer };
     }
     if (item.kind === 'refused_start') {
       const { restartOf, workflow } = item.start;

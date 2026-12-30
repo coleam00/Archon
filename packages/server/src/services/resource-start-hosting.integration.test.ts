@@ -7,7 +7,16 @@ import { listMessages } from '@archon/core/db/messages';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
+import * as namedCredentials from '@archon/core/db/named-credentials';
+import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { deadlineWaitCursor } from '@archon/workflows/store';
+import { usageLimitedStartItems } from '@archon/workflows/queue-items-without-run';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { runFailedRef } from '@archon/workflows/attention-item-refs';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import {
   getWorkflowRun,
   pauseWorkflowRunForWait,
@@ -26,24 +35,39 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerFolder, registerRepository } from '@archon/core';
-import { updateCodebase, findCodebaseByDefaultCwd } from '@archon/core/db/codebases';
+import {
+  createCodebase,
+  updateCodebase,
+  findCodebaseByDefaultCwd,
+} from '@archon/core/db/codebases';
 import { getStartReceipt, hasStartReceiptForDelivery } from '@archon/core/db/resource-starts';
 import { getItem, getItemRuns } from '@archon/core/db/items';
 import { claimPendingWorkflowRun } from '@archon/core/db/workflows';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import {
   drainResourceStartHost,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { registerWebhookSourceRoutes } from '../routes/webhooks';
 import { createServerResourceStartHost } from './resource-start-hosting';
-import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
+import type { RunDeliveryPlatform, RunDeliveryPlatforms } from './run-delivery';
+import type { WorkflowMessageMetadata } from '@archon/workflows/deps';
+import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
+import { getConversationById } from '@archon/core/db/conversations';
+import {
+  loadTestSourceHost,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
+import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -62,12 +86,15 @@ const originalDatabaseUrl = process.env.DATABASE_URL;
 function recordingEngine(): IWorkflowEngine & {
   submitted: WorkflowEngineSubmitInput[];
   claimed: string[];
+  resumed: string[];
 } {
   const submitted: WorkflowEngineSubmitInput[] = [];
   const claimed: string[] = [];
+  const resumed: string[] = [];
   return {
     submitted,
     claimed,
+    resumed,
     async submit(input) {
       submitted.push(input);
       const run = input.options?.preCreatedRun;
@@ -77,8 +104,10 @@ function recordingEngine(): IWorkflowEngine & {
       claimed.push(run.id);
       return { success: true, workflowRunId: run.id };
     },
-    async resume() {
-      throw new Error('not used');
+    // Records the run a continuation host resumes; executing it is the engine's own test.
+    async resume(input) {
+      resumed.push(input.run.id);
+      throw new Error('resume recorded');
     },
     async subscribe() {
       throw new Error('not used');
@@ -201,48 +230,46 @@ async function fixture(
       },
     });\n`
   );
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'events',
-          module: modulePath,
-          config: {
-            binding: {
-              bindingId: 'hosted',
-              bindingRevision: null,
-              hostId: HOST_ID,
-              runAsUserId: USER_ID,
-              resource: 'repo:hosted',
-              capacity: 1,
-              launch: {
-                cwd: launchCwd ?? project,
-                discoveryCwd: project,
-                workflowName: 'hosted',
-                inputs: {},
-                isolation,
-              },
+  const directory = join(root, 'events');
+  await writeEventFiles(
+    [
+      {
+        sourceInstanceId: 'events',
+        module: modulePath,
+        config: {
+          binding: {
+            bindingId: 'hosted',
+            bindingRevision: null,
+            hostId: HOST_ID,
+            runAsUserId: USER_ID,
+            resource: 'repo:hosted',
+            capacity: 1,
+            launch: {
+              cwd: launchCwd ?? project,
+              discoveryCwd: project,
+              workflowName: 'hosted',
+              inputs: {},
+              isolation,
             },
           },
         },
-      ],
-    })
+      },
+    ],
+    directory
   );
 
   const engine = recordingEngine();
   const workflowHost = { ...createSqlWorkflowHost(), engine };
-  const host = createServerResourceStartHost(HOST_ID, workflowHost);
+  const host = createServerResourceStartHost([HOST_ID], workflowHost, new Map());
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
-    await loadWebhookSourcePlugins(configPath, {
+    await loadTestSourceHost(directory, {
       acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: hasStartReceiptForDelivery,
       getReceipt: getStartReceipt,
+      bells: { ring: async () => undefined, recent: async () => [] },
     }),
     autoDrain ? (): void => void host.requestDrain() : undefined
   );
@@ -283,7 +310,7 @@ beforeEach(async () => {
   await mkdir(process.env.ARCHON_HOME);
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: claude\n');
   delete process.env.DATABASE_URL;
-  setPlatformPolicies([]);
+  setPlatformPolicies(defaultPlatformPolicies);
   resetDatabase();
   await getDatabase().query(
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
@@ -302,31 +329,56 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
-  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+  test('a drain a capacity change waits on names its hosts, and reports a failed one as a failure while the next still drains', async () => {
     const sqlHost = createSqlWorkflowHost();
-    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+    expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
+      refusedStarts: [],
       failures: [],
     });
-    const broken = createServerResourceStartHost(HOST_ID, {
-      ...sqlHost,
-      deps: {
-        ...sqlHost.deps,
-        store: {
-          ...sqlHost.deps.store,
-          // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
-          // message is only a count: the report gives the reason inside it, as the CLI does.
-          listPendingStartBindings: async () => [
-            { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
-          ],
+    const broken = createServerResourceStartHost(
+      [HOST_ID, 'adopted-host'],
+      {
+        ...sqlHost,
+        deps: {
+          ...sqlHost.deps,
+          store: {
+            ...sqlHost.deps.store,
+            // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
+            // message is only a count: the report gives the reason inside it, as the CLI does.
+            listPendingStartBindings: async options =>
+              options.hostId === HOST_ID
+                ? [{ document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') }]
+                : sqlHost.deps.store.listPendingStartBindings(options),
+          },
         },
       },
-    });
+      new Map()
+    );
     expect(await broken.drain()).toEqual({
-      hostIds: [],
+      hostIds: ['adopted-host'],
+      refusedStarts: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
+  test('a start refused in one pass is still reported when a second request makes the drain pass again', async () => {
+    const { deliver, host } = await fixture(false);
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'gone',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    expect((await deliver('refused', 'queue', { launch })).status).toBe(200);
+
+    const [first] = await Promise.all([host.drain(), host.requestDrain()]);
+    expect(first).toMatchObject({
+      hostIds: [HOST_ID],
+      refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
+      failures: [],
+    });
+  });
+
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -371,33 +423,37 @@ describe('server resource-start host', () => {
     await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
     const engine = recordingEngine();
     let delivered = false;
-    const host = createServerResourceStartHost(HOST_ID, {
-      ...sqlHost,
-      engine: {
-        ...engine,
-        async submit(input) {
-          const result = await engine.submit(input);
-          expect(input.origin).toEqual({ conversationId: conversation.id, userId: USER_ID });
-          await input.platform.sendMessage(input.conversationId, 'Legacy output', {
-            category: 'workflow_status',
-            segment: 'new',
-          });
-          delivered = true;
-          return result;
+    const host = createServerResourceStartHost(
+      [HOST_ID],
+      {
+        ...sqlHost,
+        engine: {
+          ...engine,
+          async submit(input) {
+            const result = await engine.submit(input);
+            expect(input.origin).toEqual({ conversationId: conversation.id, userId: USER_ID });
+            await input.platform.sendMessage(input.conversationId, 'Legacy output', {
+              category: 'workflow_status',
+              segment: 'new',
+            });
+            delivered = true;
+            return result;
+          },
         },
       },
-    });
+      new Map()
+    );
     await host.requestDrain();
     await until(() => (delivered ? true : undefined));
     expect(engine.claimed).toEqual([id]);
+    // The start's announcement, then the run's own output.
     const messages = await listMessages(conversation.id);
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
-      conversation_id: conversation.id,
-      role: 'assistant',
-      content: 'Legacy output',
-    });
-    expect(JSON.parse(messages[0].metadata)).toEqual({ category: 'workflow_status' });
+    expect(messages.map(message => message.content)).toEqual([
+      expect.stringContaining(id),
+      'Legacy output',
+    ]);
+    expect(messages[1]).toMatchObject({ conversation_id: conversation.id, role: 'assistant' });
+    expect(JSON.parse(messages[1].metadata)).toEqual({ category: 'workflow_status' });
   });
 
   test('a webhook receipt is prepared, admitted and started through the engine port', async () => {
@@ -414,6 +470,9 @@ describe('server resource-start host', () => {
     const run = submitted.options?.preCreatedRun;
     expect(run?.conversation_id).toBeNull();
     expect(run?.origin).toEqual({ userId: USER_ID });
+    // A start that names no conversation runs headless under its correlation id.
+    expect(submitted.platform).toBeInstanceOf(HeadlessPlatform);
+    expect(submitted.conversationId).toBe(`trigger-${runId ?? ''}`);
     expect(submitted.workflow.name).toBe('hosted');
     // Provenance is data on the run, not prose in the user message.
     expect(submitted.userMessage).toBe('');
@@ -522,7 +581,11 @@ describe('server resource-start host', () => {
         host: workflowHost,
         hostId: HOST_ID,
         requestId: runId,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
     await expect(start()).rejects.toThrow('exit code 7');
     expect(engine.submitted).toHaveLength(0);
@@ -624,6 +687,137 @@ describe('server resource-start host', () => {
       tick();
       await until(() => (engine.claimed.includes(request!.id) ? true : undefined));
       expect((await bindingOf('foreign')).disposition).toMatchObject({ status: 'admitted' });
+    } finally {
+      stopWorkflowContinuationScheduler();
+      timer.mockRestore();
+    }
+  });
+  test('scheduler starts a delivery on an item held until another landed, once, with nobody acting', async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'in-place' }, false);
+    const workflowHost = createSqlWorkflowHost();
+    const { store } = workflowHost.deps;
+    const { codebaseId } = await registerFolder(await realpath(join(root, 'project')));
+    const site = await workflowHost.records.codebases.getCodebase(codebaseId);
+    if (site === null) throw new Error('Expected the project registered');
+    const { key: projectKey } = projectRefForCodebase(site);
+    await store.recordItemTitle({ projectKey, key: 'issue-8', title: 'Awaited' });
+    await store.setCondition({
+      target: { scope: 'item', projectKey, key: 'issue-7' },
+      until: { kind: 'item_landed', key: 'issue-8' },
+      setBy: 'stage',
+      reason: null,
+    });
+    expect((await deliver('waits', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+    let tick = (): void => {
+      throw new Error('scheduler did not register its tick');
+    };
+    const nativeSetInterval = globalThis.setInterval;
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+      tick = callback;
+      return nativeSetInterval(callback, 60_000);
+    });
+    try {
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void host.requestDrain(),
+      });
+      tick();
+      await host.requestDrain();
+      expect((await bindingOf('waits')).status).toBe('pending');
+
+      const landing = {
+        projectKey,
+        key: 'issue-8',
+        change: 'https://example.com/pull/8',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      } as const;
+      await store.recordItemMerge(landing);
+      await store.recordItemMerge(landing);
+      tick();
+      await until(() => engine.claimed[0]);
+      tick();
+      await host.requestDrain();
+      expect(engine.submitted).toHaveLength(1);
+      expect((await store.listHolds()).holds).toEqual([]);
+    } finally {
+      stopWorkflowContinuationScheduler();
+      timer.mockRestore();
+    }
+  });
+  test('scheduler starts a webhook delivery held until a pull request merges, once, with nobody acting', async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'in-place' }, false);
+    const workflowHost = createSqlWorkflowHost();
+    const { store } = workflowHost.deps;
+    const { codebaseId } = await registerFolder(await realpath(join(root, 'project')));
+    const site = await workflowHost.records.codebases.getCodebase(codebaseId);
+    if (site === null) throw new Error('Expected the project registered');
+    const { key: projectKey } = projectRefForCodebase(site);
+    const pullRequest = 'https://forge.test/acme/app/pull/8';
+    await store.setCondition({
+      target: { scope: 'item', projectKey, key: 'issue-7' },
+      until: {
+        kind: 'pull_request_merged',
+        pullRequest,
+        answer: { state: 'open', url: pullRequest },
+      },
+      setBy: 'stage',
+      reason: null,
+    });
+    expect((await deliver('waits-pr', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+    let answer: PullRequestAnswer = { state: 'open', url: pullRequest };
+    const readAs: string[] = [];
+    const reads = {
+      store,
+      openReads: () => async (_url: string, codebase: string) => {
+        readAs.push(codebase);
+        return answer;
+      },
+    };
+    let minutes = 0;
+    const read = async () => {
+      minutes += 2;
+      const at = new Date(Date.now() + minutes * 60_000);
+      if ((await readAwaitedPullRequests(reads, () => at)).merged) void host.requestDrain();
+    };
+    let tick = (): void => {
+      throw new Error('scheduler did not register its tick');
+    };
+    const nativeSetInterval = globalThis.setInterval;
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+      tick = callback;
+      return nativeSetInterval(callback, 60_000);
+    });
+    try {
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void read(),
+      });
+      await until(() => readAs[0]);
+      await host.requestDrain();
+      expect((await bindingOf('waits-pr')).status).toBe('pending');
+      expect(readAs).toEqual([codebaseId]);
+
+      answer = {
+        state: 'merged',
+        url: pullRequest,
+        merge: {
+          change: pullRequest,
+          commit: '0'.repeat(40),
+          at: new Date().toISOString(),
+          branch: 'main',
+        },
+      };
+      tick();
+      await until(() => engine.claimed[0]);
+      tick();
+      await host.requestDrain();
+      expect(engine.submitted).toHaveLength(1);
+      expect((await store.listHolds()).holds).toEqual([]);
+      // Nothing waits for it any more, so the forge is not asked again.
+      expect(readAs).toHaveLength(2);
     } finally {
       stopWorkflowContinuationScheduler();
       timer.mockRestore();
@@ -752,22 +946,22 @@ describe('server resource-start host', () => {
     expect(engine.submitted).toHaveLength(0);
   });
 
-  test('a dead connected credential fails before worktree creation and releases the resource slot on the next drain', async () => {
+  test('a dead chosen credential fails before worktree creation and releases the resource slot on the next drain', async () => {
     const { deliver, engine } = await fixture(false, { kind: 'worktree' });
     const project = join(root, 'project');
     await writeFile(
       join(project, '.archon', 'workflows', 'hosted.yaml'),
       'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    prompt: do work\n'
     );
-    await saveUserProviderKey({
-      userId: USER_ID,
-      provider: 'anthropic',
+    await saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
       kind: 'api_key',
       apiKey: 'planted-secret',
     });
+    await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
     await getDatabase().query(
-      "UPDATE remote_agent_user_provider_keys SET api_key_encrypted = 'unreadable' WHERE user_id = $1",
-      [USER_ID]
+      "UPDATE remote_agent_credentials SET api_key_encrypted = 'unreadable' WHERE vendor = 'anthropic' AND name = 'work'"
     );
     const before = (
       await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: project })
@@ -786,13 +980,18 @@ describe('server resource-start host', () => {
       requestId: admitted[0],
       hostId: HOST_ID,
       host: { ...createSqlWorkflowHost(), engine },
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(result.success).toBe(false);
     if (result.success) throw new Error('Expected credential refusal');
     expect(result.error).toContain('Credential preflight failed');
     expect(result.error).not.toContain('planted-secret');
     expect((await getWorkflowRun(admitted[0]))?.status).toBe('failed');
+    await expectRefusalShown(admitted[0], result.error);
     expect(engine.submitted).toHaveLength(0);
     expect(
       (await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: project })).stdout
@@ -808,6 +1007,160 @@ describe('server resource-start host', () => {
     });
     expect(admitted).toHaveLength(2);
   });
+
+  test('an effort the model does not offer fails the start, and attention says the refusal', async () => {
+    const { deliver, engine } = await fixture(false);
+    await writeFile(
+      join(root, 'project', '.archon', 'workflows', 'hosted.yaml'),
+      'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    model: opus\n    effort: max\n    prompt: do work\n'
+    );
+    await saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'api_key',
+      apiKey: 'planted-secret',
+    });
+    await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
+    expect((await deliver('effort', 'queue')).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const sqlHost = createSqlWorkflowHost();
+    const result = await startAdmittedResourceStart({
+      requestId,
+      hostId: HOST_ID,
+      host: {
+        ...sqlHost,
+        engine,
+        deps: {
+          ...sqlHost.deps,
+          listRunModels: async () => ({
+            state: 'models',
+            models: [{ id: 'opus', label: 'Opus', reasoningLevels: ['low', 'high'] }],
+          }),
+        },
+      },
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
+    });
+    if (result.success) throw new Error('Expected effort refusal');
+    expect(result.error).toContain("effort 'max'");
+    expect(engine.submitted).toHaveLength(0);
+    await expectRefusalShown(requestId, result.error);
+  });
+
+  test('switching the default reaches a run paused on the old credential and a start it holds, on the running server', async () => {
+    const savedToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    // What the server loaded at boot; no start may spend it once credentials are stored.
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'boot-env-token';
+    try {
+      const { deliver, engine, host } = await fixture(false, { kind: 'worktree' });
+      await writeFile(
+        join(root, 'project', '.archon', 'workflows', 'hosted.yaml'),
+        'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    prompt: do work\n'
+      );
+      for (const name of ['work', 'personal'])
+        await saveCredential({ vendor: 'anthropic', name, kind: 'api_key', apiKey: `${name}-key` });
+      await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
+      const workflowHost = { ...createSqlWorkflowHost(), engine };
+      const { store } = workflowHost.deps;
+
+      // A run starts on `work`, and its node hits `work`'s usage limit.
+      expect((await deliver('limited', 'queue')).status).toBe(200);
+      await host.requestDrain();
+      const limited = await until(() => engine.claimed[0]);
+      // The recording engine runs nothing, so it records no checkout; the real one does.
+      await getDatabase().query(
+        'UPDATE remote_agent_workflow_runs SET working_path = $1 WHERE id = $2',
+        [await realpath(join(root, 'project')), limited]
+      );
+      await store.persistWorkflowEvent({
+        workflow_run_id: limited,
+        event_type: 'node_failed',
+        step_name: 'one',
+        data: {
+          provider: 'claude',
+          binding: {
+            provider: 'claude',
+            credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+          },
+          error: 'usage limit',
+        },
+      });
+      const wait: Extract<WorkflowWaitContext, { kind: 'quota' }> = {
+        owner: 'node',
+        nodeId: 'one',
+        kind: 'quota',
+        pauseId: 'limit',
+        waitingSince: new Date().toISOString(),
+        resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      await store.pauseWorkflowRunForWait(limited, wait, { kind: 'started', stepName: 'one' });
+      expect(await store.releasePausedRunSlot(limited, deadlineWaitCursor(wait))).toEqual({
+        released: true,
+      });
+
+      // A start that would spend `work` is held by its limit, and the paused run is not due.
+      expect((await deliver('held', 'queue')).status).toBe(200);
+      await host.requestDrain();
+      const held = await bindingOf('held');
+      expect(held.disposition).toMatchObject({
+        status: 'queued',
+        blocker: { kind: 'run', id: limited },
+      });
+      expect((await store.listDueWorkflowContinuations(new Date())).map(run => run.id)).toEqual([]);
+      // Its attention names the credential that ran out and the operation that switches it.
+      expect(await usageLimitedStartItems(store)).toMatchObject([
+        {
+          kind: 'usage_limited_start',
+          provider: 'claude',
+          credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+          switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+          heldBy: limited,
+        },
+      ]);
+
+      // The operator switches the install's default, through the operation every surface runs.
+      const switched = await invokeOperation(
+        operatorOperations.credentialUse,
+        {
+          credentials: { store: namedCredentials, codebases: workflowHost.records.codebases },
+          userOf: async () => null,
+        },
+        { vendor: 'anthropic', name: 'personal' },
+        { kind: 'operator' },
+        'test'
+      );
+      expect(switched).toMatchObject({ ok: true, result: { previous: 'work' } });
+      // The server's own selection port reads the switch; it kept nothing from boot.
+      const codebaseId = (await store.getWorkflowRun(limited))?.codebase_id ?? undefined;
+      expect(await workflowHost.deps.selectRunCredential?.(codebaseId, 'anthropic')).toMatchObject({
+        state: 'stored',
+        name: 'personal',
+      });
+
+      // The continuation scheduler's next pass resumes the paused run before its reset.
+      const nativeSetInterval = globalThis.setInterval;
+      const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) =>
+        nativeSetInterval(callback, 60_000)
+      );
+      try {
+        startWorkflowContinuationScheduler({ wake: { host: workflowHost } });
+        await until(() => (engine.resumed.includes(limited) ? true : undefined));
+      } finally {
+        stopWorkflowContinuationScheduler();
+        timer.mockRestore();
+      }
+
+      // The next drain admits the start the limit held.
+      await host.requestDrain();
+      await until(() => (engine.claimed.includes(held.disposition!.requestId) ? true : undefined));
+    } finally {
+      if (savedToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = savedToken;
+    }
+  }, 30000);
 
   test('two starters of one admitted request execute it once', async () => {
     const { deliver, engine } = await fixture(false);
@@ -829,7 +1182,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
 
     await Promise.allSettled([start(), start()]);
@@ -870,7 +1227,11 @@ describe('server resource-start host', () => {
       requestId,
       hostId: HOST_ID,
       host: { ...createSqlWorkflowHost(), engine },
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
       guardOwnedRun: owned => {
         getExecutionClaim = owned.getExecutionClaim;
         return () => {
@@ -909,7 +1270,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
       throw new Error('Expected isolation failure');
     } catch (error) {
@@ -920,9 +1285,12 @@ describe('server resource-start host', () => {
       status: 'failed',
       metadata: {
         error: diagnostic,
-        stop_reason: { reason: 'launch_failed' },
         resource_start: before?.metadata.resource_start,
       },
+    });
+    // Exactly: no preflight refused it, so attention keeps its error masked.
+    expect((await getWorkflowRun(requestId))?.metadata.stop_reason).toEqual({
+      reason: 'launch_failed',
     });
     expect(await getStartReceipt(await receiptIdOf('first'))).toEqual(receipt);
     const events = await listWorkflowEvents(requestId);
@@ -932,12 +1300,156 @@ describe('server resource-start host', () => {
     expect((await bindingOf('second')).disposition?.status).toBe('admitted');
   });
 
-  // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
+  test('a checkout_handoff launch failure observes a merged pull request using the run credential and leaves attention', async () => {
+    const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+    expect((await deliver('merged-outside', 'queue', { itemKey: 'issue-8469' })).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const run = await getWorkflowRun(requestId);
+    if (!run || !run.item_id || !run.codebase_id)
+      throw new Error('Expected admitted run on item and project');
+    const base = createSqlWorkflowHost();
+    const host = {
+      ...base,
+      deps: {
+        ...base.deps,
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: async () => 'run-user-token',
+      },
+      engine,
+    };
+    await getDatabase().query(
+      'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
+      ['https://forge.test/o/r', run.codebase_id]
+    );
+    const priorRun = await host.deps.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: run.codebase_id,
+      item_key: 'issue-8469',
+    });
+    const nowMs = Date.now();
+    const priorStartedAt = new Date(nowMs - 180_000).toISOString();
+    const priorCompletedAt = new Date(nowMs - 120_000).toISOString();
+    const mergedAt = new Date(nowMs - 60_000).toISOString();
+    const createdAt = new Date(nowMs - 150_000).toISOString();
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+      [priorStartedAt, priorCompletedAt, priorRun.id]
+    );
+    await getDatabase().query(
+      'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+      [new Date(nowMs).toISOString(), requestId]
+    );
+    await host.deps.store.updateWorkflowRun(requestId, {
+      metadata: {
+        ...run.metadata,
+        checkout_handoff: {
+          runId: priorRun.id,
+          branch: 'feat/merged-outside',
+          commit: 'a'.repeat(40),
+          lane: 'continue',
+        },
+      },
+    });
+    const fakeCli = join(root, 'fake-archon-forge.ts');
+    const prUrl = 'https://forge.test/o/r/pull/42';
+    const mergeCommit = 'c'.repeat(40);
+    await writeFile(
+      fakeCli,
+      `
+import { readFileSync } from 'node:fs';
+if (process.env.GH_TOKEN !== 'run-user-token') process.exit(1);
+const args = process.argv.slice(2);
+const sub = args[1];
+const dataFile = args[args.indexOf('--data-file') + 1];
+const req = JSON.parse(readFileSync(dataFile, 'utf8'));
+const repo = { host: 'forge.test', path: 'o/r' };
+if (sub === 'resolve') {
+  console.log(JSON.stringify({
+    operationId: 'op-resolve',
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'resolved', forge: 'test', repo, plugin: { name: 'test', version: '1' } } },
+  }));
+} else if (sub === 'pr.view' && req.selector?.kind === 'head' && req.selector.head === 'feat/merged-outside' && req.selector.state === 'any') {
+  console.log(JSON.stringify({
+    operationId: 'op-view',
+    ok: true,
+    result: {
+      op: 'pr.view',
+      value: {
+        pr: {
+          schemaVersion: 1,
+          repo,
+          number: 42,
+          url: ${JSON.stringify(prUrl)},
+          head: 'feat/merged-outside',
+          base: 'main',
+          is_draft: false,
+          state: 'merged',
+          head_repo: repo,
+          head_revision: null,
+          base_revision: null,
+          maintainer_can_modify: null,
+        },
+        title: 'Merged outside Archon',
+        body: '',
+        timestamps: { created_at: ${JSON.stringify(createdAt)}, merged_at: ${JSON.stringify(mergedAt)}, closed_at: ${JSON.stringify(mergedAt)} },
+        merge_commit: ${JSON.stringify(mergeCommit)},
+      },
+    },
+  }));
+} else {
+  process.exit(1);
+}
+`
+    );
+    const previousCliCommand = process.env.ARCHON_CLI_COMMAND;
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, fakeCli]);
+    try {
+      await expect(
+        startAdmittedResourceStart({
+          requestId,
+          hostId: HOST_ID,
+          host,
+          createDelivery: async (admittedRun, conversationId) => ({
+            platform: new HeadlessPlatform(),
+            conversationId,
+            run: admittedRun,
+          }),
+        })
+      ).rejects.toThrow();
+    } finally {
+      if (previousCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
+      else process.env.ARCHON_CLI_COMMAND = previousCliCommand;
+    }
+    expect(engine.submitted).toHaveLength(0);
+    expect(await getWorkflowRun(requestId)).toMatchObject({
+      status: 'failed',
+      metadata: { stop_reason: { reason: 'launch_failed' } },
+    });
+    expect(await host.deps.store.getItemMerge(run.item_id)).toMatchObject({
+      change: prUrl,
+      commit: mergeCommit,
+      at: mergedAt,
+      via: 'engine',
+    });
+    expect(await host.deps.store.getItemLanding(run.item_id)).toMatchObject({
+      branch: 'main',
+    });
+    const attention = await listAttentionQueue(
+      attentionQueueSource(host.deps.store, host.records.isolation)
+    );
+    expect(attention.map(entry => ('ref' in entry ? entry.ref : entry))).not.toContain(
+      runFailedRef(requestId)
+    );
+  });
+
+  // What git returned, for an exit and a timeout, is shown with any credential in it masked.
   test.each([
     ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],
     ['a timeout', ['timed out after 10s']],
   ] as const)(
-    "a landing branch read that fails with %s records git's evidence on the failed launch",
+    "a landing branch read that fails with %s shows git's evidence in attention, with no credential",
     async (mode, evidence) => {
       const { deliver, engine } = await fixture(false, { kind: 'worktree' });
       expect((await deliver('landed', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
@@ -952,13 +1464,16 @@ describe('server resource-start host', () => {
         fromRun: null,
       });
       const project = join(root, 'project');
+      // Git repeats the remote's path on stderr, so its evidence quotes this value.
+      const secret = 'planted-landing-8493';
+      registerSecret(secret);
       await execFileAsync('git', [
         '-C',
         project,
         'remote',
         'set-url',
         'origin',
-        join(root, 'gone'),
+        join(root, secret),
       ]);
       // A killed read, as `execFileAsync` reports one; the 10 s limit itself is not waited out.
       const real = git.execFileAsync;
@@ -974,25 +1489,28 @@ describe('server resource-start host', () => {
           });
           throw new git.GitFailure('timeout', killed.message, killed);
         });
+      let result: Awaited<ReturnType<typeof startAdmittedResourceStart>>;
       try {
-        await expect(
-          startAdmittedResourceStart({
-            requestId,
-            hostId: HOST_ID,
-            host: { ...createSqlWorkflowHost(), engine },
-            createPlatform: () => new HeadlessPlatform(),
-          })
-        ).rejects.toThrow();
+        result = await startAdmittedResourceStart({
+          requestId,
+          hostId: HOST_ID,
+          host: { ...createSqlWorkflowHost(), engine },
+          createDelivery: async (run, conversationId) => ({
+            platform: new HeadlessPlatform(),
+            conversationId,
+            run,
+          }),
+        });
       } finally {
         read.mockRestore();
       }
+      if (result.success) throw new Error('Expected the landing refusal');
       expect(engine.submitted).toHaveLength(0);
-      const run = await getWorkflowRun(requestId);
-      expect(run).toMatchObject({
-        status: 'failed',
-        metadata: { stop_reason: { reason: 'launch_failed' } },
-      });
-      for (const text of evidence) expect(String(run?.metadata.error)).toContain(text);
+      expect((await getWorkflowRun(requestId))?.status).toBe('failed');
+      for (const text of evidence) expect(result.error).toContain(text);
+      expect(result.error).not.toContain(secret);
+      // Attention says exactly this message, so neither holds the planted value.
+      await expectRefusalShown(requestId, result.error);
     }
   );
 
@@ -1009,7 +1527,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       })
     ).rejects.toThrow();
     expect(await getWorkflowRun(requestId)).toMatchObject({
@@ -1047,7 +1569,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
       if (mode === 'write-error') {
         const error = await start.catch(error => error);
@@ -1078,7 +1604,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       })
     ).rejects.toThrow('execution already began');
     expect((await getWorkflowRun(requestId))?.status).toBe('running');
@@ -1112,7 +1642,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine: target },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
 
     await expect(start(failing)).rejects.toThrow('engine unavailable');
@@ -1131,23 +1665,27 @@ describe('server resource-start host', () => {
   test('a start that fails before submission logs its run and the recovery command', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('first', 'queue')).status).toBe(200);
-    const host = createServerResourceStartHost(HOST_ID, {
-      ...createSqlWorkflowHost(),
-      engine: {
-        async submit() {
-          throw new Error('engine unavailable');
-        },
-        async resume() {
-          throw new Error('not used');
-        },
-        async subscribe() {
-          throw new Error('not used');
-        },
-        async watchAttention() {
-          throw new Error('not used');
+    const host = createServerResourceStartHost(
+      [HOST_ID],
+      {
+        ...createSqlWorkflowHost(),
+        engine: {
+          async submit() {
+            throw new Error('engine unavailable');
+          },
+          async resume() {
+            throw new Error('not used');
+          },
+          async subscribe() {
+            throw new Error('not used');
+          },
+          async watchAttention() {
+            throw new Error('not used');
+          },
         },
       },
-    });
+      new Map()
+    );
 
     const logged = captureLogLines();
     try {
@@ -1167,6 +1705,168 @@ describe('server resource-start host', () => {
 });
 
 /** Admit the host's pending work without starting it; returns the one admitted request. */
+/** A platform this server hosts, recording what it is sent and which runs it follows. */
+function hostedPlatform(platformType: string, followsWorkers: boolean) {
+  const sent: { to: string; text: string; metadata?: WorkflowMessageMetadata }[] = [];
+  const followed: { workerConversationId: string; parentConversationId: string }[] = [];
+  let finished = 0;
+  const platform: RunDeliveryPlatform = {
+    sendMessage: async (to, text, metadata) => {
+      sent.push({ to, text, metadata });
+    },
+    getStreamingMode: () => 'stream',
+    getPlatformType: () => platformType,
+    ...(followsWorkers
+      ? {
+          prepareBackgroundConversation: async (context: (typeof followed)[number]) => {
+            followed.push(context);
+            return async () => {
+              finished += 1;
+            };
+          },
+        }
+      : {}),
+  };
+  return { platform, sent, followed, finished: () => finished };
+}
+
+/**
+ * A start that names `conversationId`, as runStart records it (`origin.conversationId`):
+ * queued behind the fixture's blocker, then drained on a server that hosts `platforms` once
+ * the blocker ends.
+ */
+async function drainStartNaming(
+  conversationId: string,
+  platforms: RunDeliveryPlatforms
+): Promise<{ id: string; engine: ReturnType<typeof recordingEngine> }> {
+  const { deliver } = await fixture(false);
+  expect((await deliver('blocker', 'queue')).status).toBe(200);
+  const blockerId = await admitWithoutStarting();
+  const sqlHost = createSqlWorkflowHost();
+  const blocker = await sqlHost.deps.store.getResourceStartRequest(blockerId);
+  if (!blocker) throw new Error('Missing blocker');
+  const id = randomUUID();
+  const launch = {
+    ...blocker.launch,
+    run: { ...blocker.launch.run, id, origin: { conversationId, userId: USER_ID } },
+    execution: { ...blocker.launch.execution, conversationId },
+  };
+  const queued = await sqlHost.deps.store.admitResourceStart({
+    resource: blocker.resource,
+    capacity: 1,
+    hostId: HOST_ID,
+    overlap: 'queue',
+    launch,
+  });
+  expect(queued.status).toBe('queued');
+  await sqlHost.deps.store.claimPendingWorkflowRun(blockerId);
+  await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
+  const engine = recordingEngine();
+  await createServerResourceStartHost([HOST_ID], { ...sqlHost, engine }, platforms).requestDrain();
+  return { id, engine };
+}
+
+describe('where a drained start streams', () => {
+  test('a start naming a web chat runs in a hidden worker whose progress and result show in the chat', async () => {
+    const web = hostedPlatform('web', true);
+    const chat = await getOrCreateConversation('web', 'web-chat-1', undefined, undefined, USER_ID);
+    const { id, engine } = await drainStartNaming(chat.id, new Map([['web', web.platform]]));
+
+    const submitted = await until(() => engine.submitted[0]);
+    const run = await getWorkflowRun(id);
+    expect(run?.parent_conversation_id).toBe(chat.id);
+    const worker = await getConversationById(run?.conversation_id ?? '');
+    if (!worker) throw new Error('The run records no worker conversation.');
+    expect(worker).toMatchObject({ platform_type: 'web', user_id: USER_ID });
+    // SQLite reads the flag back as 1.
+    expect(Boolean(worker.hidden)).toBe(true);
+    expect(submitted.platform).toBe(web.platform);
+    expect(submitted.conversationId).toBe(worker.platform_conversation_id);
+    expect(submitted.options?.preCreatedRun?.conversation_id).toBe(worker.id);
+    expect(web.followed).toEqual([
+      {
+        workerConversationId: worker.platform_conversation_id,
+        parentConversationId: 'web-chat-1',
+      },
+    ]);
+    // The chat is told the run started, with the worker it runs in, before its result card.
+    const [announced] = web.sent.filter(message => message.to === 'web-chat-1');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata).toMatchObject({
+      category: 'workflow_dispatch_status',
+      workflowDispatch: { workerConversationId: worker.platform_conversation_id },
+    });
+    const card = await until(() =>
+      web.sent.find(
+        message => message.to === 'web-chat-1' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
+    await until(() => (web.finished() === 1 ? true : undefined));
+  });
+
+  test('a start naming a thread on another hosted platform streams into that thread, which keeps its own project', async () => {
+    const slack = hostedPlatform('slack', false);
+    const other = await createCodebase({ name: 'other-project', default_cwd: join(root, 'other') });
+    const thread = await getOrCreateConversation('slack', 'C1:111.0', other.id, undefined, USER_ID);
+    const { id, engine } = await drainStartNaming(thread.id, new Map([['slack', slack.platform]]));
+
+    const submitted = await until(() => engine.submitted[0]);
+    expect(submitted.platform).toBe(slack.platform);
+    expect(submitted.conversationId).toBe('C1:111.0');
+    // Announced in the thread itself, naming no worker.
+    const announced = slack.sent.find(message => message.to === 'C1:111.0');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata?.category).toBe('workflow_dispatch_status');
+    expect(announced?.metadata?.workflowDispatch).toBeUndefined();
+    expect(await getWorkflowRun(id)).toMatchObject({
+      conversation_id: thread.id,
+      parent_conversation_id: null,
+    });
+    // The run's checkout binds only to a conversation on the run's project.
+    expect(await getConversationById(thread.id)).toMatchObject({
+      codebase_id: other.id,
+      cwd: null,
+    });
+    // Hosted non-web threads receive their terminal workflow_result card, matching CLI delivery.
+    const card = await until(() =>
+      slack.sent.find(
+        message => message.to === 'C1:111.0' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
+  });
+
+  test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {
+    const thread = await getOrCreateConversation('matrix', 'room-1', undefined, undefined, USER_ID);
+    const { id, engine } = await drainStartNaming(thread.id, new Map());
+
+    const run = await until(async () => {
+      const read = await getWorkflowRun(id);
+      return read?.status === 'failed' ? read : undefined;
+    });
+    expect(run.metadata).toMatchObject({
+      stop_reason: { reason: 'launch_failed' },
+      error: expect.stringContaining("origin adapter 'matrix' is unavailable"),
+    });
+    expect(run.conversation_id).toBe(thread.id);
+    expect(engine.submitted).toEqual([]);
+  });
+});
+
+/** Run `runId` recorded that preflight refused it, and its attention item says `message`. */
+async function expectRefusalShown(runId: string, message: string): Promise<void> {
+  expect((await getWorkflowRun(runId))?.metadata.stop_reason).toEqual({
+    reason: 'launch_failed',
+    preflight_refusal: true,
+  });
+  const { deps, records } = createSqlWorkflowHost();
+  const items = await listAttentionQueue(attentionQueueSource(deps.store, records.isolation));
+  expect(items).toContainEqual(
+    expect.objectContaining({ ref: runFailedRef(runId), failed: { error: message } })
+  );
+}
+
 async function admitWithoutStarting(): Promise<string> {
   const admitted: string[] = [];
   await drainResourceStartHost({

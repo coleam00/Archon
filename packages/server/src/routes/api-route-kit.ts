@@ -1,10 +1,13 @@
-import type { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { type OpenAPIHono, type createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { RefusalKind } from '@archon/core/operations/operation';
+import {
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusals,
+  type ProjectTargetRefusal,
+  unknownProjectRefusalSchema,
+} from '@archon/core/operations/run-target';
 import { createLogger } from '@archon/paths';
-// Imported from the pure config module rather than the barrel: route tests mock
-// '../auth', and the header name must stay the real implementation under them.
-import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import { errorSchema, type ErrorResponse } from './schemas/common.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -22,9 +25,9 @@ export function jsonError(description: string): {
   return { content: { 'application/json': { schema: errorSchema } }, description };
 }
 
-/** The identity routes' 401, named after the default trusted header. */
+/** The identity routes' 401. */
 export const WEB_AUTH_REQUIRED = jsonError(
-  `Web auth required (${DEFAULT_WEB_AUTH_HEADER} header missing)`
+  'Web auth required (no signed-in user and no configured proxy identity header)'
 );
 
 export type RefusalStatus = 400 | 403 | 404 | 409 | 500;
@@ -43,6 +46,28 @@ export const REFUSAL_KIND_STATUS = {
   invalid: 400,
   failed: 500,
 } as const satisfies Record<RefusalKind, RefusalStatus>;
+
+/** A refused project, as the operations answer it: `error` is the refusal's message. */
+export const unknownProjectErrorSchema = z.object({
+  error: z.string(),
+  refusal: unknownProjectRefusalSchema,
+});
+export const projectAmbiguousErrorSchema = z.object({
+  error: z.string(),
+  refusal: projectAmbiguousRefusalSchema,
+});
+
+/**
+ * Answer a project refusal as the operations do: its body, at its kind's status. Every route
+ * that resolves a `project` answers its refusal here, so a mistyped project reads the same on
+ * every route.
+ */
+export function refuseProject(c: Context, refusal: ProjectTargetRefusal): Response {
+  return c.json(
+    { error: refusal.message, refusal },
+    REFUSAL_KIND_STATUS[projectTargetRefusals[refusal.code].kind]
+  );
+}
 
 export function apiError(
   c: Context,

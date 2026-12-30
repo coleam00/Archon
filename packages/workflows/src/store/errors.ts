@@ -197,6 +197,15 @@ export class PendingClaimRefusedError extends Error {
 const restartRunCommand = (runId: string): string =>
   spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId);
 
+/*
+ * The advice names each step as the operator table's refusals do: the operation, then its CLI
+ * form. This package cannot import core's operator declarations, so the names are spelled here.
+ */
+const abandonStep = (runId: string): string =>
+  `runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`)`;
+const restartStep = (runId: string): string =>
+  `runRestart (on the CLI: \`${restartRunCommand(runId)}\`)`;
+
 /**
  * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
  * restarted alone would run outside its parent, and a resumed parent does not move it: it
@@ -209,11 +218,10 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', parentRunId)}, then start it again from its record with: ${restartRunCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
-  const restart = restartRunCommand(runId);
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${abandonStep(parentRunId)}, then start it again from its record with ${restartStep(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
   return status === 'failed'
-    ? `If the checkout is gone, start the run again from its record with: ${restart}`
-    : `If the checkout is gone, end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}, then start it again from its record with: ${restart}`;
+    ? `If the checkout is gone, start the run again from its record with ${restartStep(runId)}`
+    : `If the checkout is gone, end it with ${abandonStep(runId)}, then start it again from its record with ${restartStep(runId)}`;
 }
 
 /**
@@ -357,11 +365,19 @@ export function assertResumeCheckoutExists(
 /**
  * A hold or allow write refused before anything was written, with the code a caller acts on:
  * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
- * or `not_held` (an allow on a scope no broader hold keeps).
+ * `not_held` (an allow on a scope no broader hold keeps), `conditional` (an allow past a condition,
+ * which no allow excepts), `unknown_item` (a condition on an awaited item that does not exist) or
+ * `waits_on_itself` (a condition that would make items wait on each other).
  */
 export class HoldRefusedError extends Error {
   constructor(
-    readonly code: 'allowed' | 'held' | 'not_held',
+    readonly code:
+      | 'allowed'
+      | 'held'
+      | 'not_held'
+      | 'conditional'
+      | 'unknown_item'
+      | 'waits_on_itself',
     message: string
   ) {
     super(message);

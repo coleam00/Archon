@@ -7,9 +7,6 @@ import { describeStateDocumentConformance } from '../state-document-conformance'
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import { createFileWorkflowStore } from './store';
 import { commit } from './commit';
-import { skipFsyncInThisFile } from './test-utils';
-
-skipFsyncInThisFile();
 
 type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
 function fileStoreLeaseRuns(store: FileStore, root: string) {
@@ -30,6 +27,7 @@ function fileStoreLeaseRuns(store: FileStore, root: string) {
         if (!run) throw new Error('Missing run');
         run.started_at = new Date(Date.now() - 2 * 86_400_000);
         run.active_phase_started_at = run.started_at;
+        run.completed_at = run.started_at;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
       const { runs } = await store.deleteOldWorkflowRuns(1);

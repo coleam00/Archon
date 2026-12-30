@@ -34,6 +34,7 @@ function cards(items: Item[]): { run: string | null; buttons: string[]; text: st
       <PendingInputList
         waiting={{ runs: [], stuck: toStuckRuns(items), entries: [] }}
         showProject={false}
+        keep={() => undefined}
         itemAsks={NO_ITEM_ASKS}
       />
     </MemoryRouter>

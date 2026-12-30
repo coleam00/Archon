@@ -105,7 +105,11 @@ export const mockChooseRemote = mock(
   async (): Promise<RemoteChoice> => ({ kind: 'remote', name: 'origin' })
 );
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
+  fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),
@@ -126,6 +130,7 @@ export function dagCall(index = 0): Parameters<ExecuteDagWorkflow>[0] | undefine
 }
 
 mock.module('../logger', () => ({
+  logNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => undefined),
   logWorkflowResume: mock(async () => undefined),
   logWorkflowError: mock(async () => undefined),
@@ -182,10 +187,12 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
   return workflowStoreDouble<IWorkflowStore>(
     {
       listSkippedItemStarts: mock(async () => []),
+      listWithdrawnItemStarts: mock(async () => []),
       listUnfinishedRuns: mock(async () => []),
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
       findChildRuns: mock(async () => []),
+      listHolds: mock(async () => ({ holds: [], allows: [] })),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
       listCheckoutPaths: mock(async () => []),
@@ -200,6 +207,9 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       updateWorkflowRunMetadataIfPending: mock<
         IWorkflowStore['updateWorkflowRunMetadataIfPending']
       >(async () => true),
+      recordPendingRunConversation: mock<IWorkflowStore['recordPendingRunConversation']>(
+        async () => true
+      ),
       updateWorkflowRun: mock(async () => undefined),
       failWorkflowRun: mock(async () => ({ failed: true })),
       getWorkflowRun: mock(async () => ({ ...makeRun(), status: 'completed' as const })),
@@ -213,7 +223,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
         completedNodeOutputs: new Map(),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,
@@ -238,7 +247,8 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       ),
       claimWriteback: mock(async () => ({ claimed: true })),
       releaseWritebackClaim: mock(async () => undefined),
-      cancelWorkflowRun: mock(async () => ({ cancelled: false })),
+      // A refusal cancels a pending row, which a store with no other writer always wins.
+      cancelWorkflowRun: mock(async () => ({ cancelled: true })),
       cancelFanOutRun: mock(async () => ({ cancelled: false })),
       listWorkflowNodeSessions: mock(async () => []),
       listWorkflowRunNodeSessions: mock(async () => []),
@@ -294,10 +304,8 @@ export function makeDeps(store?: IWorkflowStore): WorkflowDeps {
   return {
     providers: providerRegistry,
     store: store ?? makeStore(),
-    getUserProviderCredential: mock(async () => ({
-      kind: 'api_key' as const,
-      getStatus: async () => ({ state: 'usable' as const, source: 'archon' as const }),
-    })),
+    // No vendor stores a credential: providers authenticate natively unless a test selects one.
+    selectRunCredential: mock(async () => ({ state: 'native' as const })),
     loadConfig: configWith(),
     getAgentProvider: mock(() => ({
       run: mock(async () => undefined),
@@ -357,6 +365,7 @@ export const repoCodebase = {
   name: 'acme/widget',
   repository_url: 'https://github.com/acme/widget',
   default_cwd: '/repos/widget',
+  storage_key: null,
   kind: 'repo' as const,
 };
 
@@ -365,8 +374,13 @@ export function containerBackend(): NonNullable<ExecuteWorkflowOptions['containe
     suspend: mock(async () => undefined),
     prepareSuspend: mock(async () => mock(async () => undefined)),
     finalize: mock(async () => ({ requiresApproval: false })),
+    finalizeForApproval: mock(async () => ({
+      requiresApproval: false,
+      reviewDigest: 'summary-digest',
+    })),
     applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
     discardChanges: mock(async () => undefined),
+    destroy: mock(async () => undefined),
   };
 }
 

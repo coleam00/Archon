@@ -9,7 +9,7 @@ import type { worktreeConfigSchema } from './worktree-config';
  */
 
 import { isDeepStrictEqual } from 'node:util';
-import type { RepoPath, BranchName } from '@archon/git';
+import type { RepoPath, BranchName, WorktreeProject } from '@archon/git';
 import type { ExecutionContext } from '@archon/provider-contract';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type {
@@ -38,12 +38,8 @@ interface IsolationRequestBase {
   /** Database ID for the codebase */
   codebaseId: string;
 
-  /**
-   * Codebase name in "owner/repo" format.
-   * When present, used to resolve the project-scoped worktree path directly,
-   * even for locally-registered repos whose path doesn't start with workspacesPath.
-   */
-  codebaseName?: string;
+  /** The project's name and recorded storage identity, which places its worktrees. */
+  project: WorktreeProject;
 
   /**
    * Absolute, resolved filesystem path to a registered repository checkout.
@@ -90,23 +86,19 @@ interface IsolationRequestBase {
   baseOverride?: BranchName;
 
   /**
-   * A fresh cut from the landing branch of the item the run is on. Its branch outranks
-   * `baseOverride`; see `WorktreeLanding`.
+   * The landing branch of the item a fresh run is on, which outranks `baseOverride` as the
+   * base of the cut.
    */
-  landing?: WorktreeLanding;
+  landing?: BranchName;
+
+  /**
+   * The env every remote read of a task's cut uses (fetches, branch lookups, submodules):
+   * the credential of the user the run works for, or its scrub. Unset reads with this
+   * process's env. It can hold a token, so it is never stored or logged.
+   */
+  remoteEnv?: NodeJS.ProcessEnv;
 
   description?: string;
-}
-
-/**
- * The landing branch of the item a fresh run is on, with the env the landing check read
- * the remote with (the launching user's credential, or its scrub). Every remote read and
- * fetch of the cut uses that env. An Archon-managed clone's own checkout is only fetched
- * for it, never reset onto it: the branch belongs to one item, not to the clone.
- */
-export interface WorktreeLanding {
-  branch: BranchName;
-  remoteEnv: NodeJS.ProcessEnv;
 }
 
 export interface IssueIsolationRequest extends IsolationRequestBase {
@@ -214,8 +206,6 @@ interface IsolatedEnvironmentBase {
    * For accurate timestamps, store in database.
    */
   createdAt: Date;
-  /** Non-fatal warnings to surface to the user after successful creation */
-  warnings?: string[];
 }
 
 export interface WorktreeEnvironment<Metadata extends WorktreeMetadata = WorktreeMetadata>
@@ -230,6 +220,12 @@ export type WorktreeCreationEnvironment = WorktreeEnvironment<
 > & {
   /** Transient reporting base; absent when the original base of a reused branch is unknown. */
   resolvedBaseBranch?: string;
+  /**
+   * What the operator should know about the usable worktree: work the clone it was cut from
+   * still holds, configured files it goes without, and what it still needs from them. The run started in it reports each one as a
+   * start notice.
+   */
+  warnings?: string[];
 };
 
 /**
@@ -312,10 +308,6 @@ export interface WorktreeDestroyOptions extends DestroyOptions {
   removeUntouchedCopies?: boolean;
   /** Expected repository; required for present-checkout removal and absent-path branch cleanup. */
   canonicalRepoPath?: RepoPath;
-  /** Delete the remote branch (best-effort, e.g., after PR merge) */
-  deleteRemoteBranch?: boolean;
-  /** Git remote name for remote branch deletion (default: 'origin') */
-  remote?: string;
 }
 
 /**
@@ -326,8 +318,6 @@ export interface DestroyResult {
   worktreeRemoved: boolean;
   /** null = no branch specified */
   branchDeleted: boolean | null;
-  /** null = not requested */
-  remoteBranchDeleted: boolean | null;
   directoryClean: boolean;
   warnings: string[];
 }
@@ -365,41 +355,6 @@ export interface IIsolationProvider {
 export function isPRIsolationRequest(request: IsolationRequest): request is PRIsolationRequest {
   return request.workflowType === 'pr';
 }
-
-// --- Isolation Hints & Block Reasons ---
-
-export interface IsolationHints {
-  workflowType?: IsolationWorkflowType;
-  workflowId?: string;
-
-  // PR-specific
-  prBranch?: BranchName;
-  prHead?: PrHeadFetch;
-  isForkPR?: boolean;
-  prFetchFailed?: boolean;
-
-  // Task-specific
-  /** Branch ownership for task isolation. Only consumed when workflowType === 'task'. */
-  taskBranch?: TaskBranchSelection;
-
-  /** Expected base branch for this workflow. When set, reused worktrees are validated with merge-base. */
-  baseBranch?: BranchName;
-
-  /**
-   * A new worktree is cut from this landing branch (`IsolationRequest.landing`). Only a
-   * new worktree takes it, so a caller that sets it asks for a checkout of its own.
-   */
-  landing?: WorktreeLanding;
-
-  // Cross-reference hints
-  linkedIssues?: number[];
-  linkedPRs?: number[];
-
-  // Adoption hints
-  suggestedBranch?: string;
-}
-
-export type IsolationBlockReason = 'creation_failed';
 
 // --- Database Types ---
 
@@ -577,70 +532,10 @@ export interface CreateEnvironmentParams {
   working_path: string;
   branch_name: BranchName;
   created_by_platform?: string;
-  /** FK to remote_agent_users.id; threaded from ResolveRequest.userId. */
+  /** FK to remote_agent_users.id: the user whose start created it. */
   created_by_user_id?: string;
   metadata?: Record<string, unknown>;
 }
-
-// --- Resolver Types ---
-
-export interface ResolveRequest {
-  setupExecutor?: WorktreeSetupExecutor;
-  existingEnvId: string | null;
-  codebase: {
-    id: string;
-    defaultCwd: string;
-    name: string;
-    /**
-     * The codebase's stored default branch (from registration). Threaded into
-     * the provider's `IsolationRequest.baseBranch` as the fallback base for new
-     * worktrees when repo config sets no `worktree.baseBranch`.
-     */
-    defaultBranch?: BranchName | null;
-    /**
-     * Project kind. `'folder'` projects run in place at `defaultCwd` with no
-     * worktree isolation; the resolver short-circuits to `{ status: 'none' }`.
-     * Optional/absent is treated as `'repo'` (unchanged worktree behavior).
-     */
-    kind?: 'repo' | 'folder';
-  } | null;
-  hints?: IsolationHints;
-  platformType: string;
-  /** Archon user UUID; populated by chat/forge adapter handlers. */
-  userId?: string;
-}
-
-export type ResolutionMethod =
-  | { type: 'existing' }
-  | { type: 'workflow_reuse' }
-  | { type: 'linked_issue_reuse'; issueNumber: number }
-  | { type: 'branch_adoption'; branch: string }
-  | { type: 'provider_adoption' }
-  | {
-      type: 'created';
-      creationId: string;
-      /** The repository the worktree was created from; part of its removal proof. */
-      canonicalRepoPath: RepoPath;
-      /** Whether this resolution created the branch, so undoing it may delete the branch. */
-      branchCreated: boolean;
-      autoCleanedCount?: number;
-      /** The commit the branch was cut from, when this resolution cut it. */
-      cutFromCommit?: string;
-    };
-
-export type IsolationResolution =
-  | {
-      status: 'resolved';
-      env: IsolationEnvironmentRow;
-      cwd: string;
-      method: ResolutionMethod;
-      warnings?: string[];
-    }
-  | { status: 'stale_cleaned'; previousEnvId: string }
-  | { status: 'none'; cwd: string }
-  | { status: 'blocked'; reason: IsolationBlockReason; userMessage: string };
-
-export type ResolvedIsolation = Extract<IsolationResolution, { status: 'resolved' }>;
 
 // --- Isolation Backend Seam (folder projects only) ---
 //
@@ -681,6 +576,12 @@ export interface BackendPrepareRequest {
    * backends that do not isolate the filesystem.
    */
   artifactsMount?: string;
+  /**
+   * The run the environment is prepared for. The container backend records it on its
+   * tracking row, so a container whose removal failed names its run
+   * (`readContainerTeardownFailure`). Ignored by backends that create no row.
+   */
+  runId?: string;
 }
 
 /**
@@ -742,10 +643,18 @@ export interface IIsolationBackend {
   finalize?(envId: string): Promise<WriteBackFinalizeResult>;
 
   /**
-   * Apply the overlay diff to the live project root (the ONE moment the live root
-   * is written): adds/modifies copy in, whiteouts delete. Container-only.
+   * As `finalize`, also digesting the state a write-back approval is bound to, so an
+   * approved apply can refuse when the live folder changed while the wait was open.
    */
-  applyChanges?(envId: string): Promise<WriteBackApplySummary>;
+  finalizeForApproval?(envId: string): Promise<WriteBackFinalizeResult & { reviewDigest: string }>;
+
+  /**
+   * Apply the overlay diff to the live project root (the ONE moment the live root
+   * is written): adds/modifies copy in, whiteouts delete. With `expectedReviewDigest` it
+   * refuses with `WriteBackDriftError` before writing when the live paths no longer match
+   * the reviewed state. Container-only.
+   */
+  applyChanges?(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary>;
 
   /**
    * Discard the overlay diff without touching the live root (write-back rejected).

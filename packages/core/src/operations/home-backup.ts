@@ -1,7 +1,8 @@
 /**
  * Back up the install, and list the backups in a directory: two operator operations, each the
  * implementation of its declaration in `./operator-declarations`. Restoring one is the third,
- * in `./home-restore`, which shares this family's refusals and manifest reader.
+ * in `./home-restore`, which shares this family's refusals and manifest reader; compacting the
+ * store is the fourth, in `./home-compact`.
  *
  * A backup is one directory, `<to>/archon-backup-<stamp>/`, holding `archon.db` (a consistent
  * copy, checked with `quick_check`), `files/` (the operator-owned files of the home, as
@@ -28,35 +29,19 @@ import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { readStoreId } from '@archon/paths/server-discovery';
 import {
   envFileBackupSources,
-  namedFileBackupSource,
   classifyHomeEntry,
   homeBackupSources,
   type HomeBackupSource,
   type HomeFileSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
-import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
+import type { HomeBackupDeps } from './home-backup-install';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
-import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
-
-/** What the backup operations read of the install they run in. */
-export interface HomeBackupDeps {
-  install: {
-    /** The engine version a backup records as having taken it. */
-    engineVersion: string;
-    storeKind(): Promise<ArchonStoreKind>;
-    now(): Date;
-  };
-}
-
-/** The install as the server and the CLI hand it to the backup operations. */
-export function homeBackupInstall(engineVersion: string): HomeBackupDeps['install'] {
-  return { engineVersion, storeKind: loadOpenedStoreKind, now: () => new Date() };
-}
+import { oldSourcesNotices, oldSourcesUses } from '../workflows/old-event-sources';
 
 export const BACKUP_PREFIX = 'archon-backup-';
 export const DATABASE_FILE = 'archon.db';
@@ -76,61 +61,58 @@ export const absolutePath = z
 export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may: a backup copies the install's secrets. */
   notPermittedRefusalSchema,
-  /** The store is not one this operation can copy consistently; nothing was written. */
   z.object({
     code: z.literal('store_not_copyable'),
     message: z.string(),
     store: z.enum(['postgresql', 'files']),
   }),
-  /** The SQLite store has not been created yet, so there is nothing to back up. */
   z.object({ code: z.literal('store_absent'), message: z.string() }),
-  /** The destination is inside the home, and the caller did not say so on purpose. */
   z.object({ code: z.literal('destination_inside_home'), message: z.string() }),
-  /** The directory to list does not exist. */
   z.object({ code: z.literal('destination_missing'), message: z.string() }),
-  /** The database copy failed or did not check; nothing was kept. */
   z.object({ code: z.literal('copy_failed'), message: z.string(), verdict: z.string().optional() }),
-  /** Restore: there is no directory at the backup path. */
   z.object({ code: z.literal('backup_missing'), message: z.string() }),
-  /** Restore: the directory is not a backup, or its manifest does not read. */
   z.object({ code: z.literal('backup_unreadable'), message: z.string(), reason: z.string() }),
-  /** Restore: the database or a file the manifest lists is not in the backup. */
   z.object({
     code: z.literal('backup_incomplete'),
     message: z.string(),
     missing: z.array(z.string()),
   }),
-  /** Restore: a server runs for this home and holds its store. */
   z.object({
     code: z.literal('server_running'),
     message: z.string(),
     pid: z.number(),
     port: z.number(),
   }),
-  /** Restore: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
   z.object({
     code: z.literal('waker_may_run'),
     message: z.string(),
     record: z.enum(['store', 'job', 'once', 'watch', 'unreadable']),
     path: z.string().optional(),
   }),
-  /** Restore: the install hold is set, and restore cannot tell whether its setter still runs. */
   z.object({
     code: z.literal('install_held'),
     message: z.string(),
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),
     runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
   }),
-  /** Restore: a connection, which no record names, has the store open. */
   z.object({ code: z.literal('store_in_use'), message: z.string() }),
-  /** Restore: the current store exists but does not open read-only, so its runs cannot be read. */
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
+  z.object({
+    code: z.literal('store_not_compactable'),
+    message: z.string(),
+    store: z.enum(['postgresql', 'files']),
+  }),
+  z.object({
+    code: z.literal('disk_insufficient'),
+    message: z.string(),
+    freeBytes: z.number(),
+    neededBytes: z.number(),
+  }),
   inputInvalidRefusalSchema,
 ]);
 export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
@@ -138,33 +120,84 @@ export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
 export const backupRefusals = refusalSet({
   name: 'BackupRefusal',
   schema: homeBackupRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    store_not_copyable: 'conflict',
-    store_absent: 'conflict',
-    copy_failed: 'failed',
-    destination_inside_home: 'invalid',
-    destination_missing: 'unknown',
-    backup_missing: 'unknown',
-    backup_unreadable: 'invalid',
-    backup_incomplete: 'conflict',
-    server_running: 'conflict',
-    waker_may_run: 'conflict',
-    install_held: 'conflict',
-    runs_live: 'conflict',
-    store_in_use: 'conflict',
-    store_unreadable: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may back up, list or restore the install',
-    conflict:
-      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
-    invalid:
-      'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
-    unknown: 'The directory to list, or the backup to restore, does not exist',
-    failed:
-      'The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home',
+  byCode: {
+    ...notPermittedRefusals,
+    store_not_copyable: {
+      kind: 'conflict',
+      meaning:
+        "The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.",
+    },
+    store_absent: {
+      kind: 'conflict',
+      meaning: 'The install has no database yet, so there is nothing to back up or compact.',
+    },
+    copy_failed: {
+      kind: 'failed',
+      meaning:
+        'The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.',
+    },
+    destination_inside_home: {
+      kind: 'invalid',
+      meaning:
+        'The destination is inside the Archon home, where deleting the home would delete the backup too, or inside something the backup copies. Choose a directory outside the home; insideHome allows only the first.',
+    },
+    destination_missing: {
+      kind: 'unknown',
+      meaning: 'The directory to list does not exist.',
+    },
+    backup_missing: {
+      kind: 'unknown',
+      meaning: 'There is no directory at the backup path.',
+    },
+    backup_unreadable: {
+      kind: 'invalid',
+      meaning: 'The directory is not a backup, or its manifest cannot be read. reason says which.',
+    },
+    backup_incomplete: {
+      kind: 'conflict',
+      meaning:
+        'Parts of the backup are missing or differ from its manifest, so nothing was restored. missing lists them.',
+    },
+    server_running: {
+      kind: 'conflict',
+      meaning:
+        'The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.',
+    },
+    waker_may_run: {
+      kind: 'conflict',
+      meaning:
+        'A waker may still open the store. record says what shows it, and the message says how to rule it out.',
+    },
+    install_held: {
+      kind: 'conflict',
+      meaning:
+        'The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.',
+    },
+    runs_live: {
+      kind: 'conflict',
+      meaning:
+        'The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.',
+    },
+    store_in_use: {
+      kind: 'conflict',
+      meaning:
+        'A process that no record names has the store open. Stop every Archon process that uses this home, then try again.',
+    },
+    store_unreadable: {
+      kind: 'conflict',
+      meaning:
+        'The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.',
+    },
+    store_not_compactable: {
+      kind: 'conflict',
+      meaning:
+        "The install's store is PostgreSQL or the file store, which Archon does not compact. store says which.",
+    },
+    disk_insufficient: {
+      kind: 'conflict',
+      meaning:
+        "The home's volume has less free space (freeBytes) than the rewrite needs (neededBytes). Free some space, then try again.",
+    },
   },
 });
 
@@ -319,23 +352,6 @@ export async function exists(path: string): Promise<boolean> {
   );
 }
 
-/**
- * The sources file the installed wake watcher last loaded (its `--sources`), when the
- * environment does not already name that file. Undefined when no watcher recorded one.
- */
-async function watcherSourcesBackupSource(
-  home: string,
-  envFiles: readonly HomeBackupSource[]
-): Promise<HomeFileSource | undefined> {
-  const recorded = await readWakeLastPass(wakeLastPassPath());
-  const sources = recorded.kind === 'read' ? recorded.pass.sources?.trim() : undefined;
-  if (!sources) return undefined;
-  const watched = namedFileBackupSource(home, 'wake-watcher-sources', sources);
-  return envFiles.some(source => 'path' in source && source.path === watched.path)
-    ? undefined
-    : watched;
-}
-
 /** The refusal for a store a backup cannot copy or a restore replace, or undefined for SQLite. */
 export function storeRefusal(store: ArchonStoreKind) {
   if (store === 'postgresql')
@@ -369,7 +385,7 @@ function destinationRefusal(
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome (--inside-home) to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -378,7 +394,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome (--inside-home).`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome.`,
     });
   return undefined;
 }
@@ -438,18 +454,13 @@ async function copyFiles(
       throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
     }
   }
-  // The event-sources file an installed wake watcher loads, from the record it keeps: the
-  // install may name it nowhere else. One the backup cannot copy is reported, by path.
-  const notHeld: HomeBackupManifest['notHeld'] = [];
-  const watched = await watcherSourcesBackupSource(home, envFiles);
-  if (watched !== undefined) {
-    try {
-      files.push(await copySource(watched, filesDir));
-    } catch (error) {
-      const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
-      notHeld.push({ name: watched.name, path: watched.path, reason });
-    }
-  }
+  // An install that has not moved its old sources file yet: nothing in it runs, and a restore
+  // would not bring it back, so the backup says how to move it.
+  const notHeld = oldSourcesNotices(await oldSourcesUses()).map(({ file, reason, fix }) => ({
+    name: 'old-event-sources',
+    path: file,
+    reason: `${reason}. Move it: ${fix}`,
+  }));
   return { files, notHeld };
 }
 

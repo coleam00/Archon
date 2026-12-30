@@ -10,19 +10,22 @@
  * process died).
  *
  * Scratch is removed only once the run is terminal and nothing of it can still write
- * into it. `releaseRunScratch` proves the second half itself: the run's recorded
- * execution owner must be this process, no longer executing the run, or a process on
- * this host that no longer exists. A run can be terminal while its executor still runs
- * nodes: a cooperative cancel, `halt` or a fan-out cancel commits while they write, a
+ * into it. `releaseRunScratch` proves the second half itself (`nothingCanWrite`): no run hold
+ * names the run, and its recorded execution owner must be this process, no longer executing
+ * the run, or a process on this host that no longer exists. A run can be terminal while its executor still runs
+ * nodes: `halt` or a fan-out cancel commits while they write, a
  * wait pauses its run while sibling nodes in the same layer still execute, and a CLI
- * stopped by a signal records `failed` before it ends its node trees.
+ * stopped by a signal records `failed` while its executor still unwinds.
  * - The executor releases scratch when it exits and the run is terminal; its nodes have
  *   stopped by then. A host may defer deletion until it reports the settled outcome,
  *   then drain cleanup before sleeping or shutting down.
- * - Cancel, abandon and a conversation reset release the
- *   scratch of the runs they cancelled. Where the owner proof fails, scratch is kept: an
- *   owner on another host, a recorded owner process still alive, or an output holder a
- *   stop left running.
+ * - An operator's cancel, abandon and conversation reset release what the runs they ended used
+ *   through `releaseEndedRun`, and so does a parent's executor when it carries out a requested
+ *   cancel of a sub-run no process executes. Where the owner proof fails, scratch is kept: an
+ *   owner on another host, a recorded owner process still alive, or commands a run hold is set
+ *   for.
+ * - A fan-out that ends a paused child whose item is gone (`endOrphan`) releases nothing, so that
+ *   child's scratch stays.
  * - A container run is skipped by all of these: its container mounts the artifacts
  *   directory and lives past the terminal write. The container backend calls
  *   `removeRunScratch` once the container is removed.
@@ -39,6 +42,7 @@ import { hostname } from 'node:os';
 import { lstat, open, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { execFileAsync, GitFailure } from '@archon/git';
+import { runWorktreeCommand, type RepoWithRunner } from '@archon/git/worktree-command';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import {
@@ -50,8 +54,11 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import type { ExecutionContext } from '@archon/provider-contract';
+import { isRunHeld } from './run-hold';
 import { isContainerRun, readExecutionOwner, type WorkflowRun } from './schemas/workflow-run';
 import { probeContainerMarker } from './checkout-observation';
+import type { WorkflowDeps } from './deps';
+import type { IWorkflowStore } from './store';
 import { buildSubprocessDockerArgs } from './subprocess';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -94,26 +101,49 @@ export function noExecutorCanWrite(run: Pick<WorkflowRun, 'id' | 'metadata'>): b
 }
 
 /**
- * Remove a terminal run's scratch once no executor can still write it. The caller
- * guarantees the run is terminal and that nothing it left running outside the executor,
- * such as an output holder a stop could not end, still writes. Never throws: the status
- * write is authoritative, and a failed removal is only logged.
+ * True only when nothing of the ended `run` can still write its files: no executor
+ * (`noExecutorCanWrite`), and no command a run hold is set for (`isRunHeld`). Whoever releases
+ * what an ended run used asks here, so a held run keeps it for the operator who looks into it.
  */
-export async function releaseRunScratch(run: ScratchRun): Promise<void> {
+export async function nothingCanWrite(
+  store: Parameters<typeof isRunHeld>[0],
+  run: Pick<WorkflowRun, 'id' | 'metadata'>
+): Promise<boolean> {
+  return noExecutorCanWrite(run) && !(await isRunHeld(store, run.id));
+}
+
+/**
+ * Remove a terminal run's scratch once nothing of it can still write there
+ * (`nothingCanWrite`). The caller guarantees the run is terminal. Never throws: the status
+ * write is authoritative. Each scratch or cache that stayed because it could not be judged or
+ * removed is logged and returned as one line; scratch kept for a writer or a hold is not. A
+ * worktree registration left behind is only logged (`deregisterScratchWorktrees`).
+ */
+export async function releaseRunScratch(
+  store: Parameters<typeof nothingCanWrite>[0],
+  run: ScratchRun
+): Promise<string[]> {
   if (isContainerRun(run)) {
     getLog().debug({ workflowRunId: run.id }, 'run_scratch.left_to_container_teardown');
-    return;
+    return [];
   }
-  if (!noExecutorCanWrite(run)) {
-    getLog().debug({ workflowRunId: run.id }, 'run_scratch.kept_for_live_owner');
-    return;
+  try {
+    if (!(await nothingCanWrite(store, run))) {
+      getLog().debug({ workflowRunId: run.id }, 'run_scratch.kept_for_writer');
+      return [];
+    }
+  } catch (err) {
+    getLog().warn({ workflowRunId: run.id, err }, 'run_scratch.writer_check_failed');
+    return [
+      `Run ${run.id} kept its scratch, because it is unknown whether it is held: ${String(err)}`,
+    ];
   }
   // A row with no trusted output_root (created before the column existed, or on the
   // identity_unresolved path) has no locatable artifacts directory, so nothing is removed.
   const root = resolveRunStorageRoot(run, null);
   if (!root) {
     getLog().debug({ workflowRunId: run.id }, 'run_scratch.no_storage_root');
-    return;
+    return [];
   }
   const artifactsDir = getRunArtifactsDirForRoot(root, run.id);
   const logContext = { workflowRunId: run.id };
@@ -124,13 +154,48 @@ export async function releaseRunScratch(run: ScratchRun): Promise<void> {
     (await scratchParentIsDirectory(artifactsDir, logContext)) &&
     (await isDirectory(getRunScratchDir(artifactsDir), logContext))
   ) {
-    await deregisterScratchWorktrees(
-      hostGit(run.working_path),
-      getRunScratchDir(artifactsDir),
-      logContext
+    await deregisterScratchWorktrees(run.working_path, getRunScratchDir(artifactsDir), logContext);
+  }
+  const failures = await removeScratchAndCaches(artifactsDir, logContext, caches);
+  return failures.map(({ path, error }) => `Run ${run.id} kept ${path}: ${String(error)}`);
+}
+
+/**
+ * Release what a run an operator ended used: its scratch, then its recorded verification images.
+ * For the call that recorded the end, and only when its write won.
+ *
+ * The row is read here, after the end: the caller's was read before it, and another process may
+ * have resumed the run in between. Nobody can claim the ended run, so this row names its last
+ * executor, which `nothingCanWrite` judges. Never throws: the recorded end stands, and what the
+ * two releases could not remove or judge is logged and returned, one line each, for the operator.
+ */
+export async function releaseEndedRun(
+  {
+    store,
+    releaseRunResources,
+  }: Pick<WorkflowDeps, 'releaseRunResources'> & {
+    store: Pick<IWorkflowStore, 'getWorkflowRun' | 'listHolds' | 'getRunAncestry'>;
+  },
+  runId: string
+): Promise<string[]> {
+  const warnings: string[] = [];
+  try {
+    const run = await store.getWorkflowRun(runId);
+    if (!run) return [];
+    warnings.push(...(await releaseRunScratch(store, run)));
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_scratch.ended_run_lookup_failed');
+    warnings.push(
+      `Run ${runId} kept its scratch, because its row could not be read: ${String(err)}`
     );
   }
-  await removeScratchAndCaches(artifactsDir, logContext, caches);
+  try {
+    warnings.push(...((await releaseRunResources?.(runId)) ?? []));
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_resources.release_failed');
+    warnings.push(`Run ${runId} retained verification images: ${String(err)}`);
+  }
+  return warnings;
 }
 
 /**
@@ -174,11 +239,11 @@ export async function releaseNodeScratch({
     // worktree's files left its registration behind, and only Git knows it. A link in
     // place of the directory is never followed, so it is only removed.
     if (!stat || stat.isDirectory()) {
-      const git =
+      const repo =
         execContext.kind === 'container'
-          ? await containerGit(execContext, repoPath, logContext)
-          : hostGit(repoPath);
-      if (git) await deregisterScratchWorktrees(git, scratchDir, logContext);
+          ? await containerRepo(execContext, repoPath, logContext)
+          : repoPath;
+      if (repo) await deregisterScratchWorktrees(repo, scratchDir, logContext);
     }
     await rm(scratchDir, { recursive: true, force: true });
   } catch (error) {
@@ -204,38 +269,33 @@ export async function nodeScratchRootIsDirectory(
 }
 
 /**
-/** Runs `git` against one repository, on the host or in the run's container. */
-type RepoGit = (args: string[], timeout: number) => Promise<{ stdout: string }>;
-
-function hostGit(repoPath: string): RepoGit {
-  return (args, timeout) => execFileAsync('git', ['-C', repoPath, ...args], { timeout });
-}
-
-/**
- * Git in the run's container, or undefined when the container's checkout is not a
- * repository (a folder project), which has no worktrees to deregister. The container's
- * own failures are not that answer: they are logged and nothing is deregistered.
+ * The repository as git in the run's container sees it, or undefined when the container's
+ * checkout is not a repository (a folder project), which has no worktrees to deregister. The
+ * container's own failures are not that answer: they are logged and nothing is deregistered.
  */
-async function containerGit(
+async function containerRepo(
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
   repoPath: string,
   logContext: Record<string, unknown>
-): Promise<RepoGit | undefined> {
+): Promise<RepoWithRunner | undefined> {
   const marker = await probeContainerMarker(repoPath, execContext);
   if (marker === 'none') return undefined;
   if (marker === 'failed') {
     getLog().warn({ ...logContext, path: repoPath }, 'run_scratch.container_probe_failed');
     return undefined;
   }
-  return (args, timeout) =>
-    execFileAsync(
-      'docker',
-      buildSubprocessDockerArgs(execContext, 'git', ['-C', repoPath, ...args], {
-        cwd: repoPath,
-        env: {},
-      }),
-      { timeout }
-    );
+  return {
+    path: repoPath,
+    git: (args, timeout) =>
+      execFileAsync(
+        'docker',
+        buildSubprocessDockerArgs(execContext, 'git', ['-C', repoPath, ...args], {
+          cwd: repoPath,
+          env: {},
+        }),
+        { timeout }
+      ),
+  };
 }
 
 /**
@@ -248,7 +308,7 @@ async function containerGit(
  * rest of scratch.
  */
 async function deregisterScratchWorktrees(
-  git: RepoGit,
+  repo: string | RepoWithRunner,
   scratchDir: string,
   logContext: Record<string, unknown>
 ): Promise<void> {
@@ -264,15 +324,17 @@ async function deregisterScratchWorktrees(
     // container mounts it at the path as given, so that form is matched too.
     // The parent is resolved, not `scratchDir` itself, which a node may have deleted.
     const roots = [scratchDir, join(await realpath(dirname(scratchDir)), basename(scratchDir))];
-    const { stdout } = await git(['worktree', 'list', '--porcelain', '-z'], 10000);
-    for (const field of stdout.split('\0')) {
+    const listing = await runWorktreeCommand(repo, { run: 'list' });
+    for (const field of listing.split('\0')) {
       if (!field.startsWith('worktree ')) continue;
       const path = field.slice('worktree '.length);
       if (!roots.some(root => isPathInside(root, path, { includeRoot: true }))) continue;
-      // `--force`: a scratch worktree is throwaway, and uncommitted changes must not keep it.
-      await git(['worktree', 'remove', '--force', path], 30000).catch((error: unknown) => {
-        warn(path, error);
-      });
+      // A scratch worktree is throwaway, and uncommitted changes must not keep it.
+      await runWorktreeCommand(repo, { run: 'remove', path, force: 'uncommitted' }).catch(
+        (error: unknown) => {
+          warn(path, error);
+        }
+      );
     }
   } catch (error) {
     // A run outside a git repository has no worktrees to deregister.
@@ -298,32 +360,52 @@ export async function removeRunScratch(
 }
 
 type TaggedCache = { path: string; estimatedFreedBytes: number | null };
+type FailedRemoval = { path: string; error: unknown };
 
 async function removeScratchAndCaches(
   artifactsDir: string,
   logContext: Record<string, unknown>,
   caches: TaggedCache[]
-): Promise<void> {
-  for (const cache of caches) await removeCache(cache, artifactsDir, logContext);
-  if (!(await scratchParentIsDirectory(artifactsDir, logContext))) return;
+): Promise<FailedRemoval[]> {
+  const failures: FailedRemoval[] = [];
+  for (const cache of caches)
+    failures.push(...(await removeCache(cache, artifactsDir, logContext)));
   const scratchDir = getRunScratchDir(artifactsDir);
   try {
+    for (const parent of [artifactsDir, dirname(scratchDir)])
+      if (!(await readsAsDirectory(parent))) return failures;
     await rm(scratchDir, { recursive: true, force: true });
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'run_scratch.remove_failed');
+    failures.push({ path: scratchDir, error });
   }
+  return failures;
 }
 
 const cacheSignature = Buffer.from('Signature: 8a477f597d28d172789f06886806bc55');
 
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
 function warnFilesystem(error: unknown, path: string, logContext: Record<string, unknown>): void {
-  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+  if (isMissing(error)) return;
   getLog().warn({ ...logContext, err: error, path }, 'run_scratch.inspect_failed');
+}
+
+/** Whether `path` is a real directory, links rejected. Throws when that cannot be read. */
+async function readsAsDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
 }
 
 async function isDirectory(path: string, logContext: Record<string, unknown>): Promise<boolean> {
   try {
-    return (await lstat(path)).isDirectory();
+    return await readsAsDirectory(path);
   } catch (error) {
     warnFilesystem(error, path, logContext);
     return false;
@@ -420,14 +502,16 @@ async function removeCache(
   { path, estimatedFreedBytes }: TaggedCache,
   artifactsDir: string,
   logContext: Record<string, unknown>
-): Promise<void> {
+): Promise<FailedRemoval[]> {
   try {
     await rm(path, { recursive: true, force: true });
     getLog().info(
       { ...logContext, artifactsDir, path: relative(artifactsDir, path), estimatedFreedBytes },
       'run_scratch.cache_removed'
     );
+    return [];
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path }, 'run_scratch.cache_remove_failed');
+    return [{ path, error }];
   }
 }

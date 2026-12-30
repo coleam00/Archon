@@ -55,7 +55,9 @@ describe('workflow run writes', () => {
     });
 
     test('updates metadata', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([], 0)) // prior metadata read
+        .mockResolvedValueOnce(createQueryResult([], 1)); // UPDATE
 
       await updateWorkflowRun('workflow-run-123', { metadata: { lastStep: 'plan' } });
 
@@ -81,7 +83,9 @@ describe('workflow run writes', () => {
     test('output_root placeholder is numbered correctly alongside other fields', async () => {
       // The SET clause is built by hand with positional placeholders, so an
       // off-by-one here would silently bind the wrong value.
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([], 0)) // prior metadata read
+        .mockResolvedValueOnce(createQueryResult([], 1)); // UPDATE
 
       await updateWorkflowRun('workflow-run-123', {
         status: 'running',
@@ -89,7 +93,7 @@ describe('workflow run writes', () => {
         output_root: '/root/x',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('status = $1');
       expect(query).toContain('output_root = COALESCE(output_root, $3)');
       expect(params).toEqual([
@@ -101,9 +105,9 @@ describe('workflow run writes', () => {
     });
 
     // working_path (#2872) is write-once for the same reason as output_root, and it
-    // exists for a row created before its checkout was decided: `run --detach` writes
-    // the row in the launching process so `Started` names a queryable run, then forks
-    // before any worktree exists.
+    // exists for a row created before its checkout was decided: admission writes the row
+    // so `Started` names a queryable run, and its executor starts before any worktree
+    // exists.
     test('writes working_path through COALESCE so the first value wins', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
@@ -115,7 +119,9 @@ describe('workflow run writes', () => {
     });
 
     test('working_path placeholder is numbered correctly alongside other fields', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([], 0)) // prior metadata read
+        .mockResolvedValueOnce(createQueryResult([], 1)); // UPDATE
 
       await updateWorkflowRun('workflow-run-123', {
         metadata: { step: 'plan' },
@@ -123,7 +129,7 @@ describe('workflow run writes', () => {
         working_path: '/home/u/worktrees/task',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('output_root = COALESCE(output_root, $2)');
       expect(query).toContain('working_path = COALESCE(working_path, $3)');
       expect(params).toEqual([
@@ -181,20 +187,19 @@ describe('workflow run writes', () => {
       mockQuery
         .mockResolvedValueOnce(createQueryResult(selected, 2)) // SELECT
         .mockResolvedValueOnce(createQueryResult([], 0)) // the items they moved on: none
-        .mockResolvedValueOnce(createQueryResult([], 0)) // the observer failures they closed: none
         .mockResolvedValueOnce(createQueryResult([], 0)) // events DELETE
         .mockResolvedValueOnce(createQueryResult([], 2)); // runs DELETE
 
       const result = await deleteOldWorkflowRuns(30);
 
       expect(result.runs).toEqual(selected);
-      expect(mockQuery).toHaveBeenCalledTimes(5);
+      expect(mockQuery).toHaveBeenCalledTimes(4);
       const [selectSql] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(selectSql).toContain("status IN ('completed', 'failed', 'cancelled')");
-      const [eventsSql, eventIds] = mockQuery.mock.calls[3] as [string, unknown[]];
+      const [eventsSql, eventIds] = mockQuery.mock.calls[2] as [string, unknown[]];
       expect(eventsSql).toContain('DELETE FROM remote_agent_workflow_events');
       expect(eventIds).toEqual(['run-a', 'run-b']);
-      const [runsSql, runIds] = mockQuery.mock.calls[4] as [string, unknown[]];
+      const [runsSql, runIds] = mockQuery.mock.calls[3] as [string, unknown[]];
       expect(runsSql).toContain('DELETE FROM remote_agent_workflow_runs WHERE id IN ($1, $2)');
       expect(runIds).toEqual(['run-a', 'run-b']);
     });
@@ -207,9 +212,8 @@ describe('workflow run writes', () => {
       expect(mockQuery).toHaveBeenCalledTimes(1);
       for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
         expect(sql).toContain(
-          `COALESCE(active_phase_started_at, started_at) < ${mockPostgresDialect.nowMinusDays(1)}`
+          `WHERE COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END) < ${mockPostgresDialect.nowMinusDays(1)}`
         );
-        expect(sql).toContain(`WHERE started_at < ${mockPostgresDialect.nowMinusDays(1)}`);
         expect(params).toEqual([7]);
       }
     });

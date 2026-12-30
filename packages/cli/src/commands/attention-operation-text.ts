@@ -1,6 +1,7 @@
 /**
  * How the attention operations (`workflow attention --ref`, `workflow attention --wait`,
- * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`) read as CLI text: each result, a refusal
+ * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`, `workflow claim
+ * --ref`, `workflow release --ref`) read as CLI text: each result, a refusal
  * of an item that takes no answer, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
@@ -9,15 +10,21 @@ import type {
   AttentionStart,
   attentionOperationEntries,
 } from '@archon/core/operations/attention-operations';
+import type { attentionClaimOperationEntries } from '@archon/core/operations/attention-claim-operations';
 import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
-import { readAsksCheckout } from '@archon/workflows/schemas/resource-start';
-import { servedHosts } from '../utils/install-hosts';
-import { retryLine } from '@archon/workflows/attention-text';
+import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
+  readAsksCheckout,
+} from '@archon/workflows/schemas/resource-start';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
+import { retryLine } from '@archon/workflows/trigger-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { runContinuationText } from './continuation-text';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 import type { OperationText, OperationTextStore } from './operator-operations';
 
 /** `settled` and `nothingStarted` in words, then what the settlement started. */
@@ -40,7 +47,7 @@ type AttentionEntries = typeof attentionOperationEntries;
 
 /** What each attention operation prints. */
 export const ATTENTION_OPERATION_TEXT: {
-  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name]>;
+  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name], Name>;
 } = {
   attentionGet: {
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
@@ -50,12 +57,8 @@ export const ATTENTION_OPERATION_TEXT: {
       if (result.answered === 'ask')
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
-          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
-      const after =
-        result.resumeCommand !== undefined
-          ? ` Continue it with ${result.resumeCommand}.`
-          : ' The run continues on its own while an Archon server is running.';
-      return `Answered ${result.ref} (run ${result.runId}).${after}`;
+          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`;
+      return `Answered ${result.ref} (run ${result.runId}). ${runContinuationText(result.continuation)}`;
     },
     refusal: refusalText,
   },
@@ -63,7 +66,7 @@ export const ATTENTION_OPERATION_TEXT: {
     text: async (result, store) =>
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
-        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`,
+        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`,
     refusal: refusalText,
   },
   attentionFeed: {
@@ -77,13 +80,34 @@ export const ATTENTION_OPERATION_TEXT: {
         next,
       ].join('\n');
     },
-    exitCode: result => (result.outcome === 'timeout' ? WAIT_DEADLINE_EXIT : 0),
+    exitCode: result =>
+      result.outcome === 'timeout' ? OPERATION_EXITS.attentionFeed.deadline.code : 0,
   },
   attentionLabel: {
     text: async result => {
       const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
       return `Labeled ${result.ref} (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;
     },
+    refusal: refusalText,
+  },
+};
+
+type AttentionClaimEntries = typeof attentionClaimOperationEntries;
+
+/** What each claim operation prints. */
+export const ATTENTION_CLAIM_OPERATION_TEXT: {
+  [Name in keyof AttentionClaimEntries]: OperationText<AttentionClaimEntries[Name]>;
+} = {
+  attentionClaim: {
+    text: async result =>
+      `${result.renewed ? 'Renewed' : 'Claimed'} ${result.ref} until ${result.claim.leaseEnds}.`,
+    refusal: refusalText,
+  },
+  attentionRelease: {
+    text: async result =>
+      result.unchanged
+        ? `Nobody held ${result.ref}; nothing changed.`
+        : `Released ${result.ref}; another operator can claim it now.`,
     refusal: refusalText,
   },
 };
@@ -126,15 +150,28 @@ async function describeStarts(
   const bindings = starts.flatMap(start =>
     start.bindings.map(binding => ({ receiptId: start.receiptId, ...binding }))
   );
-  const prepared = bindings.filter(binding => binding.status === 'complete');
+  const withdrawn = bindings.filter(binding => binding.withdrawn);
+  const prepared = bindings.filter(binding => binding.status === 'complete' && !binding.withdrawn);
+  // Claimable, with the fault that stopped its last preparation.
+  const stopped = bindings.filter(
+    ({ status, error }) => CLAIMABLE_START_BINDING_STATUSES.includes(status) && error !== null
+  );
   const waiting = bindings.filter(
-    binding => binding.status === 'pending' || binding.status === 'preparing'
+    binding => OWED_START_BINDING_STATUSES.includes(binding.status) && !stopped.includes(binding)
   );
   // Each refused binding, at the hand-off (an unmatched receipt) or in preparation, offered a
-  // retry when it recorded its start (`retryable`). A failed preparation is prepared again by
+  // retry when it recorded its start (`retryable`). A start a fault stopped is prepared again by
   // its host's next drain, so it is not here.
   const notStarted = starts.flatMap(
-    (start): { receiptId: string; bindingId?: string; reason: string; retryable: boolean }[] => {
+    (
+      start
+    ): {
+      receiptId: string;
+      bindingId?: string;
+      reason: string;
+      retryable: boolean;
+      refusal?: AttentionStart['bindings'][number]['refusal'];
+    }[] => {
       const refused = start.bindings.filter(binding => binding.status === 'rejected');
       if (refused.length === 0)
         return start.outcome === 'matched'
@@ -153,10 +190,10 @@ async function describeStarts(
           (start.outcome === 'matched' ? binding.error : (start.reason ?? binding.error)) ??
           'its binding was refused',
         retryable: binding.retryable,
+        refusal: binding.refusal,
       }));
     }
   );
-  const failed = bindings.filter(binding => binding.status === 'failed');
   const unread = starts.filter(start => start.unread !== undefined);
   const served = waiting.length > 0 ? await readServed() : new Set<string>();
   const recovery = notStarted.length > 0 ? await checkoutRecovery(result.item, store, itemKey) : '';
@@ -166,18 +203,22 @@ async function describeStarts(
           ` It prepared ${String(prepared.length)} bound stage start(s) on the item; archon workflow runs --item ${itemKey} shows them.`,
         ]
       : []),
+    ...withdrawn.map(
+      ({ receiptId }) =>
+        `\nA bound stage start was withdrawn before it ran. Receipt ${receiptId} records it.`
+    ),
     ...waiting.map(({ receiptId, hostId }) =>
       hostId === null
         ? `\nA bound stage waits, but its binding names no host; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
         : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
     ),
     ...notStarted.map(
-      ({ receiptId, bindingId, reason, retryable }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ receiptId, bindingId, reason, retryable, refusal }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
-    ...failed.map(
+    ...stopped.map(
       ({ receiptId, error }) =>
-        `\n\u26a0\ufe0f A bound stage's preparation failed: ${error ?? 'no reason was recorded'}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
+        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
@@ -197,11 +238,11 @@ async function checkoutRecovery(
   store: OperationTextStore,
   itemKey: string
 ): Promise<string> {
-  const askingId = item.kind === 'attention' ? item.askedIn?.runId : undefined;
+  const askingId = item.kind === 'ask' ? item.askedIn?.runId : undefined;
   const asking = askingId === undefined ? null : await store.getWorkflowRun(askingId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
   if (recorded === undefined || !('handoff' in recorded) || !existsSync(recorded.worktree))
     return `the checkout it left is gone or was never recorded, so run ${asking ? `'${asking.workflow_name}'` : 'the asking workflow'} again on the item.`;
   const holder = recorded.handoff.runId;
-  return `run archon workflow run <stage> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
+  return `run archon workflow run --workflow <stage> --project <project> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
 }

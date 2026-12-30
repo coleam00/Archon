@@ -9,8 +9,9 @@ import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
 export type RunCounts = DashboardRunsResponse['counts'];
-export type EndTurnStalls =
-  paths['/api/workflows/runs/{runId}/end-turn']['post']['requestBody']['content']['application/json']['stalls'];
+export type EndTurnStalls = NonNullable<
+  paths['/api/run/end-turn']['post']['requestBody']['content']['application/json']['stalls']
+>;
 
 function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   return {
@@ -26,7 +27,8 @@ function normalizeCounts(c: Partial<RunCounts>): RunCounts {
 
 export async function listRuns(
   opts: ListRunsOptions = {}
-): Promise<{ runs: Run[]; counts: RunCounts; total: number }> {
+): Promise<{ askedAt: number; runs: Run[]; counts: RunCounts; total: number }> {
+  const askedAt = performance.now();
   const res = await requestJson('/api/dashboard/runs', 'get', {
     query: {
       codebaseId: opts.codebaseId,
@@ -36,6 +38,7 @@ export async function listRuns(
     },
   });
   return {
+    askedAt,
     runs: res.runs.map(toRun),
     counts: normalizeCounts(res.counts),
     total: res.total,
@@ -47,6 +50,7 @@ export async function listRuns(
  * `archon workflow attention --project` lists for it, selected by the server's queue rule.
  */
 export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const askedAt = performance.now();
   const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
   // A sub-run's row names no item; the queue gives it its root run's.
@@ -58,6 +62,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   const stuck = toStuckRuns(res.items);
   const isStuck = new Set(stuck.map(run => run.runId));
   return {
+    askedAt,
     // A run nothing can read or continue has a row too, and is drawn from its entry instead.
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
@@ -87,23 +92,67 @@ export async function getRun(
   };
 }
 
-export async function cancelRun(id: string): Promise<void> {
-  await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+/** The fields in which a cancel or an abandon answers what it left behind. */
+type LeftBehind = Pick<
+  components['schemas']['RunAbandonResult']['runs'][0],
+  'cleanupWarnings' | 'cascadeFailures' | 'blockedParentRunId'
+>;
+
+/**
+ * What ending a run left behind, one sentence each: sub-runs it could not stop, a parent that
+ * stays paused, and what its cleanup kept, a run hold among them.
+ */
+function leftBehind({
+  cascadeFailures = 0,
+  blockedParentRunId,
+  cleanupWarnings,
+}: LeftBehind): string[] {
+  return [
+    ...(cascadeFailures > 0
+      ? [`${String(cascadeFailures)} sub-run(s) could not be stopped and may still be running.`]
+      : []),
+    ...(blockedParentRunId === undefined
+      ? []
+      : [
+          `Parent run ${blockedParentRunId} was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`,
+        ]),
+    ...cleanupWarnings,
+  ];
 }
 
-/** Requests a pause at the run's next node boundary; says whether one was already requested. */
+/**
+ * Cancels the run; resolves to what the console tells the operator: that it is still stopping,
+ * and what the cancel left behind. Null when it ended with nothing to say.
+ */
+export async function cancelRun(id: string): Promise<string | null> {
+  const { runs } = await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+  const said = runs.flatMap(run => [
+    ...(run.stop === 'stopping'
+      ? ['Cancel requested; the run reads cancelled once its executor has stopped it.']
+      : []),
+    ...leftBehind(run),
+  ]);
+  return said.length === 0 ? null : said.join(' ');
+}
+
+/** Requests a pause before the run's next node, loop round or list item; says whether one was already requested. */
 export async function pauseRun(id: string): Promise<{ alreadyRequested: boolean }> {
   const res = await requestJson('/api/run/pause', 'post', { body: { run: id } });
   return res.runs[0];
 }
 
-/** Records a request to end stalled tool turns; resolves to the server's account of it. */
+/**
+ * Records a request to end the stalled turns `stalls` names, through the end-turn operation the
+ * CLI's `workflow end-turn` uses; resolves to what the console tells the operator.
+ */
 export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
-  const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
-    params: { runId: id },
-    body: { stalls },
-  });
-  return res.message;
+  const res = await requestJson('/api/run/end-turn', 'post', { body: { run: id, stalls } });
+  return res.runs
+    .map(
+      run =>
+        `Recorded an end-turn request for ${run.nodes.join(', ')}. A live owner ends the observed stall if it is still active.`
+    )
+    .join('\n');
 }
 
 /**
@@ -124,17 +173,28 @@ export async function resumeRun(id: string): Promise<string> {
   return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
 }
 
+/** Where a restart's start stands, and the id of the run that replaces the stopped one. */
+export type Restarted = Pick<
+  components['schemas']['RunRestartResult']['runs'][0],
+  'status' | 'newRunId'
+>;
+
 /**
- * Asks the server to start a stopped run again from its record (`runRestart`); resolves to the
- * run that replaces it, or null while its start waits for its host to prepare it.
+ * Asks the server to start a stopped run again from its record (`runRestart`); resolves to where
+ * its start stands: `admitted` as the run `newRunId`, `queued` with the id its run will have, or
+ * `pending` with none until its host prepares it.
  */
-export async function restartRun(id: string): Promise<string | null> {
+export async function restartRun(id: string): Promise<Restarted> {
   const res = await requestJson('/api/run/restart', 'post', { body: { run: id } });
-  return res.runs[0]?.newRunId ?? null;
+  const { status, newRunId } = res.runs[0] ?? { status: 'pending', newRunId: null };
+  return { status, newRunId };
 }
 
-export async function abandonRun(id: string): Promise<void> {
-  await requestJson('/api/run/abandon', 'post', { body: { run: id } });
+/** Abandons the run; resolves to what the abandon left behind, null when nothing. */
+export async function abandonRun(id: string): Promise<string | null> {
+  const { runs } = await requestJson('/api/run/abandon', 'post', { body: { run: id } });
+  const left = runs.flatMap(leftBehind);
+  return left.length === 0 ? null : left.join(' ');
 }
 
 /**

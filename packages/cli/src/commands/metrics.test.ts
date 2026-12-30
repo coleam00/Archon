@@ -381,6 +381,7 @@ test('with --project, the item metrics a pack declares are reported over the win
     getHoldingItemEnd: async () => null,
     listQueuedItemStarts: async () => [],
     listSkippedItemStarts: async () => [],
+    listWithdrawnItemStarts: async () => [],
     listHolds: async () => ({ holds: [], allows: [] }),
     holdsKeeping: async () => [],
     listHeldItemStarts: async () => [],
@@ -455,6 +456,11 @@ test('with --project, the item metrics a pack declares are reported over the win
       ],
     },
   ]);
+  // JSON keeps the project key; the text names the project, whose name differs from it.
+  expect(itemMetrics.project).toBe('_local/web');
+  stdout.length = 0;
+  expect(await metricsCommand(host, undefined, { project: 'web' }, io)).toBe(0);
+  expect(stdout.join('')).toContain('Item metrics for web over 3 items');
   // Without a project there is no item to read.
   stdout.length = 0;
   expect(await metricsCommand(host, undefined, { json: true }, io)).toBe(0);

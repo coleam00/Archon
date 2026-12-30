@@ -7,11 +7,11 @@
  * conversation therefore does not move the run — it just sends the resumed segment
  * somewhere the run never references, and the run's own thread stops at the pause.
  *
- * Foreground commands execute against real SQLite. Detached handoffs keep the CLI
- * process boundary so the child's conversation routing stays under test.
+ * Each run starts through `workflow run --no-follow`, executed in this process by the
+ * in-process executor, against real SQLite. Detached handoffs keep the CLI process
+ * boundary so the child's conversation routing stays under test.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -20,11 +20,13 @@ import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { continueResumedRun } from './workflow-control';
-import { workflowRunCommand } from './workflow-run-owned';
-import type { WorkflowRunOptions } from './workflow-shared';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
@@ -92,16 +94,46 @@ function runCli(fixture: Fixture, args: string[]): { status: number | null; outp
   return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
-// The run's working path is the string the CLI derives from `--cwd`: git's toplevel,
-// which on Windows differs from realpath (separators, 8.3 short names under %TEMP%).
-async function runForeground(fixture: Fixture, name: string, options: WorkflowRunOptions = {}) {
+/**
+ * `workflow run --workflow <name> --project repo --no-follow <flags>` in the fixture repo,
+ * registered first, then run by the in-process executor. `status` is the executor's exit
+ * code; `output` is everything the start and its executor printed.
+ */
+async function startRun(
+  fixture: Fixture,
+  name: string,
+  flags: string[] = ['--no-worktree']
+): Promise<{ status: number; output: string }> {
+  // The project's path is git's toplevel, which on Windows differs from realpath
+  // (separators, 8.3 short names under %TEMP%).
   const cwd = (await findRepoRoot(fixture.repo)) ?? fixture.repo;
-  return captureWorkflowCommand(fixture.archonHome, async host =>
-    workflowRunCommand(host, cwd, name, '', {
-      noWorktree: true,
-      ...options,
-    })
-  );
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node. A runner may have no USER to name the operator by.
+  const env = {
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+    ARCHON_HOME: fixture.archonHome,
+    ARCHON_USER_ID: 'resume-conversation',
+  };
+  const added = await captureWorkflowCommand(fixture.archonHome, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: cwd,
+      name: 'repo',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  if (added.status !== 0) throw new Error(added.output);
+  const started = await runRoute(env, cwd, route.run, [
+    ...['workflow', 'run', '--workflow', name, '--project', 'repo', '--no-follow', ...flags],
+  ]);
+  if (started.exitCode !== 0) throw new Error(started.stderr);
+  const ran = await settle(env, cwd);
+  if (ran.length !== 1) throw new Error(`expected one executor, ran ${String(ran.length)}`);
+  return {
+    status: ran[0].exitCode,
+    output: [started, ...ran].map(output => output.stdout + output.stderr).join('\n'),
+  };
 }
 
 async function resumeForeground(fixture: Fixture, id: string) {
@@ -122,20 +154,6 @@ interface ThreadState {
 }
 
 /**
- * Open the fixture database for reading, willing to wait out a writer.
- *
- * The detached case reads while its child is still running, so a bare open raced the
- * child's own writes and failed with `SQLITE_BUSY` on a loaded CI runner. The timeout
- * is what makes these reads observations of a live database rather than a gamble on
- * landing between two transactions.
- */
-function openDatabase(fixture: Fixture): Database {
-  const database = new Database(join(fixture.archonHome, 'archon.db'), { readonly: true });
-  database.exec('PRAGMA busy_timeout = 15000');
-  return database;
-}
-
-/**
  * The run's thread in one read transaction: a detached child can commit between queries.
  *
  * Reads every public conversation row, not just the run's, because the defect is an EXTRA
@@ -143,8 +161,7 @@ function openDatabase(fixture: Fixture): Database {
  * second thread collected the resumed output.
  */
 function readThreadState(fixture: Fixture): ThreadState {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database.transaction(() => {
       const run = database
         .query<{ id: string; status: string; conversation_id: string }, [string]>(
@@ -173,38 +190,29 @@ function readThreadState(fixture: Fixture): ThreadState {
         ),
       };
     })();
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function removeRecordedConversation(fixture: Fixture, conversationId: string): void {
-  const database = new Database(join(fixture.archonHome, 'archon.db'));
-  try {
+  writeArchonDb(fixture.archonHome, database => {
     database.exec('PRAGMA foreign_keys = OFF');
     database.query('DELETE FROM remote_agent_conversations WHERE id = ?').run(conversationId);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function countMessages(fixture: Fixture): number {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return (
       database
         .query<{ total: number }, []>('SELECT COUNT(*) AS total FROM remote_agent_messages')
         .get()?.total ?? 0
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** Parsed metadata of every message the run's conversation recorded with metadata. */
 function readMessageMetadata(fixture: Fixture, conversationId: string): Record<string, unknown>[] {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database
       .query<{ metadata: string | null }, [string]>(
         'SELECT metadata FROM remote_agent_messages WHERE conversation_id = ? AND metadata IS NOT NULL'
@@ -212,35 +220,29 @@ function readMessageMetadata(fixture: Fixture, conversationId: string): Record<s
       .all(conversationId)
       .map(row => JSON.parse(row.metadata ?? '{}') as Record<string, unknown>)
       .filter(metadata => Object.keys(metadata).length > 0);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function countConversations(fixture: Fixture): number {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return (
       database
         .query<{ total: number }, []>('SELECT COUNT(*) AS total FROM remote_agent_conversations')
         .get()?.total ?? 0
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** Seed a failed run, optionally attaching chat provenance for same-thread checks. */
 async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<ThreadState> {
-  const first = await runForeground(fixture, WORKFLOW_NAME);
+  const first = await startRun(fixture, WORKFLOW_NAME);
   // The node must genuinely execute and fail here. A non-zero status alone would also
   // accept the workflow never loading, which leaves nothing for a resume to continue.
   expect(first.output).toContain('boom');
   expect(first.status).not.toBe(0);
   if (chatOrigin) {
-    const database = new Database(join(fixture.archonHome, 'archon.db'));
-    try {
-      const run = readThreadState(fixture);
+    const run = readThreadState(fixture);
+    writeArchonDb(fixture.archonHome, database => {
       const conversationId = randomUUID();
       database
         .query(
@@ -255,9 +257,7 @@ async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<Threa
           "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Dispatching workflow: resume-thread')"
         )
         .run(conversationId);
-    } finally {
-      database.close();
-    }
+    });
   }
   const before = readThreadState(fixture);
   expect(before.conversationIds).toEqual(chatOrigin ? [before.runConversationId] : []);
@@ -287,7 +287,7 @@ async function waitForDetachedDispatch(fixture: Fixture): Promise<ThreadState> {
       state = readThreadState(fixture);
       if (state.dispatchMessagesAnywhere >= 2) return state;
     } catch (error) {
-      // The child owns the database while it runs. `busy_timeout` waits out a held
+      // The child owns the database while it runs. `readArchonDb` waits out a held
       // lock, but this loop is already a retry, so a read that still gives up is a
       // reason to look again rather than to fail the test.
       lastError = error;
@@ -400,19 +400,18 @@ interface RunRow {
   conversation_id: string;
 }
 
-/** Add a workflow to the fixture repo and run it once in the foreground. */
+/** Add a workflow to the fixture repo and run it once. */
 async function seedRun(fixture: Fixture, name: string, nodes: string[]): Promise<RunRow> {
   writeFileSync(
     join(fixture.repo, '.archon', 'workflows', `${name}.yaml`),
     [`name: ${name}`, 'description: origin-free continuation', 'nodes:', ...nodes, ''].join('\n')
   );
-  await runForeground(fixture, name);
+  await startRun(fixture, name);
   return readRun(fixture, name);
 }
 
 function readRun(fixture: Fixture, name: string): RunRow {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     const run = database
       .query<RunRow, [string]>(
         'SELECT id, status, conversation_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1'
@@ -420,21 +419,16 @@ function readRun(fixture: Fixture, name: string): RunRow {
       .get(name);
     if (!run) throw new Error(`no run row was recorded for ${name}`);
     return run;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function listConversationIds(fixture: Fixture): string[] {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database
       .query<{ id: string }, []>('SELECT id FROM remote_agent_conversations')
       .all()
       .map(row => row.id);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** The origin-free outcome: only the hidden anchor exists, and no history was written. */
@@ -450,24 +444,20 @@ function expectNoConversation(fixture: Fixture): void {
  * process on this host that no longer answers. Returns the execution claim it holds.
  */
 function markKilledWhileRunning(fixture: Fixture, runId: string): string {
-  const database = new Database(join(fixture.archonHome, 'archon.db'));
-  try {
-    const claim = randomUUID();
-    const owner = { host: hostname(), pid: 999_999, uid: process.getuid?.() };
+  const claim = randomUUID();
+  const owner = { host: hostname(), pid: 999_999, uid: process.getuid?.() };
+  writeArchonDb(fixture.archonHome, database =>
     database
       .query(
         "UPDATE remote_agent_workflow_runs SET status = 'running', completed_at = NULL, metadata = json_set(metadata, '$.execution_claim', ?, '$.execution_owner', json(?)) WHERE id = ?"
       )
-      .run(claim, JSON.stringify(owner), runId);
-    return claim;
-  } finally {
-    database.close();
-  }
+      .run(claim, JSON.stringify(owner), runId)
+  );
+  return claim;
 }
 
 function readRunClaim(fixture: Fixture, runId: string): { status: string; claim: string | null } {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     const row = database
       .query<{ status: string; claim: string | null }, [string]>(
         "SELECT status, json_extract(metadata, '$.execution_claim') AS claim FROM remote_agent_workflow_runs WHERE id = ?"
@@ -475,9 +465,7 @@ function readRunClaim(fixture: Fixture, runId: string): { status: string; claim:
       .get(runId);
     if (!row) throw new Error(`run ${runId} missing`);
     return row;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 describe('a run its killed process left running', () => {
@@ -538,7 +526,7 @@ describe('origin-free continuations stay headless', () => {
     writeFileSync(marker, '');
 
     const resumed = await resumeForeground(fixture, seeded.id);
-    expect(resumed.output).toContain('this process resumes the run at its deadline');
+    expect(resumed.output).toContain('this process resumes the run when it comes due');
     // An event wait's pause output names the ref the operator signals it with.
     expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
@@ -564,24 +552,18 @@ test('resume reuses a registered worktree and records its adoption', async () =>
   git('remote', 'add', 'origin', remote);
   git('push', '-q', 'origin', 'dev');
   writeFileSync(join(fixture.repo, '.archon', 'config.yaml'), 'worktree:\n  baseBranch: dev\n');
-  const first = await runForeground(fixture, WORKFLOW_NAME, {
-    noWorktree: false,
-    branchName: 'resume-adoption',
-  });
+  const first = await startRun(fixture, WORKFLOW_NAME, ['--branch', 'resume-adoption']);
   expect(first.output).toContain('boom');
   const before = readThreadState(fixture);
   expect(before.runStatus).toBe('failed');
   const readCheckout = () => {
-    const database = openDatabase(fixture);
-    try {
+    return readArchonDb(fixture.archonHome, database => {
       return database
         .query<{ working_path: string; metadata: string }, []>(
           'SELECT working_path, metadata FROM remote_agent_isolation_environments'
         )
         .all();
-    } finally {
-      database.close();
-    }
+    });
   };
   const [created] = readCheckout();
   expect(JSON.parse(created.metadata).adopted).toBe(false);

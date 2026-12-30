@@ -238,7 +238,7 @@ describe('CodexProvider', () => {
         abortSignal: controller.signal,
         nativeTools: [
           {
-            name: 'register_project',
+            name: 'projectAdd',
             description: 'Register',
             inputSchema: { properties: {}, required: [] },
             handler,
@@ -252,7 +252,7 @@ describe('CodexProvider', () => {
             turnId: TURN_ID,
             callId: 'after-cancel',
             namespace: null,
-            tool: 'register_project',
+            tool: 'projectAdd',
             arguments: {},
           });
         }
@@ -2137,7 +2137,7 @@ describe('CodexProvider', () => {
   });
 
   describe('MCP config', () => {
-    test('passes the node’s MCP file as mcp_servers, expanding env from the process and the request', async () => {
+    test('passes the node’s MCP file as mcp_servers', async () => {
       const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'codex-provider-mcp-')));
       await writeFile(
         join(dir, 'mcp.json'),
@@ -2145,50 +2145,28 @@ describe('CodexProvider', () => {
           figma: {
             type: 'http',
             url: 'http://127.0.0.1:3845/mcp',
-            headers: { Authorization: 'Bearer $ARCHON_CODEX_MCP_TOKEN' },
+            headers: { Authorization: 'Bearer token' },
             startup_timeout_sec: 20,
           },
-          local: { command: 'npx', args: ['-y', 'figma-mcp'], env: { TOKEN: '$FIGMA_TOKEN' } },
+          local: { command: 'npx', args: ['-y', 'figma-mcp'], env: { TOKEN: 'token' } },
         })
       );
-      process.env.ARCHON_CODEX_MCP_TOKEN = 'token-from-process';
-      try {
-        const { provider, server } = providerWith();
-        for await (const _ of provider.sendQuery('p', dir, undefined, {
-          env: { FIGMA_TOKEN: 'from-request' },
-          nodeConfig: { nodeId: 'notify', mcp: 'mcp.json' },
-        })) {
-          // consume
-        }
-        expect(
-          (paramsOf(server, 'thread/start')?.config as Record<string, unknown>).mcp_servers
-        ).toEqual({
-          figma: {
-            url: 'http://127.0.0.1:3845/mcp',
-            startup_timeout_sec: 20,
-            http_headers: { Authorization: 'Bearer token-from-process' },
-          },
-          local: { command: 'npx', args: ['-y', 'figma-mcp'], env: { TOKEN: 'from-request' } },
-        });
-      } finally {
-        delete process.env.ARCHON_CODEX_MCP_TOKEN;
-      }
-    });
-
-    test('warns when the MCP config references undefined env vars', async () => {
-      const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'codex-provider-mcp-warning-')));
-      await writeFile(
-        join(dir, 'mcp.json'),
-        JSON.stringify({ figma: { command: 'figma-mcp', env: { TOKEN: '$ARCHON_CODEX_MISSING' } } })
-      );
-      const { provider } = providerWith();
-      const chunks: MessageChunk[] = [];
-      for await (const chunk of provider.sendQuery('p', dir, undefined, {
-        nodeConfig: { mcp: 'mcp.json' },
+      const { provider, server } = providerWith();
+      for await (const _ of provider.sendQuery('p', dir, undefined, {
+        nodeConfig: { nodeId: 'notify', mcp: 'mcp.json' },
       })) {
-        chunks.push(chunk);
+        // consume
       }
-      expect(chunks[0]).toMatchObject({ type: 'warning', code: 'codex.mcp_env_vars_missing' });
+      expect(
+        (paramsOf(server, 'thread/start')?.config as Record<string, unknown>).mcp_servers
+      ).toEqual({
+        figma: {
+          url: 'http://127.0.0.1:3845/mcp',
+          startup_timeout_sec: 20,
+          http_headers: { Authorization: 'Bearer token' },
+        },
+        local: { command: 'npx', args: ['-y', 'figma-mcp'], env: { TOKEN: 'token' } },
+      });
     });
 
     test('reports this thread’s MCP server startup as mcp_server_status', async () => {

@@ -1,33 +1,23 @@
 ---
 title: Build your first workflow
-description: Build an agent-first workflow that plans a change, waits for your approval, implements it and fixes failing tests, and check every route before it spends a token.
+description: Read this when you write your first workflow, and want to check every route before it spends a token.
 category: getting-started
-audience: [user]
+audience: [user, operator]
 sidebar:
-  order: 3
+  order: 7
 ---
 
-In this tutorial you build `build-change`, a workflow that takes a brief for a small change to your repository and:
+In this tutorial you build `build-change`, a workflow that takes a brief for a small change to your repository. It has an agent plan the change, waits for your approval, has an agent implement the plan, runs your tests, and has a fresh agent fix the code if they fail.
 
-1. has an agent plan the change and save the plan as an artifact;
-2. pauses until you approve the plan, or cancels if you reject it;
-3. has an agent implement the approved plan;
-4. runs your test command and records whether it passed;
-5. has a fresh agent fix the code if the tests failed.
-
-Before you run it, you check it three ways that cost nothing: `archon validate workflows`, a dry run with stub outputs, and fixtures that `archon workflow test` replays on every change.
-
-You need Archon installed and a provider added; see the [Quickstart](/getting-started/quick-start/). Work in a git repository that has a test command.
+You need Archon with a provider, and a git repository that has a test command and is registered as a project. The [quick start](/getting-started/quick-start/) gets you there.
 
 ## Who does what
 
-Archon's rule for a workflow is **YAML coordinates. Code computes. Agents judge.** `build-change` follows it:
+**YAML coordinates. Code computes. Agents judge.**
 
-- **Agents judge.** Planning a change, implementing it and working out why a test fails all need judgment, so each is an agent node. When a later node needs the agent's decision, the agent returns it as a small typed result through `output_format`, never as prose for code to parse.
-- **Scripts give facts and act at boundaries.** Whether the tests pass is a fact, so a script runs the test command and reports the exit code and output. It does not interpret the failure; that is the fixing agent's job. Use a `bash:` or `script:` node only for work with a fixed rule like this one.
-- **YAML coordinates.** The file holds the order, the approval wait and the `when:` conditions on typed fields. It decides nothing on its own.
-
-Tests follow the same split. The fixtures you write later check outcomes at those seams: which nodes run, whether the run completes or is cancelled, and whether the test output reached the fixing agent. They never pin what an agent writes.
+- **Agents judge.** Planning, implementing and working out why a test fails need judgment, so each is an agent node. When a later node needs an agent's decision, the agent returns a small typed result through `output_format`, never prose for code to parse.
+- **Scripts give facts.** Whether the tests pass is a fact, so a script runs the test command and reports the result.
+- **YAML coordinates.** The file holds the order, the pause and the conditions.
 
 ## Lay out the workflow folder
 
@@ -41,11 +31,22 @@ A workflow lives in its own folder under `.archon/workflows/<pack>/<workflow>/`,
 └── fixtures/
 ```
 
-`my-team` is the pack name; choose your own. A command or script that `build-change.yaml` names resolves from its own `commands/` and `scripts/` folders first, so two workflows can each have a `fix-tests.md` without colliding. One that several workflows of the pack share can live in the pack's `.shared/commands/` or `.shared/scripts/` instead.
+`my-team` is the pack name; choose your own. `build-change.yaml` finds a command or script in its own `commands/` and `scripts/` folders first, then in the pack's `.shared/commands/` and `.shared/scripts/`.
+
+## Give the worktree its packages
+
+A run works in a new git worktree, which has only tracked files. Without installed packages the tests fail there, and the workflow would pay an agent to fix code that is not broken. Name the install command in `.archon/config.yaml`:
+
+```yaml
+worktree:
+  postCreate: [npm ci]      # whatever installs your project's packages
+```
+
+[Where a run works](/guides/worktrees/#give-a-new-worktree-what-git-does-not-have) also shows how to copy an `.env`.
 
 ## Write a command
 
-A command is a markdown file of instructions for an agent. Use one when the instructions are long or shared by several nodes. Create `commands/fix-tests.md`:
+A command is a Markdown file of instructions for an agent. Use one when the instructions are long, or when several nodes share them. Create `commands/fix-tests.md`:
 
 ```markdown
 ---
@@ -64,7 +65,7 @@ says should change. Fix the cause, not the symptom: do not delete or skip a
 test to make it pass. Run the tests again, then commit the fix.
 ```
 
-`$ARTIFACTS_DIR` is a directory Archon creates for each run, outside your repository. `$INPUTS.test_output` is a value the workflow passes to this command; the next section shows where it comes from.
+`$ARTIFACTS_DIR` is a directory Archon creates for each run, outside your repository. `$INPUTS.test_output` is a value the workflow passes to this command.
 
 ## Write the workflow
 
@@ -144,16 +145,12 @@ nodes:
       test_output: $test.output.output
 ```
 
-Each node does one job:
-
-- **`plan`** is an agent node. `$ARGUMENTS` is the brief you pass to the run. `output_format` makes the agent return JSON matching the schema, so the gate can show `$plan.output.summary`. The node fails if the agent returns anything else.
-- **`approve-plan`** is the gate. A `wait:` node with `attention:` pauses the run until someone answers it, and `form: approval` means the answer is `approve` or `reject` plus optional text. A paused run holds no process; answer it minutes or days later. Pause only where a person should decide. A check that code or another agent can make belongs in a node.
-- **`stop`** cancels the run when you reject. A rejection is an answer, not a cancellation, so the workflow decides what happens next.
-- **`implement`** runs only after an approval. `$approve-plan.output.text` passes on any notes you gave with the answer.
-- **`test`** is a script node. It runs the command from the `test_command` input, which defaults to `npm test`, and prints `passed` and the last 4,000 characters of output as JSON. `output_format` on a script certifies its stdout: output that does not match the schema fails the node.
-- **`fix`** runs only when `test` reports a failure. It loads `commands/fix-tests.md`, and `with:` binds the test output to the command's `$INPUTS.test_output`. `context: fresh` starts a new agent session, so the agent works from the real test output instead of what the implementer believed it wrote.
-
-Nodes without a dependency between them run at the same time. Here every node depends on the one before it, so they run in order.
+- **`plan`** is an agent node. `$ARGUMENTS` is the brief you pass to the run. `output_format` makes the agent return JSON that matches the schema; the node fails if it returns anything else.
+- **`approve-plan`** pauses the run until someone answers. `form: approval` means the answer is `approve` or `reject`, plus optional text. A paused run holds no process, so you can answer days later.
+- **`stop`** cancels the run when you reject. A rejection is an answer, not a cancellation, so the workflow says what happens next.
+- **`implement`** runs only after an approval. `$approve-plan.output.text` passes on your notes.
+- **`test`** is a script node. It runs the command from the `test_command` input and prints JSON. `output_format` on a script checks its stdout: output that does not match fails the node.
+- **`fix`** runs only when `test` reports a failure. `with:` binds the test output to the command's `$INPUTS.test_output`. `context: fresh` starts a new session, so the agent works from the real output instead of what the implementer believed it wrote.
 
 ## Validate it
 
@@ -167,7 +164,7 @@ archon validate workflows build-change
 Results: 1 valid, 0 with errors
 ```
 
-Validation loads the workflow the way a run would. It reports a misspelt key, a `when:` that references a field the producer never declares, a command file that does not exist, and a key that the node's type cannot use. For example, `timeout:` on a prompt node fails:
+Validation reports a misspelt key, a `when:` that reads a field the producer never declares, a command file that does not exist, and a key that the node's kind cannot use. For example, `timeout:` on a prompt node fails:
 
 ```text
 ERROR [validation_error] DAG node validation failed: Node 'plan': 'timeout' is only supported on bash, loop, loop_group or script nodes, not on prompt nodes.
@@ -175,13 +172,13 @@ ERROR [validation_error] DAG node validation failed: Node 'plan': 'timeout' is o
 
 ## Dry-run it with stubs
 
-A dry run walks the graph with outputs you supply instead of calling a model or running scripts. It never creates a run, so it is free. Generate a stub file that has one entry per node that needs one:
+A dry run walks the graph with outputs you supply. It calls no model, runs no script and creates no run. Generate a stub file with one entry for each node that needs one:
 
 ```bash
-archon workflow run build-change --dry-run --stubs-init stubs.yaml
+archon workflow dry-run build-change --stubs-init stubs.yaml
 ```
 
-Edit the values to describe the route you want to see. This one simulates failing tests:
+Edit the values to describe the route you want to see. This one makes the tests fail:
 
 ```yaml
 plan: { summary: "Add a --version flag that prints the version from package.json." }
@@ -190,23 +187,17 @@ test: { passed: false, output: "version.test.ts: expected 1.2.0, got undefined" 
 fix: "Read the version from package.json at startup."
 ```
 
-Run the simulation:
-
-```bash
-archon workflow run build-change --dry-run --stubs stubs.yaml "Add a --version flag"
-```
-
-```text
-STUBBED   plan (prompt)
-PAUSED    approve-plan (wait) — durable wait
-Simulation outcome: paused
-```
-
-The simulation stops at the gate, as a real run would. A stub for the wait node stands in for your answer. Add one and run it again:
+The scaffold leaves out the pause. A stub for that node stands in for your answer, so add one:
 
 ```yaml
 approve-plan: { decision: approve, text: "" }
 ```
+
+```bash
+archon workflow dry-run build-change --stubs stubs.yaml --message "Add a --version flag"
+```
+
+The trace prints a status line for each node, with its resolved text and output below it. The status lines are:
 
 ```text
 STUBBED   plan (prompt)
@@ -218,11 +209,13 @@ STUBBED   fix (command)
 Simulation outcome: completed
 ```
 
-The trace also prints each agent node's resolved prompt and the provider and model it will run on. A dry run checks the wiring: routing, gates, `when:` conditions and variable substitution. It does not check what the model will write. To run the `test` script for real while the agents stay stubbed, delete its stub and add `--exec-code --input test_command="npm test"`. That runs your test command on your machine.
+Without the stub for `approve-plan`, the simulation ends there with `Simulation outcome: paused`, as a real run would.
+
+A dry run checks the wiring: routes, conditions and substitution, not what a model will write. To run the `test` script for real while the agents stay stubbed, delete its stub and add `--exec-code --input test_command="npm test"`.
 
 ## Keep the routes as fixtures
 
-A fixture is a stub file with an expected result, saved in the workflow's `fixtures/` folder. `archon workflow test` replays every fixture, so a later edit that breaks a route fails the test. Add one fixture per route.
+A fixture is a stub file with an expected result, saved in the workflow's `fixtures/` folder. Add one for each route, so a later edit that breaks a route fails a test.
 
 `fixtures/approved.stubs.yaml`: the tests pass, so `fix` must not run.
 
@@ -265,7 +258,7 @@ fixture:
   reached: [stop]
 ```
 
-The `fixture:` block holds the expectations. `expect` is the simulation outcome: `completed`, `failed`, `paused` or `cancelled`. `reached` lists nodes that must run. `resolved-text-contains` checks that a fact reached a node: here, that the failing test's output reached the fixing agent's instructions. A node the route reaches without a stub fails the fixture, so leaving out the stub for `fix` in `approved` is what proves `fix` stays skipped.
+`expect` is how the simulation ends: `completed`, `failed`, `paused` or `cancelled`. `reached` lists nodes that must run. `resolved-text-contains` checks what text reached a node. A node that the route reaches without a stub fails the fixture, so leaving out the stub for `fix` in `approved` is what proves that `fix` stays skipped.
 
 ```bash
 archon workflow test build-change
@@ -274,22 +267,25 @@ archon workflow test build-change
 ```text
 ✔ my-team/build-change/fixtures/approved.stubs.yaml → build-change
     Simulation outcome: completed
+    Authored outcome: none
 ✔ my-team/build-change/fixtures/red.stubs.yaml → build-change
     Simulation outcome: completed
+    Authored outcome: none
 ✔ my-team/build-change/fixtures/rejected.stubs.yaml → build-change
     Simulation outcome: cancelled
+    Authored outcome: none
 
 3 passed, 0 failed
 ```
 
-`workflow test` never creates a run or calls a provider. Run it after every edit to the workflow, and in CI.
+Run it after every edit to the workflow, and in CI. [Test a workflow](/guides/testing-workflows/) has the other fixture keys.
 
 ## Run it with a real brief
 
-The brief is the input the whole run is measured against. A vague brief gets a confident plan for a change you didn't want. State the problem, why it matters, the outcome you want, what must not change, and how you will know it is done; see [The input is the contract](/getting-started/quick-start/#the-input-is-the-contract).
+The run is only as good as [its brief](/getting-started/quick-start/#the-input-is-the-contract). Use the project name that `archon project list` shows:
 
 ```bash
-archon workflow run build-change --branch feat/version-flag --input test_command="npm test" "$(cat <<'BRIEF'
+archon workflow run --workflow build-change --project your-project --branch feat/version-flag --input test_command="npm test" --message "$(cat <<'BRIEF'
 Problem: the CLI has no way to print its version, so bug reports never say
 which release they were filed against.
 
@@ -302,7 +298,9 @@ BRIEF
 )"
 ```
 
-The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused.` with the gate's question and the commands that answer it, and returns. Read the plan and answer:
+The run reads the workflow from the project's base branch with your checkout's uncommitted files on top, so you can run it before you commit it. Its edits stay on the branch `feat/version-flag`.
+
+The command follows the run. At the pause it prints the question with the commands that answer it, and exits 0. Read the plan and answer:
 
 ```bash
 archon workflow attention                       # paused runs that need you, with their refs
@@ -310,17 +308,12 @@ archon workflow artifacts <run-id> plan.md      # print the plan
 archon workflow answer --ref <ref> --choose approve --text "Keep the flag handling in cli.ts"
 ```
 
-The ref is `<run-id>:<occurrence>`, and `archon workflow attention` prints the full command for each choice. To stop the run instead, answer `--choose reject --text "Too broad"`. The answer's text reaches the next node as `$approve-plan.output.text`.
+To stop the run instead, answer `--choose reject --text "Too broad"`.
 
-The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume --run <run-id>`.
-
-Use `archon workflow get <run-id> --verbose` to check the run and each node's status. A continuation host may still be running the work when you look. Wait for the run to finish before expecting the implementation's commits on `feat/version-flag`.
+The answer is only recorded. A running `archon serve` or `archon workflow wake` continues the run. Without one, continue it yourself with `archon workflow resume --run <run-id>`. Then follow it with `archon workflow logs <run-id> --follow --format text`, and look at the result with `archon workflow get <run-id>`.
 
 ## Where to go next
 
-- **Every field and node type:** [Workflow language](/reference/workflow-language/).
-- **Repeat work until a check passes:** [Loop nodes](/guides/loop-nodes/).
-- **Write script nodes that supply facts:** [Script nodes](/guides/script-nodes/).
-- **Start a workflow from an event, such as a new issue:** [Proactive workflows](/guides/proactive-workflows/).
-- **Write better commands:** [Authoring commands](/guides/authoring-commands/).
-- **A full delivery pipeline to copy from:** the bundled `sdlc` pack; see [SDLC workflows](/reference/sdlc-workflows/).
+- Every field and node kind: [workflow language](/reference/workflow-language/).
+- To build a change and have it reviewed, read in this order: [loops](/guides/loop-nodes/), to try until the tests pass; [results](/guides/results/), for verdicts a program can read; [sessions](/guides/sessions/), to give findings back to the agent that built it; [workflow packs](/guides/workflow-packs/), to use it in several projects.
+- Carry one issue from start to finish: [items and stages](/guides/items-and-stages/).

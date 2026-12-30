@@ -1,4 +1,5 @@
 import { assertRunCredentials, prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
+import type { RunCredentialSelection } from '@archon/workflows/deps';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { expect, mock, test } from 'bun:test';
 import { z } from 'zod';
@@ -243,10 +244,18 @@ export function registerProjectionTests() {
     const native = registration.factory();
     const checkCredential = mock(native.checkCredential.bind(native));
     native.checkCredential = checkCredential;
-    const getUserProviderCredential = mock(async (_user: string, _vendor: string) => ({
-      kind: 'api_key' as const,
-      getStatus: async () => ({ state: 'usable' as const, source: 'archon' as const }),
-    }));
+    const selectRunCredential = mock(
+      async (
+        _codebaseId: string | undefined,
+        _vendor: string
+      ): Promise<RunCredentialSelection> => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'project',
+        kind: 'api_key',
+        getStatus: async () => ({ state: 'usable', source: 'archon' }),
+      })
+    );
     const providers = {
       get: (id: string) => (id === 'pi' ? registration : undefined),
       list: () => [registration],
@@ -260,13 +269,13 @@ export function registerProjectionTests() {
       }),
       store: { getCodebaseEnvVars: async () => ({}) },
       getAgentProvider: () => native,
-      getUserProviderCredential,
+      selectRunCredential,
     };
     const prepared = await prepareRunAiConfiguration(
       deps,
       makeTestResolvedWorkflow({ name: 'pi-credentials' }),
       '/project',
-      { userId: 'user' }
+      { userId: 'user', codebaseId: 'codebase-1' }
     );
     expect(prepared.requirements).toEqual([
       { provider: 'pi', model: 'google/gemini-2.5-pro', vendor: 'google' },
@@ -282,7 +291,7 @@ export function registerProjectionTests() {
       },
       { cwd: '/project' }
     );
-    expect(getUserProviderCredential).toHaveBeenCalledWith('user', 'google');
+    expect(selectRunCredential).toHaveBeenCalledWith('codebase-1', 'google');
     expect(checkCredential).not.toHaveBeenCalled();
   });
 

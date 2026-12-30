@@ -12,7 +12,8 @@
 import { cp, mkdir, mkdtemp, rm } from 'fs/promises';
 import { join, sep } from 'path';
 import * as archonPaths from '@archon/paths';
-import type { BaseRunDefinitions } from '../schemas/run-metadata';
+import { restoreWrite } from '@archon/paths/writable-tree';
+import type { BaseRunDefinitions } from '../schemas/run-definitions';
 import {
   changedPaths,
   commitView,
@@ -20,15 +21,9 @@ import {
   writeEntry,
   type DefinitionView,
 } from './definition-views';
-import { isDirectory, projectSourceDirs } from './tree';
+import { isDirectory, projectDefinitionPaths } from './tree';
 
 type ChangedFiles = NonNullable<BaseRunDefinitions['run_files']>['files'];
-
-/** Checkout-relative definition paths for every command folder named. */
-function definitionPaths(commandFolders: readonly (string | undefined)[]): string[] {
-  const dirs = new Set(commandFolders.flatMap(folder => projectSourceDirs(folder)));
-  return [...dirs, join('.archon', 'config.yaml')].map(path => path.split(sep).join('/'));
-}
 
 /**
  * The child's layer, read from one view of the checkout as it is now: what the checkout
@@ -37,6 +32,10 @@ function definitionPaths(commandFolders: readonly (string | undefined)[]): strin
  * replaces the copy the parent captured), then a command folder the checkout's config now
  * selects and the parent never captured, whole. Links and submodules resolve as they do
  * for the parent's own definitions.
+ *
+ * `.archon/packs` is not among the paths: a run that edits its project's pack settings must
+ * not change the rules its child runs under, so a child takes its parent's captured settings
+ * (`captureChildSource`).
  */
 async function childLayer(
   input: ChildDefinitionsInput,
@@ -44,7 +43,7 @@ async function childLayer(
   now: DefinitionView
 ): Promise<ChangedFiles> {
   const layer = new Map<string, ChangedFiles[number]>();
-  const paths = definitionPaths([input.commandFolder, checkoutFolder]);
+  const paths = projectDefinitionPaths([input.commandFolder, checkoutFolder]);
   for (const file of changedPaths(await commitView(input.checkout, input.since, paths), now))
     layer.set(file.path, file);
   for (const file of [
@@ -72,7 +71,7 @@ function newCommandFolder(
   now: DefinitionView
 ): ChangedFiles {
   const folder = checkoutFolder?.split(sep).join('/');
-  if (!folder || new Set(definitionPaths([input.commandFolder])).has(folder)) return [];
+  if (!folder || new Set(projectDefinitionPaths([input.commandFolder])).has(folder)) return [];
   return [...now.keys()]
     .filter(path => path.startsWith(`${folder}/`))
     .map(path => ({ path, change: 'added' as const }));
@@ -100,15 +99,18 @@ export async function withChildDefinitions<T>(
   const checkoutFolder = (await input.loadConfig(input.checkout)).commands?.folder;
   const now = await worktreeView(
     input.checkout,
-    definitionPaths([input.commandFolder, checkoutFolder])
+    projectDefinitionPaths([input.commandFolder, checkoutFolder])
   );
   const changed = await childLayer(input, checkoutFolder, now);
   const temp = archonPaths.getArchonTempPath();
   await mkdir(temp, { recursive: true });
   const root = await mkdtemp(join(temp, 'child-definitions-'));
   try {
-    if (await isDirectory(input.parentProject))
+    if (await isDirectory(input.parentProject)) {
       await cp(input.parentProject, root, { recursive: true, dereference: true });
+      // The copy keeps the parent's sealed, read-only modes; the child's layer writes into it.
+      await restoreWrite(root);
+    }
     for (const file of changed) await writeEntry(root, file.path, now.get(file.path));
     return await use({
       root,

@@ -1,3 +1,5 @@
+import type { BranchName } from './types';
+
 export type GitFailureKind =
   | 'coverage_fetch'
   | 'coverage_ancestry'
@@ -27,13 +29,37 @@ export class GitFailure extends Error {
   }
 }
 
+/**
+ * Git asked the remote and could not read it, as opposed to a local failure or a remote that
+ * answered. It says nothing about why: refused credentials, an outage and a wrong address
+ * read alike.
+ */
+export class RemoteUnreadableError extends GitFailure {
+  constructor(...args: ConstructorParameters<typeof GitFailure>) {
+    super(...args);
+    this.name = 'RemoteUnreadableError';
+  }
+}
+
+/** Git refused to fast-forward a checkout to `target`, which holds the fetched `branch`. */
+export class CheckoutNotMovedError extends Error {
+  constructor(
+    readonly branch: BranchName,
+    target: string,
+    cause: unknown
+  ) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`Fast-forward to ${target} failed: ${reason}`, { cause });
+    this.name = 'CheckoutNotMovedError';
+  }
+}
+
+/** `message` with the cause's exit code and stderr, each only when it is not already there. */
 function gitFailureMessage(message: string, cause: unknown): string {
-  const stderr =
-    cause instanceof Error && 'stderr' in cause && typeof cause.stderr === 'string'
-      ? cause.stderr
-      : undefined;
-  const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
-  return `${message}${typeof code === 'number' ? ` (exit code ${code})` : ''}${stderr && !message.includes(stderr) ? `\n${stderr}` : ''}`;
+  const { code, stderr } = gitFailureEvidence(cause);
+  const exit = typeof code === 'number' ? ` (exit code ${code})` : '';
+  const said = stderr?.trim();
+  return `${message}${message.includes(exit) ? '' : exit}${said && !message.includes(said) ? `\n${stderr}` : ''}`;
 }
 
 function gitFailureEvidence(
@@ -49,4 +75,19 @@ function gitFailureEvidence(
     ...('killed' in cause && typeof cause.killed === 'boolean' ? { killed: cause.killed } : {}),
     ...('signal' in cause && typeof cause.signal === 'string' ? { signal: cause.signal } : {}),
   };
+}
+
+/**
+ * Whether git exited with one of `codes` for a reason nobody has classified: a missing
+ * repository is an answer, not a wait. A caller's own runner may fail with a plain error;
+ * `docker exec` passes git's exit code through and uses others for its own failures.
+ */
+export function exitedUnclassified(error: unknown, codes: readonly number[]): boolean {
+  if (error instanceof GitFailure && error.kind !== 'unclassified') return false;
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'number' &&
+    codes.includes(error.code)
+  );
 }

@@ -5,14 +5,13 @@ import {
   type OperatorOperationName,
 } from '@archon/core/operations/operator-declarations';
 import { COMMAND_FLAGS } from '../accepted-flags';
-import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import {
   inputFlagSpec,
   OPERATION_FLAG_VALUES,
   type OPERATION_FLAGS,
   operationSpec,
 } from '../routes/operator-operations';
-import type { FlagHelp, FlagOwner, HelpEntry } from './types';
+import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp } from './types';
 
 /**
  * The commands that read `flag` themselves, as help owners, from the flag declaration. An
@@ -23,17 +22,35 @@ function ownersAccepting(flag: string): FlagOwner[] {
   return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
-      const [command = '', ...subcommand] = path.split(' ');
-      return { command, subcommand: subcommand.join(' ') };
+      // The help entry `workflow event` covers `workflow event emit`.
+      const [command = '', subcommand] = path.split(' ');
+      return { command, subcommand };
     });
 }
 
-/** Every flag in global --help order; owners select a scoped help's slice. */
+/** The help rows of the flags every operator operation takes besides its input flags. */
+export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
+  'data-file': {
+    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
+    description:
+      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; an input flag\nis its key in kebab case unless spelled otherwise (--input fills inputs)',
+  },
+  as: {
+    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
+    description:
+      'The name the operator acting declares for itself, recorded as said (never checked)',
+  },
+};
+
+/**
+ * The rows the global index shows, in its order; owners select the rows of a command's own help.
+ * A flag its commands describe differently has a row for each description, and no description
+ * names its command: the owners do.
+ */
 export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
-    description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input',
+    description: 'Confine the command to one registered project, by id, as chat does',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -42,133 +59,65 @@ export const orderedFlags: FlagHelp[] = [
     owners: [],
   },
   {
-    spec: '--project <id|name>',
-    description: `Bind to a registered repository (see project list). Definitions come from the base branch\nwith --cwd's uncommitted changes on top; isolated execution uses the registered checkout.\nUse --no-worktree to execute in --cwd.\nCannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.`,
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--branch, -b <name>',
-    description: 'Create worktree for branch (or reuse existing)',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--from, --from-branch <name>',
-    description: 'Create new branch from specific start point',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
     spec: '--base-branch <name>',
     description:
-      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
+      "The branch the project's worktrees start from; omit at registration to follow the remote\ndefault. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
     owners: [
-      { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
       { command: 'project', subcommand: 'set' },
     ],
   },
   {
-    spec: '--base <branch>',
-    description: 'Per-dispatch base override for epic slices (worktree cut-from + PR target)',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--workflow-source <path>',
-    description:
-      "Read the workflow, its commands and scripts from this checkout root as it is\n(<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top\n(--cwd stays the workspace the run acts on)",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--no-worktree',
-    description: 'Run on branch directly without worktree isolation',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
     spec: '--folder',
-    description:
-      'Register the target directory (the project add path, else the current directory), with or without git, as a folder project; workflow run runs in place',
-    owners: [
-      { command: 'workflow', subcommand: 'run' },
-      { command: 'project', subcommand: 'add' },
-    ],
-  },
-  {
-    spec: '--container',
-    description: 'Run a folder project in container isolation',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    description: 'Register the directory --path names, with or without git, as a folder project',
+    owners: [{ command: 'project', subcommand: 'add' }],
   },
   {
     spec: '--input <name>=<value>',
-    description:
-      "Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    description: 'Supply a declared workflow input; repeat per input',
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--input-file <name>=<path>',
     description: "Supply a declared workflow input from a file's contents; repeat per input",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--model <name>=<spec>',
     description: 'Rebind small/medium/large or @alias for one run; repeat per binding',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--config <path>',
-    description:
-      "Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--config-from-run <run-id>',
-    description: 'Start a fresh run with the run config another run was started with',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--adopt <run-id>',
-    description:
-      "Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--supersedes <run-id>',
-    description:
-      "Record this fresh run as replacing the prior run's open item, with no lane inheritance;\n" +
-      "when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
-      "To start a run again from its record alone, use 'workflow restart'",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--dry-run',
-    description:
-      'Simulate workflow DAG control flow without creating a run or contacting a provider',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    description: 'Load a sparse YAML config layer for the dry run',
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--stubs <path>',
-    description: 'YAML node-output map for --dry-run',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    description: 'YAML node-output map for the dry run',
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--stubs-init <path>',
     description:
       'Write a dry-run stub scaffold and exit; omits child workflows.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--default-stubs',
     description:
-      'Fill missing reached AI, bash, and script nodes with validated placeholders during --dry-run.\n' +
+      'Fill missing reached AI, bash, and script nodes with validated placeholders during the dry run.\n' +
       'With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--exec-code',
     description:
-      'Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.\n' +
+      'Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during the dry run, even with --default-stubs.\n' +
       'Explicit stubs suppress bodies, not probes; default is no code execution.',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
+    owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--providers <ids>',
@@ -177,7 +126,7 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--spawn',
-    description: 'Open setup wizard in a new terminal window (for setup command)',
+    description: 'Open the setup wizard in a new terminal window',
     owners: [{ command: 'setup' }],
   },
   {
@@ -193,116 +142,90 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--json',
     description:
-      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)',
+      'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
   },
   {
     spec: '--events',
-    description: 'For verbose JSON status/get: output raw event rows instead of node summaries',
+    description: 'With --json --verbose: raw event rows instead of node summaries',
     owners: [
       { command: 'workflow', subcommand: 'status' },
       { command: 'workflow', subcommand: 'get' },
     ],
   },
-  {
-    spec: '--as <name>',
-    description:
-      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as a claim (never checked)",
-    owners: [{ command: 'workflow', subcommand: 'answer' }],
-  },
-  {
-    spec: '--detach',
-    description: "Run 'workflow run' in a detached background child",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
-    spec: '--no-wait',
-    description:
-      "For 'workflow run': refuse instead of waiting, naming the holding run when another run\nholds the checkout or another run of the workflow on the same --item is not terminal,\nthe resource when the workflow's resource is full, or the holds that keep the start",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
+  // The same row every operator operation that takes --as shows in its own help.
+  { ...OPERATION_FLAG_ROWS.as, owners: [{ command: 'workflow', subcommand: 'answer' }] },
   {
     spec: '--lost',
     description:
-      "For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer",
+      'Only active runs reported unreachable: their recorded owner on this host does not answer',
     owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--all',
-    description: "For 'workflow status/runs': list across all projects (ignore cwd scope)",
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'runs' },
-    ],
+    description: 'All projects, not only the current one',
+    owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--status <status>',
-    description: "For 'workflow runs': filter to one status (running, completed, failed, ...)",
+    description: 'Only runs in one status (running, completed, failed, ...)',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--item <key>',
-    description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on",
-    owners: [
-      { command: 'workflow', subcommand: 'run' },
-      { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'wait' },
-      { command: 'trigger', subcommand: 'fire' },
-    ],
+    description: "Read the item's runs, open questions and answers",
+    owners: [{ command: 'workflow', subcommand: 'runs' }],
+  },
+  {
+    spec: '--item <key>',
+    description: 'The item to wait on: its live runs, and its starts still waiting to run',
+    owners: [{ command: 'workflow', subcommand: 'wait' }],
+  },
+  {
+    spec: '--item <key>',
+    description: 'The item the start belongs to',
+    owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--no-item',
-    description:
-      "For 'trigger fire': start the run on no item instead of inheriting the firing run's item",
+    description: "Start the run on no item instead of inheriting the firing run's item",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--priority',
-    description:
-      "For 'trigger fire': give the start's item priority once, when the fire is accepted",
+    description: "Give the start's item priority once, when the fire is accepted",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--open',
     description:
-      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out",
+      'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--limit <n>',
-    description:
-      "For 'workflow runs': max rows (default 20); for 'workflow items': items a page (default 20, at most 100)",
-    owners: [
-      { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'items' },
-    ],
+    description: 'Items a page (default 20, at most 100)',
+    owners: [{ command: 'workflow', subcommand: 'items' }],
   },
   {
     spec: '--timeout <seconds>',
-    description: "For 'workflow wait': give up after N seconds (default: wait indefinitely)",
+    description: 'Give up after N seconds (default: wait indefinitely)',
     owners: [{ command: 'workflow', subcommand: 'wait' }],
   },
   {
     spec: '--follow',
-    description: "For 'workflow logs': stream appended rows until the run ends",
+    description: 'Stream appended rows until the run ends',
     owners: [{ command: 'workflow', subcommand: 'logs' }],
   },
   {
     spec: '--format <jsonl|text>',
     description:
-      "For 'workflow logs': jsonl (default) prints the exact transcript;\ntext renders it as progress lines for a human",
+      'jsonl (default) prints the exact transcript;\ntext renders it as progress lines for a human',
     owners: [{ command: 'workflow', subcommand: 'logs' }],
   },
   {
-    spec: '--conversation-id <id>',
-    description:
-      "Correlation id for the run's messages. It creates no\nconversation and no persist_session scope",
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
     spec: '--port <port>',
-    description: "Override server port for 'serve' (default: 3090)",
+    description: 'Override the server port (default: 3090)',
     owners: [{ command: 'serve' }],
   },
   {
@@ -312,59 +235,71 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--no-wake',
-    description:
-      "For 'serve': continue no paused runs and record no waker pass; another waker continues them",
+    description: 'Continue no paused runs and record no waker pass; another waker continues them',
     owners: [{ command: 'serve' }],
   },
   {
     spec: '--force',
-    description:
-      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it",
-    owners: [{ command: 'setup' }, { command: 'complete' }],
+    description: 'Overwrite existing values instead of merging',
+    owners: [{ command: 'setup' }],
   },
 ];
 
 /**
- * The help rows of an operator operation's mode flag and input flags (in kebab case), from
- * its declaration, so a flag an operation gains is in its help with no second edit.
+ * The help rows of an operator operation's mode flag, input flags (a pairs flag's `files` flag
+ * after it) and switches, from its declaration, so a flag an operation gains is in its help
+ * with no second edit.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
   const mode =
     cli.modeFlag === undefined
       ? []
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
-  return [
-    ...mode,
-    ...Object.entries(cli.input).flatMap(([key, input]) =>
-      input === undefined
-        ? []
-        : [{ spec: inputFlagSpec(key, input), description: input.description }]
-    ),
-  ];
+  const inputs = Object.entries(cli.input).flatMap(([key, input]) => {
+    if (input === undefined) return [];
+    const files =
+      input.files !== undefined
+        ? [
+            {
+              spec: `--${input.files.flag} ${input.files.value}`,
+              description: input.files.description,
+            },
+          ]
+        : [];
+    return [{ spec: inputFlagSpec(key, input), description: input.description }, ...files];
+  });
+  const switches = Object.entries(cli.switches ?? {}).map(([flag, description]) => ({
+    spec: `--${flag}`,
+    description,
+  }));
+  return [...mode, ...inputs, ...switches];
 }
 
 /**
  * The help entry of an operator operation's command, whose command, subcommand and spec come
  * from its declaration (`operationSpec`); only the description is written here.
  */
-export function operationEntry(name: OperatorOperationName, description: string): HelpEntry {
+export function operationEntry(name: OperatorOperationName, description: string): OperationHelp {
   const { cli } = operatorDeclarations[name];
-  const [command, subcommand] = cli.command;
-  return { command, subcommand, spec: operationSpec(cli), description };
+  const [command, ...rest] = cli.command;
+  return {
+    kind: 'operation',
+    command,
+    subcommand: rest.join(' '),
+    spec: operationSpec(cli),
+    description,
+  };
 }
 
-/** The help rows of the flags every operator operation takes besides its input flags. */
-export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
-  'data-file': {
-    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
-    description:
-      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; each input flag\nis its key in kebab case',
-  },
-  as: {
-    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
-    description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
-  },
-};
+/** The entry of a command that only has subcommands, whose usage names those of `subcommands`. */
+export function groupEntry(
+  command: string,
+  description: string,
+  subcommands: readonly HelpEntry[]
+): GroupHelp {
+  const words = new Set(subcommands.flatMap(({ subcommand }) => subcommand?.split(' ')[0] ?? []));
+  return { kind: 'group', command, spec: `${command} <${[...words].join('|')}>`, description };
+}
 
 /**
  * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in

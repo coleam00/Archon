@@ -145,9 +145,8 @@ export function runToOpen(read: ItemRead): ItemRead['runs'][number] | undefined 
 }
 
 /**
- * A failed or stopped item stays so until its stop closes, so an operator has to decide: for an
- * ordinary stop, a newer run on it or its change merging; for a lost owner, only resuming,
- * abandoning, executing or recovering that work.
+ * A failed or stopped item stays so until what attention lists for it closes, so an operator has
+ * to decide. The engine says what closes each (`itemStandingSchema`).
  */
 export const needsDecision = (read: ItemRead): boolean =>
   read.standing.state === 'failed' || read.standing.state === 'stopped';
@@ -176,7 +175,7 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
+  if (read.standing.state === 'failed') return `${stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
   const [givenUp] = read.questions.flatMap(question =>
@@ -218,22 +217,6 @@ export function decisionReason(
 }
 
 /**
- * The stage of the run a failed item's stop names: a run that failed with an unknown outcome
- * stays listed after a later run on the item. Undefined when the item's runs do not hold it.
- */
-function failedStage(
-  read: ItemRead,
-  stageOf: (run: ItemRead['runs'][number]) => string
-): string | undefined {
-  for (const question of read.questions) {
-    if (question.kind !== 'stopped' || question.failed === undefined) continue;
-    const failed = read.runs.find(entry => entry.id === question.stoppedIn.runId);
-    return failed === undefined ? undefined : stageOf(failed);
-  }
-  return undefined;
-}
-
-/**
  * Why the item needs someone when attention found the process that owned its work gone:
  * nothing moves it until an operator acts. Undefined when no such question is open.
  */
@@ -254,13 +237,18 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
 
 /**
  * The start a card explains, and the run it can open for it: for a failed or stopped item, the
- * refused start it names; for a queued one, what its next start waits for.
+ * refused start it names, on its own or on the item's stop (`refusedStarts`); for a queued one,
+ * what its next start waits for.
  */
 export function startHolder(read: ItemRead): StartWait | null {
   const [refused] = read.questions.flatMap(question =>
-    question.kind === 'refused_start' ? [question] : []
+    question.kind === 'refused_start'
+      ? [question.start]
+      : question.kind === 'stopped'
+        ? (question.refusedStarts ?? [])
+        : []
   );
-  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
+  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused);
   return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
 

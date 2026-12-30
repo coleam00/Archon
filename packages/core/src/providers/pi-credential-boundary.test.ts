@@ -43,8 +43,15 @@ function sse(delta: object, finishReason: string): Response {
   return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 }
 
-// First request: Pi's Bash tool prints its whole environment. Second: the final text,
-// after Pi has sent the tool's output back upstream.
+/**
+ * What Pi's Bash tool runs: the request env's marker, and how many env values hold a fragment
+ * every grant token here carries. It prints counts, never the environment, so a failure shows
+ * no host variable.
+ */
+const PROBE = `printf 'BOUNDARY_MARKER=%s\\n' "$BOUNDARY_MARKER"; printf 'grant-values=%s\\n' "$(env | grep -c 'sentinel-')"`;
+
+// First request: Pi's Bash tool runs PROBE. Second: the final text, after Pi has sent the
+// tool's output back upstream.
 const server = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -59,7 +66,7 @@ const server = Bun.serve({
       return Response.json({ error: { message: `service unavailable for ${echoed}` } }, { status });
     }
     if (requests.length === 1) {
-      const call = { name: 'bash', arguments: JSON.stringify({ command: 'env' }) };
+      const call = { name: 'bash', arguments: JSON.stringify({ command: PROBE }) };
       return sse(
         {
           role: 'assistant',
@@ -162,18 +169,20 @@ test.skipIf(process.platform === 'win32')(
       `Bearer ${ACCESS}`,
       `Bearer ${ACCESS}`,
     ]);
-    // The second request carries Bash's `env` output back upstream: the tool ran with the
-    // request env, and neither token of the grant was in it.
+    // The second request carries the probe's output back upstream: the tool ran with the
+    // request env, and no value in it held the grant.
     const toolOutput = requests[1]?.body ?? '';
     expect(toolOutput).toContain('BOUNDARY_MARKER=env-ran');
+    expect(toolOutput).toContain('grant-values=0');
     for (const secret of [ACCESS, REFRESH]) {
       expect(toolOutput).not.toContain(secret);
       expect(JSON.stringify(chunks)).not.toContain(secret);
     }
-    // Pi's own session transcript records the turn, Bash's output included, and holds
+    // Pi's own session transcript records the turn, the probe's output included, and holds
     // nothing of the grant.
     const recorded = transcript(agentDir);
     expect(recorded).toContain('BOUNDARY_MARKER=env-ran');
+    expect(recorded).toContain('grant-values=0');
     for (const secret of [ACCESS, REFRESH]) expect(recorded).not.toContain(secret);
   },
   60_000

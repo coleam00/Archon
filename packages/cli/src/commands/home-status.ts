@@ -11,10 +11,12 @@ import {
   type HomeReport,
 } from '@archon/core/services/cleanup/home-report';
 import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
-import type { RetentionKeptReason } from '@archon/core/services/cleanup/run-retention';
+import type { RetentionKeptReason } from '@archon/core/services/cleanup/reports';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { writeJsonLine } from '../utils/stdout';
-import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './workflow-cleanup';
+import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './run-cleanup-operation-text';
+import type { PlainExit } from '../utils/exit-codes';
 
 const STORE_NAMES: Record<HomeReport['store']['kind'], string> = {
   files: 'file store',
@@ -70,7 +72,7 @@ function render(report: HomeReport): void {
         ? `, ${String(project.eligibleRuns)} run(s) the next pass clears whole`
         : '';
     console.log(
-      `${project.key}: ${formatBytes(project.total)}, ${project.events.toLocaleString('en-US')} event rows${runs}`
+      `${projectLabel(project.key, project.project)}: ${formatBytes(project.total)}, ${project.events.toLocaleString('en-US')} event rows${runs}`
     );
     for (const line of table(project.categories)) console.log(line);
     linked(project.outside);
@@ -112,7 +114,7 @@ function render(report: HomeReport): void {
 export async function homeStatusCommand(
   inspection: StoreInspection,
   options: { json: boolean }
-): Promise<number> {
+): Promise<PlainExit> {
   const report = await readHomeReport(inspection);
   if (options.json) await writeJsonLine(report);
   else {

@@ -5,20 +5,14 @@ import {
   persistedEvents,
   type MockWorkflowStore,
 } from '../../../test-utils';
-import { dagNodeSchema, type DagNode, type WorkflowRunNodeSession } from '../../../../schemas';
+import { type DagNode, type WorkflowRunNodeSession } from '../../../../schemas';
 import { foldDagResumeSnapshot } from '../../../../dag-resume-snapshot';
 import { exportedSessionKey } from '../../../resume-lineage';
 import type { setupAddressableTests } from './sessions-owner-branches';
 import { createEscalationStore } from '../../../pause-test-utils';
 import { createMockDeps, dagOptions, makeWorkflowRun } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
-
-/** A node as authored YAML parses it; these fixtures never use `include:`. */
-function parsed(raw: unknown): DagNode {
-  const node = dagNodeSchema.parse(raw);
-  if (node.kind === 'include') throw new Error('fixture nodes never include');
-  return node;
-}
+import { makeTestResolvedNode } from '../../../../test-utils';
 
 /**
  * A prompt's first call ends in `<prompt>-session`, its n-th in `<prompt>-session-<n>`; a
@@ -47,7 +41,7 @@ function resumedBy(prompt: string): unknown[][] {
 }
 
 function prompt(id: string, depends_on: string[] = [], resume?: string): DagNode {
-  return parsed({
+  return makeTestResolvedNode({
     id,
     prompt: id,
     ...(depends_on.length > 0 ? { depends_on } : {}),
@@ -77,7 +71,7 @@ function chainThroughGroup(maxIterations: number): DagNode[] {
   return [
     prompt('implement'),
     prompt('fix', ['implement'], 'implement'),
-    parsed({
+    makeTestResolvedNode({
       id: 'corrections',
       depends_on: ['fix'],
       loop_group: {
@@ -87,7 +81,7 @@ function chainThroughGroup(maxIterations: number): DagNode[] {
         nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 'implement' } }],
       },
     }),
-    parsed({
+    makeTestResolvedNode({
       id: 'report',
       prompt: 'report',
       context: { resume: 'implement' },
@@ -229,7 +223,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     return [
       prompt('implement'),
       prompt('fix', ['implement'], 'implement'),
-      parsed({
+      makeTestResolvedNode({
         id: 'outer',
         depends_on: ['fix'],
         loop_group: loop(
@@ -278,7 +272,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   function aroundGroup(body: unknown[], maxIterations = 1, untilBash = 'exit 1'): DagNode[] {
     return [
       prompt('s'),
-      parsed({
+      makeTestResolvedNode({
         id: 'g',
         depends_on: ['s'],
         loop_group: {
@@ -425,7 +419,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       const nodes: DagNode[] = [
         prompt('implement'),
         prompt('fix', ['implement'], 'implement'),
-        parsed({
+        makeTestResolvedNode({
           id: 'report',
           prompt: 'report',
           context: { resume: 'implement' },
@@ -520,7 +514,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     });
     await fixture.runAddressableWorkflow([
       prompt('s'),
-      parsed({
+      makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
         loop_group: loop(2, [
@@ -551,9 +545,9 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     mockSessionPerPrompt(['fix']);
     await fixture.runAddressableWorkflow(
       [
-        parsed({ id: 'implement', prompt: 'implement', always_run: true }),
+        makeTestResolvedNode({ id: 'implement', prompt: 'implement', always_run: true }),
         prompt('fix', ['implement'], 'implement'),
-        parsed({
+        makeTestResolvedNode({
           id: 'report',
           prompt: 'report',
           context: { resume: 'implement' },
@@ -591,8 +585,8 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       };
     });
     const nodes = [
-      parsed({ id: 's', prompt: 's', always_run: true }),
-      parsed({
+      makeTestResolvedNode({ id: 's', prompt: 's', always_run: true }),
+      makeTestResolvedNode({
         id: 'g',
         depends_on: ['s'],
         loop_group: {
@@ -644,7 +638,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   it("restores a completed group's owner session when the owner skipped its last round", async () => {
     const nodes: DagNode[] = [
       prompt('implement'),
-      parsed({
+      makeTestResolvedNode({
         id: 'corrections',
         depends_on: ['implement'],
         loop_group: {
@@ -673,7 +667,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   it('clears a nested loop_group export when the nested group is skipped in a later outer round (#6808)', async () => {
     const nodes: DagNode[] = [
       prompt('s'),
-      parsed({
+      makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
         loop_group: {
@@ -716,7 +710,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   it('clears a nested loop_group export when the nested group fails in a later outer round (#6808)', async () => {
     const nodes: DagNode[] = [
       prompt('s'),
-      parsed({
+      makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
         loop_group: {

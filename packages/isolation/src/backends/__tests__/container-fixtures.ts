@@ -1,3 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import { mkdtemp, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import type { IIsolationStore } from '../../store';
 import type {
   ContainerBackendConfig,
@@ -123,4 +128,29 @@ export function seedContainerRow(
   };
   store.rows.set(row.id, row);
   return row;
+}
+
+/** Whether `args` is the ownership probe's container (`daemonWriteOwner`). */
+export const isOwnerProbe = (args: string[]): boolean => args.at(-1) === '/probe/written';
+
+/**
+ * Stands in for the daemon on the ownership probe: its file lands as this process,
+ * in the host directory the probe mounts. Returns whether `args` was the probe.
+ */
+export function landProbe(args: string[]): boolean {
+  if (!isOwnerProbe(args)) return false;
+  const mount = args[args.indexOf('-v') + 1] ?? '';
+  writeFileSync(join(mount.slice(0, mount.lastIndexOf(':')), 'written'), '');
+  return true;
+}
+
+/** The uid a file this process creates gets, whoever runs the suite. */
+export async function ownUid(): Promise<number> {
+  const dir = await mkdtemp(join(tmpdir(), 'write-owner-uid-'));
+  try {
+    await writeFile(join(dir, 'f'), '');
+    return (await stat(join(dir, 'f'))).uid;
+  } finally {
+    await removeTempTree(dir);
+  }
 }

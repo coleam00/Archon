@@ -7,7 +7,8 @@
  * and exits 0 on SIGTERM (the same case runs the quiet watch and an `--after` replay
  * through the CLI command in this process); it exits 0 when its reader closes stdout; and a cursor it did
  * not issue exits 4. The rest watch through the engine in this process, where the runs
- * also execute.
+ * also execute: `workflow run` records the start, and its admitted start runs here as its
+ * `trigger execute` owner would (`in-process-executor` keeps it from spawning one).
  */
 import { multiAttentionWorkflows } from '../test-support/multi-attention-fixture';
 import {
@@ -25,12 +26,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
-import {
-  operatorOperationCommand,
-  workflowGetCommand,
-  continueResumedRun,
-  workflowRunCommand,
-} from './workflow';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
+import { queuedStarts } from '../test-support/in-process-executor';
+import { workflowGetCommand } from './workflow';
+import { operatorOperationCommand } from './operator-operations';
+import { continueResumedRun } from './workflow-control';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
@@ -131,13 +133,47 @@ function captureStdout(): StdoutCapture {
 }
 
 /**
- * A foreground `workflow run --folder` in this process, which returns once the run pauses
- * or ends. The watch lines name the run; a failed run is the caller's to judge.
+ * `workflow run --workflow <workflow> --project <the fixture's project> --json` in this
+ * process, on the project registered as `archon project add [--folder]` does, then its
+ * admitted start executed here until the run pauses or ends. Throws what the execution throws.
  */
+async function startInProcess(
+  host: WorkflowHost,
+  fixture: Fixture,
+  workflow: string,
+  folder: boolean
+): Promise<void> {
+  const registered = await registerLocalProject(host.records.codebases, {
+    path: fixture.projectRoot,
+    folder,
+  });
+  if (registered.status !== 'registered') throw new Error('project add refused');
+  const handedOff = queuedStarts().length;
+  const flags = {
+    workflow,
+    project: registered.result.codebaseId,
+    message: 'attention watch integration',
+  };
+  expect(
+    await operatorOperationCommand(host, 'runStart', flags, true, process.env, fixture.projectRoot)
+  ).toBe(0);
+  const [start] = queuedStarts().slice(handedOff);
+  if (!start) throw new Error(`The start of ${workflow} was not handed off`);
+  await startAdmittedResourceStart({
+    host,
+    hostId: start.hostId,
+    requestId: start.requestId,
+    createDelivery: async (run, conversationId) => ({
+      platform: new HeadlessPlatform(),
+      conversationId,
+      run,
+    }),
+  });
+}
+
+/** A folder project's run, started here; the watch lines name it, and a failed run is the caller's to judge. */
 async function runInProcess(host: WorkflowHost, fixture: Fixture, workflow: string) {
-  await workflowRunCommand(host, fixture.projectRoot, workflow, 'attention watch integration', {
-    folder: true,
-  }).catch(() => undefined);
+  await startInProcess(host, fixture, workflow, true).catch(() => undefined);
 }
 
 type Line = Record<string, unknown> & { type: string; cursor?: string };
@@ -330,9 +366,7 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
     const watch = await watchInProcess(host);
     try {
       await watch.next('ready', line => line.type === 'ready');
-      await expect(
-        workflowRunCommand(host, fixture.projectRoot, 'launch-proof', 'go')
-      ).rejects.toThrow();
+      await expect(startInProcess(host, fixture, 'launch-proof', false)).rejects.toThrow('exit 3');
       const terminal = await watch.next('launch failure', line => line.type === 'terminal');
       expect(terminal).toMatchObject({
         status: 'failed',
@@ -353,8 +387,7 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
         expect(output).not.toContain('Could not create isolated workspace');
       }
       expect(JSON.stringify(terminal)).not.toContain(fixture.projectRoot);
-      // It ran on no item, so attention keeps it, with the same fixed reason. Its `checkout`
-      // names the project's checkout so its commands work from anywhere, as every entry's does.
+      // It ran on no item, so attention keeps it, with the same fixed reason.
       const kept = await watch.next('kept', line => line.type === 'attention');
       expect(kept).toMatchObject({
         item: {
@@ -530,7 +563,7 @@ test('fan-out questions have independent stream identities and resolve second fi
       const [first, second] = opened;
       expect(first.run.id).not.toBe(second.run.id);
       const answer = async (item: typeof first, choose: string) => {
-        if (item.kind !== 'attention') throw new Error('Expected attention');
+        if (item.kind !== 'ask') throw new Error('Expected attention');
         expect(
           await operatorOperationCommand(
             host,

@@ -4,8 +4,9 @@ import {
   readBalancedParens,
   schemaDifferences,
   sqliteSchemaShape,
-  stripSqlComments,
 } from '../sqlite-schema-test-helpers';
+import { expectedTables } from '../../schema-tables';
+import { stripSqlComments } from '../../sql-text';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   resourceStartOverlapSchema,
@@ -271,6 +272,27 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
        */
       const PARITY_EXCEPTIONS: readonly ParityException[] = [
         {
+          object: 'column remote_agent_attention_sequence.id',
+          sqlite: 'not null',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
+          object: 'column remote_agent_attention_sequence.value',
+          sqlite: 'not null default 0',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
+          object: 'index unique remote_agent_attention_sequence(id)',
+          sqlite: 'present',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
           object: 'column remote_agent_codebases.allow_env_keys',
           sqlite: 'absent',
           postgres: 'not null default 0',
@@ -361,19 +383,6 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
         );
       }
 
-      /**
-       * Archon table names declared by the Postgres migration. Body-independent
-       * on purpose — see the note above about the PR #2033 drift class.
-       */
-      function postgresArchonTables(): string[] {
-        const re = /CREATE TABLE(?:\s+IF NOT EXISTS)?\s+"?([a-z0-9_]+)"?/gi;
-        // All Archon tables share this prefix (CLAUDE.md).
-        const names = [...stripSqlComments(getSchemaSQL()).matchAll(re)]
-          .map(m => m[1].toLowerCase())
-          .filter(name => name.startsWith('remote_agent_'));
-        return [...new Set(names)];
-      }
-
       test('the subscription row schema matches both persisted table shapes', async () => {
         db = shared.createTestDb();
         const table = 'remote_agent_web_push_subscriptions';
@@ -387,13 +396,9 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
       });
 
       test('every non-auth Postgres table is created by the SQLite schema', async () => {
-        db = shared.createTestDb();
-        const result = await db.query<{ name: string }>(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        );
-        const sqliteTables = new Set(result.rows.map(r => r.name));
+        const sqliteTables = new Set(await expectedTables('sqlite'));
 
-        const expected = postgresArchonTables().filter(
+        const expected = (await expectedTables('postgres')).filter(
           table => !table.startsWith(POSTGRES_ONLY_PREFIX)
         );
         // Sanity: the parse found the table set, including the exact table whose

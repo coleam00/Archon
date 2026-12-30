@@ -1,10 +1,10 @@
 /**
- * `--item <key>` on `workflow wait`: the item's project (the working directory's), its runs,
- * and the item form of wait. The item read is the run target's
+ * `--item <key>` on `workflow wait`: the item's project (the working directory's), its runs and
+ * the starts that have no run yet, and the item form of wait. The item read is the run target's
  * (`@archon/core/operations/run-target`); `workflow cancel` and `workflow abandon` reach the
  * run target through the operator table.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
@@ -13,13 +13,25 @@ import {
   type RunTargetRefusal,
   type TargetRun,
 } from '@archon/core/operations/run-target';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { waitForItemAttention, type ItemRunWait } from '@archon/core/services/item-attention-watch';
+import {
+  waitForItemAttention,
+  type ItemStartWait,
+  type ItemWait,
+  type ItemWork,
+} from '@archon/core/services/item-attention-watch';
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
-import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
-import { announceWaitAttached, formatWaitOutcome, waitOutcomePayload } from './workflow-inspect';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
+import {
+  announceWaitAttached,
+  announceWaitStart,
+  announceWaitUnqueued,
+  formatWaitOutcome,
+  waitOutcomePayload,
+  type WaitOutcome,
+} from './workflow-inspect';
+import { unqueuedStartName } from './queued-start-text';
+import { readRunTarget } from './run-target';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
@@ -30,7 +42,7 @@ export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath
  * the registered project of `cwd` (null when `cwd` is in none).
  */
 export async function findRunsCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: { all?: boolean }
 ): Promise<RunsCodebase | Error> {
@@ -60,13 +72,6 @@ export class ItemRunsRefusal extends Error {
   }
 }
 
-export interface ItemRuns {
-  /** Re-reads the item's runs; refuses when the item or one of its runs no longer reads. */
-  read: () => Promise<WorkflowRun[]>;
-  /** The item's own runs, in start order. */
-  runs: WorkflowRun[];
-}
-
 /** The run target's refusal, in the item form's own output. */
 const ITEM_REFUSAL_REASON = {
   unknown_item: 'not_found',
@@ -80,14 +85,16 @@ function itemRefusal(
 }
 
 /**
- * The item `key` names in the project `workflow runs --item` reads, with every one of its
- * runs, as the run target reads them (`readTargetItem`).
+ * The read of the item `key` names in the project `workflow runs --item` reads: its starts with
+ * no run yet, and every one of its runs as the run target reads them (`readTargetItem`). Starts
+ * come first, so one admitted between the two reads is in both, never in neither. The read
+ * refuses when the item or one of its runs does not read.
  */
-export async function resolveItemRuns(
-  host: WorkflowHost,
+async function resolveItemWork(
+  host: CliReaders,
   cwd: string,
   key: string
-): Promise<ItemRuns> {
+): Promise<() => Promise<ItemWork>> {
   const codebase = await findRunsCodebase(host, cwd, {});
   if (codebase instanceof Error) throw codebase;
   if (!codebase) {
@@ -96,13 +103,18 @@ export async function resolveItemRuns(
       "--item names an item in one registered project; run it from that project's checkout."
     );
   }
+  const { store } = host.deps;
   const project = projectRefForCodebase(codebase);
-  const read = async (): Promise<WorkflowRun[]> => {
-    const found = await readTargetItem(host.deps.store, project, key);
+  const readItem = async () => {
+    const found = await readTargetItem(store, project, key);
     if (!found.ok) throw itemRefusal(found.refusal);
-    return found.runs;
+    return found;
   };
-  return { read, runs: await read() };
+  const { item } = await readItem();
+  return async () => {
+    const starts = await store.listItemStarts(item.id);
+    return { starts, runs: (await readItem()).runs };
+  };
 }
 
 /** Report a refusal (or a failed item read) and return the exit status. */
@@ -110,7 +122,7 @@ export async function writeItemRefusal(
   error: unknown,
   key: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const refusal = error instanceof ItemRunsRefusal ? error : undefined;
   const message = workflowOperationErrorMessage(error);
   if (json) {
@@ -129,56 +141,103 @@ export async function writeItemRefusal(
   return 1;
 }
 
+/** Say on stderr that the wait follows a start, unless it stopped waiting meanwhile. */
+async function announceItemStart(
+  host: CliReaders,
+  { runId, workflow, state }: ItemStartWait,
+  json: boolean | undefined
+): Promise<void> {
+  if (runId === null) {
+    if (state.status === 'pending') await announceWaitUnqueued(workflow, state, json);
+    return;
+  }
+  const target = await readRunTarget(host, runId);
+  if (target.kind === 'queued' || target.kind === 'pending')
+    await announceWaitStart(host.deps.store, target, json);
+}
+
+/** What `workflow wait <run-id>` ends with for a start where this one stood. */
+function startOutcome({ runId, receiptId, state }: ItemStartWait): WaitOutcome {
+  return state.status === 'queued' || state.status === 'pending'
+    ? { kind: 'deadline', runId, observedStatus: state.status }
+    : { kind: 'not_found', runId, start: { state, receiptId } };
+}
+
+/** One result: its outcome, and how `--json` and text print it. */
+function itemWaitResult(wait: ItemWait): { outcome: WaitOutcome; payload: object; text: string } {
+  if ('result' in wait) {
+    const { runId, result } = wait;
+    return {
+      outcome: result,
+      payload: waitOutcomePayload(runId, runId, result),
+      text: formatWaitOutcome(runId, result),
+    };
+  }
+  const { runId, receiptId, bindingId, workflow } = wait.start;
+  const outcome = startOutcome(wait.start);
+  const payload = waitOutcomePayload(runId, runId, outcome);
+  if (runId !== null) return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
+  return {
+    outcome,
+    // No run id names it, so its receipt and binding do.
+    payload: { ...payload, receiptId, bindingId },
+    text: formatWaitOutcome(runId, outcome, unqueuedStartName(workflow, receiptId)),
+  };
+}
+
 /**
  * `workflow wait --item <key>`: block until a run on the item needs attention, ends, loses
- * its owner, or reaches the deadline. Runs already ended at call time are history; a run
- * that starts on the item during the wait is watched too. Every run that settled is
- * reported by id, so nothing is chosen between. Exit codes as `workflowWaitCommand`.
+ * its owner, or reaches the deadline. A start on the item that has no run yet is waited for
+ * too, then its run. Runs already ended at call time are history; a run that starts on the
+ * item during the wait is watched too. Every run that settled is reported by id, so nothing is
+ * chosen between. An item with nothing live and nothing waiting is refused. Exit codes as
+ * `workflowWaitCommand`.
  */
 export async function workflowWaitItemCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   key: string,
   cwd: string,
   { json, timeoutSeconds }: { json?: boolean; timeoutSeconds?: number } = {}
-): Promise<number> {
-  let results: ItemRunWait[];
+): Promise<CommandExit<'workflow wait'>> {
+  let waits: ItemWait[];
   try {
-    const item = await resolveItemRuns(host, cwd, key);
-    if (item.runs.every(run => TERMINAL_WORKFLOW_STATUSES.includes(run.status)))
-      throw new ItemRunsRefusal(
-        'no_run',
-        `No live run on item '${key}'.`,
-        item.runs.map(targetRun)
-      );
-    results = await waitForItemAttention(host.deps.store, item.runs, item.read, {
-      doorbell: host.doorbell,
+    const read = await resolveItemWork(host, cwd, key);
+    const initial = await read();
+    waits = await waitForItemAttention(host.deps.store, initial, read, {
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
       onAttached: (runId, observedStatus, ownerLiveness) =>
         announceWaitAttached(runId, observedStatus, json, ownerLiveness),
+      onStartWaiting: start => announceItemStart(host, start, json),
     });
+    if (waits.length === 0)
+      throw new ItemRunsRefusal(
+        'no_run',
+        `No live run on item '${key}', and no start waiting.`,
+        initial.runs.map(targetRun)
+      );
   } catch (error) {
     if (!(error instanceof ItemRunsRefusal))
       getLog().error({ err: error, item: key }, 'cli.workflow_wait_item_failed');
     return writeItemRefusal(error, key, json);
   }
 
-  const exitCode = waitItemExitCode(results);
+  const results = waits.map(itemWaitResult);
+  const exitCode = waitItemExitCode(results.map(({ outcome }) => outcome.kind));
   if (json) {
     await writeJsonLine({
       ok: exitCode !== 1,
       action: 'wait',
       item: key,
-      results: results.map(({ runId, result }) => waitOutcomePayload(runId, runId, result)),
+      results: results.map(({ payload }) => payload),
     });
   } else {
-    for (const { runId, result } of results) console.log(formatWaitOutcome(runId, result));
+    for (const { text } of results) console.log(text);
   }
   return exitCode;
 }
 
 /** 0 when a run needs attention or lost its owner, 3 when the deadline came first, else 1. */
-function waitItemExitCode(results: readonly ItemRunWait[]): number {
-  if (results.some(({ result }) => result.kind === 'attention' || result.kind === 'owner_lost'))
-    return 0;
-  return results.some(({ result }) => result.kind === 'deadline') ? WAIT_DEADLINE_EXIT : 1;
+function waitItemExitCode(outcomes: readonly WaitOutcome['kind'][]): CommandExit<'workflow wait'> {
+  if (outcomes.includes('attention') || outcomes.includes('owner_lost')) return 0;
+  return outcomes.includes('deadline') ? COMMAND_EXITS['workflow wait'].deadline.code : 1;
 }

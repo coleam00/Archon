@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { UserRole } from '../schemas/user';
 import type { ConformanceHost } from './operation.conformance';
+import { modelMayCall } from './model-surfaces';
 import { operationNames, type AnyOperation } from './operation';
 import { operatorOperations } from './operator-operations';
 
@@ -38,16 +39,19 @@ export function permissionConformance(host: ConformanceHost): void {
       const admin = await signedIn(host, 'admin');
       for (const name of operationNames(operatorOperations)) {
         const entry: AnyOperation = operatorOperations[name];
+        // A surface a model reads does not offer an entry a model may not call.
+        if (host.transcribed && !modelMayCall(entry)) continue;
         const { permission } = entry;
         const asMember = await host.callAs(member, name, REFUSED_INPUT);
         const code = asMember.ok ? 'ok' : asMember.refusal.code;
         if (permission !== 'admin') {
-          // `anyone` is not checked, and `runStarter` is the engine's to check on a run.
+          // `anyone` is not checked, `runStarter` and `identified` are `run`'s to check, and
+          // `conversationAccess` is checked against the conversation the input names.
           expect({ name, code }).toEqual({ name, code: 'input_invalid' });
           continue;
         }
         expect({ name, code }).toEqual({ name, code: 'not_permitted' });
-        expect(entry.refusals.set.kinds.not_permitted).toBe('forbidden');
+        expect(entry.refusals.set.byCode.not_permitted?.kind).toBe('forbidden');
         const asAdmin = await host.callAs(admin, name, REFUSED_INPUT);
         expect({ name, code: asAdmin.ok ? 'ok' : asAdmin.refusal.code }).toEqual({
           name,

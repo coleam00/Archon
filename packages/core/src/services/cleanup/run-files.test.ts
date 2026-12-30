@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import {
+  chmod,
   lstat,
   lutimes,
   mkdir,
@@ -102,6 +103,7 @@ test("locates a run without a recorded root through its project, and reports one
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: join(projectRoot, 'source'),
+        storage_key: null,
         kind: 'repo',
       }),
     }
@@ -161,7 +163,7 @@ test('the orphan sweep lists only old run-id paths without a row, and removes on
   expect(linked).toEqual([]);
   // The young paths with no row are counted, with when the newest becomes old enough.
   expect(deferred.paths.map(({ path }) => path).sort()).toEqual([...young].sort());
-  expect(deferred.readyAt?.getTime()).toBeGreaterThan(Date.now());
+  expect(Date.parse(deferred.readyAt ?? '')).toBeGreaterThan(Date.now());
   expect(listed.map(entry => entry.path).sort()).toEqual([...orphan].sort());
   expect(listed.every(entry => entry.bytes >= 50)).toBe(true);
   for (const path of [...orphan, ...withRow, ...young, foreign])
@@ -309,11 +311,16 @@ test('cleanup keeps a run that a live run adopted, and its files', async () => {
   for (const path of paths) expect(existsSync(path)).toBe(true);
 });
 
-/** A shared store entry named `key`, holding `bytes` bytes of content. */
+/**
+ * A shared store entry named `key`, holding `bytes` bytes of content, sealed read-only as a
+ * current build publishes it: a sweep's default remover must still take it.
+ */
 async function writeStoreEntry(root: string, key: string, bytes = 10): Promise<string> {
   const entry = join(getWorkflowSourceStoreDirForRoot(root), key);
   await mkdir(entry, { recursive: true });
   await writeFile(join(entry, 'workflow.yaml'), 'b'.repeat(bytes));
+  await chmod(join(entry, 'workflow.yaml'), 0o444);
+  await chmod(entry, 0o555);
   return entry;
 }
 
@@ -413,7 +420,7 @@ test('cleanup removes no shared entry while the run links cannot be read', async
   expect(report.removedSourceEntries).toBe(0);
   expect(report.failed).toContainEqual({
     path: getWorkflowSourceStoreDirForRoot(projectRoot),
-    error: expect.stringContaining('not swept'),
+    error: expect.stringContaining(`not swept: Cannot read the run links in ${runsDir}`),
   });
   expect(existsSync(entry)).toBe(true);
 

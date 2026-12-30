@@ -60,19 +60,16 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: () => bundleRoot,
 }));
 
-// Bootstrap provider registry (needed by isRegisteredProvider checks at load time)
+// Bootstrap provider registry: validateWorkflowResources reads it.
 import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 clearRegistry();
 registerBuiltinProviders();
 
-import {
-  discoverWorkflows as discoverWorkflowsWithProviders,
-  discoverWorkflowsWithConfig,
-} from './workflow-discovery';
+import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
-import type { DagNode, IncludeDirective } from './schemas';
+import type { AuthoredNode } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
 import * as bundledDefaults from './defaults/bundled-defaults';
 import * as bundleInventory from './defaults/bundle-inventory';
@@ -82,16 +79,9 @@ import { discoverScriptsForCwd } from './script-discovery';
 import { validateWorkflowResources } from './validator';
 import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from './template-walker';
 
-function discoverWorkflows(
-  cwd: string | null,
-  options: Omit<Parameters<typeof discoverWorkflowsWithProviders>[1], 'providers'> = {}
-) {
-  return discoverWorkflowsWithProviders(cwd, { ...options, providers: providerRegistry });
-}
-
 /** The inline prompt text of an agent node, or undefined for any other kind
  * (formerly the bare `'prompt' in node ? node.prompt : ...` idiom, #2486). */
-function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | undefined {
+function inlinePrompt(node: AuthoredNode | undefined): string | undefined {
   return node && !isIncludeDirective(node) && isAgentNode(node) && node.source.kind === 'inline'
     ? node.source.prompt
     : undefined;
@@ -1112,7 +1102,7 @@ nodes:
         envVars: { NAME: 'value' },
       }));
 
-      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry);
+      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig);
 
       expect(result.errors).toEqual([]);
       const entry = result.workflows.find(w => w.workflow.name === 'uses-configured-env');
@@ -1155,7 +1145,6 @@ nodes:
       const result = await discoverWorkflowsWithConfig(
         testDir,
         loadConfigShouldNotRun,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
 
@@ -1172,7 +1161,7 @@ nodes:
         defaults: { loadDefaultWorkflows: false },
       }));
 
-      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry);
+      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig);
 
       expect(result.workflows.find(w => w.workflow.name === 'fake-review')).toBeUndefined();
       expect(mockLoadConfig).toHaveBeenCalledWith(testDir);
@@ -1185,9 +1174,7 @@ nodes:
         throw configError;
       });
 
-      await expect(
-        discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry)
-      ).rejects.toBe(configError);
+      await expect(discoverWorkflowsWithConfig(testDir, mockLoadConfig)).rejects.toBe(configError);
     });
   });
 
@@ -1319,6 +1306,41 @@ nodes:
     );
   });
 
+  describe('the scope of a load error', () => {
+    it('labels an error with the scope its file came from, also one expansion found', async () => {
+      const home = join(testDir, 'scoped-home');
+      const previousHome = process.env.ARCHON_HOME;
+      process.env.ARCHON_HOME = home;
+      try {
+        await mkdir(join(home, 'workflows'), { recursive: true });
+        await writeFile(join(home, 'workflows', 'home-bad.yaml'), 'description: no name\n');
+        await writeWorkflowFile(testDir, 'project-bad.yaml', 'description: no name\n');
+        const script = 'nodes:\n  - id: run\n    script: check\n    runtime: uv\n';
+        await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+        await writeFile(join(testDir, '.archon', 'scripts', 'check.ts'), 'console.log(1)\n');
+        await writeFile(
+          join(home, 'workflows', 'home-script.yaml'),
+          `name: home-script\ndescription: d\n${script}`
+        );
+        await writeWorkflowFile(
+          testDir,
+          'project-include.yaml',
+          'name: project-include\ndescription: d\nnodes:\n  - id: block\n    include: nowhere\n'
+        );
+        const { errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+        expect(errors.map(error => [error.filename, error.source]).sort()).toEqual([
+          ['home-bad.yaml', 'global'],
+          ['home-script.yaml', 'global'],
+          ['project-bad.yaml', 'project'],
+          ['project-include.yaml', 'project'],
+        ]);
+      } finally {
+        if (previousHome === undefined) delete process.env.ARCHON_HOME;
+        else process.env.ARCHON_HOME = previousHome;
+      }
+    });
+  });
+
   describe('discoverWorkflows with null cwd (no project context)', () => {
     it('skips project scope and returns no project-source workflows', async () => {
       // When no codebase is registered the LIST endpoint passes null so bundled
@@ -1357,7 +1379,7 @@ nodes:
       // project context — running loadConfig with no cwd would silently apply
       // home-dir or working-dir defaults to a request that has neither.
       const mockLoadConfig = mock(async () => ({ defaults: { loadDefaultWorkflows: true } }));
-      await discoverWorkflowsWithConfig(null, mockLoadConfig, providerRegistry);
+      await discoverWorkflowsWithConfig(null, mockLoadConfig);
       expect(mockLoadConfig).not.toHaveBeenCalled();
     });
   });
@@ -1376,6 +1398,7 @@ nodes:
         [
           'name: block',
           'description: shared block',
+          'mutates_checkout: false',
           'nodes:',
           '  - id: work',
           '    prompt: do it',
@@ -1405,6 +1428,10 @@ nodes:
       const parent = byName.get('parent');
       expect(parent).toBeDefined();
       expect(parent?.parseWarnings ?? []).toEqual([]);
+      // What it drops of the block is no parse warning: `workflow list` and `run` print those.
+      expect(parent?.droppedByIncludes).toEqual([
+        { block: 'block', fields: [{ field: 'mutates_checkout', unset: expect.any(String) }] },
+      ]);
     });
   });
 

@@ -6,7 +6,7 @@ import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
 import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
-import { loopBodyStepNamePrefix, resolvedBodyNodes } from '../../../graph-plan';
+import { loopBodyStepNamePrefix } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
@@ -30,6 +30,7 @@ import { completeLoopGroup, runLoopGroupIteration } from './iteration';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { releasePausedIterationScratch } from '../../node-scratch';
 import { exhaustLoop } from '../../loop-completion';
+import { readLoopCheckpoint } from '../../loop-checkpoint';
 
 /**
  * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until its
@@ -131,6 +132,9 @@ async function recordGroupResult(
         ...(result.failureProvider !== undefined
           ? { failureProvider: result.failureProvider }
           : {}),
+        ...(result.failureCredential !== undefined
+          ? { failureCredential: result.failureCredential }
+          : {}),
       };
       break;
     case 'skipped':
@@ -158,6 +162,8 @@ async function recordGroupResult(
       costPartial: result.costPartial,
       tokens: result.tokens,
       tokensUnknown: result.tokensUnknown,
+      sessionExports: result.sessionExports,
+      loopCheckpoint: result.loopCheckpoint,
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
@@ -197,7 +203,7 @@ async function executeLoopGroupBody(
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
   const { workflowRun } = ctx;
-  const bodyNodes = resolvedBodyNodes(node.loop_group);
+  const bodyNodes = node.loop_group.nodes;
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {
@@ -225,13 +231,17 @@ async function executeLoopGroupBody(
   };
   const result = await runGroupBody(run);
   if (result.state !== 'completed') return result;
-  const dropped = await publishGroupExports(
+  const { dropped, carried } = await publishGroupExports(
     run.ctx,
     run.node,
     run.resume.bodySessionCursors,
     run.execution.invocation.id
   );
-  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
+  return {
+    ...result,
+    ...(dropped.length > 0 ? { sessionDroppedBranches: dropped } : {}),
+    ...(carried !== undefined ? { sessionExports: carried } : {}),
+  };
 }
 
 async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
@@ -256,6 +266,17 @@ async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
 
   const state = initialLoopGroupState(run, loopPrevOutputs);
   for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
+    // Asked between rounds only, so a resumed group always makes progress.
+    if (i > resume.startIteration && (await ctx.operatorPause?.stopsHere())) {
+      return {
+        state: 'running',
+        output: state.lastOutput,
+        ...progress.usage,
+        loopIterations: i - 1,
+        suspensionPoint: 'iteration',
+        loopCheckpoint: { nextIteration: i, session: state.lastSequentialSession },
+      };
+    }
     const result = await runLoopGroupIteration(run, state, i);
     if (result !== undefined) return result;
   }
@@ -276,8 +297,8 @@ async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
 }
 
 /**
- * `$LOOP_PREV` for the round that starts after a failure or kill: the interrupted round
- * when it is done, else the round before it. Undefined for every other shape.
+ * `$LOOP_PREV` for the round that starts after a failure, a kill or an operator's pause: the
+ * interrupted round when it is done, else the round before it. Undefined for every other shape.
  */
 async function restoreInterruptedPrev(
   run: LoopGroupRun
@@ -291,8 +312,8 @@ async function restoreInterruptedPrev(
 
 /**
  * The round this group invocation stopped in when the run resumes after it failed or was
- * killed inside the group. Undefined on a fresh run (no unfinished invocations), and when
- * the group never got as far as a body row.
+ * killed inside the group, or an operator paused it between rounds. Undefined on a fresh run
+ * (no unfinished invocations), and when the group never got as far as a body row.
  */
 async function readInterruptedIteration(
   ctx: RunLayersContext,
@@ -303,7 +324,9 @@ async function readInterruptedIteration(
   const unfinished = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopGroupPath));
   if (unfinished?.node.kind !== 'loop_group') return undefined;
   const { lifecycle } = unfinished;
-  if (lifecycle.status !== 'failed' && lifecycle.status !== 'started') return undefined;
+  const checkpoint = await readLoopCheckpoint(ctx, stepName);
+  if (checkpoint === undefined && lifecycle.status !== 'failed' && lifecycle.status !== 'started')
+    return undefined;
   const found = await findInterruptedIteration(
     {
       ctx,
@@ -313,9 +336,18 @@ async function readInterruptedIteration(
     },
     unfinished.invocation.id
   );
+  if (checkpoint !== undefined) {
+    const { nextIteration, session } = checkpoint;
+    if (found?.iteration !== nextIteration - 1) {
+      throw new Error(
+        `Loop group '${node.id}' was paused before iteration ${String(nextIteration)}, but its last recorded iteration is ${String(found?.iteration ?? 0)}`
+      );
+    }
+    return { ...found, checked: true, session };
+  }
   if (found === undefined) return undefined;
   return {
     ...found,
-    exhausted: lifecycle.status === 'failed' && lifecycle.failureKind === 'max_iterations',
+    checked: lifecycle.status === 'failed' && lifecycle.failureKind === 'max_iterations',
   };
 }

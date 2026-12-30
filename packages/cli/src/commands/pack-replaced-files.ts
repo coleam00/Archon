@@ -3,7 +3,12 @@
  * without `--force` it refuses the whole set, with it it says when a replaced file changes
  * the run config its starts use.
  */
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readPackFile } from './pack-apply-plan';
+import { markOf, withMark } from './pack-apply-standing';
+import { fileText } from './pack-generated';
+import type { Generated } from './pack-next-steps';
+import type { Target } from './pack-target';
 
 interface GeneratedFile {
   path: string;
@@ -69,4 +74,29 @@ export async function checkReplacedFiles(
     );
   }
   for (const { item, text } of present) warnOnRunConfigChange(item, text);
+}
+
+/**
+ * Write every file to `--out`, refusing any that exists unless `replace`. `--labellers` goes
+ * into a label binding's `settings`, for `event add`; an apply sets it on the registered
+ * binding instead, so the choice is kept in one place. A copy with a mark keeps
+ * it (`pack-apply-standing`): what it records stays true, whoever writes the file again.
+ */
+export async function writeGenerated(
+  generated: readonly Generated[],
+  { outDir, labellers }: Target,
+  limited: readonly Generated[],
+  replace: boolean
+): Promise<void> {
+  await checkReplacedFiles(generated, replace);
+  await mkdir(outDir, { recursive: true });
+  for (const item of generated) {
+    const present = replace ? await readPackFile(item.path) : undefined;
+    const document = {
+      ...withMark(item.document, present && markOf(present)),
+      ...(limited.includes(item) && { settings: { labellers } }),
+    };
+    // `wx` never replaces a file that appeared after the check above.
+    await writeFile(item.path, fileText(document), { flag: replace ? 'w' : 'wx' });
+  }
 }

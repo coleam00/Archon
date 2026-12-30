@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,12 +13,16 @@ afterEach(async () => {
   for (const path of cleanupPaths.splice(0)) await removeTempTree(path);
 });
 
-function runCli(args: string[], archonHome: string): { status: number | null; output: string } {
+function runCli(
+  args: string[],
+  archonHome: string
+): { status: number | null; stdout: string; output: string } {
   const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
     encoding: 'utf8',
     env: { ...process.env, ARCHON_HOME: archonHome, ARCHON_TELEMETRY_DISABLED: '1' },
   });
-  return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+  const stdout = result.stdout ?? '';
+  return { status: result.status, stdout, output: `${stdout}${result.stderr ?? ''}` };
 }
 
 /**
@@ -54,29 +57,27 @@ describe('workflow continuation provider registration', () => {
       ].join('\n')
     );
 
+    expect(runCli(['project', 'add', '--path', repo, '--name', 'scoped'], archonHome).status).toBe(
+      0
+    );
+    // Followed to its end, so the run has failed when this returns.
     const first = runCli(
-      ['workflow', 'run', 'provider-scoped', '--cwd', repo, '--no-worktree'],
+      ['workflow', 'run', '--workflow', 'provider-scoped', '--project', 'scoped', '--no-worktree'],
       archonHome
     );
-    // `run` registers providers today, so this half must genuinely execute the node and
-    // fail there. Asserting only a non-zero status would also accept the workflow never
+    // The start's executor registers providers, so this half must genuinely execute the node
+    // and fail there. Asserting only a non-zero status would also accept the workflow never
     // loading, which would leave nothing for the resume below to be a regression test of.
     expect(first.output).toContain('boom');
     expect(first.status).not.toBe(0);
 
-    // No concurrent writer: the run above is a finished synchronous child.
-    const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
-    let run: { id: string; status: string } | null;
-    try {
-      run = database
-        .query<{ id: string; status: string }, []>(
-          "SELECT id, status FROM remote_agent_workflow_runs WHERE workflow_name = 'provider-scoped' ORDER BY started_at DESC LIMIT 1"
-        )
-        .get();
-    } finally {
-      database.close();
-    }
-    if (run === null) throw new Error(`no run row was recorded:\n${first.output}`);
+    // Read through the CLI: its store handle waits on the lock the run's detached executor may still hold.
+    // `--all` skips the codebase lookup from this process's cwd; this home holds only this run.
+    const runs = runCli(['workflow', 'runs', '--json', '--all'], archonHome);
+    expect(runs.status, runs.output).toBe(0);
+    const recorded: { id: string; status: string }[] = JSON.parse(runs.stdout).runs;
+    expect(recorded).toHaveLength(1);
+    const run = recorded[0];
     expect(run.status).toBe('failed');
 
     // The process `workflow resume --run` starts to continue the run, run in the foreground so

@@ -8,7 +8,6 @@ import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { route } from '../test-support/cli-route';
 import { detail, itemRuns, makeLandFixture, run } from '../test-support/item-results-fixture';
 
 const track = trackTempRoots();
@@ -17,7 +16,7 @@ test('a result holds at no commit when the checkout moved after the verdict, or 
   const { fixture, commit, landed, land, reviews } = await makeLandFixture(track, 'moved');
   const x = await commit('x.txt');
   // The verdict is given at X, then a later node of the same run commits Y.
-  await fixture.cli(route.run, run('review', 'after=commit'));
+  await fixture.start(run('review', 'after=commit'));
   const [moved] = await reviews();
   expect(moved?.resultCommit).toBeNull();
   expect((await detail(fixture, moved?.id)).terminal_record).toMatchObject({
@@ -30,7 +29,7 @@ test('a result holds at no commit when the checkout moved after the verdict, or 
   // A review that completes with an untracked file present holds at no commit.
   const z = await commit('z.txt');
   writeFileSync(join(fixture.projectRoot, 'untracked.txt'), 'not committed');
-  await fixture.cli(route.run, run('review'));
+  await fixture.start(run('review'));
   expect(await land()).toEqual({
     landed: null,
     message: `the latest review holds at no commit, the change is now at ${z}`,
@@ -42,7 +41,7 @@ test('a result given while a parallel node committed holds at no commit', async 
   const { fixture, commit, landed, land, reviews } = await makeLandFixture(track, 'beside');
   await commit('x.txt');
   // The judge reads X; its sibling commits Y before the judge returns its verdict.
-  await fixture.cli(route.run, run('review', 'beside=commit'));
+  await fixture.start(run('review', 'beside=commit'));
   const [beside] = await reviews();
   expect(beside?.resultCommit).toBeNull();
   expect((await detail(fixture, beside?.id)).terminal_record).toMatchObject({
@@ -55,7 +54,7 @@ test('a result given while a parallel node committed holds at no commit', async 
 test('a run that skips the checkout rule holds at no commit when another process commits under it', async () => {
   const { fixture, commit } = await makeLandFixture(track, 'unlocked');
   await commit('x.txt');
-  const checking = fixture.cli(route.run, run('check'));
+  const checking = fixture.start(run('check'));
   const marker = join(fixture.projectRoot, '.git', 'judging');
   for (let tries = 0; tries < 300 && !existsSync(marker); tries++) await Bun.sleep(100);
   expect(existsSync(marker)).toBe(true);

@@ -101,7 +101,7 @@ test('CHECK-22 INTEG-6 source and binary discovery compile the same shared comma
   const { loadCommandPrompt } = await import('./load-command-prompt');
   const { providerRegistry } = await import('@archon/providers');
   const discover = async () => {
-    const { workflows, errors } = await discoverWorkflows(null, { providers: providerRegistry });
+    const { workflows, errors } = await discoverWorkflows(null, {});
     expect(errors).toEqual([]);
     const caller = workflows.find(item => item.workflow.name === 'fake-shared-caller')!.workflow;
     const block = workflows.find(item => item.workflow.name === 'fake-shared-block')!.workflow;
@@ -176,7 +176,6 @@ test('the embedded pack prefers a workflow own command over the shared one, as l
 test('a captured bundled workflow rediscovers its shared command and schema in both builds', async () => {
   const { discoverWorkflows } = await import('./workflow-discovery');
   const { capturedSourceRoots } = await import('./workflow-source');
-  const { providerRegistry } = await import('@archon/providers');
   const project = join(root, 'captured-project');
   await mkdir(project, { recursive: true });
   const frozenFiles = { ...records.BUNDLED_SCRIPT_PACKS.fake!.files };
@@ -194,7 +193,6 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
       files['.shared/schemas/result.yaml'] = 'type: object\nproperties:\n  ok: { type: string }\n';
       binary = true;
       const { workflows, errors } = await discoverWorkflows(project, {
-        providers: providerRegistry,
         sourceRoots: capturedSourceRoots(capture.anchor),
       });
       expect(errors).toEqual([]);
@@ -214,8 +212,8 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
 test('a bundled sub-run may target a bundled block that names a shared schema', async () => {
   const { validateWorkflowResources } = await import('./validator');
   const { providerRegistry } = await import('@archon/providers');
-  const { makeTestWorkflow } = await import('./test-utils');
-  const parent = makeTestWorkflow({
+  const { makeTestResolvedWorkflow } = await import('./test-utils');
+  const parent = makeTestResolvedWorkflow({
     name: 'fake-parent',
     nodes: [{ id: 'child', workflow: 'fake-shared-block' }],
   });

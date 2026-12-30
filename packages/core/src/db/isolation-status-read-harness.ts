@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { OWED_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
@@ -256,7 +257,7 @@ export function isolationStatusReadTests(
     const lock = () => cleanupLock(env);
     const { from, setBinding, queue, admit } = await seedHandoff(env.id);
 
-    for (const status of ['pending', 'preparing', 'failed']) {
+    for (const status of OWED_START_BINDING_STATUSES) {
       await setBinding(status);
       expect(await lock()).toMatchObject({
         kind: 'locked',
@@ -279,7 +280,7 @@ export function isolationStatusReadTests(
       blocker: { reason: 'pending_handoff', waitingFor: 'capacity', requestId },
     });
     expect(queued.kind === 'locked' && queued.blocker.display).toContain(
-      `archon trigger withdraw ${requestId}`
+      `archon trigger withdraw --request ${requestId}`
     );
     expect(await cleanupLock(other)).toEqual({ kind: 'free', release: { kind: 'settled' } });
     const setRequest = (status: string) =>

@@ -25,7 +25,7 @@ import { usePackGraph } from '../map-structure';
 import { graphWords } from '../lib/graph-view';
 import { DocumentProblems } from '../DocumentProblems';
 import { PackDocument } from '../PackDocument';
-import { ReadFailure } from '../ReadFailure';
+import { ReadFailure } from '../../components/ReadFailure';
 import { OverviewBody } from '../overview/OverviewPage';
 import { useFullWorkflow } from '../PackMap';
 import { SegmentedControl } from '../ui/SegmentedControl';

@@ -7,7 +7,6 @@ import {
   declaredSkillRoots,
   parseMcpConfigText,
   requireProvider,
-  isEffortRung,
   withUserCredentials,
 } from '@archon/provider-contract';
 import {
@@ -43,12 +42,14 @@ import {
   providerConflictKey,
   providerConflictMessage,
   resolveNodeModel,
+  assistantEffort,
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
 import { spendCeilingCapabilityProblem } from '../run-budget';
 import { getLog } from './log';
 import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
+import { providerInvocation } from './provider-invocation';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
 
 export function applyPresetOptions(
@@ -287,6 +288,8 @@ export function runModelStart(
       provider: run.workflowProvider,
       model: run.workflowModel,
       preset: run.workflowPreset,
+      // Names a binding only for run preflight's effort report, which resolves on its own.
+      presetRef: undefined,
       tier: run.workflowLevelOptions.workflowTier,
       effort: run.workflowLevelOptions.effort,
       // Only used to LABEL an inherited provider in a dry run; the executor discards it.
@@ -490,13 +493,7 @@ export function ignoredNodeFields(
   const scoped = (field: WorkflowScopedField, own: unknown, workflow: unknown) =>
     own !== undefined && isWorkflowScoped(node, field) ? 'workflow' : inherited(own, workflow);
   const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
-    [
-      'allowed_tools/denied_tools',
-      'toolRestrictions',
-      node.allowed_tools !== undefined || node.denied_tools !== undefined ? 'node' : undefined,
-    ],
     ['hooks', 'hooks', inherited(node.hooks, undefined)],
-    ['agents', 'agents', inherited(node.agents, undefined)],
     [
       'effort',
       'effortControl',
@@ -692,32 +689,61 @@ function reportedEffort(
   nodeConfig: NodeConfig,
   assistantConfig: Record<string, unknown>
 ): EffortLevel | undefined {
-  const assistantEffort = isEffortRung(assistantConfig.modelReasoningEffort)
-    ? assistantConfig.modelReasoningEffort
-    : undefined;
-  return nodeConfig.effort ?? assistantEffort;
+  return nodeConfig.effort ?? assistantEffort(assistantConfig);
 }
 
 /**
- * Node fields that name a requirement the provider must honour. Each is also the key of
- * the provider capability that honours it. Running the node without what it named
- * would produce output from a setup its author did not intend, or spend past a cap its
- * author set, so a mismatch fails the run instead of warning like the other capability
- * axes. An `mcp:` or skill declared `optional: true` names no requirement; resolution
- * records its absence. `tools:` is honoured by the `nativeTools` capability and
- * `maxBudgetUsd` by `costControl`.
+ * Node fields that name a capability the node's provider must honour. Each is also the key
+ * of the provider capability that honours it. Running the node without what it named
+ * would produce output from a setup its author did not intend, so a mismatch fails
+ * the run instead of warning like the other capability axes. An `mcp:` or skill
+ * declared `optional: true` names no requirement; resolution records its absence.
+ * `tools:` is honoured by the `nativeTools` capability and `maxBudgetUsd` by
+ * `costControl`.
+ *
+ * `allowed_tools`/`denied_tools` and `agents:` are here for the same reason from the other
+ * side: a provider that cannot apply a restriction or start a declared role would run the
+ * node wider than its author wrote it, which #3568 rules out ("unsupported exact selection
+ * fails before any spend, never silently broadens access").
  */
 export const SCOPED_CAPABILITIES = [
   'mcp',
   'skills',
   'plugins',
   'nativeTools',
+  'toolRestrictions',
+  'agents',
   'costControl',
 ] as const;
 
 export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
 
+/**
+ * The YAML fields that name each scoped capability, as an author writes them and as
+ * `ignoredFieldsForNode` lists them, so {@link scopedCapabilityField} reports one
+ * author-facing label per capability rather than the internal axis name.
+ */
+const SCOPED_CAPABILITY_FIELDS: Record<ScopedCapability, readonly string[]> = {
+  mcp: ['mcp'],
+  skills: ['skills'],
+  plugins: ['plugins'],
+  nativeTools: ['tools'],
+  toolRestrictions: ['allowed_tools', 'denied_tools'],
+  agents: ['agents'],
+  costControl: ['maxBudgetUsd'],
+};
+
+/** The node field each scoped capability is named by, as one author-facing label. */
+export function scopedCapabilityField(capability: ScopedCapability): string {
+  return SCOPED_CAPABILITY_FIELDS[capability].join('/');
+}
+
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
+  // Only a kind that never invokes a provider with its own fields is exempt: nothing
+  // spends there, and the loader already warned that the field is ignored. A `loop:`
+  // drops `mcp`/`skills`/`plugins`/`tools` the same way and names no requirement for
+  // them; `agents:` it cannot name at all, because that node does not load.
+  if (providerInvocation(node).kind !== 'invokes') return false;
   switch (capability) {
     case 'mcp':
       return 'mcp' in node && mcpDeclaration(node.mcp)?.optional === false;
@@ -730,7 +756,11 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
     case 'plugins':
       return 'plugins' in node && (node.plugins?.length ?? 0) > 0;
     case 'nativeTools':
-      return node.kind === 'agent' && node.tools !== undefined;
+      return 'tools' in node && node.tools !== undefined;
+    case 'toolRestrictions':
+      return node.allowed_tools !== undefined || node.denied_tools !== undefined;
+    case 'agents':
+      return node.agents !== undefined;
     case 'costControl':
       return node.maxBudgetUsd !== undefined;
   }
@@ -747,7 +777,12 @@ export function scopedCapabilityMismatchMessage(
   mismatches: readonly ScopedCapabilityMismatch[]
 ): string {
   const list = mismatches
-    .map(m => `Node '${m.nodeId}' (provider '${m.provider}') names ${m.capabilities.join(', ')}`)
+    .map(
+      m =>
+        `Node '${m.nodeId}' (provider '${m.provider}') names ${m.capabilities
+          .map(capability => scopedCapabilityField(capability))
+          .join(', ')}`
+    )
     .join('; ');
   return (
     `${list}, but ${mismatches.length === 1 ? 'that provider cannot' : 'those providers cannot'} ` +

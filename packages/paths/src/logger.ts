@@ -25,7 +25,8 @@
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
  *
  * Every line is masked by `redactLogLine` before it is written, so a registered
- * token or a secret env value never reaches a log, whatever the calling code logged.
+ * token, a secret env value or a URL's credentials never reach a log, whatever the calling
+ * code logged.
  */
 
 import pino from 'pino';
@@ -138,8 +139,8 @@ function buildLogger(): Logger {
 }
 
 /**
- * Root Pino logger instance.
- * Children inherit the root's level at creation time (not dynamically updated).
+ * Root Pino logger instance. It holds the one log level, which every logger from
+ * `createLogger` follows.
  */
 export const rootLogger: Logger = buildLogger();
 let levelSetByCode = false;
@@ -151,15 +152,19 @@ let levelSetByCode = false;
  * @returns Pino child logger with `{ module }` binding
  */
 export function createLogger(module: string): Logger {
-  return rootLogger.child({ module });
+  const child = rootLogger.child({ module });
+  // Pino copies the level onto a child when it creates it: a level value and one method per
+  // level. Without the copy the child finds the root's own through its prototype on each
+  // call, so a level chosen later also reaches loggers created at import time.
+  for (const level of Object.keys(rootLogger.levels.values)) Reflect.deleteProperty(child, level);
+  Reflect.deleteProperty(child, pino.symbols.levelValSym);
+  return child;
 }
 
 /**
- * Set the log level on the root logger at runtime.
- * Only affects child loggers created after this call.
- * Call early in startup before modules call createLogger().
+ * Set the log level of every logger, including those already created.
  *
- * @param level - One of: 'fatal', 'error', 'warn', 'info', 'debug', 'trace'
+ * @param level - One of: 'fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
  * @throws Error if level is not a valid Pino log level
  */
 export function setLogLevel(level: string): void {

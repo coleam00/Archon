@@ -7,18 +7,18 @@ import {
   realArchonPaths,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { mkdir, writeFile, rm, chmod } from 'fs/promises';
+import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { spellRunCommand } from './deps';
 import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { prepareRunAiConfiguration } from './run-preflight';
@@ -39,7 +39,6 @@ describe('workflow: sub-run e2e (#2121 Phase 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -170,7 +169,10 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
           hydrated
         );
       };
-      deps.getUserProviderCredential = async () => ({
+      deps.selectRunCredential = async () => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'install',
         kind: 'api_key',
         getStatus: async () => ({
           state: 'unusable',
@@ -189,7 +191,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ).toBe(true);
       const refused = await store.getDagResumeSnapshot(parent.id);
       expect(refused.reportedChildUsage?.get(child.id)?.costUsd).toBeCloseTo(0.01);
-      deps.getUserProviderCredential = async () => undefined;
+      deps.selectRunCredential = async () => ({ state: 'native' });
       await retry();
       expect((await store.getWorkflowRun(child.id))?.metadata.total_cost_usd).toBeCloseTo(0.02);
       expect((await store.getWorkflowRun(parent.id))?.metadata).toMatchObject({
@@ -623,6 +625,7 @@ nodes:
         const fail = spyOn(store, 'failWorkflowRun');
         const persist = store.persistWorkflowEvent;
         let locked: string | undefined;
+        let lockedMode = 0;
         let inject = true;
         store.persistWorkflowEvent = async event => {
           await persist(event);
@@ -633,6 +636,8 @@ nodes:
             const capture = await resolveRunSourceCapture(child.metadata);
             if (!capture) throw new Error('missing child capture');
             locked = join(capture.anchor.root, 'project/.archon/scripts/check.ts');
+            // Put back the mode it had: the entry key covers permission bits.
+            lockedMode = (await stat(locked)).mode;
             await chmod(locked, 0o000);
           }
         };
@@ -649,7 +654,7 @@ nodes:
           );
         } finally {
           inject = false;
-          if (locked) await chmod(locked, 0o644);
+          if (locked) await chmod(locked, lockedMode);
         }
         const parent = [...store.runs.values()].find(run => run.workflow_name === 'source-parent');
         const child = [...store.runs.values()].find(run => run.workflow_name === 'source-child');
@@ -780,6 +785,7 @@ nodes:
       working_path: cwd,
       metadata: { ai_configuration: launch.aiConfigurationSnapshot },
     });
+    await store.failWorkflowRun(parent.id, 'interrupted');
     deps.loadConfig = mock(async () => ({
       assistant: 'claude',
       assistants: { claude: { model: 'opus' }, codex: { model: 'changed' } },
@@ -843,6 +849,7 @@ nodes:
       working_path: cwd,
       metadata: { ai_configuration: parentPrepared.aiConfigurationSnapshot },
     });
+    await store.failWorkflowRun(parent.id, 'interrupted');
     deps.loadConfig = mock(async () => ({
       assistant: 'codex',
       assistants: { claude: {}, codex: { model: 'child-model' } },
@@ -1485,7 +1492,7 @@ nodes:
     }
   });
 
-  it('a throw during the parent auto-resume pass lands the parent in failed, never wedged at running', async () => {
+  it('a throw during the parent auto-resume pass fails the parent once and tells the operator how to resume it', async () => {
     await writeWorkflow(
       'child-gated',
       `
@@ -1525,18 +1532,20 @@ nodes:
     expect(parentRun?.status).toBe('paused');
 
     // Sabotage the auto-resume pass: the resumed parent carries a codebase_id, so
-    // executeWorkflow's early setup (before its failWorkflowRun catch-all) calls
-    // getCodebaseEnvVars — make it throw. The child's own resume drive below does
-    // not pass a codebaseId, so only the parent's pass hits the mine.
+    // executeWorkflow's setup after its claim calls getCodebaseEnvVars — make it throw.
+    // The child's own resume drive below does not pass a codebaseId, so only the
+    // parent's pass hits the mine.
     parentRun!.codebase_id = 'cb-1';
     store.getCodebaseEnvVars = () => Promise.reject(new Error('env lookup exploded'));
+    const failRun = spyOn(store, 'failWorkflowRun');
+    const platform = makePlatform();
 
     store.answerWait(child!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     const childWf = await discover('child-gated');
     await executeWorkflow(
       deps,
-      makePlatform(),
+      platform,
       'conv-plat',
       cwd,
       childWf,
@@ -1553,7 +1562,18 @@ nodes:
     // which resumeWorkflow refuses and only a destructive abandon could clear.
     const finalParent = await store.getWorkflowRun(parentRun!.id);
     expect(finalParent?.status).toBe('failed');
-    expect(String(finalParent?.metadata.error)).toContain('Auto-resume after sub-run failed');
+    expect(finalParent?.metadata.error).toBe('env lookup exploded');
+    // Only the start that held the claim writes the failure.
+    expect(
+      failRun.mock.calls.filter(([id]) => id === parentRun!.id).map(([, error]) => error)
+    ).toEqual(['env lookup exploded']);
+
+    const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => String(call[1]))
+      .filter(message => message.includes('env lookup exploded'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`parent run \`${parentRun!.id.slice(0, 8)}\``);
+    expect(notices[0]).toContain(spellRunCommand(platform, 'resume', parentRun!.id));
   });
 
   it('a child ended by its own cancel node records that node, and its parent still fails', async () => {
@@ -1880,7 +1900,10 @@ nodes:
       };
       const deps = makeDeps(store);
       if (failure === 'credential') {
-        deps.getUserProviderCredential = async () => ({
+        deps.selectRunCredential = async () => ({
+          state: 'stored',
+          name: 'work',
+          scope: 'install',
           kind: 'api_key',
           getStatus: async () => ({
             state: 'unusable',
@@ -1893,6 +1916,7 @@ nodes:
         cwd: '/never',
         envId: 'never',
         branchName: 'never',
+        creationWarnings: [],
         baseBranch: 'never',
       }));
       const result = await executeWorkflow(

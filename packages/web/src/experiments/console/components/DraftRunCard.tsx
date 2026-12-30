@@ -2,19 +2,20 @@ import {
   useEffect,
   useRef,
   useState,
-  type ClipboardEvent as ReactClipboardEvent,
-  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
+  type Ref,
 } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
+import { ReadFailure } from './ReadFailure';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { startFailure } from '../lib/start-refusal';
 import { orderWithRecommended } from '../lib/recommended';
-import { collectSuppliedInputs } from '../lib/workflow-inputs';
+import { collectSuppliedInputs, messageBoxValue } from '../lib/workflow-inputs';
+import type { WorkflowInput } from '../primitives/workflow';
 import { takeRerun } from '../lib/rerun';
 import { shortRunId } from '../lib/format';
 import { runDetailPath } from '../primitives/run';
@@ -35,18 +36,6 @@ interface InputDraft {
 }
 
 const NO_INPUTS: InputDraft = { workflow: '', values: {} };
-
-const MAX_FILES = 5;
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-/** Client-side accept hint; the server is the security boundary. */
-const ACCEPT_HINT =
-  'text/*,image/*,application/pdf,.md,.json,.yaml,.yml,.toml,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sh,.sql,.html,.css';
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n.toString()} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
 
 function readLastWorkflow(): string {
   try {
@@ -98,9 +87,72 @@ function draftPromptPlaceholder(adoptRunId: string | null, workflowName: string)
     : `what should \`${workflowName}\` work on?`;
 }
 
+/** A field's name, whether it is required, and what its workflow says to write in it. */
+function FieldLabel({ name, input }: { name: string; input: WorkflowInput }): ReactElement {
+  return (
+    <>
+      <span className="flex items-baseline gap-1.5 font-mono text-console-11 text-text-secondary">
+        {name}
+        {input.required ? (
+          <span className="text-[color:var(--brand-magenta)]" title="Required">
+            *
+          </span>
+        ) : null}
+      </span>
+      {input.description !== null ? (
+        <span className="mt-0.5 block text-console-11 leading-snug text-text-tertiary">
+          {input.description}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+interface MessageBoxProps {
+  /** The declared input the message fills, when the workflow has one. */
+  input: WorkflowInput | undefined;
+  /** The engine refused the last start for want of a message. */
+  missing: boolean;
+  value: string;
+  placeholder: string;
+  disabled: boolean;
+  onChange: (text: string) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
+  ref: Ref<HTMLTextAreaElement>;
+}
+
+/** The run's message. It is labelled as a field when it fills a declared input. */
+function MessageBox({
+  input,
+  missing,
+  placeholder,
+  onChange,
+  ...box
+}: MessageBoxProps): ReactElement {
+  return (
+    <>
+      {input !== undefined ? (
+        <label htmlFor="draft-run-message" className="mb-1.5 block">
+          <FieldLabel name="message" input={input} />
+        </label>
+      ) : null}
+      <textarea
+        id="draft-run-message"
+        {...box}
+        onChange={e => {
+          onChange(e.target.value);
+        }}
+        aria-invalid={missing || undefined}
+        placeholder={input?.default ?? placeholder}
+        rows={2}
+        className={`min-h-18.5 w-full resize-none rounded-lg border border-border ${missing ? 'ring-1 ring-error' : ''} bg-surface px-3.5 py-3.25 text-console-14 leading-normal text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50`}
+      />
+    </>
+  );
+}
+
 export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): ReactElement {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   // One-shot flag set by the global `n` keybind. When true, expanding the
   // card auto-opens the workflow picker (so the user can filter + pick
   // before touching the context box).
@@ -114,9 +166,8 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     })
   );
   const { workflow: workflowName, adoptRunId } = draftTarget;
-  const [context, setContext] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
-  const [dragOver, setDragOver] = useState(false);
+  // Null until typed in or filled by a link (`messageBoxValue`).
+  const [typedMessage, setTypedMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The run the last launch started, linked under the collapsed card. */
@@ -133,6 +184,10 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     names: [],
   });
   const missingNames = missing.workflow === workflowName ? missing.names : [];
+  const unmark = (filled: string | undefined): void => {
+    setMissing(current => ({ ...current, names: current.names.filter(name => name !== filled) }));
+    if (error !== null) setError(null);
+  };
 
   // Picking another workflow discards what was filled for the previous one; confirming
   // the selected one keeps it. A handler, not an effect on `workflowName`: that would
@@ -160,39 +215,18 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     setInputDraft(
       rerun.workflow === null ? NO_INPUTS : { workflow: rerun.workflow, values: rerun.inputs }
     );
-    setContext(rerun.message ?? '');
-    setFiles([]);
+    setTypedMessage(rerun.message);
     setModelOverrideRows([]);
     setError(null);
     setMode('expanded');
     setSearchParams(rest, { replace: true });
   }, [searchParams, setSearchParams]);
 
-  const addFiles = (incoming: File[]): void => {
-    if (incoming.length === 0) return;
-    const oversize = incoming.find(f => f.size > MAX_FILE_BYTES);
-    if (oversize !== undefined) {
-      setError(`"${oversize.name}" is larger than 10 MB.`);
-      return;
-    }
-    setFiles(prev => {
-      const merged = [...prev, ...incoming];
-      if (merged.length > MAX_FILES) {
-        setError(`Max ${MAX_FILES.toString()} files per run.`);
-        return merged.slice(0, MAX_FILES);
-      }
-      setError(null);
-      return merged;
-    });
-  };
-
-  const removeFile = (idx: number): void => {
-    setFiles(prev => prev.filter((_, i) => i !== idx));
-  };
-
-  const { data: workflowData, error: workflowsError } = useEntity(K.workflows(projectCwd), () =>
-    skill.listWorkflows(projectCwd)
-  );
+  const {
+    data: workflowData,
+    error: workflowsError,
+    refetch: refetchWorkflows,
+  } = useEntity(K.workflows(projectCwd), () => skill.listWorkflows(projectCwd));
   // Until the declarations load, the card cannot tell which filled inputs to send, and
   // sending none would drop a re-run's inputs, so it does not start.
   const workflowsLoaded = workflowData !== undefined;
@@ -223,6 +257,10 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // Declared inputs of the selected workflow (#2554). Empty for the overwhelming
   // majority of workflows, which declare none and render exactly as before.
   const declaredInputs = sortedWorkflows.find(w => w.name === workflowName)?.inputs ?? [];
+  // The message box is the field of the input the message fills, so it gets no second one.
+  const messageInput = declaredInputs.find(input => input.fromMessage);
+  const fieldInputs = declaredInputs.filter(input => input !== messageInput);
+  const message = messageBoxValue(typedMessage, messageInput, inputValues, adoptRunId !== null);
 
   // Switching workflows discards the model bindings collected for the previous one.
   useEffect(() => {
@@ -296,19 +334,19 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       const runId = await skill.startRun({
         projectId,
         workflow: workflowName,
-        message: context,
-        files: files.length > 0 ? files : undefined,
+        message,
         // startRun already treats an empty map as "nothing supplied".
         inputs: suppliedInputs,
-        tiers: collectedModelOverrides.overrides.tiers,
-        aliases: collectedModelOverrides.overrides.aliases,
+        model: {
+          ...collectedModelOverrides.overrides.tiers,
+          ...collectedModelOverrides.overrides.aliases,
+        },
         ...(adoptRunId !== null ? { adoptRunId } : {}),
       });
-      // The run row exists once the route answers with its id; nudge the runs feed so its
+      // The run row exists once runStart answers with its id; nudge the runs feed so its
       // card appears now rather than on the next poll tick.
-      setStartedRun(runId === undefined ? null : { id: runId, workflow: workflowName });
-      setContext('');
-      setFiles([]);
+      setStartedRun(runId === null ? null : { id: runId, workflow: workflowName });
+      setTypedMessage(null);
       setInputDraft(NO_INPUTS);
       setDraftTarget(current => ({ ...current, adoptRunId: null }));
       setModelOverrideRows([]);
@@ -325,7 +363,6 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
 
   const collapse = (): void => {
     setMode('collapsed');
-    setFiles([]);
     setInputDraft(NO_INPUTS);
     setDraftTarget(current => ({ ...current, adoptRunId: null }));
     setModelOverrideRows([]);
@@ -348,63 +385,10 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     }
   };
 
-  const onDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
-    if (!e.dataTransfer.types.includes('Files')) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    if (!dragOver) setDragOver(true);
-  };
-
-  const onDragLeave = (e: ReactDragEvent<HTMLDivElement>): void => {
-    // Only un-flag when leaving the bounding rect, not on each child crossover.
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-    setDragOver(false);
-  };
-
-  const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
-    e.preventDefault();
-    setDragOver(false);
-    const dropped = Array.from(e.dataTransfer.files);
-    if (dropped.length > 0) addFiles(dropped);
-  };
-
-  const onPaste = (e: ReactClipboardEvent<HTMLTextAreaElement>): void => {
-    const items = Array.from(e.clipboardData.items);
-    const pastedFiles: File[] = [];
-    for (const item of items) {
-      if (item.kind === 'file') {
-        const f = item.getAsFile();
-        if (f !== null) pastedFiles.push(f);
-      }
-    }
-    if (pastedFiles.length > 0) {
-      e.preventDefault();
-      addFiles(pastedFiles);
-    }
-  };
-
   const renderDraftActions = (): ReactElement => (
     <>
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              fileInputRef.current?.click();
-            }}
-            disabled={submitting || files.length >= MAX_FILES}
-            className="flex items-center gap-1 rounded p-1 text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-40"
-            title={
-              files.length >= MAX_FILES
-                ? `Max ${MAX_FILES.toString()} files attached`
-                : 'Attach files · drop or paste also work'
-            }
-            aria-label="Attach files"
-          >
-            <span aria-hidden className="text-console-12">
-              📎
-            </span>
-          </button>
           <span className="flex items-center gap-3.5 font-mono text-console-11 text-text-tertiary">
             <span>
               <span className="rounded border border-border px-1.5 py-px text-text-secondary">
@@ -452,9 +436,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       ) : null}
       {error !== null ? <p className="mt-1 font-mono text-console-11 text-error">{error}</p> : null}
       {workflowsError !== undefined && !workflowsLoaded ? (
-        <p className="mt-1 font-mono text-console-11 text-error">
-          Could not load workflows: {workflowsError.message}
-        </p>
+        <div className="mt-1">
+          <ReadFailure retry={refetchWorkflows}>
+            Could not load workflows: {workflowsError.message}
+          </ReadFailure>
+        </div>
       ) : null}
     </>
   );
@@ -512,24 +498,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         borderColor: 'color-mix(in oklch, var(--brand-magenta), transparent 60%)',
         boxShadow: '0 10px 36px -18px color-mix(in oklch, var(--brand-magenta), transparent 50%)',
       }}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
     >
       <span
         aria-hidden
         className="brand-bar pointer-events-none absolute bottom-0 left-0 top-0 w-0.75 rounded-l-console-12"
       />
-      {dragOver ? (
-        <div
-          aria-hidden
-          className="brand-bar-soft pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded"
-        >
-          <span className="rounded border border-[color:var(--brand-magenta)] bg-surface px-3 py-1.5 font-mono text-console-11 text-[color:var(--brand-magenta)]">
-            drop files to attach
-          </span>
-        </div>
-      ) : null}
       <div className="pl-5 pr-4 py-3">
         {/* Header: status dot + DRAFT label + workflow picker + close */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -584,28 +557,16 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         </div>
 
         {/* Declared inputs (#2554) — only for workflows that declare a signature. The card
-            shows the declaration and checks nothing itself: the run route answers with the
+            shows the declaration and checks nothing itself: runStart answers with the
             engine's refusal, which is shown below, before any worktree, clone, or AI cost. */}
-        {declaredInputs.length > 0 ? (
+        {fieldInputs.length > 0 ? (
           <div className="mt-3 space-y-2.5 rounded-lg border border-border bg-surface-inset px-3 py-2.5">
             <p className="font-mono text-console-10 uppercase tracking-console-label text-text-tertiary">
               Inputs
             </p>
-            {declaredInputs.map(declared => (
+            {fieldInputs.map(declared => (
               <label key={declared.name} className="block">
-                <span className="flex items-baseline gap-1.5 font-mono text-console-11 text-text-secondary">
-                  {declared.name}
-                  {declared.required ? (
-                    <span className="text-[color:var(--brand-magenta)]" title="Required">
-                      *
-                    </span>
-                  ) : null}
-                </span>
-                {declared.description !== null ? (
-                  <span className="mt-0.5 block text-console-11 leading-snug text-text-tertiary">
-                    {declared.description}
-                  </span>
-                ) : null}
+                <FieldLabel name={declared.name} input={declared} />
                 <input
                   type="text"
                   value={inputValues[declared.name] ?? ''}
@@ -615,11 +576,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
                       workflow: workflowName,
                       values: { ...inputValues, [declared.name]: value },
                     });
-                    setMissing(current => ({
-                      ...current,
-                      names: current.names.filter(name => name !== declared.name),
-                    }));
-                    if (error !== null) setError(null);
+                    unmark(declared.name);
                   }}
                   placeholder={declared.default ?? (declared.required ? 'required' : 'optional')}
                   disabled={submitting}
@@ -717,61 +674,19 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
           ) : null}
         </div>
 
-        {/* Body: context textarea */}
         <div className="mt-3">
-          <textarea
+          <MessageBox
             ref={inputRef}
-            value={context}
-            onChange={e => {
-              setContext(e.target.value);
-              if (error !== null) setError(null);
+            input={messageInput}
+            missing={missingNames.some(name => name === messageInput?.name)}
+            value={message}
+            placeholder={draftPromptPlaceholder(adoptRunId, workflowName)}
+            disabled={submitting}
+            onChange={text => {
+              setTypedMessage(text);
+              unmark(messageInput?.name);
             }}
             onKeyDown={onTextareaKey}
-            onPaste={onPaste}
-            placeholder={draftPromptPlaceholder(adoptRunId, workflowName)}
-            rows={2}
-            disabled={submitting}
-            className="min-h-18.5 w-full resize-none rounded-lg border border-border bg-surface px-3.5 py-3.25 text-console-14 leading-normal text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50"
-          />
-
-          {files.length > 0 ? (
-            <ul className="mt-2 flex flex-wrap gap-1.5">
-              {files.map((f, idx) => (
-                <li
-                  key={`${f.name}:${idx.toString()}`}
-                  className="flex items-center gap-1.5 rounded border border-border bg-surface-inset px-2 py-1 font-mono text-console-11 text-text-secondary"
-                >
-                  <span aria-hidden>📎</span>
-                  <span className="max-w-40 truncate">{f.name}</span>
-                  <span className="text-text-tertiary">{formatBytes(f.size)}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      removeFile(idx);
-                    }}
-                    disabled={submitting}
-                    className="ml-1 rounded p-0.5 text-text-tertiary transition-colors hover:bg-error/10 hover:text-error disabled:opacity-40"
-                    aria-label={`Remove ${f.name}`}
-                  >
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={ACCEPT_HINT}
-            className="hidden"
-            onChange={e => {
-              const picked = e.target.files === null ? [] : Array.from(e.target.files);
-              addFiles(picked);
-              // Allow re-picking the same file: reset so onChange fires next time.
-              e.target.value = '';
-            }}
           />
 
           {renderDraftActions()}

@@ -5,9 +5,8 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
 import {
-  canonicalPath,
-  makeCodebase,
   makeConfig,
+  makeCodebase,
   makeConversation,
   makeMessage,
   makeNamedCodebase,
@@ -15,10 +14,7 @@ import {
   makeSession,
   mockAddMessage,
   mockCaptureChatTurn,
-  mockCreateCodebase,
   mockDiscoverWorkflowsWithConfig,
-  mockLaunchRun,
-  mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -26,17 +22,17 @@ import {
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
-  mockRegisterFolder,
-  mockRegisterRepository,
+  mockDeleteCodebase,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateConversation,
   mockUpdateSession,
   operator,
 } from '../test/orchestrator-agent-harness';
+import { startOperatorDeps } from '../test/start-operator-deps';
 import { reportChatTurn, type ChatTurn } from './chat-turn';
 import { addResultUsage, type ProviderChunk, type TokenUsage } from '@archon/provider-contract';
 import { chatTurnEventProperties } from '@archon/paths/telemetry-events';
@@ -61,8 +57,8 @@ function resetPlainTurnMocks(): void {
   );
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
   mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-  mockListCodebases.mockReset();
-  mockListCodebases.mockImplementation(() => Promise.resolve([]));
+  mockListCodebaseClaims.mockReset();
+  mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
 }
 
 describe('stale session ID clearing on error_during_execution', () => {
@@ -305,6 +301,24 @@ describe('stale session ID clearing on error_during_execution', () => {
     }
   );
 
+  test("a failed turn shows the vendor's words, whatever they are", async () => {
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        isError: true,
+        failure: { class: 'unknown', evidence: 'max output tokens exceeded' },
+      };
+    });
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
+      '⚠️ AI error: max output tokens exceeded. Try /reset if issue persists.',
+    ]);
+  });
+
   // A provider names its session before its result, so a turn stopped before any result
   // still leaves the conversation resumable.
   async function announcedTurn(
@@ -489,14 +503,12 @@ describe('assistant command examples are ordinary text', () => {
     mockGetOrCreateConversation.mockReset();
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockLaunchRun.mockClear();
-    mockExecuteWorkflow.mockClear();
     mockTransitionSession.mockClear();
     mockGetRecentWorkflowResultMessages.mockReset();
     mockGetRecentWorkflowResultMessages.mockImplementation(() => Promise.resolve([]));
@@ -506,8 +518,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockCreateCodebase.mockClear();
-    mockRegisterRepository.mockClear();
   });
 
   for (const nativeTools of [false, true]) {
@@ -518,18 +528,18 @@ describe('assistant command examples are ordinary text', () => {
         const baseline = caps();
         caps.mockReturnValue({ ...baseline, nativeTools });
         const codebase = makeNamedCodebase('my-project');
-        mockListCodebases.mockResolvedValue([codebase]);
+        mockListCodebaseClaims.mockResolvedValue([codebase]);
         mockDiscoverWorkflowsWithConfig.mockResolvedValue({
           workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
           errors: [],
         });
         mockCaptureChatTurn.mockClear();
-        mockRegisterFolder.mockClear();
+        mockDeleteCodebase.mockClear();
         mockUpdateSession.mockClear();
         const chunks = [
           'Example:\n/invoke-work',
           String.raw`flow assist --project my-project --prompt "Fix the \"login\" bug"` + '\n',
-          '/register-project --folder demo "/tmp/with spaces"\n',
+          '/remove-project "demo project"\n',
           'Following answer.',
         ];
         mockSendQuery.mockImplementationOnce(async function* () {
@@ -558,9 +568,10 @@ describe('assistant command examples are ordinary text', () => {
           ),
         };
         platform.getStreamingMode.mockReturnValue(mode);
+        const start = startOperatorDeps(makeCodebase(), makeConversation());
         try {
           await handleMessage(platform, 'conv-1', 'Explain these commands', {
-            operatorDeps: unusedOperatorDeps,
+            operatorDeps: start.deps,
             actor: operator,
           });
           const output = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
@@ -568,10 +579,8 @@ describe('assistant command examples are ordinary text', () => {
             .join('');
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
-          expect(mockLaunchRun).not.toHaveBeenCalled();
-          expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-          expect(mockRegisterFolder).not.toHaveBeenCalled();
-          expect(mockRegisterRepository).not.toHaveBeenCalled();
+          expect(start.written).toHaveLength(0);
+          expect(mockDeleteCodebase).not.toHaveBeenCalled();
           expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
@@ -604,9 +613,8 @@ describe('chat turn telemetry', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
-    mockExecuteWorkflow.mockClear();
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
@@ -983,79 +991,6 @@ describe('message persistence for non-web platforms', () => {
   });
 });
 
-test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockRegisterFolder.mockClear();
-  mockListCodebases.mockResolvedValueOnce([]);
-  const platform = makePlatform();
-  await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
-    operatorDeps: unusedOperatorDeps,
-    actor: operator,
-  });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
-  mockRegisterFolder.mockClear();
-  mockRegisterFolder.mockRejectedValueOnce(
-    new Error('Project "Platform" is already registered as a repo')
-  );
-  mockListCodebases.mockResolvedValueOnce([
-    { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
-  ]);
-  await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
-    operatorDeps: unusedOperatorDeps,
-    actor: operator,
-  });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
-  const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-    .map(call => String(call[1]))
-    .join('\n');
-  expect(messages).toContain('already registered as a repo');
-});
-
-describe('explicit registration results', () => {
-  beforeEach(() => {
-    mockCreateCodebase.mockClear();
-    mockRegisterRepository.mockClear();
-    mockListCodebases.mockResolvedValue([]);
-  });
-
-  test('registers under the claimed name when the requested storage is taken', async () => {
-    mockRegisterRepository.mockResolvedValueOnce({
-      codebaseId: 'repo-id',
-      name: '_local/app-2',
-      defaultCwd: await canonicalPath('/path/app'),
-      alreadyExisted: false,
-    });
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    const defaultCwd = await canonicalPath('/path/app');
-    expect(mockRegisterRepository).toHaveBeenCalledWith(defaultCwd, { name: 'app' });
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
-      call => call[1] as string
-    );
-    expect(sent.some(msg => msg.includes('Project "_local/app-2" registered'))).toBe(true);
-  });
-
-  test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockRegisterRepository.mockRejectedValueOnce(
-      new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
-    );
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-    const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(call => String(call[1]))
-      .join('\n');
-    expect(messages).toContain('already registered at /prod/app; use worktrees');
-    expect(messages).not.toContain('registered successfully');
-    expect(mockCreateCodebase).not.toHaveBeenCalled();
-  });
-});
-
 describe('TokenUsage axis seam guard', () => {
   const specimen: Required<TokenUsage> = {
     calls: [{ input: 5000, output: 1200 }],
@@ -1155,8 +1090,8 @@ describe('a turn the operator stops', () => {
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })

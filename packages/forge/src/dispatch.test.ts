@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +32,7 @@ test.each(['github.com', 'ghes.example.test'])(
       const repo: RepoRef = {
         host: `${host}:443`,
         path: 'team/repo',
-        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true }),
+        ...(claims.includes(`${host}:443`) ? {} : { claimHost: host }),
       };
       expect(result.response).toMatchObject({
         ok: true,
@@ -45,6 +45,8 @@ test.each(['github.com', 'ghes.example.test'])(
       )
         throw new Error('Expected repository');
       expect(result.response.result.value.repo).toEqual(repo);
+      // The reference carries the claim alone: the marker an older binary derived is not written.
+      expect(result.response.result.value.repo.hostClaim).toBeUndefined();
       const qualified = await dispatchForge(
         {
           operationId: 'qualified-compat',
@@ -61,7 +63,7 @@ test.each(['github.com', 'ghes.example.test'])(
   }
 );
 
-test('qualified operations use the retained HTTPS claim and its credential configuration', async () => {
+test('qualified operations use the retained claim and its credential configuration', async () => {
   const discovery = await discoverPlugins({
     config: {
       plugins: [
@@ -81,7 +83,7 @@ test('qualified operations use the retained HTTPS claim and its credential confi
       JSON.stringify({
         host: 'forge.example:443',
         path: 'team/repo',
-        hostClaim: true,
+        claimHost: 'forge.example',
       })
     )
   );
@@ -99,6 +101,15 @@ test('qualified operations use the retained HTTPS claim and its credential confi
     { discovery, env: {} }
   );
   expect(missing.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+  // A reference written before `claimHost` existed marks the same claim, so it decodes at the
+  // boundary and reads through the bare host's plugin and credential.
+  const marked = repoRefSchema.parse({ ...repo, claimHost: undefined, hostClaim: true });
+  const legacy = await dispatchForge(
+    { operationId: 'marked', op: 'repo.labels.list', repo: marked },
+    { discovery, env: { BARE_TOKEN: 'fixture' } }
+  );
+  expect(legacy.response.ok).toBe(true);
+  expect(legacy.credentialSource).toBe('BARE_TOKEN');
 });
 
 test.each([
@@ -333,6 +344,35 @@ test.each([
   }
 );
 
+test.each([
+  ['the plugin’s own directory', '/given', join('/given', 'test')],
+  ['no directory, whatever the host’s environment names', undefined, 'absent'],
+])('gives an operation %s', async (_, readCacheDir, expected) => {
+  const result = await dispatchForge(
+    { operationId: 'cache', op: 'resolve', remote: 'https://forge.example/team/repo' },
+    { config: config('cache-dir'), env: { ARCHON_FORGE_CACHE_DIR: '/ambient' }, readCacheDir }
+  );
+  expect(result.response).toMatchObject({ error: { message: `${expected} (resolve)` } });
+});
+
+test('prints what a plugin that answered wrote to stderr, and nothing for a quiet one', async () => {
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    for (const mode of ['ok', 'degraded']) {
+      const { response } = await dispatchForge(
+        { operationId: mode, op: 'resolve', remote: 'https://forge.example/team/repo' },
+        { config: config(mode), env: {} }
+      );
+      expect(response.ok).toBe(true);
+    }
+    expect(stderr.mock.calls.map(([line]) => line)).toEqual([
+      'Forge plugin test: cache not updated\n',
+    ]);
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
 const trackTempRoot = trackTempRoots();
 
 /** A directory holding `archon-forge-test`, a script that runs the fixture without the operation. */
@@ -400,3 +440,77 @@ test.skipIf(process.platform === 'win32').each([
     expect(check.remedy).not.toContain('sentinel-secret');
   }
 );
+
+describe('an operation refused as no_credential gives the remedy of the check', () => {
+  const repo = { host: 'forge.example', path: 'a/b' };
+  const ownText = 'Connect your fixture login.';
+
+  async function discoverToken(tokenEnv?: string) {
+    const discovery = await discoverPlugins({ config: config('token'), env: {} });
+    const [plugin] = discovery.plugins;
+    if (!plugin) throw new Error('Expected the fixture plugin');
+    const stated = {
+      ...plugin,
+      metadata: { ...plugin.metadata, remedies: { no_credential: ownText } },
+    };
+    return {
+      ...discovery,
+      plugins: [stated],
+      byHost: new Map([['forge.example', stated]]),
+      pluginTokenEnv: new Map(tokenEnv ? [['test', tokenEnv]] : []),
+    };
+  }
+
+  test.each([
+    ["the plugin's own variables", undefined, [ownText], []],
+    ['another token_env', 'OTHER_TOKEN', ['Set OTHER_TOKEN'], [ownText, 'TEST_FORGE_TOKEN']],
+    // The plugin's text may warn against setting its own variable, so it is kept.
+    [
+      'a token_env the plugin declares',
+      'TEST_FORGE_TOKEN',
+      ['TEST_FORGE_TOKEN', ownText],
+      ['Set '],
+    ],
+  ])('with %s', async (_, tokenEnv, says, omits) => {
+    const discovery = await discoverToken(tokenEnv);
+    const refused = await dispatchForge(
+      { operationId: 'refused', op: 'checks.state', ref: { repo, number: 1 } },
+      { discovery, env: {} }
+    );
+    expect(refused.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+    for (const text of says) expect(refused.remedy).toContain(text);
+    for (const text of omits) expect(refused.remedy).not.toContain(text);
+    expect(
+      await checkForgeAccess({ repo, operations: ['checks.state'] }, { discovery, env: {} })
+    ).toMatchObject({ ok: false, remedy: refused.remedy });
+    expect(JSON.stringify(refused.audit)).not.toContain(ownText);
+  });
+
+  test('when the plugin itself finds no login', async () => {
+    const options = { config: config('no-login'), env: {} };
+    const refused = await dispatchForge(
+      {
+        operationId: 'no-login',
+        op: 'pr.view',
+        selector: { kind: 'number', ref: { repo, number: 1 } },
+      },
+      options
+    );
+    expect(refused.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+    expect(refused.remedy).toContain('Supply the credential plugin test reads');
+    expect(await checkForgeAccess({ repo, operations: ['pr.view'] }, options)).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: refused.remedy,
+    });
+  });
+
+  test('and a failure of any other kind gives none', async () => {
+    const failed = await dispatchForge(
+      { operationId: 'other', op: 'checks.state', ref: { repo, number: 1 } },
+      { discovery: await discoverToken(), env: { TEST_FORGE_TOKEN: 'secret' } }
+    );
+    expect(failed.response).toMatchObject({ ok: false, error: { kind: 'invalid_response' } });
+    expect(failed.remedy).toBeUndefined();
+  });
+});

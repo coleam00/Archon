@@ -5,7 +5,6 @@ import type { MergedConfig } from '../config/config-types';
 import type { MessageRow } from '../schemas/message';
 import type { Session } from '../schemas/session';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type * as IsolationResolver from '../orchestrator/dispatch/isolation-resolver';
 
 /** The only `Codebase` literal in this file. Every variant is an override of it. */
 export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
@@ -14,6 +13,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'test-repo',
     repository_url: null,
     default_cwd: '/repos/test-repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -26,7 +26,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
 
 /** Positional form for tests that identify a project by name: the name drives id and cwd. */
 export function makeNamedCodebase(name: string, id = `id-${name}`): Codebase {
-  return makeCodebase({ id, name, default_cwd: `/repos/${name}` });
+  return makeCodebase({ id, name, default_cwd: `/repos/${name}`, storage_key: null });
 }
 
 /** The only `WorkflowRun` literal in this file. Every variant is an override of it. */
@@ -106,7 +106,7 @@ export function makeConfig(overrides: Partial<MergedConfig> = {}): MergedConfig 
     workflows: {
       autoResumeOnQuotaReset: false,
     },
-    commands: { autoLoad: true },
+    commands: {},
     defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
     envVars: {},
     ...overrides,
@@ -140,31 +140,6 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     parent_session_id: null,
     transition_reason: null,
     ended_reason: null,
-    ...overrides,
-  };
-}
-
-export type AgentIsolationEnvironment = Extract<
-  Awaited<ReturnType<typeof IsolationResolver.validateAndResolveIsolation>>,
-  { status: 'new' }
->['env'];
-
-export function makeIsolationEnvironment(
-  overrides: Partial<AgentIsolationEnvironment> = {}
-): AgentIsolationEnvironment {
-  return {
-    id: 'env-1',
-    codebase_id: 'codebase-1',
-    workflow_type: 'task',
-    workflow_id: 'workflow-1',
-    provider: 'worktree',
-    working_path: '/wt/from-branch',
-    branch_name: 'feature/adopted',
-    status: 'active',
-    created_at: new Date('2026-01-01'),
-    created_by_platform: 'web',
-    created_by_user_id: null,
-    metadata: {},
     ...overrides,
   };
 }

@@ -18,8 +18,11 @@ import {
 } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
 
-const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
-const byCli = { via: 'cli', by: null, fromRun: null } as const;
+const projectKey = projectKeyForCodebase(
+  { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+  ''
+);
+const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 
@@ -116,7 +119,10 @@ async function checkoutProject(db: IDatabase) {
   );
   return {
     cwd,
-    projectKey: projectKeyForCodebase({ name: 'priority', default_cwd: cwd }, cwd),
+    projectKey: projectKeyForCodebase(
+      { name: 'priority', default_cwd: cwd, storage_key: null },
+      cwd
+    ),
     launch: resourceStartFixtures(codebaseId, CONFORMANCE_CONVERSATION_ID).launch,
     remove: () => removeTempTree(cwd),
   };

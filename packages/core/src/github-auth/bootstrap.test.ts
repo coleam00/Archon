@@ -54,7 +54,7 @@ test('absent bot configuration does not construct a provider or change dependenc
   };
   expect(loadGitHubAppConfig(env)).toBeNull();
   expect(initializeWorkflowGitHubAppAuth(env)).toBeNull();
-  expect(createWorkflowDeps().githubApp).toBeUndefined();
+  expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
   expect(construct).not.toHaveBeenCalled();
 });
 
@@ -129,24 +129,25 @@ test('partial, malformed and conflicting local configuration fails without crede
         message.includes(badPem) ||
         message.includes('stub-pat-sentinel')
     ).toBe(false);
-    expect(createWorkflowDeps().githubApp).toBeUndefined();
+    expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
   }
   expect(construct).not.toHaveBeenCalled();
 });
 
-test('initialization precedes dependency snapshots, reuses the provider and mints only on resolution', async () => {
+test('deps built before the App is registered find it afterwards, and mint only on resolution', async () => {
   const before = createWorkflowDeps();
+  // Hosts spread the deps to replace the store.
+  const spread = { ...before };
+  expect(before.githubApp?.()).toBeUndefined();
   const provider = initializeWorkflowGitHubAppAuth(config);
   expect(initializeWorkflowGitHubAppAuth({})).toBe(provider);
-  expect(before.githubApp).toBeUndefined();
   expect(construct).toHaveBeenCalledTimes(1);
+  const apps = [before, spread].map(deps => deps.githubApp?.());
   expect(mint).not.toHaveBeenCalled();
-  const deps = createWorkflowDeps();
-  expect(typeof deps.githubApp?.resolveInstallationToken).toBe('function');
-  expect(
-    (await deps.githubApp?.resolveInstallationToken('owner', 'repo')) ===
-      'stub-installation-credential'
-  ).toBe(true);
+  for (const app of apps)
+    expect(
+      (await app?.resolveInstallationToken('owner', 'repo')) === 'stub-installation-credential'
+    ).toBe(true);
   expect(mint).toHaveBeenCalledTimes(1);
 });
 
@@ -155,6 +156,6 @@ test('provider construction failure leaves registration empty and allows a corre
     throw new Error('Stub construction failure');
   });
   expect(() => initializeWorkflowGitHubAppAuth(config)).toThrow('Stub construction failure');
-  expect(createWorkflowDeps().githubApp).toBeUndefined();
+  expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
   expect(initializeWorkflowGitHubAppAuth(config)).not.toBeNull();
 });

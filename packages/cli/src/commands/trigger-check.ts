@@ -2,20 +2,30 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
-import { bindingFix, readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
+import {
+  bindingFix,
+  readClockBindings,
+  readUnknownTriggerKeys,
+} from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
-import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
+import {
+  type BindingCheck,
+  withOneDefinitionsRead,
+} from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
-import { loadConfig } from '@archon/core/config/config-loader';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { checkFireBindings } from '../triggers/fire-binding-check';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
+import { type EventsRead, readEvents } from '@archon/core/workflows/events-read';
+import { WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * List every trigger binding this install can start, reading only, and check that its
@@ -23,18 +33,20 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
- * A binding with a problem refuses only its own starts, and is listed with the `fix` that
- * removes or reconciles it. It also reports a missing
- * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
- * start the same stage. Each file with `on` that does not read (or that shares its source
- * with another) is listed under `unread`, with why and the command that fixes it, and fails
+ * A binding with a problem refuses only its own starts, and is listed with its `fix`: what
+ * removes or reconciles it, or, when its base's remote could not be read, what restores
+ * the read. It also reports a missing `launch.cwd`, a run-ended binding that starts the
+ * workflow that ended, and two files that
+ * start the same stage. Each file with `on` or `clock` that does not read (or that shares its
+ * source with another of its form) is listed under `unread`, with why and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
- * wherever they live, is listed under `bindings` (`checkFireBindings`); sources that observe,
- * under `observing`; wake bindings a source that does not observe never delivers, under
- * `unobservedWakes` (both `checkedObservation`, from one read of the sources file). `stops`
- * lists the outcomes after which an item would stop (`runEndedStops`); like `observing`, it
- * fails nothing. `unknownKeys` lists each file in the triggers directory with top-level keys
- * this binary ignores, as a warning that fails nothing.
+ * wherever they live, is listed under `bindings` (`checkFireBindings`). `events` is what
+ * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
+ * binding file that does not load, an old sources file still named, and a running watcher that
+ * runs another set than the files hold each fail the check. `stops`
+ * lists the outcomes after which an item would stop (`runEndedStops`), and fails nothing.
+ * `unknownKeys` lists each file in the triggers directory with top-level keys this binary ignores,
+ * as a warning that fails nothing.
  *
  * `directoryExists` is false when the triggers directory is missing (one that cannot be read
  * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
@@ -46,12 +58,18 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
 export async function checkTriggers(
   host: WorkflowHost,
   schedules: NativeScheduleOptions,
-  options: { requireBindings: boolean }
-): Promise<number> {
+  /** `settleMs` is how long a running watcher gets to read a file just changed. */
+  options: { requireBindings: boolean; settleMs?: number }
+): Promise<PlainExit> {
   const triggersPath = getTriggersPath();
   const directory = await readOnBindings(triggersPath);
   const { bindings } = directory;
-  const unread = directory.unread.map(({ file, reason, fix }) => ({ file, reason, fix }));
+  const clock = await readClockBindings(triggersPath);
+  const unread = [...directory.unread, ...clock.unread].map(({ file, reason, fix }) => ({
+    file,
+    reason,
+    fix,
+  }));
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
@@ -60,18 +78,17 @@ export async function checkTriggers(
   // One read of each base and project for the whole check, not one per binding.
   const deps = withOneDefinitionsRead({
     ...host.deps,
-    // A check changes nothing: a missing global config.yaml stays missing.
-    loadConfig: (cwd: string) => loadConfig(cwd, { readOnly: true }),
     projectKeyOf: (cwd: string) => registeredProjectKeyForPath(cwd, host.records.codebases),
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
+    githubDeps: () => host.deps,
   });
   const runEnded = bindings.filter(entry => 'runEnded' in entry);
   const runFailed = bindings.filter(entry => 'runFailed' in entry);
   const asksSettled = bindings.filter(entry => 'asksSettled' in entry);
-  const runEndedProblems = await runEndedTriggerCheck(runEnded, deps);
-  const runFailedProblems = await runFailedTriggerCheck(runFailed, deps);
-  const asksSettledProblems = await asksSettledTriggerCheck(asksSettled, deps);
-  const listed = (entry: OnBinding, problems: string[] | undefined) => ({
+  const runEndedChecks = await runEndedTriggerCheck(runEnded, deps);
+  const runFailedChecks = await runFailedTriggerCheck(runFailed, deps);
+  const asksSettledChecks = await asksSettledTriggerCheck(asksSettled, deps);
+  const listed = (entry: OnBinding, { problems, fix }: BindingCheck) => ({
     file: entry.file,
     sourceInstanceId: entry.sourceInstanceId,
     bindingId: entry.binding.bindingId,
@@ -83,21 +100,33 @@ export async function checkTriggers(
         : { asksSettled: entry.asksSettled }),
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
-    problems: problems ?? [],
-    // What fixes a binding that cannot start, such as one whose started workflow is gone.
-    ...(problems !== undefined && problems.length > 0 ? { fix: bindingFix(entry) } : {}),
+    problems,
+    // What fixes a binding that cannot start, such as one whose started workflow is gone,
+    // unless the check says the binding is not what is broken.
+    ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
   });
-  const fire = await checkFireBindings(deps, schedules);
+  const fire = await checkFireBindings(deps, schedules, {
+    unread: new Set(unread.map(({ file }) => file)),
+    users: host.records.users,
+  });
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
-  const { observing, unobservedWakes: unobserved } = await observation.checkedObservation(
-    host,
-    schedules
+  const events = await settledEvents(
+    async () =>
+      readEvents(
+        {
+          bundled: bundledSourcePlugins,
+          codebases: host.records.codebases,
+          store: host.deps.store,
+        },
+        await observation.wakeJobSourcesUses(schedules)
+      ),
+    options.settleMs ?? 2 * WAKE_PASS_INTERVAL_MS
   );
   const checked = {
-    runEnded: runEnded.map((entry, index) => listed(entry, runEndedProblems[index])),
-    runFailed: runFailed.map((entry, index) => listed(entry, runFailedProblems[index])),
-    asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledProblems[index])),
+    runEnded: runEnded.map((entry, index) => listed(entry, runEndedChecks[index])),
+    runFailed: runFailed.map((entry, index) => listed(entry, runFailedChecks[index])),
+    asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledChecks[index])),
     bindings: fire.checked,
   };
   await writeJsonLine({
@@ -110,7 +139,7 @@ export async function checkTriggers(
     },
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
-      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
+      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
     // Each starts nothing, and fails nothing else.
     unread,
     ...checked,
@@ -118,18 +147,20 @@ export async function checkTriggers(
     stopsExplained:
       'Outcomes of the workflows the bindings above name, started by any of them or ended or asking in an on binding, that do not end the item (returns.ends) and that no run-ended file without problems binds to a step on the item itself (a linked file starts on other items, and a file that starts a workflow declaring observes: true starts no step), of a workflow that is a step of its item (not observes: true). A run on an item that ends in one stops the item, and `archon workflow attention` lists it as stopped; `unless` names the asks or waits the workflow can leave instead, and then it stops only when the run leaves none.',
     stops: await runEndedStops([...bindings, ...fire.readable], deps),
-    observing,
-    // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
-    ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
+    events: {
+      ...events,
+      // Not a problem: archon serve observes too.
+      ...(events.sources.some(({ everySeconds }) => everySeconds !== null)
+        ? { wakeJob: await observation.wakeWatcherReport(schedules) }
+        : {}),
+    },
     ...(unknownKeys.length > 0 ? { unknownKeys } : {}),
   });
-  await warnUnknownKeys(unknownKeys);
+  await warnUnknownKeys([...unknownKeys, ...events.unknownKeys]);
   const none =
     bindings.length > 0 || unread.length > 0
       ? undefined
-      : directory.exists
-        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
-        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
+      : noBindingsLine(triggersPath, directory.exists);
   // With --require-bindings the same line is the error, so it is said once.
   if (none !== undefined && !options.requireBindings) await writeStderr(`${none}\n`);
   const broken = [
@@ -148,6 +179,7 @@ export async function checkTriggers(
     ...(broken > 0
       ? [`${String(broken)} trigger binding(s) have problems; see "problems" above.`]
       : []),
+    ...eventFailures(events),
     ...(none !== undefined && options.requireBindings
       ? [`${none} --require-bindings asks for at least one.`]
       : []),
@@ -155,6 +187,55 @@ export async function checkTriggers(
   if (failures.length === 0) return 0;
   await writeStderr(`${failures.join(' ')}\n`);
   return 1;
+}
+
+/** Says that nothing hands an item on, telling an empty directory from a missing one. */
+function noBindingsLine(triggersPath: string, exists: boolean): string {
+  return exists
+    ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
+    : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
+}
+
+/**
+ * The events as they stand, once each running watcher has had two passes to read a file just
+ * changed: a check right after an edit must not report a watcher that is about to take it.
+ */
+async function settledEvents(
+  read: () => Promise<EventsRead>,
+  settleMs: number
+): Promise<EventsRead> {
+  const until = Date.now() + settleMs;
+  for (;;) {
+    const events = await read();
+    const settled = watcherFailures(events).length === 0;
+    if (settled || Date.now() >= until) return events;
+    await Bun.sleep(1_000);
+  }
+}
+
+/** Each running watcher that runs another set than the one configured, and how it differs. */
+function watcherFailures({ watchers, olderWakers }: EventsRead): string[] {
+  return [
+    ...watchers.flatMap(({ name, standing, differences, record }) =>
+      standing === 'running' && differences.length > 0
+        ? [
+            `${name} runs another set of event files than the one configured: ${differences.join('; ')}. Restart it; if no such process runs, delete ${record}.`,
+          ]
+        : []
+    ),
+    ...olderWakers.map(
+      ({ pid }) =>
+        `A waker (pid ${String(pid)}) runs an older Archon, which does not read the event files; restart it.`
+    ),
+  ];
+}
+
+/** Why the events fail the check, each naming what fixes it. */
+function eventFailures(events: EventsRead): string[] {
+  return [
+    ...[...events.faults, ...events.oldSources].map(({ reason, fix }) => `${reason}. Fix: ${fix}.`),
+    ...watcherFailures(events),
+  ];
 }
 
 /** A warning per file, never a failure: a newer binary's file must not refuse runs on this one. */

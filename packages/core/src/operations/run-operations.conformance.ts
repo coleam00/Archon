@@ -10,6 +10,7 @@ import {
   CONTAINER_ISOLATION_MARKER,
   EXECUTION_OWNER_METADATA_KEY,
 } from '@archon/workflows/schemas/run-metadata';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { type RunLiveOwner, startRunLiveOwner } from '../services/run-live-owner';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { invokeOperation } from './operation';
@@ -159,6 +160,51 @@ export function runOperationsConformance(host: ConformanceHost): void {
       expect(await call('runCancel', { project: 'conformance', item: 'no-such-item' })).toEqual(
         refused('unknown_item')
       );
+    });
+
+    test('a queued start is refused as having no run, naming only its withdrawal', async () => {
+      const resource = `cancel-${crypto.randomUUID()}`;
+      const start = async (): Promise<string> => {
+        const id = crypto.randomUUID();
+        await host.store.admitResourceStart({
+          resource,
+          capacity: 1,
+          hostId: 'cancel-host',
+          overlap: 'queue',
+          launch: {
+            version: 2,
+            run: {
+              id,
+              workflow_name: 'queued-workflow',
+              codebase_id: host.codebaseId,
+              user_message: '',
+              metadata: {},
+            },
+            execution: {
+              cwd: host.home,
+              conversationId: 'conformance',
+              isolation: { kind: 'in-place' },
+            },
+          },
+        });
+        return id;
+      };
+      const messageOf = async (run: string): Promise<string> => {
+        const outcome = await call('runCancel', { run });
+        expect(outcome).toEqual(refused('unknown_run'));
+        return outcome.ok ? '' : outcome.refusal.message;
+      };
+      await start();
+      const queued = await start();
+      const message = await messageOf(queued);
+      for (const said of ['is queued', 'triggerWithdraw', withdrawCommand(queued)])
+        expect(message).toContain(said);
+      for (const unsaid of ['No run has id', 'queued-workflow', resource, 'conformance'])
+        expect(message).not.toContain(unsaid);
+      expect((await host.store.getResourceStartRequest(queued))?.status).toBe('queued');
+
+      const unknown = crypto.randomUUID();
+      expect(await messageOf(unknown)).toStartWith(`No run has id '${unknown}'.`);
     });
 
     test('all with one run refused and a later one cancelled is refused some_refused, saying which', async () => {

@@ -1,10 +1,11 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { shellWord } from '@archon/paths/shell-word';
 import {
   createLandingBranch,
   LandingBranchCreateError,
@@ -63,16 +64,20 @@ test('checking a landing branch asks the server for branches only', async () => 
         fromRun: null,
       }),
       listItemLinks: async () => [],
+      getProjectByKey: async () => null,
     },
     { kind: 'repo', name: 'app', default_cwd: repo },
     item,
     {
-      remoteEnv: async () => ({
-        ...process.env,
-        GIT_TRACE_PACKET: trace,
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'protocol.version',
-        GIT_CONFIG_VALUE_0: '2',
+      remoteIdentity: async () => ({
+        user: 'none',
+        env: {
+          ...process.env,
+          GIT_TRACE_PACKET: trace,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'protocol.version',
+          GIT_CONFIG_VALUE_0: '2',
+        },
       }),
     }
   );
@@ -95,17 +100,37 @@ test('creating a landing branch refuses a name git does not accept as a branch',
   await expect(refusal).rejects.toThrow("'feat/*' is not a valid branch name");
 });
 
-// The refusal's command must run as shown: a shell must not expand a valid branch name.
-test('the create command keeps its values literal in a shell', async () => {
+// The command reads the remote as the operator who runs it, not as a run's user.
+test('creating a landing branch on an unreadable remote does not advise connecting GitHub', async () => {
+  const repo = join(root, 'repo');
+  await execFileAsync('git', ['init', '-q', '-b', 'main', repo]);
+  await execFileAsync('git', ['-C', repo, 'remote', 'add', 'origin', join(root, 'missing.git')]);
+  const project = { kind: 'repo' as const, name: 'app', default_cwd: repo };
+  const refusal = createLandingBranch(project, 'feat/x', 'main');
+  await expect(refusal).rejects.toThrow("remote 'origin' could not be read: git ls-remote");
+  await expect(refusal).rejects.not.toThrow('auth github');
+});
+
+// The refusal's command must run as shown in the operator's shell (PowerShell on Windows, sh
+// elsewhere): the shell must not expand a valid branch name. A script that prints its argv
+// stands in for archon, so the test reads exactly the words the shell hands a native command.
+test('the create command keeps its values literal in the shell', async () => {
   const command = landingCreateCommand('my project', "WO 1's", 'feat/$USER').replace(
     '<start-point>',
     'main'
   );
-  const { stdout } = await execFileAsync('bash', [
-    '-c',
-    `printf '%s\\n' ${command.slice('archon '.length)}`,
-  ]);
-  expect(stdout.split('\n')).toEqual([
+  const printArgv = join(root, 'print-argv.js');
+  await writeFile(printArgv, 'for (const arg of process.argv.slice(2)) console.log(arg);\n');
+  const archon = `${shellWord(process.execPath)} ${shellWord(printArgv)}`;
+  const { stdout } =
+    process.platform === 'win32'
+      ? await execFileAsync('powershell', [
+          '-NoProfile',
+          '-Command',
+          `& ${`${archon}${command.slice('archon'.length)}`}`,
+        ])
+      : await execFileAsync('bash', ['-c', `${archon}${command.slice('archon'.length)}`]);
+  expect(stdout.split(/\r?\n/)).toEqual([
     'landing',
     'record',
     '--project',

@@ -23,7 +23,7 @@ import {
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
   return spy.mock.calls.map(call => ({
     cwd: call[0],
-    admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
+    admitted: (call[3] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
   }));
 }
 
@@ -148,10 +148,10 @@ describe('continueResumedRun', () => {
       name: 'owner/repo',
       default_cwd: '/path/to/main-checkout',
     });
-    const runSpy = spyOn(runOwned, 'workflowRunCommand').mockResolvedValueOnce(undefined);
+    const runSpy = spyOn(runOwned, 'executeResumedRun').mockResolvedValueOnce(undefined);
     try {
       await continueResumedRun(createTestWorkflowHost(), 'run-1');
-      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ resume: true, codebaseId: 'cb-existing' });
+      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ codebaseId: 'cb-existing' });
     } finally {
       runSpy.mockRestore();
     }

@@ -1,5 +1,6 @@
 import { dirname } from 'path';
 import type {
+  AuthoredNode,
   DeclaredWorkflowConfig,
   ParsedWorkflowLoadError,
   ResolvedWorkflow,
@@ -11,6 +12,7 @@ import { isIncludeDirective, isLoopGroupNode } from '../schemas';
 import { collectLoopGroupSinkWarnings } from '../loader/parse-warnings';
 import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
+import { droppedByIncludes } from '../include/workflow-scope';
 import { attachHomeMcpDirectory } from '../compiled-command';
 import { emptyCommandProblems, resolveCatalogCommandContents } from './command-scan';
 import type { DiscoveryContext } from './context';
@@ -23,10 +25,13 @@ import { validateNamedScripts } from './named-scripts';
  * precedence already applied to `files`), then swaps each workflow for
  * its flattened, namespaced form. A workflow that fails to expand is dropped and
  * its errors returned to the catalog. Only `.workflow` changes — `source` is kept.
+ * `scopeErrors` are load errors only this scope's includes may name, such as an
+ * installed pack's under the names its files declare.
  */
 export async function expandScope(
   context: DiscoveryContext,
-  files: Map<string, ScopeFile>
+  files: Map<string, ScopeFile>,
+  scopeErrors: readonly WorkflowLoadError[] = []
 ): Promise<{ workflows: WorkflowWithSource[]; errors: WorkflowLoadError[] }> {
   const errors: ParsedWorkflowLoadError[] = [];
   const namedScripts = await validateNamedScripts(context, files, errors);
@@ -53,8 +58,9 @@ export async function expandScope(
   const { workflows: expandedByName, errors: expansionErrors } = expandWorkflowIncludes(
     rawByName,
     commandContents,
-    [...context.allErrors, ...errors],
-    namedScripts
+    [...scopeErrors, ...context.allErrors, ...errors],
+    namedScripts,
+    context.admittedRun
   );
   // Re-key expansion errors from workflow name to the includer's real filename.
   errors.push(
@@ -86,7 +92,7 @@ export async function expandScope(
       });
       continue;
     }
-    result.push(expandedWorkflow(file, expanded));
+    result.push(expandedWorkflow(file, expanded, rawByName));
   }
   return { workflows: result, errors };
 }
@@ -134,7 +140,7 @@ function reportDuplicateNames(
 function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void {
   for (const { workflow, source, filePath } of files.values()) {
     if (source !== 'global' || filePath === undefined) continue;
-    const attachDirectory = (nodes: WorkflowDefinition['nodes']): void => {
+    const attachDirectory = (nodes: readonly AuthoredNode[]): void => {
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
           attachHomeMcpDirectory(node, dirname(filePath));
@@ -148,7 +154,8 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 
 function expandedWorkflow(
   { workflow, source, parseWarnings }: ScopeFile,
-  expanded: ResolvedWorkflow
+  expanded: ResolvedWorkflow,
+  rawByName: ReadonlyMap<string, WorkflowDefinition>
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
   // (#1764), so the RAW parse is the only place left that knows what the author
@@ -168,12 +175,14 @@ function expandedWorkflow(
   // The steps `display:` names are only known once includes are flattened (`display-contract.ts`).
   const words = withoutDisplayProblems(expanded);
   for (const warning of words.warnings) if (!warnings.includes(warning)) warnings.push(warning);
+  const dropped = droppedByIncludes(workflow, rawByName);
   return {
     workflow: words.workflow,
     source,
     // Omitted rather than empty, matching the `errors` field on the same
     // surfaces: presence alone is the signal.
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
+    ...(dropped.length > 0 ? { droppedByIncludes: dropped } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
   };
 }

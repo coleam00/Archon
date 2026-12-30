@@ -5,7 +5,7 @@
  */
 import type { RunEndedFacts } from './deps';
 import { observesItem } from './schemas/item-role';
-import type { DagNode, IncludeDirective, NodeOutput, RunCompletedOutcome } from './schemas';
+import type { AuthoredNode, DagNode, NodeOutput, RunCompletedOutcome } from './schemas';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { readSubrunMetadata } from './schemas/run-metadata';
@@ -47,7 +47,7 @@ export function stringEnumValues(
  */
 export function declaredOutcome(
   workflow: Pick<WorkflowDefinition, 'returns' | 'result'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly AuthoredNode[];
   }
 ): { readonly field: string; readonly form: OutcomeForm } | undefined {
   const field = workflow.result?.outcome;

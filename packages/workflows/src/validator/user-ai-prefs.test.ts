@@ -3,7 +3,9 @@ import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '../base-ai-profile';
 import { collapseWorkflowScope } from '../include/workflow-scope';
-import { makeTestWorkflow } from '../test-utils';
+import { resolveWorkflow } from '../graph-plan';
+import type { ResolvedWorkflow } from '../schemas';
+import { makeTestResolvedWorkflow, makeTestWorkflow } from '../test-utils';
 import { validateWorkflowResources, type ValidationConfig } from '../validator';
 
 beforeAll(() => {
@@ -12,7 +14,7 @@ beforeAll(() => {
 
 type TestWorkflow = Omit<Parameters<typeof makeTestWorkflow>[0], 'name'> & { model?: string };
 
-const validate = (workflow: ReturnType<typeof makeTestWorkflow>, config: ValidationConfig) =>
+const validate = (workflow: ResolvedWorkflow, config: ValidationConfig) =>
   validateWorkflowResources(workflow, import.meta.dir, providerRegistry, {
     loadDefaultCommands: false,
     assistant: 'claude',
@@ -23,7 +25,7 @@ describe("the validating user's AI preferences", () => {
   // Codex rejects an object schema without properties; Claude accepts it. So the
   // output_format issue says which provider the tier resolved to.
   const strictIssues = async (userAiPrefs: ValidationConfig['userAiPrefs']) => {
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'w',
       nodes: [
         {
@@ -51,7 +53,7 @@ describe("the validating user's AI preferences", () => {
 
   test('a binding whose provider is not installed refuses only the node that uses it', async () => {
     const error = new UserAiPrefsError({ uninstalled: '@retired' }, new Error('not installed'));
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'w',
       nodes: [
         { id: 'fine', prompt: 'hi', model: '@fine' },
@@ -74,7 +76,7 @@ describe("the validating user's AI preferences", () => {
 
   test('a default that cannot be used refuses only the node that resolves through it', async () => {
     const error = new UserAiPrefsError('default provider or model', new Error('not installed'));
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'w',
       nodes: [
         { id: 'fine', prompt: 'hi', model: '@fine' },
@@ -95,7 +97,9 @@ describe("the validating user's AI preferences", () => {
   const refusedNodes = async (definition: TestWorkflow) => {
     const error = new UserAiPrefsError('unreadable', new Error('read failed'));
     // Validated as discovery hands it over: the workflow's scope collapsed onto its nodes.
-    const workflow = collapseWorkflowScope(makeTestWorkflow({ ...definition, name: 'w' }));
+    const workflow = resolveWorkflow(
+      collapseWorkflowScope(makeTestWorkflow({ ...definition, name: 'w' }))
+    );
     return (await validate(workflow, { userAiPrefs: error }))
       .filter(issue => issue.level === 'error' && issue.message.includes(error.problem))
       .map(issue => issue.nodeId);

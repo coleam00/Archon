@@ -323,6 +323,7 @@ test('a survey item an operator ended is set aside, never backlog', () => {
     at: '2026-11-21T10:00:00.000Z',
     via: 'cli',
     by: { declared: 'operator' },
+    byProof: 'declared',
     fromRun: null,
   };
   const ended: ItemRead = {

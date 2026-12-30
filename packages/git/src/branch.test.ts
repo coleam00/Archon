@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import { clearLogger, output, branch, git, repo, worktree } from './test-fixtures/git-harness';
 
@@ -12,13 +13,13 @@ describe('git utilities', () => {
     execSpy.mockRestore();
   });
 
-  describe('hasUncommittedChangesStrict', () => {
+  describe('readRemovalWork', () => {
     test.each(['', '?? new-file\0', ' M tracked\0'])(
       'uses explicit removal status flags and record presence: %j',
       async stdout => {
         execSpy.mockResolvedValue({ stdout, stderr: '' });
-        expect(await git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).toBe(
-          stdout.length > 0
+        expect(await git.readRemovalWork(worktree('/workspace/wt'))).toBe(
+          stdout.length > 0 ? 'status' : 'none'
         );
         expect(execSpy).toHaveBeenCalledWith(
           'git',
@@ -31,7 +32,7 @@ describe('git utilities', () => {
             '--untracked-files=all',
             '--ignore-submodules=none',
           ],
-          { timeout: 5 * 60 * 1000 }
+          { timeout: GIT_TREE_TIMEOUT_MS }
         );
       }
     );
@@ -39,9 +40,7 @@ describe('git utilities', () => {
     test('propagates status failures rather than reporting dirty state', async () => {
       const failure = new Error('status unavailable');
       execSpy.mockRejectedValue(failure);
-      await expect(git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).rejects.toBe(
-        failure
-      );
+      await expect(git.readRemovalWork(worktree('/workspace/wt'))).rejects.toBe(failure);
     });
   });
 
@@ -53,12 +52,13 @@ describe('git utilities', () => {
     ] as const)('%s', async (_name, stdout, expected) => {
       execSpy.mockResolvedValue(output(stdout));
       expect(await git.hasUncommittedChanges(repo('/workspace/repo'))).toBe(expected);
-      expect(execSpy).toHaveBeenCalledWith('git', [
-        '-C',
-        '/workspace/repo',
-        'status',
-        '--porcelain',
-      ]);
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'status', '--porcelain'],
+        {
+          timeout: GIT_TREE_TIMEOUT_MS,
+        }
+      );
     });
 
     test('returns false for structured repository absence', async () => {
@@ -101,8 +101,12 @@ describe('git utilities', () => {
       );
       for (const setting of ['--base', 'worktree.baseBranch', 'default_branch'])
         await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(setting);
+      // The remote answered, so this is not a remote that could not be read.
+      await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.not.toBeInstanceOf(
+        git.RemoteUnreadableError
+      );
     });
-    test('a failed remote query reports the exit code and stderr', async () => {
+    test('a failed remote query reports the exit code and stderr once, with no base-branch advice', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {
         if (args.includes('ls-remote'))
           throw Object.assign(new Error('Command failed: git ls-remote'), {
@@ -112,9 +116,10 @@ describe('git utilities', () => {
         return output('.git');
       });
       const error = await git.getDefaultBranch(repo('/workspace/repo')).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(Error);
+      expect(error).toBeInstanceOf(git.RemoteUnreadableError);
       expect(String(error)).toContain('exited with code 128');
-      expect(String(error)).toContain('fatal: repository not found');
+      expect(String(error).split('fatal: repository not found')).toHaveLength(2);
+      expect(String(error)).not.toContain('--base');
     });
     test('a remote read stopped by the time limit reports a timeout, not an exit', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {

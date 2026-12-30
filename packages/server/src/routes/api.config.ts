@@ -1,13 +1,14 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { GlobalConfig, TiersPatch } from '@archon/core';
-import { getDatabaseType, loadConfig, toSafeConfig, updateGlobalConfig } from '@archon/core';
+import { getDatabaseType, loadConfig, toSafeConfig } from '@archon/core';
 import type { AliasesPatch } from '@archon/core';
 import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@archon/core/config';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
 import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
+import { routeWriters } from '../services/route-writers';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
 import {
   apiError,
@@ -16,6 +17,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { createAdminRoute } from './route-access';
 import {
   updateAssistantConfigBodySchema,
   configResponseSchema,
@@ -24,6 +26,8 @@ import {
   updateAliasesBodySchema,
 } from './schemas/config.schemas';
 import { codebaseIdParamsSchema } from './schemas/codebase.schemas';
+
+const CHANGE_MODEL_SETTINGS = "change the install's model settings";
 
 const getConfigRoute = createRoute({
   method: 'get',
@@ -63,7 +67,7 @@ const getProjectConfigRoute = createRoute({
   },
 });
 
-const patchAssistantConfigRoute = createRoute({
+const patchAssistantConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/assistants',
   tags: ['System'],
@@ -84,14 +88,14 @@ const patchAssistantConfigRoute = createRoute({
   },
 });
 
-const patchTiersConfigRoute = createRoute({
+const patchTiersConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/tiers',
   tags: ['System'],
   summary: 'Update model-tier presets (small/medium/large)',
   description:
-    'Writes the `tiers:` config to ~/.archon/config.yaml. Ungated (works on solo ' +
-    'installs). Per-tier merge; a `null` tier value unsets it.',
+    'Writes the `tiers:` config to ~/.archon/config.yaml. Per-tier merge; a `null` tier ' +
+    'value unsets it.',
   request: {
     body: {
       content: { 'application/json': { schema: updateTiersBodySchema } },
@@ -108,14 +112,14 @@ const patchTiersConfigRoute = createRoute({
   },
 });
 
-const patchAliasesConfigRoute = createRoute({
+const patchAliasesConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/aliases',
   tags: ['System'],
   summary: 'Update @custom model aliases',
   description:
-    'Writes the `aliases:` config to ~/.archon/config.yaml. Ungated (works on solo ' +
-    'installs). Per-alias merge; a `null` alias value unsets it.',
+    'Writes the `aliases:` config to ~/.archon/config.yaml. Per-alias merge; a `null` alias ' +
+    'value unsets it.',
   request: {
     body: {
       content: { 'application/json': { schema: updateAliasesBodySchema } },
@@ -176,9 +180,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      return c.json(
-        toSafeProjectConfig(await loadConfig(codebase.default_cwd, { readOnly: true }))
-      );
+      return c.json(toSafeProjectConfig(await loadConfig(codebase.default_cwd)));
     } catch (error) {
       // `summary` names what is wrong without the server-side file path.
       if (error instanceof InvalidConfigError || error instanceof ConfigParseError) {
@@ -215,7 +217,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
         updates.assistants = body.assistants;
       }
 
-      await updateGlobalConfig(updates);
+      await routeWriters.updateGlobalConfig(updates);
 
       const config = await loadConfig();
       return c.json({
@@ -232,7 +234,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     }
   });
 
-  // PATCH /api/config/tiers - Update model-tier presets (ungated — solo-OK, like /assistants)
+  // PATCH /api/config/tiers - Update model-tier presets
   registerOpenApiRoute(patchTiersConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateTiersBodySchema);
@@ -251,7 +253,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
         tiers[tier] = toCleanEntry(entry);
       }
 
-      await updateGlobalConfig({ tiers });
+      await routeWriters.updateGlobalConfig({ tiers });
 
       const config = await loadConfig();
       return c.json({
@@ -268,7 +270,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     }
   });
 
-  // PATCH /api/config/aliases - Update @custom aliases (ungated — solo-OK, like /tiers)
+  // PATCH /api/config/aliases - Update @custom aliases
   registerOpenApiRoute(patchAliasesConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateAliasesBodySchema);
@@ -286,7 +288,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
         aliases[name] = toCleanEntry(entry);
       }
 
-      await updateGlobalConfig({ aliases });
+      await routeWriters.updateGlobalConfig({ aliases });
 
       const config = await loadConfig();
       return c.json({

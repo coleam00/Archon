@@ -149,6 +149,20 @@ async function insert(
   );
 }
 
+/**
+ * The revisions a prune removes: older than `$1`, and not their document's latest. A
+ * tombstone is a revision cursor; removing one would make a stale CAS valid after recreation.
+ */
+const PRUNABLE_REVISIONS = `created_at < $1 AND EXISTS (
+            SELECT 1 FROM remote_agent_state_revisions newer WHERE newer.project_key = remote_agent_state_revisions.project_key
+              AND newer.name = remote_agent_state_revisions.name AND newer.revision > remote_agent_state_revisions.revision
+          )`;
+
+function prunableCutoff(days: number): string {
+  z.number().int().nonnegative().parse(days);
+  return new Date(Date.now() - days * 86400000).toISOString();
+}
+
 export function createSqlStateDocumentStore(
   database: () => Pick<IDatabase, 'query' | 'withTransaction' | 'dialect'>
 ): IStateDocumentStore {
@@ -290,18 +304,20 @@ export function createSqlStateDocumentStore(
         )
       ).map(hydrate),
     pruneStateRevisions: async (days): ReturnType<IStateDocumentStore['pruneStateRevisions']> => {
-      z.number().int().nonnegative().parse(days);
-      const cutoff = new Date(Date.now() - days * 86400000).toISOString();
-      // Tombstones are revision cursors; removing one would make a stale CAS valid after recreation.
       const result = await query(
-        `DELETE FROM remote_agent_state_revisions
-          WHERE created_at < $1 AND EXISTS (
-            SELECT 1 FROM remote_agent_state_revisions newer WHERE newer.project_key = remote_agent_state_revisions.project_key
-              AND newer.name = remote_agent_state_revisions.name AND newer.revision > remote_agent_state_revisions.revision
-          )`,
-        [cutoff]
+        `DELETE FROM remote_agent_state_revisions WHERE ${PRUNABLE_REVISIONS}`,
+        [prunableCutoff(days)]
       );
       return { count: result.rowCount };
+    },
+    countPrunableStateRevisions: async (
+      days
+    ): ReturnType<IStateDocumentStore['countPrunableStateRevisions']> => {
+      const result = await query<{ count: number | string }>(
+        `SELECT COUNT(*) AS count FROM remote_agent_state_revisions WHERE ${PRUNABLE_REVISIONS}`,
+        [prunableCutoff(days)]
+      );
+      return { count: Number(result.rows[0]?.count ?? 0) };
     },
   };
 }

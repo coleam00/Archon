@@ -3,6 +3,7 @@ import {
   DetachedRunOwnerUnavailableError,
   requestDetachedRunStop,
 } from '@archon/core/services/run-owner-stop';
+import { processHasExited } from '@archon/paths/test-utils';
 
 export async function waitForDetachedTestOwnerExit(pidFile: string): Promise<void> {
   const pid = Number(readFileSync(pidFile, 'utf8'));
@@ -10,12 +11,7 @@ export async function waitForDetachedTestOwnerExit(pidFile: string): Promise<voi
     throw new Error(`Invalid test owner PID in ${pidFile}`);
   const deadline = Date.now() + 2000;
   while (true) {
-    try {
-      process.kill(pid, 0);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
-      throw error;
-    }
+    if (processHasExited(pid)) return;
     if (Date.now() >= deadline)
       throw new Error(`Detached test owner ${String(pid)} is still alive`);
     await Bun.sleep(25);

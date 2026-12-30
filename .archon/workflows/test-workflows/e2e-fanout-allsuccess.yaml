@@ -12,7 +12,7 @@ description: |
   Pass condition: run status `failed`, failure attributed to node `spread`,
   and `report` skipped by trigger_rule.
 
-  Usage: archon workflow run e2e-fanout-allsuccess ""
+  Usage: archon workflow run --workflow e2e-fanout-allsuccess --project <project> --message ""
 mutates_checkout: false
 
 nodes:

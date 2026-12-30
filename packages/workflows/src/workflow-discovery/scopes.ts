@@ -13,7 +13,7 @@ import {
   readBundleContent,
   type BundleSourceFile,
 } from '../defaults/bundle-inventory';
-import { parseWorkflow, type ParseResult } from '../loader';
+import { parseWorkflow, type ParseContext, type ParseResult } from '../loader';
 import {
   embeddedPackSchemas,
   loadPackSchemas,
@@ -120,18 +120,14 @@ export async function loadBundledScope(
  * An invalid declaration fails every workflow of the pack, as it does for a pack folder.
  */
 export function parseBundledWorkflow(
-  context: {
-    providers: WorkflowParseContext['providers'];
-    configuredEnvNames?: ReadonlySet<string>;
-  },
+  context: ParseContext,
   content: string,
   filename: string,
   owner: BundledWorkflowOwner | undefined,
   /** The pack's declaration text and schemas, when read from its folder; else the embedded pack's. */
   resources?: BundledPackResources
 ): ParseResult {
-  const { providers, configuredEnvNames } = context;
-  if (owner === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
+  if (owner === undefined) return parseWorkflow(content, filename, context);
   const { declaration, schemas } = resources ?? embeddedPackResources(owner.pack);
   let declared: PackDeclaration;
   try {
@@ -147,7 +143,7 @@ export function parseBundledWorkflow(
     };
   }
   const { warnings = [], groups: _layout, ...settings } = declared;
-  const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
+  const parsed = parseWorkflow(content, filename, context, {
     pack: { key: owner.pack, source: 'bundled', ...settings },
     schemas,
   });

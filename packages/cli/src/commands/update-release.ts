@@ -15,11 +15,12 @@ import { access, chmod, constants, mkdtemp, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
-import { downloadVerifiedAsset } from '../utils/github-release';
+import { powershellString } from '@archon/paths/shell-word';
+import { executableDeadlineMs, retryWindowsHandles } from '@archon/paths/windows-handles';
+import { downloadVerifiedAsset } from '@archon/core/plugins/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {
   errorText,
-  powershellString,
   showOperation,
   tail,
   type Check,
@@ -27,6 +28,7 @@ import {
   type Planned,
   type Steps,
 } from './update-move';
+import type { VersionRange } from './update-pages';
 import { PluginSync } from './update-plugins';
 import type { Command, ReleaseReport } from './update-report';
 import { swapExecutable } from './update-swap';
@@ -171,6 +173,11 @@ export class ReleaseMove implements Move {
     report.target = version;
   }
 
+  async versions(): Promise<VersionRange> {
+    if (this.report.target === null) throw new Error('versions before the target resolved');
+    return { from: this.install.version, to: this.report.target };
+  }
+
   describe(): string[] {
     const { report, install, deps } = this;
     const onPath = deps.archonOnPath();
@@ -299,6 +306,19 @@ export class ReleaseMove implements Move {
 
   async discard(): Promise<void> {
     // After the swap the staged file is the executable; this removes it only when it is left.
-    await rm(this.staged, { force: true });
+    const { staged } = this;
+    try {
+      await retryWindowsHandles('remove', staged, () => rm(staged, { force: true }), {
+        deadlineMs: executableDeadlineMs,
+      });
+    } catch (error) {
+      // `Update.run` calls this in its `finally`, where a throw would replace the report and
+      // the failure it explains.
+      this.steps.record(
+        'discard',
+        'failed',
+        `the downloaded file ${staged} could not be removed and can be deleted by hand: ${errorText(error)}`
+      );
+    }
   }
 }

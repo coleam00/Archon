@@ -10,7 +10,6 @@
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   cpSync,
   existsSync,
@@ -40,12 +39,15 @@ import {
 } from '../test-support/command';
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
-import { recordRunMerge } from './forge-merge-record';
+import { recordRunChange, recordRunMerge } from './forge-merge-record';
 import { workflowItemsCommand } from './workflow-items';
 import { workflowRunsCommand } from './workflow-query';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
-import { workflowRunCommand } from './workflow-run-owned';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -59,12 +61,12 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
 
 let seeded = '';
+const PROJECT = 'item-commands';
 
-// One real `workflow run --item` registers the project as the CLI does and puts a run on
-// item-1; the other runs are store rows, because what the store records for an item is
+// The project is registered as `archon project add` does, and one real `workflow run --item`
+// puts a run on item-1; the other runs are store rows, because what the store records for an item is
 // proved by its conformance tests and a full workflow costs seconds on a slow runner. It
 // happens once. Each test then starts from a copy of the seeded state at the same path,
 // because the database and the workspace link record absolute paths.
@@ -74,7 +76,6 @@ beforeAll(async () => {
   seeded = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-commands-seed-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   writeFileSync(
     join(projectRoot, '.archon', 'workflows', 'item-proof.yaml'),
@@ -82,8 +83,16 @@ beforeAll(async () => {
   );
   const init = Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot });
   expect(init.exitCode).toBe(0);
+  const added = await captureWorkflowCommand(archonHome, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: projectRoot,
+      name: PROJECT,
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  expect(added.status, added.stderr).toBe(0);
   // Every test reads these: two runs on item-1, one on item-2 and one with no item.
-  await run({ item: 'item-1' });
+  await start('item-proof', '--item', 'item-1');
   await seedRuns(['item-1', 'item-2', undefined]);
   copyTree(root, seeded);
 });
@@ -149,7 +158,7 @@ function succeeded(result: { exitCode: number; stdout: string; stderr: string })
 function mergeRecord(item: string, merge: { change: string; at: string; commit?: string }) {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'itemMergeRecord',
@@ -168,7 +177,7 @@ async function readJson(command: (host: WorkflowHost) => Promise<number | void>)
 function linkItems(link: { item: string; kind: string; to: string }): Promise<CommandOutput> {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'linkRecord',
@@ -179,18 +188,26 @@ function linkItems(link: { item: string; kind: string; to: string }): Promise<Co
   });
 }
 
-async function run(options: { item?: string; supersedesRunId?: string } = {}): Promise<void> {
-  const result = await invoke(host =>
-    workflowRunCommand(host, projectRoot, 'item-proof', 'go', { noWorktree: true, ...options })
-  );
-  expect(result.exitCode, result.stderr).toBe(0);
+/**
+ * `workflow run --workflow <workflow> --project <the project> --no-worktree --no-follow
+ * <flags>`, then its admitted start run here as its `trigger execute` owner would, to exit 0.
+ */
+async function start(workflow: string, ...flags: string[]): Promise<void> {
+  const env = { ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome };
+  const started = await runRoute(env, projectRoot, route.run, [
+    ...['workflow', 'run', '--workflow', workflow, '--project', PROJECT],
+    ...['--message', 'go', '--no-worktree', '--no-follow', ...flags],
+  ]);
+  expect(started.exitCode, started.stderr || started.stdout).toBe(0);
+  for (const ran of await settle(env, projectRoot))
+    expect(ran.exitCode, ran.stderr || ran.stdout).toBe(0);
 }
 
 /** Completed runs of `item-proof` in the registered project, written straight to the store. */
 async function seedRuns(itemKeys: readonly (string | undefined)[]): Promise<void> {
   const result = await captureWorkflowCommand(archonHome, async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     for (const item_key of itemKeys) {
       const mixed = item_key === 'item-2';
       const seeded = await host.deps.store.createWorkflowRun({
@@ -216,12 +233,7 @@ const readItemJson = async (key: string) =>
   );
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 const runsWithItems = () =>
@@ -282,70 +294,104 @@ test.serial(
     );
     expect(textUnknown.exitCode).toBe(1);
 
-    // A start refused before any start made its item names it all the same.
+    // An accepted start writes its item, so the item reads while a hold keeps its first start.
+    const hold = (name: 'holdSet' | 'holdWithdraw') =>
+      invoke(host => operatorOperationCommand(host, name, { project: PROJECT }, true, callerEnv));
+    succeeded(await hold('holdSet'));
+    const receiptId = await unpreparedStart('item-8', {
+      cwd: projectRoot,
+      workflowName: 'triage',
+    });
+    expect(await readItemJson('item-8')).toMatchObject({
+      standing: { runId: null, state: 'queued' },
+      held: [{ receiptId, workflow: 'triage' }],
+    });
+    const heldText = await invoke(host =>
+      workflowRunsCommand(host, projectRoot, { item: 'item-8' })
+    );
+    expect(heldText.exitCode).toBe(0);
+    expect(heldText.stdout).toContain(receiptId);
+    succeeded(await hold('holdWithdraw'));
+
+    // Refused in preparation, it stops the item and is its question.
+    await invoke(async ({ deps: { store } }) => {
+      const identity = { receiptId, bindingId: 'triage', ownerId: crypto.randomUUID() };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      await store.failStartBindingPreparation({
+        ...identity,
+        error: 'launch_preparation_failed',
+        refusal: 'no_default_provider',
+      });
+    });
+    expect(await readItemJson('item-8')).toMatchObject({
+      standing: { runId: null, state: 'stopped' },
+      runs: [],
+      questions: [
+        { kind: 'refused_start', start: { itemKey: 'item-8', reason: 'no_default_provider' } },
+      ],
+    });
+
+    // One refused before it was accepted writes no item, and names the key all the same.
     await invoke(async host => {
       const receiptId = crypto.randomUUID();
-      const { store } = host.deps;
-      await store.acceptStartReceipt({
+      await host.deps.store.acceptStartReceipt({
         receipt: {
           id: receiptId,
-          sourceInstanceId: 'fire',
+          sourceInstanceId: 'source',
           deliveryId: null,
           contentDigest: receiptId,
           receivedAt: new Date().toISOString(),
           occurredAt: null,
           sourceActor: null,
-          itemKey: 'item-8',
         },
-        outcome: 'matched',
-        bindings: [
+        outcome: 'unmatched',
+        reason: 'the event maps no ref',
+        bindings: [],
+        evaluatedBindings: [
           {
             bindingId: 'triage',
             bindingRevision: null,
-            hostId: 'host',
-            runAsUserId: 'operator',
-            resource: 'pool',
-            overlap: 'queue',
-            launch: {
-              cwd: projectRoot,
-              workflowName: 'triage',
-              inputs: {},
-              isolation: { kind: 'in-place' },
+            status: 'rejected',
+            reason: 'the event maps no ref',
+            itemKey: 'item-7',
+            intent: {
+              bindingId: 'triage',
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'pool',
+              overlap: 'queue',
+              launch: {
+                cwd: projectRoot,
+                workflowName: 'triage',
+                inputs: {},
+                isolation: { kind: 'in-place' },
+              },
             },
           },
         ],
       });
-      const identity = { receiptId, bindingId: 'triage', ownerId: crypto.randomUUID() };
-      await store.claimStartBindingPreparation(identity);
-      await store.failStartBindingPreparation({
-        ...identity,
-        error: 'launch_preparation_failed',
-        retryable: false,
-        refusal: 'no_default_provider',
-      });
     });
     const refusedJson = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-8', json: true })
+      workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true })
     );
     expect(refusedJson.exitCode).toBe(1);
     expect(JSON.parse(refusedJson.stdout)).toMatchObject({
       error: 'not_found',
       refused: [
-        { kind: 'refused_start', start: { itemKey: 'item-8', reason: 'no_default_provider' } },
+        { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
       ],
     });
     const refusedText = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-8' })
+      workflowRunsCommand(host, projectRoot, { item: 'item-7' })
     );
-    expect(refusedText.stderr).toContain('archon ai default <provider>');
-    const writable = new Database(database);
-    try {
+    expect(refusedText.stderr).toContain('no accepted start has named it');
+    expect(refusedText.stderr).toContain('the event maps no ref');
+    writeArchonDb(archonHome, writable =>
       writable.run(
         "INSERT INTO remote_agent_items (project_key, key) SELECT project_key, 'item-3' FROM remote_agent_items WHERE key = 'item-1'"
-      );
-    } finally {
-      writable.close();
-    }
+      )
+    );
     expect(await readItemJson('item-3')).toMatchObject({
       item: { key: 'item-3' },
       runs: [],
@@ -359,7 +405,7 @@ test.serial(
     // conformance tests; `--adopt` writes the same `adopted_from_run_id` and needs a worktree.
     const bare = all.find(row => row.item_key === null);
     if (!bare) throw new Error('Expected a run with no item');
-    await run({ supersedesRunId: bare.id, item: 'item-2' });
+    await start('item-proof', '--supersedes', bare.id, '--item', 'item-2');
     expect(
       runsWithItems()
         .filter(row => row.continues !== null)
@@ -377,7 +423,7 @@ async function seedEnded(
   let id = '';
   const result = await captureWorkflowCommand(archonHome, async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     const seeded = await host.deps.store.createWorkflowRun({
       workflow_name: 'item-proof',
       user_message: 'go',
@@ -421,19 +467,14 @@ nodes:
       required: [outcome, why]
 `
     );
-    const started = await invoke(host =>
-      workflowRunCommand(host, projectRoot, 'finish', 'go', {
-        noWorktree: true,
-        item: 'item-close',
-      })
-    );
-    expect(started.exitCode, started.stderr).toBe(0);
+    await start('finish', '--item', 'item-close');
 
     const reason = "Workflow 'finish' ended the item with outcome 'close': Fixed upstream.";
     expect((await readItemJson('item-close')).ended).toMatchObject({
       reason,
       via: 'engine',
       by: null,
+      byProof: null,
     });
     const attention = succeeded(
       await invoke(host =>
@@ -471,15 +512,7 @@ nodes:
       .items;
     return items.filter(item => item.kind === 'stopped' && item.item?.key === 'item-observed');
   };
-  const runOn = async (workflow: string) => {
-    const result = await invoke(host =>
-      workflowRunCommand(host, projectRoot, workflow, 'go', {
-        noWorktree: true,
-        item: 'item-observed',
-      })
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
-  };
+  const runOn = (workflow: string) => start(workflow, '--item', 'item-observed');
 
   // `not_ready` starts nothing and ends nothing, so the step stops its item.
   await runOn('review');
@@ -510,17 +543,11 @@ nodes:
       required: [outcome]
 `
     );
-    const result = await invoke(host =>
-      workflowRunCommand(host, projectRoot, 'quiet', 'go', {
-        noWorktree: true,
-        item: 'item-urgent',
-      })
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
+    await start('quiet', '--item', 'item-urgent');
     const priority = (item: string, withdraw?: true) =>
       invoke(async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         return operatorOperationCommand(
           host,
           withdraw ? 'itemPriorityWithdraw' : 'itemPrioritySet',
@@ -569,7 +596,7 @@ test.serial(
     const result = await captureWorkflowCommand(archonHome, async host => {
       const { store } = host.deps;
       const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-      if (!codebase) throw new Error('The seed runs did not register the project');
+      if (!codebase) throw new Error('The project is not registered');
       const parent = await store.createWorkflowRun({
         workflow_name: 'item-proof',
         user_message: 'go',
@@ -631,14 +658,14 @@ test.serial(
   }
 );
 
-/** A binding start on `key` not yet prepared, as a fire or a run's end writes it. */
+/** A binding start on `key` not yet prepared, as a fire or a run's end writes it; its receipt. */
 async function unpreparedStart(
   key: string,
   launch: { cwd: string; workflowName: string },
   sourceActor: { source: string; id: string } | null = null
-): Promise<void> {
+): Promise<string> {
+  const receiptId = crypto.randomUUID();
   const result = await captureWorkflowCommand(archonHome, async host => {
-    const receiptId = crypto.randomUUID();
     await host.deps.store.acceptStartReceipt({
       receipt: {
         id: receiptId,
@@ -665,13 +692,14 @@ async function unpreparedStart(
     });
   });
   expect(result.status, result.stderr).toBe(0);
+  return receiptId;
 }
 
 /** `archon item end` on item `key` of the project, as `triage-agent`. */
 function endItem(key: string, reason: string) {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'itemEnd',
@@ -790,7 +818,7 @@ test.serial(
       let id = '';
       const result = await captureWorkflowCommand(archonHome, async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The seed run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         id = (
           await host.deps.store.createWorkflowRun({
             workflow_name: 'item-proof',
@@ -823,7 +851,7 @@ test.serial(
       succeeded(
         await invoke(async host => {
           const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-          if (!codebase) throw new Error('The seed run did not register the project');
+          if (!codebase) throw new Error('The project is not registered');
           return operatorOperationCommand(
             host,
             name,
@@ -857,6 +885,7 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
       text: 'do not accept an empty outcome',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
     });
   });
@@ -933,7 +962,7 @@ test.serial('workflow items pages the items it reads, each with its merge', asyn
 });
 
 test.serial(
-  "a forge merge records itself on the run's item, and the script calls after it keep it",
+  "a forge pull request and merge record themselves on the run's item, and the script calls after them keep them",
   async () => {
     const onItem = runsWithItems().find(row => row.item_key === 'item-1');
     const bare = runsWithItems().find(row => row.item_key === null);
@@ -952,7 +981,7 @@ test.serial(
     const landing = (branch: string) =>
       invoke(async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The seed run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         const saved = {
           WORKFLOW_ID: process.env.WORKFLOW_ID,
           node: process.env.ARCHON_NODE_EXECUTION,
@@ -980,6 +1009,21 @@ test.serial(
       return outcome;
     };
     const merges = () => rows<{ n: number }>('SELECT count(*) AS n FROM remote_agent_item_merges');
+
+    // A forge `pr.create` from the node records the pull request as the item's change, with
+    // the node as its recorder.
+    let changed: Awaited<ReturnType<typeof recordRunChange>> | undefined;
+    const create = await invoke(async () => {
+      changed = await recordRunChange(onItem.id, facts.change, nodeEnv(onItem.id));
+    });
+    expect(create.exitCode, create.stderr).toBe(0);
+    expect(changed).toBe('recorded');
+    expect(
+      rows(
+        `SELECT c.change, c.from_run_id, c.from_node_path FROM remote_agent_item_changes c
+         JOIN remote_agent_items i ON i.id = c.item_id WHERE i.key = 'item-1'`
+      )
+    ).toEqual([{ change: facts.change, from_run_id: onItem.id, from_node_path: 'land' }]);
 
     // A plugin that reports no merge time leaves the item as it was, merge and landing alike.
     expect(await record(onItem.id, undefined)).toBe('no_merge_time');
@@ -1093,6 +1137,7 @@ test.serial(
         reason: 'Folded into item-2.',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
     });
@@ -1115,5 +1160,37 @@ test.serial(
         ['item-2', 'merged'],
       ],
     });
+  }
+);
+
+test.serial(
+  'an item fact from a shell whose WORKFLOW_ID names a run this store does not know is refused, naming the variable to unset',
+  async () => {
+    const strayRun = 'run-from-another-install';
+    // The command reads the calling node from the process environment, as a node's shell has it.
+    Object.assign(process.env, {
+      WORKFLOW_ID: strayRun,
+      ARCHON_NODE_EXECUTION: JSON.stringify({ runId: strayRun, path: 'decide' }),
+    });
+    try {
+      const ended = await invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The project is not registered');
+        return operatorOperationCommand(
+          host,
+          'itemEnd',
+          { project: codebase.id, item: 'item-2', reason: 'Done by hand.' },
+          true,
+          callerEnv
+        );
+      });
+      expect(ended.exitCode).not.toBe(0);
+      expect(ended.stdout + ended.stderr).toMatch(
+        /run-from-another-install, named by WORKFLOW_ID.*unset WORKFLOW_ID and ARCHON_NODE_EXECUTION/
+      );
+    } finally {
+      Object.assign(process.env, callerEnv);
+    }
+    expect((await readItemJson('item-2')).ended).toBeNull();
   }
 );

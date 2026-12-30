@@ -153,7 +153,13 @@ function askOf(runId: string, position: number, closed: StoredItemAsk['closed'])
   };
 }
 
-const act = { by: null, via: 'cli', at: '2026-11-01T11:00:00.000Z', fromRun: null } as const;
+const act = {
+  by: null,
+  byProof: null,
+  via: 'cli',
+  at: '2026-11-01T11:00:00.000Z',
+  fromRun: null,
+} as const;
 
 /**
  * A store holding `runs` (in start order), the results in `results` and the item's asks.
@@ -267,6 +273,7 @@ test('a history leaves out runs that did not complete, and a completed run with 
 
 test('a history entry holds the asks its run left, with their answers and how they closed', async () => {
   const runs = [runOf('check-1', 'check', 1, 2), runOf('check-2', 'check', 3, 4)];
+  const named = (row: StoredItemAsk) => ({ ...row, ask: { ...row.ask, name: 'route' } });
   const asks: StoredItemAsk[] = [
     askOf('check-1', 1, {
       as: 'answered',
@@ -276,7 +283,7 @@ test('a history entry holds the asks its run left, with their answers and how th
     askOf('check-1', 0, { as: 'answered', answer: { decision: 'ship', text: 'ship it' }, act }),
     askOf('check-1', 2, { as: 'withdrawn', act }),
     askOf('check-1', 3, { as: 'replaced', at: act.at, byRunId: 'check-2' }),
-    askOf('check-2', 0, null),
+    named(askOf('check-2', 0, null)),
     // Another workflow's ask on the item is not this history's.
     { ...askOf('build-1', 0, null), workflowName: 'build' },
   ];
@@ -300,7 +307,7 @@ test('a history entry holds the asks its run left, with their answers and how th
       { question: 'question 2', recommendation, answer: null, closed: 'withdrawn' },
       { question: 'question 3', recommendation, answer: null, closed: 'replaced' },
     ],
-    [{ question: 'question 0', recommendation, answer: null, closed: null }],
+    [{ name: 'route', question: 'question 0', recommendation, answer: null, closed: null }],
   ]);
 });
 

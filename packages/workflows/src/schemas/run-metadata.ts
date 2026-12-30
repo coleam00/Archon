@@ -4,6 +4,7 @@
  */
 import { isAbsolute } from 'path';
 import { z } from 'zod';
+import { NO_DEFAULT_PROVIDER_REFUSALS } from '@archon/provider-contract';
 // A value import with no runtime cycle: output-ref imports from schemas only as types.
 import {
   canonicalValueText,
@@ -15,6 +16,9 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { runDefinitionsSchema, runPackSettingsSchema } from './run-definitions';
+import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
+import { recordedRouteSchema } from './refusal-route';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -228,13 +232,12 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * the run caused is still unprepared or queued. `summary` is the declared `returns.summary` value,
  * or null. Older binaries read metadata as an open record and ignore the key.
  *
- * Admission also sets it, with `limit`, on the completed run whose end or settled asks
- * caused a start it refused at the start's limit (see `stoppedLimitSchema`): that start
- * was the item's next step, so nothing follows the run either. An older binary reads that
- * stop without its limit. Preparation sets it the same way, with `refused`, when it rejects
- * such a start before launch (see `stoppedRefusalSchema`). The completing write sets
- * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
- * records the stop unless the run ended its item, so the item shows until its next step.
+ * Admission also sets it, with `limit`, on the run that caused a start it refused at the
+ * start's limit (see `stoppedLimitSchema`), and preparation with `refused` for one it rejects
+ * before launch (see `storedStoppedRefusalSchema`): a completed, cancelled or failed step
+ * (`refusalStopRun`), whose next step that was. An older binary reads it without its limit.
+ * The completing write sets `handOffIncomplete` when a trigger file that may bind the run's
+ * end did not read; it then records the stop unless the run ended its item.
  */
 export const ITEM_STOPPED_METADATA_KEY = 'item_stopped';
 
@@ -262,21 +265,32 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * Why a start was refused before launch. At the hand-off a run's end or settled asks make:
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
- * (`link_refused`). In preparation: the cause when the engine types it
- * (`no_default_provider`, `file_setting_missing`), else the stage that failed, as the
- * binding's `error` stores it. Never the exception text, which can hold secret values.
+ * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
+ * `no_provider_installed`, `file_setting_missing`, `workflow_unknown`, `inputs_missing`,
+ * `item_missing`, `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
+ * Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
   'inputs_unmapped',
   'link_refused',
-  'no_default_provider',
+  ...NO_DEFAULT_PROVIDER_REFUSALS,
   'file_setting_missing',
+  'workflow_unknown',
+  'inputs_missing',
+  'item_missing',
+  'container_unavailable',
   'run_as_user_failed',
   'run_configuration_failed',
   'launch_preparation_failed',
 ]);
 export type StartRefusalReason = z.infer<typeof startRefusalReasonSchema>;
+
+/**
+ * How every reader of a stored refusal reason reads it: a code a newer binary wrote reads as
+ * itself and is written back unchanged (`refusalText` words it as unknown).
+ */
+export const storedRefusalReasonSchema = z.string().min(1);
 
 /**
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
@@ -292,6 +306,13 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
+ * The file that made a start and the command that fixes it: a refusal of that start reports
+ * this file and never another.
+ */
+export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
+export type BindingSource = z.infer<typeof bindingSourceSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */
@@ -300,30 +321,48 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
+  route: recordedRouteSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
- * `binding` when the binding itself cannot start, naming its file, why and the fix.
+ * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
+ * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
+ * `binding` when the binding itself cannot start, `route` as its binding row records it, and
+ * `retryable`: `refusedStartRetryable` on what that row stores (none from older binaries).
  */
-export const stoppedRefusalSchema = z.object({
+export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
   bindingId: z.string(),
   workflow: z.string(),
-  reason: startRefusalReasonSchema,
+  reason: storedRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
+  checkoutHeld: checkoutHeldSchema.optional(),
+  problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
+  route: recordedRouteSchema.optional(),
+  retryable: z.boolean().optional(),
 });
-export type StoppedRefusal = z.infer<typeof stoppedRefusalSchema>;
+export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
+/** As a newer binary may have written it: a checkout wait or route this one does not know reads as absent. */
+export const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
+  checkoutHeld: storedCheckoutHeldSchema.optional(),
+  route: recordedRouteSchema.optional().catch(undefined),
+});
+/** A refused start as a writer records it: with a reason this binary knows, and `retryable`. */
+export type StoppedRefusal = StoredStoppedRefusal & {
+  reason: StartRefusalReason;
+  retryable: boolean;
+};
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
   summary: string | null;
   limit?: StoppedLimit;
   /** Every start refused before launch, one per binding, in the order they were refused. */
-  refused?: StoppedRefusal[];
+  refused?: StoredStoppedRefusal[];
   /**
    * Trigger files that did not read when the run completed and may bind its end, so a start
    * may be missing, until a hand-off retry (`completeHandOff`) hands the end on to each.
@@ -340,14 +379,14 @@ export function itemStoppedMetadata(
   return { [ITEM_STOPPED_METADATA_KEY]: { summary: line === '' ? null : line, ...refusals } };
 }
 
-/** The stop a completed run recorded, or undefined when it stopped nothing. */
+/** The stop a run recorded, or undefined when it recorded none. */
 export function readItemStopped(metadata: Record<string, unknown>): ItemStopped | undefined {
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
-  // A newer binary may add keys or reasons; an entry that does not read is dropped, not refused.
+  // Dropped from this view only: stop writers patch stored JSON, so unread parts stay on write-back.
   const readLimit = stoppedLimitSchema.safeParse(limit);
-  const readRefused = readEntries(refused, stoppedRefusalSchema);
+  const readRefused = readEntries(refused, readableStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,
@@ -609,7 +648,7 @@ export const runDispatchMetadataSchema = z.object({
    */
   inputs_resolved: z.literal(true).optional(),
   /**
-   * Names of the inputs the run was supplied with (`--input`, the run route's `inputs`, a
+   * Names of the inputs the run was supplied with (`--input`, `runStart`'s `inputs`, a
    * parent's `with:`), as opposed to the pack settings and declared defaults `inputs` also
    * holds. A re-run restores only these, so an unsupplied input keeps taking its default.
    * Absent on rows from older builds.
@@ -675,58 +714,6 @@ export const workflowSourceConfigSchema = z.object({
 
 export type WorkflowSourceConfig = Readonly<z.infer<typeof workflowSourceConfigSchema>>;
 
-const absolutePathSchema = z
-  .string()
-  .refine(p => isAbsolute(p), { message: 'must be an absolute path' });
-
-/**
- * Where a run's project definitions (workflows, commands, scripts, an in-repository pack,
- * `.archon/config.yaml`) came from.
- *
- * - `base`: the base branch commit fetched at the start, with the files uncommitted in the
- *   operator's checkout laid on top. `local_files` names every file taken from the
- *   checkout. The capture holds the project config, under `project/.archon/config.yaml`.
- *   A child of such a run records its parent's and adds `run_files`.
- * - `checkout`: an in-place run reads its checkout as it is; the checkout is its one commit.
- * - `source`: an explicit source (`--workflow-source`, `launch.discoveryCwd`), read as it is.
- */
-const definitionFilesSchema = z.array(
-  z.object({
-    path: z.string().min(1),
-    change: z.enum(['modified', 'added', 'deleted', 'ignored']),
-  })
-);
-
-export const runDefinitionsSchema = z.discriminatedUnion('from', [
-  z.object({
-    from: z.literal('base'),
-    /** Absent when the repository has no remote: the base is then a local branch. */
-    remote: z.string().min(1).optional(),
-    branch: z.string().min(1),
-    commit: z.string().min(1),
-    merge_base: z.string().min(1),
-    checkout: absolutePathSchema,
-    local_files: definitionFilesSchema,
-    /**
-     * A `workflow:` child's own layer: the definition files its parent's execution
-     * checkout changed since the parent started, laid on the parent's captured
-     * definitions when the child started. Absent on a run that is not such a child.
-     */
-    run_files: z
-      .object({
-        checkout: absolutePathSchema,
-        since: z.string().min(1),
-        files: definitionFilesSchema,
-      })
-      .optional(),
-  }),
-  z.object({ from: z.literal('checkout'), checkout: absolutePathSchema }),
-  z.object({ from: z.literal('source'), root: absolutePathSchema }),
-]);
-
-export type RunDefinitions = z.infer<typeof runDefinitionsSchema>;
-export type BaseRunDefinitions = Extract<RunDefinitions, { from: 'base' }>;
-
 /**
  * A run's recorded executable source.
  *
@@ -770,6 +757,11 @@ export const workflowSourceMetadataSchema = z.object({
    * adopted lanes, and on children of a parent without base-branch definitions.
    */
   definitions: runDefinitionsSchema.optional(),
+  /**
+   * Absent on a run that reads its settings from its working directory: an in-place run, one
+   * of a folder project, and one prepared before settings were captured.
+   */
+  pack_settings: runPackSettingsSchema.optional(),
 });
 
 export type WorkflowSourceMetadata = z.infer<typeof workflowSourceMetadataSchema>;

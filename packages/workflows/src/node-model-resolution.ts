@@ -1,5 +1,6 @@
 import { UserAiPrefsError } from './base-ai-profile';
-import { NoDefaultProviderError } from '@archon/provider-contract';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { isEffortRung, NoDefaultProviderError } from '@archon/provider-contract';
 /**
  * Which provider and model a node will actually run on — and where each value came from.
  *
@@ -57,6 +58,8 @@ export interface NodeModelResolution {
   tier: TierName | undefined;
   /** Set when the node's `model:` resolved through a tier or `@alias` preset. */
   preset: ModelAliasPreset | undefined;
+  /** The tier or `@alias` ref `preset` came from, so a report can name the binding. */
+  presetRef: string | undefined;
   providerOrigin: ResolutionOrigin;
   modelOrigin: ResolutionOrigin;
   effortOrigin: ResolutionOrigin;
@@ -74,6 +77,8 @@ export interface WorkflowModelScope {
   provider: string | undefined;
   model: string | undefined;
   preset: ModelAliasPreset | undefined;
+  /** The tier or `@alias` ref `preset` came from. */
+  presetRef: string | undefined;
   tier: TierName | undefined;
   /** Workflow-level `effort:`, still read as a per-node fallback. */
   effort: EffortLevel | undefined;
@@ -168,7 +173,7 @@ export function resolveNodeModel(
   aiProfile?: ResolvedAiProfile
 ): NodeModelResolution {
   const resolved = resolveNodeModelScope(node, scope, assistantModels, aiProfile);
-  if (resolved.provider === undefined) throw new NoDefaultProviderError();
+  if (resolved.provider === undefined) throw new NoDefaultProviderError(getArchonConfigPath());
   return { ...resolved, provider: resolved.provider };
 }
 
@@ -195,7 +200,9 @@ export function resolveNodeModelScope(
   // A node that names no model of its own and runs on the workflow's provider inherits
   // the workflow's preset and tier as well as its model.
   const inheritsWorkflowModel = !nodeModel && choice.provider === scope.provider;
-  const preset = choice.preset ?? (inheritsWorkflowModel ? scope.preset : undefined);
+  const inherited = !choice.preset && inheritsWorkflowModel;
+  const preset = inherited ? scope.preset : choice.preset;
+  const presetRef = inherited ? scope.presetRef : choice.presetRef;
   const { effort, declaredEffort, effortOrigin } = resolveEffort(node, scope, preset);
   return {
     provider: choice.provider,
@@ -204,6 +211,7 @@ export function resolveNodeModelScope(
     declaredEffort,
     tier: choice.tier ?? resolveTier(nodeModel, inheritsWorkflowModel, scope),
     preset,
+    presetRef,
     providerOrigin: choice.providerOrigin,
     modelOrigin: choice.modelOrigin,
     effortOrigin,
@@ -221,6 +229,7 @@ interface ModelChoice extends ProviderChoice {
   model: string | undefined;
   modelOrigin: ResolutionOrigin;
   preset?: ModelAliasPreset;
+  presetRef?: string;
   tier?: TierName;
   providerConflict?: NodeModelResolution['providerConflict'];
 }
@@ -246,6 +255,7 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
+    presetRef: nodeModel,
     ...providerConflict(conflictingProvider(node), preset, nodeModel),
   };
 }
@@ -309,6 +319,7 @@ function installModelChoice(
     model: resolved.model,
     modelOrigin: 'assistant config',
     preset: resolved.preset,
+    presetRef: model,
     ...(isTierName(model) ? { tier: model } : {}),
   };
 }
@@ -365,6 +376,7 @@ export function loopGroupBodyModelScope(
     provider: group.provider,
     model: group.model,
     preset: group.preset,
+    presetRef: group.presetRef,
     tier: group.tier,
     providerOrigin: group.providerOrigin,
   };
@@ -404,6 +416,7 @@ export function resolveWorkflowModelScope(
     provider: choice.provider,
     model: choice.model,
     preset: choice.preset,
+    presetRef: choice.presetRef,
     tier: workflowModel && isTierName(workflowModel) ? workflowModel : choice.tier,
     effort: workflow.effort,
     providerOrigin: choice.providerOrigin,
@@ -419,7 +432,13 @@ function workflowModelChoice(
 ): ProviderChoice & Partial<ModelChoice> {
   const spec = aiProfile ? resolveModelSpec(aiProfile, workflowModel) : { literal: workflowModel };
   if (isLiteralSpec(spec)) return { ...declared, model: spec.literal };
-  return { provider: spec.provider, providerOrigin: 'model ref', model: spec.model, preset: spec };
+  return {
+    provider: spec.provider,
+    providerOrigin: 'model ref',
+    model: spec.model,
+    preset: spec,
+    presetRef: workflowModel,
+  };
 }
 
 /**
@@ -436,4 +455,15 @@ export function assistantModelDefaults(config: {
     if (typeof model === 'string') models[provider] = model;
   }
   return models;
+}
+
+/**
+ * `assistants.<provider>.modelReasoningEffort`: the effort a node runs at when nothing else
+ * sets one. Run preflight judges the same fallback the executor reports.
+ */
+export function assistantEffort(
+  assistantConfig: Record<string, unknown> | undefined
+): EffortLevel | undefined {
+  const effort = assistantConfig?.modelReasoningEffort;
+  return isEffortRung(effort) ? effort : undefined;
 }

@@ -3,34 +3,49 @@
  * (`./run-target`). Each is the implementation of its declaration in
  * `./operator-declarations`, and maps the outcome of the one engine operation that carries
  * its lifecycle rules; none restates them. Resume also continues the run it admitted through
- * the surface's `continueRun`, and restart (`./run-restart-operation`) writes a start the
- * surface starts. The operator table (`./operator-operations`) holds them, and
- * every surface reaches them through it.
+ * the surface's `continueRun`, restart (`./run-restart-operation`) and start
+ * (`./run-start-operation`) write a start the surface starts, and end-turn (`./end-turn`)
+ * records a request the run's owner reads. The operator table (`./operator-operations`) holds
+ * them, and every surface reaches them through it.
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   isResumableRunStatus,
   workflowRunStatusSchema,
 } from '@archon/workflows/schemas/run-status';
+import {
+  readOpenRestarts,
+  reportedOpenRestartSchema,
+  type ReportedOpenRestart,
+} from '@archon/workflows/schemas/start-acceptance';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
+import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { runEndTurnEntries } from './end-turn';
+import { runReleaseContainerEntries } from './run-release-container-operation';
 import { runRestartEntries } from './run-restart-operation';
+import { runStartEntries } from './run-start-operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   RunActionForbiddenError,
+  UserLookupFailedError,
   type RunActor,
+  type UserLookupBatchOutcome,
 } from './run-authorization';
 import {
   resumeStateRefusal,
+  runResumeStateRefusals,
   runResumeStateRefusalSchema,
   type RunContinuation,
 } from './run-resume-refusal';
 import {
   resolveRunTarget,
-  runTargetRefusalKinds,
+  runTargetRefusals,
   runTargetRefusalSchemas,
   runTargetSchema,
   type RunTargetDeps,
@@ -54,6 +69,8 @@ export type RunCancelDeps = RunTargetDeps & {
 };
 
 export type RunOperationDeps = RunTargetDeps & {
+  /** What abandon reads to name a restart it leaves alone. */
+  runTargets: { store: Pick<IWorkflowStore, 'openRestarts'> };
   operations: Pick<
     WorkflowOperations,
     'cancelWorkflow' | 'abandonWorkflow' | 'pauseWorkflow' | 'resumeWorkflow'
@@ -79,22 +96,61 @@ interface Acted<Done, Refused> {
   refused: { runId: string; refusal: Refused }[];
 }
 
-/**
- * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest, so with `all` every run is attempted.
- */
-async function actOnEach<Done, Refused>(
+type InterruptedBatchRefusal = Extract<UserLookupBatchOutcome, { outcome: 'refused' }>['refusal'];
+
+function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): string {
+  const message = ['Archon could not verify the caller for every run.'];
+  const applied = outcomes.flatMap(o => (o.outcome === 'applied' ? [o.runId] : []));
+  if (applied.length > 0) message.push(`The operation already applied to: ${applied.join(', ')}.`);
+  for (const o of outcomes)
+    if (o.outcome === 'refused')
+      message.push(`Run ${o.runId} was refused (${o.refusal.code}): ${o.refusal.message}`);
+  message.push('Check the database with `archon doctor` and review outcomes before retrying.');
+  return message.join(' ');
+}
+
+/** Act on each run in start order; a failed lookup stops the batch with one outcome per run. */
+async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  for (const run of runs) {
-    const outcome = await act(run);
+  const outcomes: UserLookupBatchOutcome[] = [];
+  for (const [index, run] of runs.entries()) {
+    let outcome: RunOutcome<Done, Refused>;
+    try {
+      outcome = await act(run);
+    } catch (error) {
+      if (!(error instanceof UserLookupFailedError) || outcomes.length === 0) throw error;
+      const interrupted: UserLookupBatchOutcome[] = [
+        ...outcomes,
+        ...runs.slice(index).map(({ id }) => ({ runId: id, outcome: 'not_attempted' as const })),
+      ];
+      throw new UserLookupFailedError(
+        toError(error.cause),
+        interruptedBatchMessage(interrupted),
+        interrupted
+      );
+    }
     if (outcome.ok) acted.done.push(outcome.run);
     else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+    outcomes.push(
+      outcome.ok
+        ? { runId: run.id, outcome: 'applied', result: outcome.run }
+        : { runId: run.id, outcome: 'refused', refusal: outcome.refusal }
+    );
   }
   return acted;
 }
+
+/** What cancel, abandon, pause and resume declare for `some_refused`. */
+const someRefusedRefusals = {
+  some_refused: {
+    kind: 'conflict',
+    meaning:
+      'With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.',
+  },
+} as const;
 
 /** The message of a `some_refused` refusal: what was done, then why each other run was not. */
 function someRefusedMessage(
@@ -143,9 +199,9 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 
 /**
  * A run cancel stopped. `stop` is how: `pending`, recorded `cancelled` before its workflow
- * started, so no process was stopped; `cooperative`, its executor stops at its next status
- * check; `stopped`, its live owner process `pid` was stopped before the run was recorded
- * `cancelled`.
+ * started, so no process was stopped; `stopping`, its executor stops at its next status check
+ * and records `cancelled` itself, the run keeping its status with its stop request until then;
+ * `stopped`, its live owner process `pid` was stopped before the run was recorded `cancelled`.
  */
 const runCancelledFields = {
   runId: z.string(),
@@ -154,7 +210,12 @@ const runCancelledFields = {
 };
 export const runCancelledSchema = z.discriminatedUnion('stop', [
   z.object({ ...runCancelledFields, stop: z.literal('pending') }),
-  z.object({ ...runCancelledFields, stop: z.literal('cooperative') }),
+  z.object({
+    ...runCancelledFields,
+    stop: z.literal('stopping'),
+    /** Sub-runs the cancel could not stop or cancel; they may keep running. */
+    cascadeFailures: z.number().optional(),
+  }),
   z.object({
     ...runCancelledFields,
     stop: z.literal('stopped'),
@@ -170,7 +231,6 @@ export type RunCancelled = z.infer<typeof runCancelledSchema>;
 export const runCancelRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runCancelRunRefusalSchema.options,
-  /** With `all`, some runs were cancelled and some refused; `cancelled` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -184,22 +244,30 @@ export type RunCancelRefusal = z.infer<typeof runCancelRefusalSchema>;
 export const runCancelRefusals = refusalSet({
   name: 'RunCancelRefusal',
   schema: runCancelRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    starting: 'conflict',
-    no_owner_answered: 'conflict',
-    not_stopped: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not cancel the run',
-    conflict:
-      'A run is not pending or running, is starting, has no owner that answered or could be stopped, or the item names no one run to cancel',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'The run has already ended, so there is nothing to cancel. Abandon a failed run to discard it.',
+    },
+    starting: {
+      kind: 'conflict',
+      meaning:
+        'The run has not started its work, but a process is starting it, or it started during the cancel. Cancel it again once it runs.',
+    },
+    no_owner_answered: {
+      kind: 'conflict',
+      meaning:
+        'No process on this host answered for the run, so it was not changed. Once its process is known to be gone, abandon the run.',
+    },
+    not_stopped: {
+      kind: 'conflict',
+      meaning:
+        "A process of the run or of a sub-run, or the run's container, could not be confirmed stopped, so the run is not recorded cancelled. Its process may already have been stopped. The message says what to do; next is abandon when that is the step once its process is gone.",
+    },
+    ...someRefusedRefusals,
   },
 });
 
@@ -212,12 +280,15 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
     workflowName: run.workflow_name,
     cleanupWarnings: result.cleanupWarnings ?? [],
   };
-  if (result.kind !== 'stopped') return { ...base, stop: result.kind };
+  if (result.kind === 'pending') return { ...base, stop: 'pending' };
+  const cascadeFailures =
+    result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {};
+  if (result.kind === 'stopping') return { ...base, stop: 'stopping', ...cascadeFailures };
   return {
     ...base,
     stop: 'stopped',
     pid: result.pid,
-    ...(result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {}),
+    ...cascadeFailures,
     ...(result.blockedParentRunId ? { blockedParentRunId: result.blockedParentRunId } : {}),
   };
 }
@@ -230,14 +301,6 @@ async function cancelOne(
 ): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
   try {
     const result = await deps.operations.cancelWorkflow(run.id, actor);
-    if (result.kind === 'cooperative' && !result.cancelled)
-      return {
-        ok: false,
-        refusal: {
-          code: 'not_running',
-          message: `Run ${run.id} finished before cancel; nothing to cancel.`,
-        },
-      };
     return { ok: true, run: cancelled(run, result) };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
@@ -256,7 +319,7 @@ export const runCancelResultSchema = z.object({
 });
 
 /**
- * Cancel a pending or running run, or an item's: its one pending or running run, or with
+ * Cancel a run that has not ended, or an item's: its one pending or running run, or with
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */
@@ -332,7 +395,12 @@ export const runAbandonedSchema = z.object({
   cascadeFailures: z.number().optional(),
   /** The paused parent run that was blocked on this sub-run; it stays paused. */
   blockedParentRunId: z.string().optional(),
-  /** The command that starts the run again from its record, without its completed nodes. */
+  /** The run's restart that waits or runs now; abandon left it alone. */
+  openRestart: reportedOpenRestartSchema.optional(),
+  /**
+   * The command that starts the run again from its record, without its completed nodes. Absent
+   * while `openRestart` is set: restarting would only answer with that one.
+   */
   restartCommand: z.string().optional(),
 });
 export type RunAbandoned = z.infer<typeof runAbandonedSchema>;
@@ -340,7 +408,6 @@ export type RunAbandoned = z.infer<typeof runAbandonedSchema>;
 export const runAbandonRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runAbandonRunRefusalSchema.options,
-  /** With `all`, some runs were abandoned and some refused; `abandoned` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -354,28 +421,29 @@ export type RunAbandonRefusal = z.infer<typeof runAbandonRefusalSchema>;
 export const runAbandonRefusals = refusalSet({
   name: 'RunAbandonRefusal',
   schema: runAbandonRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    not_stopped: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not abandon the run',
-    conflict:
-      'A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'The run is completed, or cancelled with no worktree left to release, or its status changed during the abandon. Read its current status.',
+    },
+    not_stopped: {
+      kind: 'conflict',
+      meaning:
+        'A process may still execute the run or a sub-run and could not be stopped from here, so the run was not abandoned. The message says what to do first.',
+    },
+    ...someRefusedRefusals,
   },
 });
 
 function abandoned(
   run: WorkflowRun,
-  result: Awaited<ReturnType<WorkflowOperations['abandonWorkflow']>>
+  result: Awaited<ReturnType<WorkflowOperations['abandonWorkflow']>>,
+  openRestart: ReportedOpenRestart | undefined
 ): RunAbandoned {
-  const restartCommand = restartCommandFor(run);
+  const restartCommand = openRestart === undefined ? restartCommandFor(run) : undefined;
   return {
     runId: run.id,
     workflowName: run.workflow_name,
@@ -385,6 +453,7 @@ function abandoned(
     cleanupWarnings: result.cleanupWarnings ?? [],
     ...(result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {}),
     ...(result.blockedParentRunId ? { blockedParentRunId: result.blockedParentRunId } : {}),
+    ...(openRestart ? { openRestart } : {}),
     ...(restartCommand ? { restartCommand } : {}),
   };
 }
@@ -393,10 +462,12 @@ function abandoned(
 async function abandonOne(
   deps: RunOperationDeps,
   run: WorkflowRun,
-  actor: RunActor
+  actor: RunActor,
+  openRestart: ReportedOpenRestart | undefined
 ): Promise<RunOutcome<RunAbandoned, RunAbandonRunRefusal>> {
   try {
-    return { ok: true, run: abandoned(run, await deps.operations.abandonWorkflow(run.id, actor)) };
+    const result = await deps.operations.abandonWorkflow(run.id, actor);
+    return { ok: true, run: abandoned(run, result, openRestart) };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
       return { ok: false, refusal: notPermittedRefusal(error) };
@@ -413,7 +484,7 @@ export const runAbandonResultSchema = z.object({
 /**
  * Abandon a run: stop its live owner, record it `cancelled`, and release its worktrees. By
  * id it takes a pending, running, paused or failed run, or retries the worktree release of a
- * cancelled one; by item, the item's one pending, running or paused run, or with `all` each of
+ * cancelled one whose worktree is not yet released; by item, the item's one pending, running or paused run, or with `all` each of
  * them, in start order. A failed run or a cleanup retry is abandoned by id: counting them
  * would make almost every item with history ambiguous. With `all`, every run is attempted,
  * and any refusal refuses the operation as `some_refused`.
@@ -444,7 +515,13 @@ const runAbandon = operation(operatorDeclarations.runAbandon, {
       takesAll: true,
     });
     if (!target.ok) return runAbandonRefusals.refuse(target.refusal);
-    const acted = await actOnEach(target.runs, run => abandonOne(deps, run, actor));
+    // Read before anything is abandoned, so a failed read leaves every run as it was. A queued
+    // restart can start in between; its withdraw is then refused with that reason.
+    const runIds = target.runs.map(({ id }) => id);
+    const restarts = await readOpenRestarts(deps.runTargets.store, runIds);
+    const acted = await actOnEach(target.runs, run =>
+      abandonOne(deps, run, actor, restarts.get(run.id))
+    );
     if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
     if (!('all' in input && input.all === true))
       return runAbandonRefusals.refuse(acted.refused[0].refusal);
@@ -485,7 +562,6 @@ export type RunPauseRequested = z.infer<typeof runPauseRequestedSchema>;
 export const runPauseRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runPauseRunRefusalSchema.options,
-  /** With `all`, some runs' pauses were requested and some refused; `requested` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -499,22 +575,30 @@ export type RunPauseRefusal = z.infer<typeof runPauseRefusalSchema>;
 export const runPauseRefusals = refusalSet({
   name: 'RunPauseRefusal',
   schema: runPauseRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    sub_run: 'conflict',
-    no_owner_answered: 'conflict',
-    owner_unreachable: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not pause the run',
-    conflict:
-      'A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'Only a running run can be paused, and this one is not running. The message says where it stands.',
+    },
+    sub_run: {
+      kind: 'conflict',
+      meaning:
+        'The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.',
+    },
+    no_owner_answered: {
+      kind: 'conflict',
+      meaning:
+        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.',
+    },
+    owner_unreachable: {
+      kind: 'conflict',
+      meaning:
+        "The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.",
+    },
+    ...someRefusedRefusals,
   },
 });
 
@@ -550,9 +634,9 @@ export const runPauseResultSchema = z.object({
 });
 
 /**
- * Ask the executor that owns a running run to pause it at its next node boundary, or an
- * item's: its one running run, or with `all` each of them, in start order. Only the request
- * is recorded; the executor moves the run to `paused` itself.
+ * Ask the executor that owns a running run to pause it before its next node, loop round or
+ * list item, or an item's: its one running run, or with `all` each of them, in start order.
+ * Only the request is recorded; the executor moves the run to `paused` itself.
  */
 const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,
@@ -613,7 +697,6 @@ export type RunResumed = z.infer<typeof runResumedSchema>;
 export const runResumeRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runResumeRunRefusalSchema.options,
-  /** With `all`, some runs were resumed and some refused; `resumed` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -627,33 +710,11 @@ export type RunResumeRefusal = z.infer<typeof runResumeRefusalSchema>;
 export const runResumeRefusals = refusalSet({
   name: 'RunResumeRefusal',
   schema: runResumeRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_resumable: 'conflict',
-    awaiting_answer: 'conflict',
-    live_owner: 'conflict',
-    owner_unreachable: 'conflict',
-    already_continuing: 'conflict',
-    resource_busy: 'conflict',
-    item_held: 'conflict',
-    checkout_held: 'conflict',
-    run_limit_full: 'conflict',
-    held: 'conflict',
-    run_files_retired: 'conflict',
-    checkout_released: 'conflict',
-    checkout_missing: 'conflict',
-    outcome_unknown: 'conflict',
-    not_continuable_here: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not resume the run',
-    conflict:
-      "The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume",
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    ...runResumeStateRefusals,
+    ...someRefusedRefusals,
   },
 });
 
@@ -722,7 +783,7 @@ const runResume = operation(operatorDeclarations.runResume, {
       'run_files_retired',
       'checkout_released',
       'checkout_missing',
-      'outcome_unknown',
+      'source_unavailable',
       'not_continuable_here',
       'some_refused',
     ],
@@ -754,4 +815,7 @@ export const runOperationEntries = {
   runPause,
   runResume,
   ...runRestartEntries,
+  ...runStartEntries,
+  ...runEndTurnEntries,
+  ...runReleaseContainerEntries,
 } as const;

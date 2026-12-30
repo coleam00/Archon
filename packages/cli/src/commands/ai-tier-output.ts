@@ -27,15 +27,19 @@ export function buildTierRows(
   });
 }
 
+/** The listing's header: the install's default assistant and yours, or how to set one. */
+function tierListHeader(install: string | undefined, yours: string | undefined): string {
+  if (!install && !yours)
+    return 'Model tiers (no default assistant; set one with: archon ai default <provider>):';
+  return `Model tiers (default assistant: ${install ?? 'none'}${yours ? `; yours: ${yours}` : ''}):`;
+}
+
 export function printTierList(
   defaultAssistant: string | undefined,
   userDefaultAssistant: string | undefined,
   rows: ReturnType<typeof buildTierRows>
 ): void {
-  const assistantSuffix = userDefaultAssistant
-    ? `${defaultAssistant}; yours: ${userDefaultAssistant}`
-    : defaultAssistant;
-  console.log(`Model tiers (default assistant: ${assistantSuffix}):`);
+  console.log(tierListHeader(defaultAssistant, userDefaultAssistant));
   for (const r of rows) {
     const label = r.tier.padEnd(7);
     if (r.user) {

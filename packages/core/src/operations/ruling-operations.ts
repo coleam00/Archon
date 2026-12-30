@@ -23,12 +23,12 @@ import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
-  resolveItemProject,
+  projectTargetRefusals,
+  resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -51,12 +51,9 @@ export const rulingRecordRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may record a ruling',
-    unknown: 'No project matches the target',
-    invalid:
-      'The project name is shared by several projects, or the input is not a project, an item and non-blank text',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
   },
 });
 
@@ -64,23 +61,21 @@ export const rulingWithdrawRefusals = refusalSet({
   name: 'RulingWithdrawRefusal',
   schema: z.discriminatedUnion('code', [
     notPermittedRefusalSchema,
-    /** No ruling has the id; a withdrawal's own record is not a ruling either. */
+    /** A withdrawal's own record is not a ruling. */
     z.object({ code: z.literal('unknown_ruling'), message: z.string() }),
-    /** The ruling was already withdrawn; a withdrawal happens once. */
     z.object({ code: z.literal('already_withdrawn'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    unknown_ruling: 'unknown',
-    already_withdrawn: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may withdraw a ruling',
-    unknown: 'No ruling has the id',
-    conflict: 'The ruling was already withdrawn',
-    invalid: 'The input is not a ruling id',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_ruling: {
+      kind: 'unknown',
+      meaning: 'No ruling has this id.',
+    },
+    already_withdrawn: {
+      kind: 'conflict',
+      meaning: 'The ruling was already withdrawn.',
+    },
   },
 });
 
@@ -92,8 +87,9 @@ export const rulingWithdrawRefusals = refusalSet({
  * binding input (`{item: answers}`) runs on them, unless its trigger file changes first,
  * which rebuilds it from the item as it then stands. A stage that reads the item live
  * (`item()` in `archon:script`) sees the change. A queued start is stopped with
- * `archon trigger withdraw <requestId>`. Nothing withdraws an unprepared one: a hold on the
- * item (`archon hold set --project --item`) keeps it from starting.
+ * `archon trigger withdraw --request <requestId>`, an unprepared one with its `receiptId` and
+ * `--binding <bindingId>`; a hold on the item (`archon hold set --project --item`) only keeps it
+ * from starting meanwhile.
  */
 export const unreachedStartSchema = z.discriminatedUnion('phase', [
   z.object({
@@ -180,7 +176,7 @@ const rulingRecord = operation(operatorDeclarations.rulingRecord, {
   refusals: { set: rulingRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
     const { store } = deps.rulings;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return rulingRecordRefusals.refuse(project.refusal);
     const written = await store.recordItemRuling({
       projectKey: project.project.key,

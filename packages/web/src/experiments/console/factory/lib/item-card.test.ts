@@ -235,6 +235,22 @@ describe('which runs are read, and as which workflow', () => {
   });
 });
 
+describe('pull request', () => {
+  test("takes its number from its run's forge answer, whose URL is masked for display", () => {
+    const pr = cardProgress(byKey('111'), PACK, allRead(), null).pr;
+    if (pr === null || pr.run === null) throw new Error('#111 names its change from a run');
+    expect(pr.number).toBeNull();
+    const forge: ForgeSubjects = {
+      issues: [],
+      changes: [{ run: pr.run, url: `${pr.url}?***`, merged: false, mergedAt: null, number: 112 }],
+    };
+    expect(cardProgress(byKey('111'), PACK, { ...allRead(), forge }, null).pr).toEqual({
+      ...pr,
+      number: 112,
+    });
+  });
+});
+
 describe('title', () => {
   const forge = (title: string | null): ForgeSubjects => ({
     issues: [{ number: 111, title, state: 'closed', url: null, pending: false }],

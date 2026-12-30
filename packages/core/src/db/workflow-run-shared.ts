@@ -3,6 +3,8 @@
  * directly; the `./workflows` entry does not re-export them.
  */
 import { createLogger } from '@archon/paths';
+import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
@@ -86,6 +88,15 @@ function checkoutRelease(): string {
 }
 
 /**
+ * What `lockRunCheckout` returns when the dialect locks rows (PostgreSQL): the stored raw
+ * `metadata` of the run row it just locked. A caller that writes the run's metadata through
+ * `mergeMetadata` passes this as its `prior`, so `mergeMetadata` reuses this SELECT instead
+ * of running its own FOR UPDATE (one statement, kept out of the admission-lock envelope).
+ * `undefined` on SQLite, where no row lock runs; `mergeMetadata` then reads its own prior.
+ */
+export type LockedRunCheckout = { readonly metadata: unknown } | undefined;
+
+/**
  * Lock run `id`'s row, then the worktree records of the checkout it starts from (its path,
  * or `fallbackPath` for a run created without one), so a start onto the checkout and the
  * removal claim are ordered. Removal's claim is one UPDATE of a record row: it waits for
@@ -102,10 +113,13 @@ export async function lockRunCheckout(
   query: TransactionQuery,
   id: string,
   fallbackPath: string | null = null
-): Promise<void> {
+): Promise<LockedRunCheckout> {
   const lock = getDialect().rowLock();
-  if (!lock) return;
-  await query(`SELECT id FROM remote_agent_workflow_runs WHERE id = $1${lock}`, [id]);
+  if (!lock) return undefined;
+  const { rows } = await query<{ metadata: unknown }>(
+    `SELECT id, metadata FROM remote_agent_workflow_runs WHERE id = $1${lock}`,
+    [id]
+  );
   await query(
     `SELECT e.id FROM remote_agent_isolation_environments e
        JOIN remote_agent_workflow_runs r ON r.id = $1
@@ -115,6 +129,7 @@ export async function lockRunCheckout(
       ORDER BY e.id${getDialect().rowLock('e')}`,
     [id, fallbackPath]
   );
+  return rows[0] ? { metadata: rows[0].metadata } : undefined;
 }
 
 /**
@@ -155,6 +170,25 @@ export async function checkoutRefusal(
   );
 }
 
+/**
+ * When a run ended, however long ago it started: how old it is for the old-run sweep
+ * (`runDeleteOld`) and run-file retention, and what the ended-run list's window is about.
+ * Every terminal write records `completed_at` and a resume clears it, so an ended run's
+ * `completed_at` is never before its latest start; a row with none (one that has not ended, or
+ * an older writer's) is measured from its latest start, the later of `started_at` and
+ * `active_phase_started_at`. A CASE rather than GREATEST or SQLite's scalar MAX: both dialects
+ * accept it, and a NULL `active_phase_started_at` falls to `started_at`. The file store's
+ * `endedAt` states the same rule in TypeScript; the store conformance case 'cleanup ages %s runs
+ * by when they ended, and older writers by their latest start' holds the two together on SQLite,
+ * PostgreSQL and the file store. `idx_workflow_runs_ended_failed` and `_ended_named` index this
+ * expression, so it cannot change without them (sqlite-migrations.test.ts).
+ */
+export function runEndedAt(alias?: string): string {
+  const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);
+  const [resumed, started] = [column('active_phase_started_at'), column('started_at')];
+  return `COALESCE(${column('completed_at')}, CASE WHEN ${resumed} > ${started} THEN ${resumed} ELSE ${started} END)`;
+}
+
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */
 export function jsonIntExtract(col: string, path: string): string {
   return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;
@@ -168,4 +202,40 @@ export function validJson(column: string, expr: string): string {
   return getDatabaseType() === 'postgresql'
     ? expr
     : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
+}
+
+/** Refuse serialization loss of launch policy or child provenance. */
+export function serializeRunMetadata(metadata: Record<string, unknown> | undefined): string {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(metadata ?? {});
+  } catch (serializeError) {
+    const err = serializeError as Error;
+
+    // Losing launch policy or child provenance changes execution or checkout release safety.
+    if (
+      metadata &&
+      ('github_context' in metadata ||
+        RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
+        SUBRUN_METADATA_KEYS.parentNodeId in metadata)
+    ) {
+      getLog().error(
+        { err, metadataKeys: Object.keys(metadata) },
+        'db.workflow_run_metadata_serialize_failed'
+      );
+      throw new Error(
+        `Failed to serialize workflow metadata: ${err.message}. ` +
+          'Metadata contains required workflow context, AI configuration or child provenance.'
+      );
+    }
+
+    // Non-critical metadata: fall back to empty object and log warning
+    getLog().warn(
+      { err, metadataKeys: metadata ? Object.keys(metadata) : [] },
+      'db.workflow_run_metadata_serialize_fallback'
+    );
+    return '{}';
+  }
+  if (!json?.startsWith('{')) throw new Error('Workflow metadata must serialize to an object');
+  return json;
 }

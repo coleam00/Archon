@@ -78,8 +78,8 @@ describe('Windows path spelling of a registered checkout', () => {
         registered.codebaseId
       );
       expect(await store.findCodebaseByPathPrefix(`${checkout}-staging`)).toBeNull();
-      expect(await store.listCodebases()).toMatchObject([{ default_cwd: stored }]);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toMatchObject([{ default_cwd: stored }]);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 });

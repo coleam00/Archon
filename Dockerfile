@@ -17,7 +17,8 @@ RUN find packages -mindepth 2 -maxdepth 2 ! -name package.json -exec rm -r {} +
 
 # Package source for the production image. Each exclusion is deliberate; rm
 # without -f fails the build if an excluded package is renamed or removed.
-#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml)
+#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml);
+#                the production image copies its content alone, for `archon docs`
 #   web        - ships only as the pre-built dist from the web-build stage
 #   chat-slack - ships as a verified release binary in image-plugins;
 #                the server never imports its source
@@ -94,6 +95,8 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     gnupg \
     gosu \
+    # PID 1: reaps the orphans of cancelled runs, which would stay zombies otherwise
+    tini \
     postgresql-client \
     # ripgrep + jq: expected by Claude Code / Codex agents (rg is their default
     # code-search tool; jq powers JSON handling in bash workflow nodes) — see #1836
@@ -144,6 +147,11 @@ ENV HOME=/home/appuser
 # and names the image update instead. Only a label: the home is chosen by ARCHON_DOCKER.
 ENV ARCHON_INSTALL_KIND=docker
 
+# Without login the server defaults to loopback; a container must listen on its own interface
+# to be reached through a published port or a proxy container. The compose port mapping
+# decides what the host exposes.
+ENV HOST=0.0.0.0
+
 # Create non-root user for running Claude Code
 # Claude Code refuses to run with --dangerously-skip-permissions as root for security
 # /app is still empty here (only WORKDIR created it) — non-recursive chown suffices.
@@ -183,6 +191,8 @@ COPY --from=web-build --chown=appuser:appuser /app/packages/web/dist/ ./packages
 # Copy config, migrations, and bundled defaults
 COPY --chown=appuser:appuser .archon/ ./.archon/
 COPY --chown=appuser:appuser migrations/ ./migrations/
+# packages/cli/src/docs/bundled-docs.ts reads the docs pages `archon docs` serves
+COPY --chown=appuser:appuser packages/docs-web/src/content/ ./packages/docs-web/src/content/
 # packages/cli/src/bundled-skill.ts imports the archon-cli skill files as text
 COPY --chown=appuser:appuser .claude/skills/archon-cli/ ./.claude/skills/archon-cli/
 COPY --chown=appuser:appuser tsconfig*.json ./
@@ -209,4 +219,4 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
 # Default port (matches .env.example PORT=3000)
 EXPOSE 3000
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]

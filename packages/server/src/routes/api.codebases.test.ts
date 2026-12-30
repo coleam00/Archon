@@ -18,7 +18,6 @@ import {
   toRepoPath,
   toBranchName,
   toWorktreePath,
-  findRepoRoot as realFindRepoRoot,
   isWorktreeRegistered as realIsWorktreeRegistered,
   removeWorktree as realRemoveWorktree,
   worktreeRemovalBlocker as realWorktreeRemovalBlocker,
@@ -56,7 +55,6 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 const workspacesRoot = join(tmpdir(), '.archon', 'workspaces');
 const insidePath = isPathInside;
 const canonicalForReal = canonicalPath;
-const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
 const BaseBranchNotFoundError = ConfiguredBaseBranchNotFoundError;
 const readRealRemovalBlocker = realWorktreeRemovalBlocker;
@@ -105,7 +103,7 @@ const mockRenameCodebase = mock(async (_id: string, _name: string) => ({
 class CodebaseNotFoundError extends Error {}
 class CodebaseNameTakenError extends Error {}
 class CodebaseStorageIdentityChangeError extends Error {}
-const mockCloneRepository = mock(async (_url: string) => ({
+const mockCloneRepository = mock(async (_url: string, _options?: unknown) => ({
   codebaseId: 'clone-uuid-1',
   alreadyExisted: false,
 }));
@@ -158,10 +156,12 @@ const mockInspectBaseBranch = mock(
   })
 );
 // Registration of a local path runs the real one rule in core and records
-// which register function it reached.
+// which register function it reached; a clone records its URL and options.
 const realClone = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
   ...realClone,
+  cloneRepository: (_codebases: unknown, url: string, options: unknown) =>
+    mockCloneRepository(url, options),
   registerRepository: (_codebases: unknown, path: string, options: unknown) =>
     mockRegisterRepository(path, options),
   registerFolder: (_codebases: unknown, path: string, name: unknown, options: unknown) =>
@@ -188,9 +188,6 @@ mock.module('@archon/core', () => ({
   loadConfig: mock(async () => ({})),
   ProjectRegistrationError,
   inspectProjectBaseBranch: mockInspectBaseBranch,
-  cloneRepository: mockCloneRepository,
-  registerRepository: mockRegisterRepository,
-  registerFolder: mockRegisterFolder,
   ConversationNotFoundError: class ConversationNotFoundError extends Error {
     constructor(id: string) {
       super(`Conversation not found: ${id}`);
@@ -198,7 +195,7 @@ mock.module('@archon/core', () => ({
     }
   },
   getArchonWorkspacesPath: () => workspacesRoot,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   createLogger: () => ({
     fatal: mock(() => undefined),
@@ -246,6 +243,10 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mockRemoveWorktree,
   isWorktreeRegistered: mockIsWorktreeRegistered,
@@ -259,7 +260,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
@@ -283,8 +283,12 @@ const realItems = await import('@archon/core/db/items');
 mock.module('@archon/core/db/items', () => ({ ...realItems, listItemPacks: mockListItemPacks }));
 
 /** Rows as the list returns them when no project has an item on a pack stage. */
-const listed = <T extends object>(rows: T[]): (T & { item_packs: string[] })[] =>
-  rows.map(row => ({ ...row, item_packs: [] }));
+/** The API rows of stored ones: the storage identity stays out of them. */
+const listed = <T extends { storage_key: string | null; commands: unknown }>(rows: T[]) =>
+  rows.map(({ storage_key: _storageKey, commands: _commands, ...row }) => ({
+    ...row,
+    item_packs: [],
+  }));
 
 mock.module('@archon/core/db/codebases', () => ({
   listCodebaseClaims: mockListCodebaseClaims,
@@ -312,6 +316,8 @@ mock.module('@archon/core/db/isolation-env-users', () => ({
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -323,6 +329,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -342,10 +349,6 @@ mock.module('@archon/core/db/messages', () => ({
   listMessages: mock(async () => []),
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 // Import the module under test AFTER all mock.module() calls
 import { registerApiRoutes } from './api';
 import * as registrationIdentity from '@archon/core/services/project-registration-identity';
@@ -360,17 +363,12 @@ const MOCK_CODEBASE = {
   name: 'my-project',
   repository_url: 'https://github.com/user/repo',
   default_cwd: '/home/user/projects/my-project',
+  storage_key: null,
   ai_assistant_type: 'claude',
   kind: 'repo',
   commands: {},
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
-};
-
-const MOCK_CODEBASE_WITH_STRING_COMMANDS = {
-  ...MOCK_CODEBASE,
-  id: 'codebase-uuid-2',
-  commands: '{"plan":{"path":"/cmds/plan.md","description":"Plan"}}',
 };
 
 const MOCK_ENV = {
@@ -404,15 +402,6 @@ function makeApp(dependencies?: Parameters<typeof registerApiRoutes>[5]): OpenAP
   return app;
 }
 
-/** POST /api/codebases with a JSON body; a string is sent as-is. */
-async function post(body: unknown): Promise<Response> {
-  return makeApp().request('/api/codebases', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Tests: GET /api/codebases
 // ---------------------------------------------------------------------------
@@ -429,6 +418,7 @@ describe('GET /api/codebases', () => {
       name,
       repository_url: null,
       default_cwd: `/projects/${id}`,
+      storage_key: null,
     });
     const staged = row('staged', 'acme/staged');
     mockListCodebaseClaims.mockResolvedValueOnce([staged, row('plain', 'acme/plain')]);
@@ -456,7 +446,7 @@ describe('GET /api/codebases', () => {
     ]);
   });
 
-  test('deduplicates GitHub transport spellings and keeps the newest row regardless of order', async () => {
+  test('deduplicates GitHub transport spellings and keeps the owner, the oldest row, regardless of order', async () => {
     // registration-remote.test.ts owns which spellings are one identity; this pins the list's use of it.
     const variants = [
       'https://github.com/user/repo.git/',
@@ -467,13 +457,15 @@ describe('GET /api/codebases', () => {
       id: `variant-${String(index)}`,
       name: 'zebra-project',
       repository_url,
-      updated_at: '2024-01-01T00:00:00.000Z',
-    }));
-    const newest = {
-      ...MOCK_CODEBASE,
-      id: 'newest',
-      name: 'zebra-project',
+      created_at: '2024-02-01T00:00:00.000Z',
       updated_at: '2024-06-01T00:00:00.000Z',
+    }));
+    const owner = {
+      ...MOCK_CODEBASE,
+      id: 'owner',
+      name: 'zebra-project',
+      created_at: '2024-01-01T00:00:00.000Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
     };
     const unrelated = {
       ...MOCK_CODEBASE,
@@ -483,14 +475,14 @@ describe('GET /api/codebases', () => {
     };
     mockListCodebaseClaims.mockImplementationOnce(async () => [
       ...variants.slice(0, 1),
-      newest,
+      owner,
       ...variants.slice(1),
       unrelated,
     ]);
 
     const response = await makeApp().request('/api/codebases');
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(listed([unrelated, newest]));
+    expect(await response.json()).toEqual(listed([unrelated, owner]));
   });
 
   test('keeps URL-bearing folders separate from each other and repository owners', async () => {
@@ -509,26 +501,28 @@ describe('GET /api/codebases', () => {
     expect(await response.json()).toEqual(listed([...folders, repo]));
   });
 
-  test('deduplicates equivalent absolute local paths and retains the newer original row', async () => {
+  test('deduplicates equivalent absolute local paths and keeps the owner, the older row', async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-list-local-'));
     try {
       const older = {
         ...MOCK_CODEBASE,
         id: 'older',
         repository_url: `${root}/segment/../missing.git`,
+        created_at: '2024-01-01T00:00:00.000Z',
         updated_at: '2024-01-01T00:00:00.000Z',
       };
       const newer = {
         ...older,
         id: 'newer',
         repository_url: join(root, 'missing.git'),
+        created_at: '2024-02-01T00:00:00.000Z',
         updated_at: '2024-06-01T00:00:00.000Z',
       };
-      mockListCodebaseClaims.mockResolvedValueOnce([older, newer]);
+      mockListCodebaseClaims.mockResolvedValueOnce([newer, older]);
 
       const response = await makeApp().request('/api/codebases');
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(listed([newer]));
+      expect(await response.json()).toEqual(listed([older]));
     } finally {
       await removeTempTree(root);
     }
@@ -545,6 +539,7 @@ describe('GET /api/codebases', () => {
       ...row,
       name: `broken-${row.id}`,
       default_cwd: 'relative/checkout',
+      storage_key: null,
     }));
     const healthy = { ...MOCK_CODEBASE, id: 'healthy', name: 'healthy' };
     const rows = [...invalid, healthy].sort((a, b) => a.name.localeCompare(b.name));
@@ -585,6 +580,7 @@ describe('GET /api/codebases', () => {
       name: `broken-${id}`,
       repository_url: '../unreadable.git',
       default_cwd: `/projects/${id}`,
+      storage_key: null,
     }));
     const urlLess = ['folder-one', 'folder-two'].map(id => ({
       ...MOCK_CODEBASE,
@@ -596,15 +592,15 @@ describe('GET /api/codebases', () => {
       ...MOCK_CODEBASE,
       id: 'healthy',
       name: 'healthy',
-      updated_at: '2024-06-01T00:00:00.000Z',
+      created_at: '2024-01-01T00:00:00.000Z',
     };
-    const older = {
+    const duplicate = {
       ...healthy,
-      id: 'older',
+      id: 'duplicate',
       repository_url: 'git@github.com:user/repo.git',
-      updated_at: '2024-01-01T00:00:00.000Z',
+      created_at: '2024-02-01T00:00:00.000Z',
     };
-    const rows = [healthy, ...unresolved, older, ...urlLess];
+    const rows = [healthy, ...unresolved, duplicate, ...urlLess];
     mockListCodebaseClaims.mockImplementationOnce(async () => rows);
     const originalError = new Error('local remote access denied');
     const realIdentity = registrationIdentity.remoteIdentity;
@@ -627,17 +623,17 @@ describe('GET /api/codebases', () => {
     }
   });
 
-  test('parses commands when stored as JSON string', async () => {
-    mockListCodebaseClaims.mockImplementationOnce(async () => [MOCK_CODEBASE_WITH_STRING_COMMANDS]);
+  test('neither project route returns the stored commands', async () => {
+    const stored = { ...MOCK_CODEBASE, commands: { plan: { path: 'plan.md', description: '' } } };
+    mockListCodebaseClaims.mockImplementationOnce(async () => [stored]);
+    mockGetCodebase.mockImplementationOnce(async () => stored);
 
     const app = makeApp();
-    const response = await app.request('/api/codebases');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as Array<{ commands: unknown }>;
-    // Should be parsed object, not a string
-    expect(typeof body[0]?.commands).toBe('object');
-    expect(body[0]?.commands).not.toBeNull();
+    const list = await (await app.request('/api/codebases')).json();
+    expect(list).toEqual(listed([stored]));
+    const one = await (await app.request(`/api/codebases/${stored.id}`)).json();
+    expect(one).toMatchObject({ id: stored.id });
+    expect(one).not.toHaveProperty('commands');
   });
 
   test('returns 500 when DB throws', async () => {
@@ -676,20 +672,6 @@ describe('GET /api/codebases/:id', () => {
     expect((await makeApp().request('/api/codebases/unknown-id')).status).toBe(404);
   });
 
-  test('returns empty commands object when JSON is corrupted', async () => {
-    mockGetCodebase.mockImplementationOnce(async () => ({
-      ...MOCK_CODEBASE,
-      commands: '{not valid json',
-    }));
-
-    const app = makeApp();
-    const response = await app.request('/api/codebases/codebase-uuid-1');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { commands: unknown };
-    expect(body.commands).toEqual({});
-  });
-
   test('returns 500 when DB throws', async () => {
     mockGetCodebase.mockImplementationOnce(async () => {
       throw new Error('Connection error');
@@ -705,9 +687,7 @@ test('every response with a project hides the credential in its address', async 
     repository_url: 'https://user:synthetic-secret@git.example/acme/app',
   };
   mockListCodebaseClaims.mockResolvedValueOnce([stored]);
-  mockGetCodebase.mockResolvedValueOnce(stored).mockResolvedValueOnce(stored);
-  mockCloneRepository.mockResolvedValueOnce({ codebaseId: stored.id, alreadyExisted: false });
-  mockRenameCodebase.mockResolvedValueOnce(stored);
+  mockGetCodebase.mockResolvedValueOnce(stored);
   const app = makeApp();
   const send = (path: string, method = 'GET', body?: unknown) =>
     app.request(path, {
@@ -716,12 +696,7 @@ test('every response with a project hides the credential in its address', async 
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   const one = `/api/codebases/${stored.id}`;
-  for (const response of [
-    await send('/api/codebases'),
-    await send(one),
-    await send('/api/codebases', 'POST', { url: 'https://git.example/acme/app' }),
-    await send(one, 'PATCH', { name: 'app' }),
-  ]) {
+  for (const response of [await send('/api/codebases'), await send(one)]) {
     expect(response.ok).toBe(true);
     const body = await response.text();
     expect(body).toContain('"repository_url":"https://***@git.example/acme/app"');
@@ -730,69 +705,10 @@ test('every response with a project hides the credential in its address', async 
 });
 
 // ---------------------------------------------------------------------------
-// Tests: PATCH /api/codebases/:id
+// Tests: registering a project over the operator table
 // ---------------------------------------------------------------------------
 
-describe('PATCH /api/codebases/:id', () => {
-  beforeEach(() => {
-    mockRenameCodebase.mockReset();
-  });
-
-  async function patchName(body: unknown, id = 'codebase-uuid-1'): Promise<Response> {
-    return makeApp().request(`/api/codebases/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  }
-
-  test('renames the codebase to the trimmed name and returns it', async () => {
-    mockRenameCodebase.mockImplementationOnce(async (_id, name) => ({ ...MOCK_CODEBASE, name }));
-
-    const response = await patchName({ name: '  qes  ' });
-
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as { name: string }).name).toBe('qes');
-  });
-
-  test('refuses an empty name, a name over 255 characters, and a missing body with 400', async () => {
-    expect((await patchName({ name: '   ' })).status).toBe(400);
-    expect((await patchName({ name: 'x'.repeat(256) })).status).toBe(400);
-    const noBody = await makeApp().request('/api/codebases/codebase-uuid-1', { method: 'PATCH' });
-    expect(noBody.status).toBe(400);
-  });
-
-  test('maps store failures to 404, 409 and 500', async () => {
-    for (const [error, status] of [
-      [new CodebaseNotFoundError('Codebase unknown-id not found'), 404],
-      [new CodebaseNameTakenError('A project named "qes" is already registered'), 409],
-      [new CodebaseStorageIdentityChangeError('would move its Archon storage'), 409],
-      [new Error('connection refused'), 500],
-    ] as const) {
-      mockRenameCodebase.mockImplementationOnce(async () => {
-        throw error;
-      });
-      expect((await patchName({ name: 'qes' })).status).toBe(status);
-    }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Tests: POST /api/codebases
-// ---------------------------------------------------------------------------
-
-describe('POST /api/codebases', () => {
-  beforeEach(() => {
-    mockGetCodebase.mockReset();
-    mockCloneRepository.mockReset();
-    mockRegisterRepository.mockReset();
-    mockRegisterFolder.mockReset();
-    // Restore the default "resolvable repo root" so a local path routes to
-    // registerRepository unless a test opts into the folder fallback.
-    mockFindRepoRoot.mockReset();
-    mockFindRepoRoot.mockImplementation(async (p: string) => p);
-  });
-
+describe('POST /api/project/add', () => {
   test('passes the host App provider to URL registration and branch inspection', async () => {
     const githubAppAuth = { getInstallationToken: mock(async () => 'installation-secret') };
     mockCloneRepository.mockResolvedValueOnce({
@@ -801,20 +717,27 @@ describe('POST /api/codebases', () => {
     });
     mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     const app = makeApp({ githubAppAuth });
-    const response = await app.request('/api/codebases', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: 'https://github.com/owner/repo', base_branch: 'dev' }),
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const response = await post('/api/project/add', {
+      url: 'https://github.com/owner/repo',
+      baseBranch: 'dev',
     });
-    expect(response.status).toBe(201);
-    expect(mockCloneRepository).toHaveBeenCalledWith('https://github.com/owner/repo', {
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      registered: true,
+      project: { id: MOCK_CODEBASE.id },
+    });
+    expect(mockCloneRepository).toHaveBeenLastCalledWith('https://github.com/owner/repo', {
       baseBranch: 'dev',
       githubAppAuth,
     });
-    const inspection = await app.request('/api/codebases/base-branch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: 'https://github.com/owner/repo' }),
+    const inspection = await post('/api/codebases/base-branch', {
+      url: 'https://github.com/owner/repo',
     });
     expect(inspection.status).toBe(200);
     expect(mockInspectBaseBranch).toHaveBeenCalledWith(
@@ -823,131 +746,37 @@ describe('POST /api/codebases', () => {
     );
   });
 
-  test('registers codebase by URL and returns 201', async () => {
-    mockCloneRepository.mockResolvedValueOnce({
-      codebaseId: 'clone-uuid-1',
-      alreadyExisted: false,
-    });
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
-    const response = await post({ url: 'https://github.com/user/repo' });
-    expect(response.status).toBe(201);
-    expect(((await response.json()) as { id: string }).id).toBe('codebase-uuid-1');
-  });
-
-  test('registers existing URL codebase with 200', async () => {
-    mockCloneRepository.mockResolvedValueOnce({ codebaseId: 'clone-uuid-1', alreadyExisted: true });
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
-    expect((await post({ url: 'https://github.com/user/repo' })).status).toBe(200);
-  });
-
-  // beforeEach resets the register mocks, so a request that reached the wrong one answers 500.
-  test('registers codebase by local path and returns 201', async () => {
-    mockRegisterRepository.mockResolvedValueOnce({
-      codebaseId: 'register-uuid-1',
-      alreadyExisted: false,
-    });
-    mockGetCodebase.mockResolvedValueOnce({
-      ...MOCK_CODEBASE,
-      id: 'register-uuid-1',
-      repository_url: null,
-    });
-    expect((await post({ path: '/home/user/my-repo' })).status).toBe(201);
-  });
-
-  test('explicit folder choice skips git detection even for a git root', async () => {
-    mockRegisterFolder.mockResolvedValueOnce({
-      codebaseId: 'folder-uuid-1',
-      alreadyExisted: false,
-    });
-    mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, id: 'folder-uuid-1' });
-    expect((await post({ path: '/repo', folder: true })).status).toBe(201);
-  });
-
-  test('refuses a folder override on a URL, and a path in no git repository without the folder choice', async () => {
-    expect((await post({ url: 'https://example.com/repo', folder: true })).status).toBe(400);
-    mockFindRepoRoot.mockResolvedValueOnce(null);
-    expect((await post({ path: '/tmp/notes' })).status).toBe(422);
-  });
-
-  test('a subdirectory of a registered repository answers 200 with the root project', async () => {
-    mockFindRepoRoot.mockResolvedValueOnce('/home/user/my-repo');
-    mockRegisterRepository.mockResolvedValueOnce({
-      codebaseId: 'root-uuid',
-      alreadyExisted: true,
-    });
-    mockGetCodebase.mockResolvedValueOnce({
-      ...MOCK_CODEBASE,
-      id: 'root-uuid',
-      default_cwd: '/home/user/my-repo',
-    });
-    const response = await makeApp().request('/api/codebases', {
+  test('a relative path is refused input_invalid: only the CLI resolves one', async () => {
+    mockRegisterFolder.mockClear();
+    const response = await makeApp().request('/api/project/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/home/user/my-repo/packages/app' }),
+      body: JSON.stringify({ path: 'relative/dir', folder: true }),
     });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      id: 'root-uuid',
-      default_cwd: '/home/user/my-repo',
-    });
-    expect(mockRegisterRepository).toHaveBeenCalledWith('/home/user/my-repo', expect.anything());
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
   });
 
-  test('when findRepoRoot throws for a missing path, returns 400 without registration', async () => {
-    mockFindRepoRoot.mockRejectedValueOnce(new Error('git: cannot change directory'));
-    expect((await post({ path: '/nonexistent-archon-test/ambiguous' })).status).toBe(400);
-  });
-
-  for (const failure of ['not a git repository-bad-config', 'missing gitdir']) {
-    test(`real Git ${failure} returns 500 without registration`, async () => {
-      const projectPath = await mkdtemp(join(tmpdir(), `archon-${failure}-`));
-      try {
-        if (failure.endsWith('bad-config')) {
-          const init = Bun.spawn(['git', '-C', projectPath, 'init'], {
-            stdout: 'ignore',
-            stderr: 'pipe',
-          });
-          expect(await init.exited).toBe(0);
-          await writeFile(join(projectPath, '.git', 'config'), 'invalid config line\n');
-        } else {
-          await writeFile(join(projectPath, '.git'), `gitdir: ${join(projectPath, 'missing')}\n`);
-        }
-        mockFindRepoRoot.mockImplementationOnce(detectRealRepoRoot);
-        const response = await post({ path: projectPath });
-        expect(response.status).toBe(500);
-        expect(((await response.json()) as { error: string }).error).toContain(
-          'Nothing was registered'
-        );
-      } finally {
-        await removeTempTree(projectPath);
-      }
+  test('the codebase registration and rename routes are gone', async () => {
+    const app = makeApp();
+    const json = { headers: { 'Content-Type': 'application/json' } };
+    const add = await app.request('/api/codebases', {
+      ...json,
+      method: 'POST',
+      body: JSON.stringify({ path: '/repo' }),
     });
-  }
-
-  test('refuses a body with both url and path, neither, or malformed JSON', async () => {
-    expect((await post({ url: 'https://github.com/x/y', path: '/local/path' })).status).toBe(400);
-    expect((await post({})).status).toBe(400);
-    expect((await post('not-json{{{')).status).toBe(400);
-  });
-
-  test('returns 500 when the record is missing after creation or the clone fails', async () => {
-    mockCloneRepository.mockResolvedValueOnce({
-      codebaseId: 'clone-uuid-1',
-      alreadyExisted: false,
+    const rename = await app.request('/api/codebases/codebase-uuid-1', {
+      ...json,
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'renamed' }),
     });
-    mockGetCodebase.mockResolvedValueOnce(null);
-    expect((await post({ url: 'https://github.com/user/repo' })).status).toBe(500);
-
-    mockCloneRepository.mockRejectedValueOnce(new Error('git clone failed'));
-    expect((await post({ url: 'https://github.com/private/repo' })).status).toBe(500);
+    expect([add.status, rename.status]).toEqual([404, 404]);
+    expect(mockRegisterRepository).not.toHaveBeenCalled();
+    expect(mockRenameCodebase).not.toHaveBeenCalled();
   });
 });
 
-// ---------------------------------------------------------------------------
-// Tests: POST /api/project/remove
-// ---------------------------------------------------------------------------
-
-/** POST /api/project/remove for project `id`, forced or not: the operator removal route. */
 function removeRequest(app: OpenAPIHono, id: string, force = false): Promise<Response> {
   return Promise.resolve(
     app.request('/api/project/remove', {
@@ -965,7 +794,6 @@ describe('POST /api/project/remove', () => {
     // The operation resolves its project among the claims, and a managed clone's deletion
     // reads every project for one registered inside it.
     mockListCodebaseClaims.mockResolvedValue([MOCK_CODEBASE]);
-    mockGetCodebase.mockReset();
     mockDeleteCodebase.mockReset();
     mockListByCodebase.mockReset();
     mockRemoveWorktree.mockReset();
@@ -994,7 +822,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('removes a project with no isolation environments and names it', async () => {
-    mockGetCodebase.mockImplementationOnce(async () => MOCK_CODEBASE);
     mockListByCodebase.mockImplementationOnce(async () => []);
     mockDeleteCodebase.mockImplementationOnce(async () => {});
 
@@ -1009,7 +836,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('refuses deletion before any cleanup when active containers remain', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([
       MOCK_ENV,
       { ...MOCK_ENV, id: 'container-one', provider: 'container' },
@@ -1026,7 +852,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('removes worktrees and marks them destroyed before guarded database deletion', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     mockDeleteCodebase.mockImplementationOnce(async () => {
       expect(mockRemoveWorktree).toHaveBeenCalledWith(MOCK_CODEBASE.default_cwd, process.cwd());
@@ -1040,7 +865,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('waits for the status write and keeps the project if it rejects', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     const started = Promise.withResolvers<void>();
     const write = Promise.withResolvers<void>();
@@ -1081,7 +905,7 @@ describe('POST /api/project/remove', () => {
       git('-C', repo, 'worktree', 'add', '-b', 'original', original);
       git('-C', repo, 'worktree', 'add', '-b', 'replacement', replacement);
       let current = { ...MOCK_ENV, working_path: original };
-      mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: repo });
+      mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: repo }]);
       mockListByCodebase.mockImplementationOnce(async () => [{ ...current }]);
       mockRemoveWorktree.mockImplementationOnce(async (...args) => {
         await removeRealWorktree(...args);
@@ -1129,7 +953,7 @@ describe('POST /api/project/remove', () => {
       );
       git('-C', repo, 'worktree', 'add', '-b', 'missing-checkout', checkout);
       await removeRealDirectory(checkout, { recursive: true });
-      mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: repo });
+      mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: repo }]);
       mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: checkout }]);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
       mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
@@ -1196,7 +1020,6 @@ describe('POST /api/project/remove', () => {
           await writeFile(parent, 'replaced directory');
         }
         const registered = { ...MOCK_CODEBASE, id: project.id, default_cwd: repo };
-        mockGetCodebase.mockResolvedValueOnce(registered);
         mockListCodebaseClaims.mockResolvedValue([registered]);
         mockListByCodebase.mockImplementationOnce(async id => [
           ...(await realEnvironmentStore.listByCodebase(id)),
@@ -1324,7 +1147,6 @@ describe('POST /api/project/remove', () => {
         return runId;
       };
       const registered = { ...MOCK_CODEBASE, id: project.id, default_cwd: repo };
-      mockGetCodebase.mockResolvedValue(registered);
       mockListCodebaseClaims.mockResolvedValue([registered]);
       mockListByCodebase.mockImplementation(async id => [
         ...(await realEnvironmentStore.listByCodebase(id)),
@@ -1345,7 +1167,6 @@ describe('POST /api/project/remove', () => {
         remove: (force = false) => removeRequest(makeApp(), project.id, force),
       });
     } finally {
-      mockGetCodebase.mockReset();
       mockListByCodebase.mockReset();
       querySpy.mockRestore();
       databaseSpy.mockRestore();
@@ -1496,7 +1317,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('force does not skip the active-container refusal', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([
       MOCK_ENV,
       { ...MOCK_ENV, id: 'container-one', provider: 'container' },
@@ -1512,7 +1332,6 @@ describe('POST /api/project/remove', () => {
     mockStat.mockRejectedValueOnce(
       Object.assign(new Error('permission denied'), { code: 'EACCES' })
     );
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([MOCK_ENV]);
     const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
@@ -1523,7 +1342,7 @@ describe('POST /api/project/remove', () => {
 
   test('reports the retained workspace and manual cleanup when directory removal fails', async () => {
     const path = join(workspacesRoot, 'owner', 'repo');
-    mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: path });
+    mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: path }]);
     mockListByCodebase.mockResolvedValueOnce([]);
     mockRm.mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
     const response = await removeRequest(makeApp(), 'codebase-uuid-1');
@@ -1559,7 +1378,7 @@ describe('POST /api/project/remove', () => {
       git('-C', repo, 'worktree', 'add', '-b', 'cleanup-test', checkout);
       const dirtyFile = join(checkout, 'untracked.txt');
       await writeFile(dirtyFile, 'keep until the operator resolves it');
-      mockGetCodebase.mockResolvedValue({ ...MOCK_CODEBASE, default_cwd: repo });
+      mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: repo }]);
       mockListByCodebase.mockResolvedValue([{ ...MOCK_ENV, working_path: checkout }]);
       mockRemoveWorktree.mockImplementation(removeRealWorktree);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
@@ -1586,7 +1405,6 @@ describe('POST /api/project/remove', () => {
   test('finishes tracking an already removed worktree on retry', async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-delete-missing-'));
     try {
-      mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
       mockListByCodebase.mockResolvedValueOnce([
         { ...MOCK_ENV, working_path: join(root, 'missing') },
       ]);
@@ -1608,7 +1426,6 @@ describe('POST /api/project/remove', () => {
     new ProjectClonePathUnreadableError('/other', new Error('EACCES')),
   ]) {
     test(`returns 409 for the refusal: ${failure.name}`, async () => {
-      mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
       mockListByCodebase.mockResolvedValueOnce([]);
       mockDeleteCodebase.mockRejectedValueOnce(failure);
       const response = await removeRequest(makeApp(), 'codebase-uuid-1');
@@ -1625,7 +1442,6 @@ describe('POST /api/project/remove', () => {
   });
 
   test('returns 500 when DB delete throws', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([]);
     mockDeleteCodebase.mockRejectedValueOnce(new Error('internal: FK constraint violation'));
     const response = await removeRequest(makeApp(), 'codebase-uuid-1');
@@ -1650,20 +1466,6 @@ test('base branch prefill is read-only and returns the detected remote name', as
   expect(mockCloneRepository).not.toHaveBeenCalled();
   expect(mockRegisterRepository).not.toHaveBeenCalled();
   expect(mockRegisterFolder).not.toHaveBeenCalled();
-});
-
-test('registration forwards an explicit branch choice', async () => {
-  mockCloneRepository.mockResolvedValue({ codebaseId: 'clone-uuid-1', alreadyExisted: false });
-  mockGetCodebase.mockImplementationOnce(async () => MOCK_CODEBASE);
-  const response = await makeApp().request('/api/codebases', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url: 'https://github.com/user/repo', base_branch: 'release' }),
-  });
-  expect(response.status).toBe(201);
-  expect(mockCloneRepository).toHaveBeenLastCalledWith('https://github.com/user/repo', {
-    baseBranch: 'release',
-  });
 });
 
 test('prefill of a local path follows the registration rule', async () => {
@@ -1699,17 +1501,4 @@ test('prefill of a local path follows the registration rule', async () => {
   mockFindRepoRoot.mockResolvedValueOnce('/repo');
   mockFindRegisteredCheckout.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: '/repo' });
   expect(await inspect('/repo/pkg')).toEqual({ kind: 'registered' });
-});
-
-test('registration reports typed branch and folder errors as bad requests', async () => {
-  const { ProjectRegistrationError } = await import('@archon/core');
-  mockRegisterFolder.mockRejectedValueOnce(
-    new ProjectRegistrationError('Folder projects have no base branch; remove --base-branch.')
-  );
-  const response = await makeApp().request('/api/codebases', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: '/git-root', folder: true, base_branch: 'release' }),
-  });
-  expect(response.status).toBe(400);
 });

@@ -6,10 +6,11 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  processHasExited,
   removeTempTree,
-  trackTempRoots,
-  testTimeout,
   skipCompiledBinaryTests,
+  testTimeout,
+  trackTempRoots,
 } from '@archon/paths/test-utils';
 import { providerCapabilitiesSchema } from '@archon/provider-contract';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin';
@@ -19,9 +20,10 @@ import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugin
 import { listInstalledPacks } from '@archon/workflows/workflow-source';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { GitHubAdapter } from '@archon/adapters';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';
@@ -247,7 +249,7 @@ integration(
     expect(isChatReceipt(receipts[0])).toBe(true);
     const initialized = await Bun.file(marker).json();
     expect(initialized).toMatchObject({ method: 'initialize', params: {} });
-    expect(() => process.kill(initialized.pid, 0)).toThrow();
+    expect(processHasExited(initialized.pid)).toBe(true);
     expect((await command(env, 'list')).output).toContain('owner/repo  chat  v1');
     expect((await command(env, 'copy', 'owner/repo')).output).toContain('only workflow packs copy');
     await writeFile(config, JSON.stringify({ descriptor: { ...descriptor, version: '2' } }));
@@ -432,7 +434,13 @@ test('reserved identities conform to bundled adapters', () => {
   for (const adapter of [CLIAdapter, GitHubAdapter]) {
     expect(RESERVED_CHAT_PLATFORMS.get(adapter.prototype.getPlatformType())).toBeDefined();
   }
-  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual(['api', 'cli', 'github', 'web']);
+  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual([
+    'api',
+    'cli',
+    ENGINE_RECORD_SURFACE,
+    'github',
+    'web',
+  ]);
 });
 
 integration('image preparation checks the release commit before executing any bytes', async () => {

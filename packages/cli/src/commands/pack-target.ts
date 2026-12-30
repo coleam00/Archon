@@ -7,12 +7,16 @@ import {
   assertCheckoutRemote,
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installRemoteAliases } from '@archon/core/services/remote-aliases';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
+import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
-import { cliRunAsUser } from '../utils/cli-run-as';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { isPathInside } from '@archon/paths';
+import { sameDirectory } from '@archon/paths/canonical-path';
+import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
 export interface PackBindingsOptions {
   /**
@@ -35,14 +39,19 @@ export interface PackBindingsOptions {
   only?: string;
   /**
    * `--labellers <login,...>`: the forge logins that alone may start the written label
-   * bindings by adding their label. The install's own list, written into this machine's
-   * binding files, not the repository's.
+   * bindings by adding their label. The install's own list, kept in the `settings` of the
+   * registered bindings, apart from what the pack generates, so a later apply needs no flag.
    */
   labellers?: string;
+  /**
+   * `--source`, with `--apply` only: the event source for the pack's event bindings the install
+   * does not have yet. One it has stays with its source.
+   */
+  source?: string;
   force?: boolean;
   /**
-   * `--apply`: after writing, bring the triggers directory, `--out` and the installed timers
-   * in step with the bindings this pack produces for `--repo` (see `pack-apply`).
+   * `--apply`: after writing, bring the triggers directory, the owned event files, `--out` and
+   * the installed timers in step with the bindings this pack produces for `--repo` (see `pack-apply`).
    */
   apply?: boolean;
   /** `--schedule`, with `--apply` only: also install the timers the pack added. */
@@ -53,7 +62,7 @@ export interface PackBindingsOptions {
 }
 
 export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--schedule] [--dry-run]]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--source <id>] [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;
@@ -71,32 +80,13 @@ export interface Target {
 /**
  * The logins `--labellers` names, in the operator's spelling and once each by forge account.
  */
-function parseLabellers(labellers: string): string[] {
+export function parseLabellers(labellers: string): string[] {
   const logins = labellers.split(',').map(login => login.trim());
   if (logins.some(login => login === ''))
     throw new Error(`--labellers must name forge logins separated by commas, such as Wirasm,octo`);
   return logins.filter(
     (login, index) => logins.findIndex(other => sameForgeLogin(other, login)) === index
   );
-}
-
-/**
- * The selector an event binding is written with: the pack's `event` on `--repo`, and for a
- * label binding under `--labellers` the operator's logins ANDed with the pack's own
- * predicates, with those logins. Predicates that are not a list are left for the loader's
- * check to refuse.
- */
-export function eventSelector(
-  event: Readonly<Record<string, unknown>>,
-  target: Target
-): { selector: Record<string, unknown>; labellers?: string[] } {
-  const selector = { ...event, repository: target.repo };
-  const own = event.predicates ?? [];
-  const { labellers } = target;
-  if (labellers === undefined || event.kind !== 'label.changed' || !Array.isArray(own))
-    return { selector };
-  const actor = { field: 'label.actor.login', in: labellers };
-  return { selector: { ...selector, predicates: [...own, actor] }, labellers };
 }
 
 function parseRepo(repo: string): Target['repo'] {
@@ -125,8 +115,10 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
     throw new Error(
       `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
     );
+  // Outside the try: plugins that cannot be read do not mean the checkout has no such remote.
+  const remoteAliases = await installRemoteAliases(`https://${named}`);
   try {
-    await assertCheckoutRemote(root, `https://${named}`);
+    await assertCheckoutRemote(root, `https://${named}`, remoteAliases);
   } catch (error) {
     if (!(error instanceof ProjectRegistrationError)) throw error;
     throw new Error(
@@ -140,7 +132,7 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
 
 /**
  * The target from the flags, with every omitted one defaulted for this machine: the
- * trigger host the server drains (`defaultTriggerHost`), the user `trigger whoami` reports, the
+ * install's trigger host (`installTriggerHost`), the user `trigger whoami` reports, the
  * checkout of `--repo` around the current directory, and a folder under the Archon home,
  * never in the repository, because the files name this machine's paths and user. An
  * explicit flag always wins.
@@ -152,6 +144,14 @@ export async function targetFrom(
   if (!options.repo) throw new Error(USAGE);
   const repo = parseRepo(options.repo);
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
+  if (options.out !== undefined) {
+    const triggersDir = getTriggersPath();
+    if (await sameDirectory(resolve(options.out), triggersDir)) {
+      throw new Error(
+        `--out cannot be the triggers directory (${triggersDir}): files written there are active at once. Pass another --out (or omit it for the default under ${getHomeBindingsPath()}) and register trigger files with --apply or \`archon trigger add\`.`
+      );
+    }
+  }
   const defaulted: Defaulted = {};
   const absolute = (path: string | undefined): string | undefined =>
     path === undefined ? undefined : resolve(path);
@@ -162,12 +162,18 @@ export async function targetFrom(
 
   let hostId = options.host;
   if (hostId === undefined) {
-    // The host this machine's server drains, so its starts run there. `trigger fire` and
-    // a run end drain the host the files themselves name, so it also matches this
-    // machine's other starts.
-    const host = defaultTriggerHost();
+    // The install's trigger host, which its server and every CLI drain cover, and which its
+    // hand starts record on, so the bindings share one queue per resource with them.
+    const host = await installTriggerHost(await createCliStoreReader());
     hostId = choose('host', host.hostId, host.from);
   }
+  if (
+    options.out !== undefined &&
+    isPathInside(getEventsPath(), resolve(options.out), { includeRoot: true })
+  )
+    throw new Error(
+      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere: --apply registers them.`
+    );
   const cwd =
     absolute(options.cwd) ??
     choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
@@ -183,7 +189,7 @@ export async function targetFrom(
     options.runAs ??
     choose(
       'runAs',
-      (await cliRunAsUser((await createCliWorkflowHost()).records.users)).runAsUserId,
+      (await (await createCliCommandHost()).writers.cliRunAsUser()).runAsUserId,
       'your user, as trigger whoami reports'
     );
   return {

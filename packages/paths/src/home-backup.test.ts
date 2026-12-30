@@ -84,21 +84,4 @@ describe('the home backup classification', () => {
     expect(envFileBackupSources(home, { GITHUB_APP_PRIVATE_KEY: ' ' })).toEqual([]);
     expect(envFileBackupSources(home, {})).toEqual([]);
   });
-
-  test('the event-sources file ARCHON_WEBHOOK_SOURCES names is held, in the home or outside it', () => {
-    const sources = (path: string) =>
-      envFileBackupSources(home, { ARCHON_WEBHOOK_SOURCES: path })[0];
-    expect(sources(join(home, 'event-sources.json'))).toEqual({
-      name: 'ARCHON_WEBHOOK_SOURCES',
-      path: join(home, 'event-sources.json'),
-      kind: 'file',
-      secret: true,
-      stored: 'event-sources.json',
-    });
-    const outside = join(tmpdir(), 'host', 'sources.json');
-    expect(sources(outside)).toMatchObject({
-      stored: join('external', 'ARCHON_WEBHOOK_SOURCES', 'sources.json'),
-      originalPath: outside,
-    });
-  });
 });

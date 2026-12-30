@@ -3,7 +3,6 @@
  * Source capture: what a run freezes, and what it must keep resolving after the
  * authoring checkout moves on.
  */
-import { providerRegistry } from '@archon/providers';
 import { readBundleIndex } from './defaults/bundle-inventory';
 import { describe, test, expect, afterAll, mock, spyOn } from 'bun:test';
 import * as fs from 'fs/promises';
@@ -33,6 +32,7 @@ import {
   loadWorkflowSource,
   resolveChildDiscoveryRoot,
   resolveRunSourceCapture,
+  runPackSettings,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
@@ -572,6 +572,24 @@ describe("a run's own source versus a child's discovery root", () => {
     expect((await resolveRunSourceCapture(metadata))?.anchor.root).toBe(capture!.anchor.root);
   });
 
+  test('a run prepared before settings were captured reads its checkout, not no settings', async () => {
+    const { source, runArtifacts } = await createSandbox();
+    const root = captureRootIn(runArtifacts);
+    const settings = { branch: 'dev', commit: 'a'.repeat(40), checkout: source, local_files: [] };
+    const older = recorded(root, source, 'digest');
+    const run = (extra: object) => ({
+      workflow_source: {
+        ...(older.workflow_source as object),
+        definitions: { ...settings, from: 'base', merge_base: settings.commit },
+        ...extra,
+      },
+    });
+    expect(runPackSettings(run({}), '/checkout')).toEqual({ root: '/checkout' });
+    const recent = runPackSettings(run({ pack_settings: settings }), '/checkout');
+    expect(recent.root).toBe(join(root, 'project'));
+    expect(recent.origin?.('.archon/packs/kit.yaml')).toBe('on dev at aaaaaaaaaaaa');
+  });
+
   test('CHECK-26 INTEG-7 a captured own command that fails to read never falls back to the shared one', async () => {
     const { source, target, runArtifacts } = await createSandbox();
     const pack = join(source, '.archon', 'workflows', 'pack');
@@ -739,7 +757,6 @@ describe('the capture is authoritative, not advisory', () => {
 
     await expect(
       discoverWorkflows(target, {
-        providers: providerRegistry,
         sourceRoots: capturedSourceRoots(capture.anchor),
       })
     ).rejects.toThrow(WorkflowSourceIntegrityError);

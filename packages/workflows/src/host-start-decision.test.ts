@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test';
+import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
 import { decideHostStarts } from './host-start-decision';
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
+
+const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
 function start(
   id: string,
@@ -39,7 +42,7 @@ const slot = (
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
   priorityItems: new Set(),
-  usageLimits: new Map(),
+  usageLimits: NO_USAGE_LIMITS,
 });
 
 const reusable = [{ codebaseId: 'codebase', branch: 'feature', workingPath: '/shared' }];
@@ -95,9 +98,17 @@ test('a start whose provider waits for a usage limit keeps its place and the nex
   };
   const limited = {
     ...slot([on('a1', 'claude'), on('a2', 'codex')]),
-    usageLimits: new Map([
-      ['claude', { provider: 'claude', runId: 'paused', resumeAt: '2026-12-08T15:00:00.000Z' }],
-    ]),
+    usageLimits: {
+      limits: [
+        {
+          provider: 'claude',
+          runId: 'paused',
+          codebaseId: null,
+          resumeAt: '2026-12-08T15:00:00.000Z',
+        },
+      ],
+      choices: NO_STORED_CREDENTIALS,
+    },
   };
   expect(
     decideHostStarts({

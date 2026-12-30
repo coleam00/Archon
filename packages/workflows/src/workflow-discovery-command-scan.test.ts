@@ -27,7 +27,6 @@ test('discovery reports an inaccessible global workflow scope but tolerates a mi
   });
   try {
     const result = await discoverWorkflows(null, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -36,10 +35,10 @@ test('discovery reports an inaccessible global workflow scope but tolerates a mi
       error: 'global workflow scope unavailable',
       errorType: 'read_error',
       cause: expect.objectContaining({ code: 'EACCES' }),
+      source: 'global',
     });
     code = 'ENOENT';
     const missing = await discoverWorkflows(null, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -95,7 +94,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'review-item.md'), 'Review $INPUTS.item.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -157,7 +155,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'body-review.md'), 'Review $INPUTS.context and emit DONE.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -197,6 +194,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
           { id: 'seed', bash: 'echo seed' },
           {
             id: 'group',
+            depends_on: ['seed'],
             loop_group: {
               until_bash: 'false',
               max_iterations: 1,
@@ -222,7 +220,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'nested-command.md'), 'Read $seed.output and continue.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -271,7 +268,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'leaky-command.md'), 'Use $caller.output directly.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -325,7 +321,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
       process.env.ARCHON_HOME = archonHome;
       try {
         const result = await discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
         });
 
@@ -385,7 +380,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
       process.env.ARCHON_HOME = archonHome;
       try {
         const result = await discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
         });
 
@@ -447,7 +441,6 @@ describe('INTEG-8 packaged command resolution', () => {
       };
       const discover = () =>
         discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
           sourceRoots: roots,
         });

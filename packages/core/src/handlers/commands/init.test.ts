@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { join } from 'path';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { handleCommand } from '../command-handler';
 import {
   operator,
@@ -42,9 +43,10 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversation, '/init', operator);
 
         expect(result.success).toBe(true);
-        expect(spyFsMkdir).toHaveBeenCalledWith(join('/workspace/my-repo', '.archon', 'commands'), {
-          recursive: true,
-        });
+        expect(spyFsMkdir.mock.calls).toEqual([
+          [join('/workspace/my-repo', '.archon')],
+          [join('/workspace/my-repo', '.archon', 'commands')],
+        ]);
         expect(spyFsWriteFile).toHaveBeenCalledWith(
           join('/workspace/my-repo', '.archon', 'config.yaml'),
           expect.any(String)
@@ -57,6 +59,20 @@ describe('CommandHandler', () => {
         expect(result.success).toBe(false);
         expect(result.message).toContain('No project selected');
         expect(result.message).toContain('/setproject');
+      });
+
+      test('without a project, gives the way the surface chooses one', async () => {
+        const result = await handleCommand(
+          baseConversation,
+          '/init',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
+
+        expect(result).toEqual({
+          success: false,
+          message: `No project selected. ${CLI_WORKFLOW_SURFACE.projectChoice}`,
+        });
       });
 
       test('explicit conversation.cwd wins over the codebase default', async () => {
@@ -78,9 +94,10 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversation, '/init', operator);
 
         expect(result.success).toBe(true);
-        expect(spyFsMkdir).toHaveBeenCalledWith(join('/explicit/worktree', '.archon', 'commands'), {
-          recursive: true,
-        });
+        expect(spyFsMkdir.mock.calls).toEqual([
+          [join('/explicit/worktree', '.archon')],
+          [join('/explicit/worktree', '.archon', 'commands')],
+        ]);
       });
     });
   });

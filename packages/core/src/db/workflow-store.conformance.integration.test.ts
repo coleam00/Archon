@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,42 +18,73 @@ import { describeItemRunConfigConformance } from './item-run-configs.conformance
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
+import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
+import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
+import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
+import { describeSqlClockRuleConformance } from './clock-rules.conformance';
+import {
+  describeSqlAttentionSequenceConformance,
+  describeSqliteAttentionReadTablesConformance,
+} from './attention-sequence.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlItemStopPreservationConformance } from './item-stop-preservation.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
+import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
+import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlItemFailureConformance } from './item-failures.conformance';
+import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
+import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { rootLogger, setLogSink } from '@archon/paths';
-import { getLog } from './workflow-run-shared';
 import { readOpenWorkRuns } from '../operations/open-work';
 
 const trackTempRoot = trackTempRoots();
 
 const makeHarness = async () => {
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'workflow-store-conformance-')));
-  const db = new SqliteAdapter(join(root, 'store.db'));
+  const path = join(root, 'store.db');
+  const db = new SqliteAdapter(path);
   const close = async () => {
     await db.close();
     await removeTempTree(root);
   };
+  // Admission's lock on SQLite is the writer lock, which every write transaction takes at BEGIN.
+  const holdAdmission = async () => {
+    // A zero busy timeout keeps a read that wrongly waits on the lock in the adapter's async
+    // backoff, so the event loop stays free to time it out.
+    await db.query('PRAGMA busy_timeout = 0');
+    const holder = new Database(path);
+    holder.run('BEGIN IMMEDIATE');
+    return {
+      held: async () => holder.inTransaction,
+      release: async () => {
+        if (holder.inTransaction) holder.run('ROLLBACK');
+        holder.close();
+      },
+    };
+  };
   try {
     const harness = await makeSqlConformanceHarness(db, sqliteDialect, 'sqlite', close);
-    return { ...harness, db };
+    return { ...harness, db, holdAdmission };
   } catch (error) {
     await close();
     throw error;
@@ -69,32 +101,43 @@ describeItemRunConfigConformance(makeHarness);
 describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
 describeHoldConformance(makeHarness);
+describeAwaitedPullRequestConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
+describeSqlAttentionClaimConformance(makeHarness);
+describeSqlAttentionObserverConformance(makeHarness);
+describeSqlClockRuleConformance(makeHarness);
+describeSqlAttentionSequenceConformance(makeHarness);
+describeSqliteAttentionReadTablesConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
+describeSqlItemStopPreservationConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);
+describeSqlRefusedRestartStopConformance(makeHarness);
+describeSqlFoldedRefusedStartConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
+describeSqlItemFailureConformance(makeHarness);
 describeSqlRunFailureConformance(makeHarness);
+describeSqlNoItemFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlUsageHistoryConformance(makeHarness);
+describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
+describeRefusalStandingConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 describeSqlAdmissionOrderConformance(makeHarness);
+describeSqlAdmissionReportConformance(makeHarness);
 describeEngineResumeCheckoutConformance(makeHarness);
 
 test('open work skips a newer invalid start time before the eligible limit', async () => {
   const harness = await makeHarness();
-  const log = getLog();
-  const previousLevel = log.level;
   const previousRootLevel = rootLogger.level;
   const logs: string[] = [];
-  log.level = 'error';
   rootLogger.level = 'error';
   try {
     const healthy = await harness.store.createWorkflowRun({
@@ -124,7 +167,6 @@ test('open work skips a newer invalid start time before the eligible limit', asy
     expect(logs.join('')).not.toContain('9999-invalid-private-time');
   } finally {
     setLogSink(undefined);
-    log.level = previousLevel;
     rootLogger.level = previousRootLevel;
     await harness.close();
   }
@@ -195,8 +237,12 @@ test.each(['nested-workflow', null])(
       await store.completeWorkflowRun(child.id, { duration_ms: 1 });
       await store.cancelWorkflowRun(parent.id);
       const old = new Date(Date.now() - 10 * 86_400_000);
-      await harness.backdate(parent.id, { started_at: old, active_phase_started_at: old });
-      // The child started just now, so the sweep keeps it.
+      await harness.backdate(parent.id, {
+        started_at: old,
+        active_phase_started_at: old,
+        completed_at: old,
+      });
+      // The child ended just now, so the sweep keeps it.
       expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([parent.id]);
       const surviving = await store.getWorkflowRun(child.id);
       expect(surviving?.parent_run_id).toBeNull();
@@ -211,6 +257,14 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'workflow-clock-upgrade-')));
   const path = join(root, 'store.db');
   let db = new SqliteAdapter(path);
+  // A shipped database has no attention triggers, and the update trigger names every column.
+  const attentionTriggers = ['insert', 'delete', 'update'].map(
+    event => `archon_attention_remote_agent_workflow_runs_${event}`
+  );
+  for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
+  // SQLite, unlike PostgreSQL, refuses to drop a column an index reads.
+  await db.query('DROP INDEX idx_workflow_runs_ended_failed');
+  await db.query('DROP INDEX idx_workflow_runs_ended_named');
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');
   await db.query(
     "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('legacy-clock', 'test', 'legacy-clock')"
@@ -224,6 +278,11 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
     db.close()
   );
   try {
+    // The reopen converges the triggers again, over the columns the upgrade added back.
+    const { rows: restored } = await db.query<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'remote_agent_workflow_runs' AND name LIKE 'archon_attention_%' ORDER BY name"
+    );
+    expect(restored.map(row => row.name)).toEqual([...attentionTriggers].sort());
     expect(
       (await harness.store.getWorkflowRun('legacy-clock'))?.active_phase_started_at
     ).toBeNull();

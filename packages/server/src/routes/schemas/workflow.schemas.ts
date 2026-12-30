@@ -1,6 +1,12 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
+import {
+  runStopRequestSchema,
+  STOP_REQUEST_METADATA_KEY,
+} from '@archon/workflows/schemas/run-stop-request';
+import { reportedOpenRestartSchema } from '@archon/workflows/schemas/start-acceptance';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
   toolCallAttentionArraySchema,
@@ -32,6 +38,7 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import {
   createRunAttentionSchema,
+  recordedResumeRefusalSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -92,15 +99,35 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
 /** Run metadata stays open-ended; what the engine owns in it is typed. */
 export const workflowRunMetadataSchema = z
   .object({
+    [SUBRUN_METADATA_KEYS.inputs]: z.record(z.string(), z.string()).optional().openapi({
+      description:
+        "The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them.",
+    }),
+    [SUBRUN_METADATA_KEYS.inputsValues]: z.record(z.string(), z.unknown()).optional().openapi({
+      description:
+        "The run's logical input values, when any is non-string. A list response omits them; the run detail returns them.",
+    }),
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
+    [STOP_REQUEST_METADATA_KEY]: runStopRequestSchema.optional().openapi({
+      description:
+        'The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping.',
+    }),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
     [START_WAIT_METADATA_KEY]: startWaitSchema.optional(),
     ...runCostMetadataShape,
   })
   .catchall(z.unknown())
   .openapi('WorkflowRunMetadata');
+
+/** Run metadata as a list serves it: the input payloads left out. */
+export const workflowRunMetadataSummarySchema = workflowRunMetadataSchema
+  .omit({
+    [SUBRUN_METADATA_KEYS.inputs]: true,
+    [SUBRUN_METADATA_KEYS.inputsValues]: true,
+  })
+  .openapi('WorkflowRunMetadataSummary');
 
 export const RUN_ATTENTION_SCHEMA_NAME = 'RunAttention';
 export const runAttentionSchema = createRunAttentionSchema(z.string().datetime()).openapi(
@@ -116,12 +143,12 @@ const nullableRunAttentionSchema = z.union([runAttentionSchema, z.literal(null)]
 
 const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
   description:
-    "What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.",
+    "What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.",
 });
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
   description:
-    "The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
+    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it.",
 });
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
@@ -131,7 +158,17 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+});
+
+const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
+  description:
+    'Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it.',
+});
+
+const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi({
+  description:
+    "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
 });
 
 /** A workflow run record (wire shape with ISO string dates). */
@@ -142,7 +179,9 @@ export const workflowRunSchema = engineWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
+    resume_refusal: resumeRefusalFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -150,9 +189,15 @@ export const workflowRunSchema = engineWorkflowRunSchema
   })
   .openapi('WorkflowRun');
 
-/** GET /api/workflows/runs response. */
+/** A workflow run as a list serves it: input payloads and supplied inputs are omitted. */
+export const workflowRunSummarySchema = workflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('WorkflowRunSummary');
+
+/** GET /api/workflows/runs response: each run without its input payloads. */
 export const workflowRunListResponseSchema = z
-  .object({ runs: z.array(workflowRunSchema) })
+  .object({ runs: z.array(workflowRunSummarySchema) })
   .openapi('WorkflowRunListResponse');
 
 /**
@@ -246,6 +291,10 @@ export const workflowRunDetailSchema = z
         description:
           "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
       }),
+      open_restart: reportedOpenRestartSchema.optional().openapi({
+        description:
+          "The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open.",
+      }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
@@ -306,39 +355,6 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** Generic workflow run action response (resume, signal, end-turn). */
-export const workflowRunActionResponseSchema = z
-  .object({ success: z.boolean(), message: z.string() })
-  .openapi('WorkflowRunActionResponse');
-
-/** DELETE /api/workflows/:name/node-sessions path params. */
-export const resetWorkflowNodeSessionsParamsSchema = z
-  .object({ name: z.string().min(1) })
-  .openapi('ResetWorkflowNodeSessionsParams');
-
-/**
- * DELETE /api/workflows/:name/node-sessions query params.
- *
- * `scope` and `node` narrow the deletion. Omitting `scope` wipes every scope for the
- * workflow — a destructive cross-scope reset that requires `confirm=all-scopes`
- * (mirrors the CLI's `--yes` guard) so it can't happen by an accidentally-dropped param.
- */
-export const resetWorkflowNodeSessionsQuerySchema = z
-  .object({
-    scope: z.string().optional(),
-    node: z.string().optional(),
-    confirm: z.enum(['all-scopes']).optional(),
-  })
-  .openapi('ResetWorkflowNodeSessionsQuery');
-
-/** DELETE /api/workflows/:name/node-sessions response. */
-export const resetWorkflowNodeSessionsResponseSchema = z
-  .object({
-    success: z.boolean(),
-    deleted: z.number().int().nonnegative(),
-  })
-  .openapi('ResetWorkflowNodeSessionsResponse');
-
 export const runProgressSchema = engineRunProgressSchema.meta({
   id: 'RunProgress',
   description:
@@ -352,7 +368,9 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
+    resume_refusal: resumeRefusalFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
@@ -365,6 +383,12 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     last_activity_at: z.string().nullable(),
   })
   .openapi('DashboardWorkflowRun');
+
+/** A dashboard run as a list serves it: input payloads and supplied inputs are omitted. */
+export const dashboardWorkflowRunSummarySchema = dashboardWorkflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('DashboardWorkflowRunSummary');
 
 /**
  * GET /api/runs/attention query. A server has no working directory, so without
@@ -429,7 +453,7 @@ export const attentionQueueCountsResponseSchema = z
 
 /**
  * GET /api/items query. `project` names the project as the attention queue's `project`
- * does: a codebase id, a codebase name, or a project key. `key` is a query parameter
+ * does: a project id, a project name or a project key. `key` is a query parameter
  * rather than a path segment because an item key is free text and may hold `/`.
  */
 export const itemReadQuerySchema = z.object({

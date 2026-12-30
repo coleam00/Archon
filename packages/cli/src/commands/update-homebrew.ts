@@ -28,7 +28,9 @@ import {
   type Planned,
   type Steps,
 } from './update-move';
+import type { VersionRange } from './update-pages';
 import { PluginSync } from './update-plugins';
+import { wakeJobRepair } from './wake-schedule';
 import type { Command, HomebrewReport } from './update-report';
 
 /** The formula the release publishes to its tap, by full name, so no other tap's archon answers. */
@@ -74,6 +76,8 @@ export class HomebrewMove implements Move {
   readonly unfinishedAtTarget = true;
   readonly subject: string;
   private readonly plugins: PluginSync;
+  /** The formula's stable version, once resolved; the keg name can add a formula revision. */
+  private stable: string | undefined;
 
   constructor(
     private readonly install: HomebrewInstall,
@@ -214,6 +218,12 @@ export class HomebrewMove implements Move {
         `${HOMEBREW_FORMULA} offers v${target}, older than this install (v${install.version}); archon update does not go back`
       );
     report.target = stableKeg(info);
+    this.stable = target;
+  }
+
+  async versions(): Promise<VersionRange> {
+    if (this.stable === undefined) throw new Error('versions before the target resolved');
+    return { from: this.install.version, to: this.stable };
   }
 
   async ready(): Promise<void> {
@@ -224,10 +234,7 @@ export class HomebrewMove implements Move {
       this.steps.fail(
         'preflight',
         `the wake job runs ${wake.executable ?? 'a command that does not resolve'}, not ${this.install.executable}, which brew upgrade keeps; the upgrade would remove what it runs. Install it again from this archon with:\n\n${showOperation(
-          [
-            this.command(['workflow', 'wake', 'schedule', 'remove'], this.install.invokedFrom),
-            this.command(['workflow', 'wake', 'schedule', 'install'], this.install.invokedFrom),
-          ]
+          wakeJobRepair(wake).map(args => this.command(args, this.install.invokedFrom))
         )}\n\nthen run the update again`
       );
   }

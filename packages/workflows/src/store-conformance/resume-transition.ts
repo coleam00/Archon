@@ -6,6 +6,7 @@ import {
   WorkflowNotResumableError,
 } from '../store';
 import { readExecutionOwner } from '../schemas/run-metadata';
+import { readRunStopRequest } from '../schemas/run-stop-request';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import { pauseAtAttention, testRunOwnerLease } from './fixtures';
 const schedule = {
@@ -51,9 +52,15 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
     expect(await owner()).toEqual(currentExecutionOwner());
 
     await store.updateWorkflowRun(run.id, { metadata: gone });
+    // A cancel asked it to stop as it ended; the re-driven child must not stop for that again.
+    await store.requestRunStop(run.id, {
+      at: new Date().toISOString(),
+      by: null,
+    });
     await store.cancelFanOutRun(run.id, 'fan_out_orphan');
     await store.recoverCancelledFanOutRun(run.id);
     expect(await owner()).toEqual(currentExecutionOwner());
+    expect(readRunStopRequest((await store.getWorkflowRun(run.id))?.metadata)).toBeUndefined();
   });
 
   test('a resume starts a new active phase and keeps the creation time that listings order by', async () => {

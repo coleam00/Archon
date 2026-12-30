@@ -4,17 +4,18 @@
 # and pass it with `--config`. That naming is gitignored, so your copy stays local
 # and other contributors keep their own.
 #
-#   archon workflow run <workflow> --branch <branch> "<message>" \
-#     --config .archon/config.mysetup.yaml --detach
+#   archon workflow run --workflow <workflow> --project <project> --branch <branch> \
+#     --message "<message>" --config .archon/config.mysetup.yaml --no-follow
 #
 # ---------------------------------------------------------------------------
 # The three config layers, and which one you probably want
 # ---------------------------------------------------------------------------
 #
 #   ~/.archon/config.yaml       Yours, machine-wide. Default provider, per-provider
-#                               defaults, tiers, concurrency. Archon writes a fully
-#                               commented template here on first run — read that file
-#                               for the global-only keys (botName, concurrency, ...).
+#                               defaults, tiers, concurrency. You create it, or Archon
+#                               does when it saves a setting. The global-only keys
+#                               (botName, concurrency, ...) are described at
+#                               https://archon.diy/reference/configuration/.
 #
 #   .archon/config.yaml         The PROJECT's, committed. Only facts true for every
 #                               contributor: the worktree base branch, the docs path,

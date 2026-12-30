@@ -40,7 +40,7 @@ function seedPack(): void {
 }
 
 const ask = (ref: string, message: string): ItemAsk => ({
-  kind: 'attention',
+  kind: 'ask',
   ref,
   project: { key: 'acme/p1', codebaseId: 'p1', name: 'p1' },
   item: { id: `item-${ref}`, projectKey: 'acme/p', key: `issue-${ref}` },

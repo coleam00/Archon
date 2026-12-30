@@ -17,7 +17,7 @@ Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus
 ### `name` (required)
 - **Type**: non-empty string
 - **Used by**: Router for exact-match lookup; displayed in workflow list
-- **Example**: `name: archon-ship`
+- **Example**: `name: sdlc-build`
 
 ### `description` (required)
 - **Type**: non-empty string (multiline supported)
@@ -63,8 +63,8 @@ Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus
 name: my-workflow
 description: Sequential execution example
 steps:
-  - command: archon-plan
-  - command: archon-implement
+  - command: my-plan
+  - command: my-implement
     clearContext: true
   - parallel:
       - command: archon-review-code
@@ -137,7 +137,7 @@ nodes:
       required: [type]
     allowed_tools: []
   - id: implement
-    command: archon-implement
+    command: my-implement
     depends_on: [classify]
     when: "$classify.output.type == 'BUG'"
   - id: lint
@@ -235,7 +235,7 @@ when: "$classify.output.complexity != 'trivial'"
 | `$USER_MESSAGE` | Alias for `$ARGUMENTS` |
 | `$WORKFLOW_ID` | Workflow run UUID |
 | `$ARTIFACTS_DIR` | Absolute path to run artifacts directory |
-| `$BASE_BRANCH` | The run's resolved or recorded base branch. See the [Variable Reference](https://archon.diy/reference/variables/#workflow-variables) for resolution and child inheritance rules |
+| `$BASE_BRANCH` | The run's resolved or recorded base branch. See the [Variable Reference](https://archon.diy/reference/variables/#variables) for resolution and child inheritance rules |
 | `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` | GitHub issue/PR context (empty string if none) |
 | `$PLAN` | Previous plan from session metadata |
 | `$IMPLEMENTATION_SUMMARY` | Previous execution summary |
@@ -253,7 +253,7 @@ when: "$classify.output.complexity != 'trivial'"
 | `$nodeId.output` | Full output string from completed node |
 | `$nodeId.output.field` | JSON field value from structured output |
 
-In `bash:` and `until_bash:`, small output references are single-quoted inline; large outputs use an unquoted file-read substitution. Assign each reference to a variable, then quote that variable when using it. See the [assignment-then-quote examples](../../packages/docs-web/src/content/docs/reference/variables.md#shell-quoting-in-bash-vs-script).
+In `bash:` and `until_bash:`, small output references are single-quoted inline; large outputs use an unquoted file-read substitution. Assign each reference to a variable, then quote that variable when using it. See the [assignment-then-quote examples](../../packages/docs-web/src/content/docs/reference/variables.md#in-bash).
 
 ---
 
@@ -295,9 +295,10 @@ Four rules enforced at `loader.ts:370-439`:
 
 | File | Mode | Key Features |
 |------|------|-------------|
-| `sdlc/ship/archon-ship.yaml` | `nodes:` | `include:` composition, `when:` routing on structured output, `trigger_rule: none_failed_min_one_success` |
-| `sdlc/review/archon-review.yaml` | `nodes:` | Parallel `command:` fan-out with `context: fresh`, conditional lenses, `script:` publish |
-| `sdlc/deliver/archon-deliver.yaml` | `nodes:` | Composed delivery tail, bounded correction loop, `script:` gates |
+| `sdlc-reference/review/sdlc-review.yaml` | `nodes:` | Two parallel `command:` nodes joined by a third (`depends_on`), which reads their structured output (`$code.output`); `returns` with fixed `options` |
+| `sdlc-reference/builder/sdlc-build.yaml` | `nodes:` | One node that keeps its session across runs on an item (`context: same`), `result_of` inputs |
+| `sdlc-reference/land/sdlc-land.yaml` | `nodes:` | A `bash:` node behind a `when:`, two `script:` nodes around one agent, `if_skipped` bindings, `retry:`, `returns.waits` and `returns.ends` |
+| `sdlc-reference/.pack/pack.yaml` | pack | Settings, forge needs, and the bindings that chain stages (`run_ended`, `asks_settled`, label `event`, `limit`, `resource`/`capacity`) |
 
 ---
 

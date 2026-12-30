@@ -1,7 +1,36 @@
 import { expect, test } from 'bun:test';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = { getWorkflowRun: async () => null };
+const store = operationTextStore();
+
+test('a list names the paused runs waiting for a resource in the order they go, before its queue', async () => {
+  const slot = {
+    limit: 1,
+    source: 'install_config' as const,
+    holders: [],
+    waiters: [],
+    queued: [],
+  };
+  const since = '2026-12-28T21:39:22.000Z';
+  const waiters = ['b', 'a'].map(runId => ({ runId, workflowName: 'plan', since }));
+  const queued = [{ requestId: 'c', hostId: 'host', workflowName: 'plan' }];
+  const text = await CAPACITY_OPERATION_TEXT.capacityList.text(
+    {
+      resources: [
+        { ...slot, resource: 'idle' },
+        { ...slot, resource: 'plan', waiters, queued },
+      ],
+    },
+    store
+  );
+  expect(text.split('\n')).toEqual([
+    'idle: 0 of 1 held (install config), 0 queued',
+    'plan: 0 of 1 held (install config), 2 paused waiting to continue, 1 queued',
+    `  run b (plan) waits to continue, first refused ${since}`,
+    `  run a (plan) waits to continue, first refused ${since}`,
+  ]);
+});
 
 test('a set whose host drain failed names the retry, and only its undrained hosts wait for their own drain', async () => {
   const text = await CAPACITY_OPERATION_TEXT.capacitySet.text(
@@ -10,12 +39,26 @@ test('a set whose host drain failed names the retry, and only its undrained host
       limit: 2,
       previous: 1,
       drainedHosts: [],
-      failures: [{ hostId: 'host-a', error: 'the executor did not start' }],
+      refusedStarts: [
+        {
+          receiptId: 'r-1',
+          bindingId: 'timer',
+          hostId: 'host-a',
+          workflow: 'hello',
+          itemKey: null,
+          reason: 'launch_preparation_failed',
+          reasonText: 'gone.',
+          retryable: true,
+          lines: ['the start of hello was refused: gone.', 'start it again: retry r-1'],
+        },
+      ],
+      failures: [{ hostId: 'host-a', error: 'the executor did not start.' }],
       slot: {
         resource: 'gpu',
         limit: 2,
         source: 'install_config',
         holders: [],
+        waiters: [],
         queued: [
           { requestId: 'r', hostId: 'host-a', workflowName: 'train' },
           { requestId: 's', hostId: 'host-b', workflowName: 'train' },
@@ -29,6 +72,10 @@ test('a set whose host drain failed names the retry, and only its undrained host
   expect(text).not.toContain('Drained');
   expect(text).toContain("Starts queued for host(s) host-b wait for that host's drain.");
   expect(text).toContain(
-    'gpu is set to 2, but draining host host-a failed: the executor did not start. Retry with: archon trigger drain --host host-a'
+    'gpu is set to 2, but draining host host-a failed. Once its cause is fixed, retry with: archon trigger drain --host host-a\n  The cause: the executor did not start.'
   );
+  expect(text).toContain(
+    'gpu is set to 2, but the start of hello was refused: gone.\n  start it again: retry r-1'
+  );
+  expect(text).not.toContain('..');
 });

@@ -1,6 +1,8 @@
 ---
 title: Build a community provider
-description: Publish an agent provider as an independently installed process plugin.
+description: Read this when you want Archon to run an agent that has no provider yet, as a plugin you publish.
+sidebar:
+  order: 1
 ---
 
 Community providers ship from their authors' repositories as optional plugins. They
@@ -214,7 +216,9 @@ answers which models the connection for the Settings `scope` offers:
 The answer is one of `{ state: 'models', models: [{ id, label, reasoningLevels? }] }`,
 `{ state: 'not_connected' }`, `{ state: 'unsupported' }` for a runtime that cannot discover
 its models, or `{ state: 'failed', reason }`. `reasoningLevels` are the provider's own
-reasoning or effort values the model accepts, when it reports them. A lookup that fails is
+reasoning or effort values the model accepts, when it reports them; run start refuses an
+effort on the ladder that a model reporting levels does not list, so report them only when
+they are complete. A lookup that fails is
 `failed`, never an empty `models`, and its `reason` must not contain a credential. Throw
 only for an unexpected bug. A plugin process starts with the scope's env, as a turn's
 does, and reads it from its own process environment.
@@ -237,7 +241,7 @@ The wire uses ACP v1's `initialize`, `session/new`, `session/prompt`, and
 notifications. Stdout is exclusively newline-delimited JSON-RPC. Native tool specifications
 travel in the session request; `_archon/tool_call` invokes the host handler and returns
 its text result. Calls require a live, unsettled session. A request's `userCredentials` are the
-user's connected credentials as data: authenticate from them in memory and never put them in
+stored credentials chosen for the run or turn, as data: authenticate from them in memory and never put them in
 an env. Do not refresh a delivered OAuth grant yourself: when it would need a refresh, call the
 `currentUserCredential` request option with its vendor (`serveProvider` sends it as
 `_archon/current_credential`) and use the grant it returns. The host refreshes it once and saves
@@ -327,9 +331,32 @@ and user-message contents out of diagnostics. See the deterministic test provide
 
 ## Publish and install
 
-Follow [Publish a plugin](/guides/publishing-plugins/#provider-plugins) for the manifest,
-release assets, checksums, environment policy, and install commands. The manifest
-executable must be `archon-provider-<descriptor id>`. Installation is the trust boundary:
+Put `archon-plugin.json` at the root of a public GitHub repository. The executable must be
+`archon-provider-<descriptor id>`:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "example-provider",
+  "description": "Example agent provider",
+  "executable": "archon-provider-example",
+  "companions": ["image_codec.wasm"]
+}
+```
+
+`companions` is optional. It names files the executable reads from its own folder at run time,
+such as a WebAssembly module. Publish each once per release, as the asset
+`<executable>-<file>`, here `archon-provider-example-image_codec.wasm`, and cover it in
+`checksums.txt`. The executable must answer `initialize` without them, because installation
+starts it before they are in place.
+
+[Build and release the executable](/contributing/writing-a-forge-plugin/#build-and-release-the-executable)
+has the build steps and asset names. `archon plugin add owner/repo` then checks the checksums,
+starts the executable, validates its descriptor and records it. A failure leaves an earlier
+install unchanged.
+
+Installation is the trust boundary:
 the plugin runs as the operator's user with the same environment policy as in-process
 providers. After installation, set `provider: <id>` in the workflow. Restart a running
 server to load changed receipts; hot registration is outside this contract.

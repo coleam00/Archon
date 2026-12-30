@@ -17,8 +17,9 @@ import {
   type SelectedCheck,
 } from './operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from './identity';
+import type { DispatchHosts } from './discovery';
 import { normalizeHost } from './plugin-config';
-import { parseRemoteUrl } from './remote-url';
+import { httpsDefaultPortRemoteHost } from './remote-url';
 
 type ForgeOp = ForgeRequest['op'];
 type OpRequest<Op extends ForgeOp> = Extract<ForgeRequest, { op: Op }>;
@@ -26,7 +27,7 @@ type ForgeResult = Extract<ForgeResponse, { ok: true }>['result'];
 type OpValue<Op extends ForgeOp> = Extract<ForgeResult, { op: Op }>['value'];
 interface MatchContext {
   metadata: PluginMetadata;
-  host: string;
+  hosts: DispatchHosts;
 }
 type ResultMatcher<Op extends ForgeOp> = (
   request: OpRequest<Op>,
@@ -86,30 +87,22 @@ function newerAttempt(observed: SelectedCheck, selected: SelectedCheck): boolean
   );
 }
 
-function matchesResolvedHost(request: ForgeRequest, observed: string, host: string): boolean {
-  // Released resolvers normalize HTTPS :443 through WHATWG URL.host.
-  return (
-    normalizeHost(observed) === host || normalizeHost(observed) === httpsDefaultPortHost(request)
-  );
+function matchesResolvedHost(
+  request: ForgeRequest,
+  observed: string,
+  hosts: DispatchHosts
+): boolean {
+  const answer = normalizeHost(observed);
+  if (answer === hosts.repository) return true;
+  // Released resolvers normalize HTTPS :443 through WHATWG URL.host. An alias's answer is its
+  // canonical host, which no default-port normalization of the remote's authority produces.
+  return !hosts.aliased && answer === httpsDefaultPortHost(request);
 }
 
 /** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
-export function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
+function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
   if (request.op !== 'resolve' || !request.remote) return undefined;
   return httpsDefaultPortRemoteHost(request.remote);
-}
-
-export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
-  try {
-    const { url, host } = parseRemoteUrl(remote.trim());
-    // HTTPS :443 used to select bare-host claims before explicit ports were preserved.
-    if (url.protocol === 'https:' && host === `${url.hostname}:443`) {
-      return normalizeHost(url.hostname);
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function matchesMergeEvidence(
@@ -356,7 +349,8 @@ function matchesOverview(
 }
 
 /**
- * The commit a `checks.commit` answer reads must be the one asked for. A named branch is
+ * The commit a `checks.commit` answer reads must be the one asked for. Which commit of a
+ * branch answers is the plugin's to say. A named branch is
  * echoed and carries its required set, so a plugin that ignores the branch form cannot
  * answer with a check set nothing can settle against.
  */
@@ -415,11 +409,11 @@ function upsertProvesMarker(
 
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
-  resolve: (request, value, { metadata, host }) =>
+  resolve: (request, value, { metadata, hosts }) =>
     value.kind === 'none' ||
     // A resolved issue or pull request URL is only an answer when it names the subject.
     ((request.web !== true || value.subject !== undefined) &&
-      matchesResolvedHost(request, value.repo.host, host) &&
+      matchesResolvedHost(request, value.repo.host, hosts) &&
       value.forge === metadata.forge &&
       value.plugin.name === metadata.name &&
       value.plugin.version === metadata.version),
@@ -432,6 +426,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'checks.logs': matchesLogs,
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,
+  'repo.identity': (request, value) => sameRepo(value.repo, request.repo),
   'pr.merge-state': byRef,
   'pr.head': (request, value) => sameRef(value.pr, request.ref),
   'pr.files': byRef,
@@ -514,8 +509,11 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.pr.head_revision === request.headRevision &&
     value.pr.is_draft === request.draft &&
     value.pr.state === 'open',
-  'pr.edit-body': (request, value) =>
-    sameTarget(value.target, mutationTarget(request)) && sameRef(value.pr, request.ref),
+  'pr.edit': (request, value) =>
+    sameTarget(value.target, mutationTarget(request)) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.head_revision === request.headRevision &&
+    (request.title === undefined || value.titleDigest === contentDigest(request.title)),
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
@@ -589,7 +587,7 @@ type BodyWriteOp =
   | 'workitem.create'
   | 'comment.upsert'
   | 'workitem.comment.upsert'
-  | 'pr.edit-body'
+  | 'pr.edit'
   | 'pr.thread.reply'
   | 'workitem.edit-body';
 
@@ -598,7 +596,7 @@ const storedBodyDigests: { [Op in BodyWriteOp]: (value: OpValue<Op>) => string }
   'workitem.create': value => value.bodyDigest,
   'comment.upsert': value => value.comment.bodyDigest,
   'workitem.comment.upsert': value => value.comment.bodyDigest,
-  'pr.edit-body': value => value.bodyDigest,
+  'pr.edit': value => value.bodyDigest,
   'pr.thread.reply': value => value.comment.bodyDigest,
   'workitem.edit-body': value => value.bodyDigest,
 };
@@ -615,6 +613,8 @@ function isBodyWrite(op: ForgeOp): op is BodyWriteOp {
  */
 export function storedBody(request: ForgeRequest, response: ForgeResponse): BodyStored | undefined {
   if (!response.ok || !('body' in request) || !isBodyWrite(request.op)) return undefined;
+  // A pull request edit that names only a title writes no body.
+  if (request.body === undefined) return undefined;
   const { result } = response;
   if (result.op !== request.op) return undefined;
   // The equal `op` pairs the result with its own digest reader, as in matchesResult.
@@ -636,8 +636,8 @@ export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,
   metadata: PluginMetadata,
-  host: string
+  hosts: DispatchHosts
 ): boolean {
   if (!response.ok) return matchesFailure(request, response);
-  return matchesResult(request, response.result, { metadata, host });
+  return matchesResult(request, response.result, { metadata, hosts });
 }

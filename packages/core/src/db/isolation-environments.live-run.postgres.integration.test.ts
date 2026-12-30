@@ -624,6 +624,26 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     }
   );
 
+  test.each(['null', '[1]', '[]', '7', '"hello"', 'true', null])(
+    'updateMetadata into non-object stored JSONB %p stores only the patch object',
+    async stored => {
+      const env = await createEnv(`pg-merge-${String(stored)}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+
+      await updateMetadata(env.id, { a: 1, cleared: null });
+
+      const raw = await db.query<{ metadata: unknown }>(
+        'SELECT metadata FROM remote_agent_isolation_environments WHERE id = $1',
+        [env.id]
+      );
+      expect(raw.rows[0]?.metadata).toEqual({ a: 1 });
+      expect((await getById(env.id))?.metadata).toEqual({ a: 1 });
+    }
+  );
+
   // The PostgreSQL fence uses the same definition of unchanged as adoption: parsed JSON,
   // SQL NULL as JSON null.
   test.each([

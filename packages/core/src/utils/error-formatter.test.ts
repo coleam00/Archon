@@ -1,94 +1,48 @@
 import { describe, test, expect } from 'bun:test';
 import { classifyAndFormatError, formatProviderFailure } from './error-formatter';
-import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { buildAiProfile, resolveTierWithFallback } from '@archon/workflows/model-validation';
-import { MissingProjectDirectoryError } from '@archon/isolation';
+
+// Errors whose words read like a credential and hold none.
+const ORDINARY_ERRORS = [
+  'Failed to parse .archon/config.yaml: Unexpected scalar token at line 3',
+  "Repository 'acme/design-tokens' was not found",
+  'max output tokens exceeded',
+];
+
+function withEnv(key: string, value: string, run: () => void): void {
+  const previous = process.env[key];
+  process.env[key] = value;
+  try {
+    run();
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+}
+
+test.each(ORDINARY_ERRORS)('both formatters show an ordinary error as written: %s', message => {
+  expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ ${message}`);
+  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toBe(
+    `⚠️ AI error: ${message}. Try /reset if issue persists.`
+  );
+});
+
+test('both formatters mask a credential from the env and one passed for the call', () => {
+  withEnv('ARCHON_FORMATTER_TEST_API_KEY', 'env-credential-value', () => {
+    const text = 'Rejected env-credential-value and call-credential-value';
+    const values = ['call-credential-value'];
+    const masked = 'Rejected [REDACTED] and [REDACTED]';
+    expect(classifyAndFormatError(new Error(text), {}, values)).toBe(`⚠️ ${masked}`);
+    expect(formatProviderFailure({ class: 'auth', evidence: text }, values)).toContain(
+      `credentials: ${masked}. Reconnect`
+    );
+  });
+});
 
 describe('classifyAndFormatError', () => {
-  test.each([
-    'Failed to load workflow: node "session-review" has an invalid depends_on',
-    'lock timeout on .git/index.lock',
-    'Invalid config: database.url must be a string',
-  ])('preserves the untyped diagnostic: %s', message => {
-    expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ Error: ${message}`);
-  });
-
-  test('delivers missing project directory guidance verbatim', () => {
-    const path = '/home/operator/.archon/workspaces/acme/session-timeout/source';
-    const error = new MissingProjectDirectoryError(path, 'acme/session-timeout');
-    const result = classifyAndFormatError(error);
-    expect(result).toBe(`⚠️ ${error.message}`);
-    expect(result).toContain(path);
-    expect(result).toContain('acme/session-timeout');
-    expect(result).not.toContain('/reset');
-    expect(result).not.toContain('network');
-  });
-
-  test.each([
-    'unexpected EOF',
-    'missing key in config',
-    'rate limit exceeded',
-    'Not logged in',
-    'authentication_error',
-    'connect ETIMEDOUT 1.2.3.4:443',
-    'connect ECONNREFUSED 127.0.0.1:5432',
-    'x'.repeat(1000),
-  ])('preserves safe diagnostics without inferred advice: %s', message => {
-    expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ Error: ${message}`);
-  });
-
-  test.each([
-    '',
-    '   ',
-    'wrong password supplied',
-    'invalid TOKEN abc123',
-    'bad Secret value',
-    'api_KEY=sensitive',
-    'API key unknown-value',
-    'api KEY unknown-value',
-  ])('suppresses empty or credential-bearing details: %s', message => {
+  test.each(['', '   '])('says something for an error without a message: %p', message => {
     expect(classifyAndFormatError(new Error(message))).toBe('⚠️ An unexpected error occurred.');
-  });
-
-  test.each(['password', 'token', 'secret', 'key=', 'api key'])(
-    'suppresses credentials even when redaction would erase the marker: %s',
-    marker => {
-      const previous = process.env.ARCHON_FORMATTER_TEST_SECRET;
-      process.env.ARCHON_FORMATTER_TEST_SECRET = marker;
-      try {
-        expect(classifyAndFormatError(new Error(`invalid ${marker} abc123`))).toBe(
-          '⚠️ An unexpected error occurred.'
-        );
-      } finally {
-        if (previous === undefined) delete process.env.ARCHON_FORMATTER_TEST_SECRET;
-        else process.env.ARCHON_FORMATTER_TEST_SECRET = previous;
-      }
-    }
-  );
-
-  test('redacts known credentials even without their key names', () => {
-    const previous = process.env.ARCHON_FORMATTER_TEST_TOKEN;
-    process.env.ARCHON_FORMATTER_TEST_TOKEN = 'private-credential-value';
-    try {
-      expect(
-        classifyAndFormatError(new Error('Rejected private-credential-value by upstream'))
-      ).toBe('⚠️ Error: Rejected [REDACTED] by upstream');
-    } finally {
-      if (previous === undefined) delete process.env.ARCHON_FORMATTER_TEST_TOKEN;
-      else process.env.ARCHON_FORMATTER_TEST_TOKEN = previous;
-    }
-  });
-
-  describe('workflow adoption refusals', () => {
-    // Adoption refusals are authored guidance (fail-loud contract, #2747 R9); they
-    // must reach chat/web users verbatim instead of the generic fallback.
-    test('delivers a WorkflowAdoptionError message verbatim', () => {
-      const refusal =
-        "Cannot adopt run 'prior-run': this conversation already continues run 'x' (paused).";
-      const result = classifyAndFormatError(new WorkflowAdoptionError(refusal));
-      expect(result).toBe(`⚠️ ${refusal}`);
-    });
   });
 
   describe('terminal status write failures', () => {
@@ -110,11 +64,6 @@ describe('classifyAndFormatError', () => {
       });
       expect(result).toContain('`/archon-workflow status`');
       expect(result.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-    });
-
-    test('an ordinary database error retains its own diagnostic', () => {
-      const result = classifyAndFormatError(new Error('database is locked'));
-      expect(result).toBe('⚠️ Error: database is locked');
     });
   });
 });
@@ -153,38 +102,44 @@ describe('formatProviderFailure', () => {
     ['transient', 'The AI provider failed temporarily: Invalid API key. Try again.'],
     ['unknown', 'AI error: Invalid API key. Try /reset if issue persists.'],
   ] as const)('%s failures get their own advice', (failureClass, expected) => {
-    expect(formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' })).toContain(
-      expected
-    );
+    expect(
+      formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' }, [])
+    ).toContain(expected);
   });
 
   test('the class picks the advice, never the words', () => {
     // Words that read as a usage limit do not turn an auth failure into usage advice.
-    const message = formatProviderFailure({
-      class: 'auth',
-      evidence: 'rate limit reached, usage limit, session limit',
-    });
+    const message = formatProviderFailure(
+      {
+        class: 'auth',
+        evidence: 'rate limit reached, usage limit, session limit',
+      },
+      []
+    );
     expect(message).toStartWith('⚠️ The AI provider rejected its credentials');
     expect(message).not.toContain('AI usage limit reached');
   });
 
   test('names the reset instant of an exhausted quota', () => {
     expect(
-      formatProviderFailure({
-        class: 'quota_exhausted',
-        evidence: "You've hit your session limit",
-        resetAt: '2026-09-25T18:00:00.000Z',
-      })
+      formatProviderFailure(
+        {
+          class: 'quota_exhausted',
+          evidence: "You've hit your session limit",
+          resetAt: '2026-09-25T18:00:00.000Z',
+        },
+        []
+      )
     ).toBe(
       '⚠️ AI usage limit reached (resets 2026-09-25T18:00:00.000Z). Please wait and try again.'
     );
   });
 
-  test.each(['password', 'token', 'secret', 'key='])(
-    'never shows evidence carrying a shared credential marker: %s',
-    marker => {
-      const message = formatProviderFailure({ class: 'unknown', evidence: `bad ${marker} abc123` });
-      expect(message).toBe('⚠️ AI error. Try /reset if issue persists.');
-    }
-  );
+  test('masks a key lying across the cut before cutting', () => {
+    const key = 'longkey-0123456789';
+    const evidence = `${'x'.repeat(595)}${key} was refused`;
+    const message = formatProviderFailure({ class: 'unknown', evidence }, [key]);
+    expect(message).toContain(`${'x'.repeat(595)}[REDA…`);
+    expect(message).not.toContain('longk');
+  });
 });

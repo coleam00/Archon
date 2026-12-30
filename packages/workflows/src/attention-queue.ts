@@ -8,6 +8,7 @@
  * is where those come from. Labels are data. The queue filters them by exact match and
  * sorts them as plain strings, and nothing here depends on who is asking.
  */
+import { runStopRequest, type RunStopRequest } from './schemas/run-stop-request';
 import {
   isAttentionDegraded,
   scopeAttentionDegraded,
@@ -36,14 +37,16 @@ import {
   type RunAttentionReadStore,
 } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
-import { projectRefForRun, type ProjectRef } from './project-ref';
+import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
+import { stateProjectKeySchema } from './state-document-store';
 import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
-import { limitFailureProvider } from './node-record-reader';
+import { readRunLimit } from './node-record-reader';
 import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
 import { runIdOfRef, runItemRef } from './schemas/run-item-ref';
+import type { AttentionClaim } from './schemas/attention-claim';
 
 export { eventWaitRef, signalWaitCommand } from './run-queue-items';
 export { runIdOfRef } from './schemas/run-item-ref';
@@ -53,6 +56,8 @@ export {
   attentionQueueContextSchema,
   attentionQueueItemVariants,
   attentionQueueItemSchema,
+  refusedStartSchema,
+  usageLimitName,
   type FanOutPosition,
   type AttentionQueueItem,
 } from './attention-queue-item';
@@ -60,7 +65,7 @@ import type { AttentionQueueItem } from './attention-queue-item';
 /** An item a run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'ask'> }
 > & {
   run: object;
 };
@@ -81,14 +86,14 @@ export function itemOccurrence(item: AttentionQueueItem): string | null {
 export function leftByRun(
   item: AttentionQueueItem
 ): { runId: string; workflow: string } | undefined {
-  if (item.kind === 'attention') return item.askedIn;
+  if (item.kind === 'ask') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
   if (item.kind === 'run_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
-export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
+export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'ask' }> & {
   run?: undefined;
 };
 /** An item no run holds. */
@@ -104,9 +109,15 @@ export type AttentionQueueItemWithoutRun =
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
+          | 'undrained_start'
+          | 'unmet_hold'
+          | 'drain_failed'
           | 'usage_limited_start'
           | 'no_waker'
-          | 'unread_trigger_files';
+          | 'unread_trigger_files'
+          | 'overdue_clock'
+          | 'event_sources'
+          | 'container_leaked';
       }
     >;
 /** An overdue wait's queue item. */
@@ -119,8 +130,16 @@ export type RunFailedQueueItem = Extract<AttentionQueueItem, { kind: 'run_failed
 export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
 /** A lost binding preparation's queue item. */
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
+/** A leaked managed container's queue item. */
+export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'container_leaked' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
+/** The queue item of a queued request on a host this install does not drain. */
+export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
+/** The queue item of a condition that waits for good unless someone acts. */
+export type UnmetHoldQueueItem = Extract<AttentionQueueItem, { kind: 'unmet_hold' }>;
+/** The queue item of a host that could not start work waiting on it. */
+export type DrainFailedQueueItem = Extract<AttentionQueueItem, { kind: 'drain_failed' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
@@ -129,10 +148,12 @@ export interface AttentionQueueSource {
     | 'listAttentionQueueRows'
     | 'getWorkflowRun'
     | 'getWorkflowRunForAttention'
-    | 'getCodebase'
+    | 'getProjectIdentity'
     | 'getItem'
     | 'getItemPriority'
     | 'listEventsForRuns'
+    | 'listAttentionClaims'
+    | 'subscribeAttention'
   >;
   /** The branch of a run's checkout; null when the host has no record of one. */
   branchOf(run: WorkflowRun): Promise<string | null>;
@@ -153,6 +174,36 @@ export interface AttentionQueueSource {
   ownerLost?: OwnerObserver;
 }
 
+/**
+ * `items` with the claim each question's operator holds now: the one place a queue read
+ * attaches claims, so every list, read and feed shows the same holder. Other kinds take no
+ * claim.
+ */
+export async function withAttentionClaims<T extends AttentionRead<AttentionQueueItem>>(
+  source: Pick<AttentionQueueSource, 'store'>,
+  items: readonly T[]
+): Promise<T[]> {
+  const claims = await source.store.listAttentionClaims();
+  return items.map(item => withClaim(claims, item));
+}
+
+/** `item` with its claim (`withAttentionClaims`), for a read of one item. */
+export async function withAttentionClaim<T extends AttentionQueueItem>(
+  source: Pick<AttentionQueueSource, 'store'>,
+  item: T
+): Promise<T> {
+  return withClaim(await source.store.listAttentionClaims(), item);
+}
+
+function withClaim<T extends AttentionRead<AttentionQueueItem>>(
+  claims: ReadonlyMap<string, AttentionClaim>,
+  item: T
+): T {
+  if (isAttentionDegraded(item) || item.kind !== 'ask') return item;
+  const claim = claims.get(item.ref);
+  return claim === undefined ? item : { ...item, claim };
+}
+
 /** The item `itemId` names and whether it has priority, as a queue item carries them. */
 export async function queueItemOf(
   store: Pick<IWorkflowStore, 'getItem' | 'getItemPriority'>,
@@ -160,6 +211,18 @@ export async function queueItemOf(
 ): Promise<Pick<AttentionQueueItemSources, 'item' | 'priority'>> {
   const item = itemId === null ? null : await store.getItem(itemId);
   return withPriority(store, item);
+}
+
+/**
+ * The project of an item no run names one for: the registered project that has the item's key
+ * now, else the key alone. Null without an item, or for a key that is no project key.
+ */
+export async function itemProject(
+  store: Pick<IWorkflowStore, 'getProjectByKey'>,
+  item: WorkflowItem | null
+): Promise<ProjectRef | null> {
+  if (item === null || !stateProjectKeySchema.safeParse(item.projectKey).success) return null;
+  return projectRef(item.projectKey, await store.getProjectByKey(item.projectKey));
 }
 
 /** `item` and whether it has priority; false without an item. */
@@ -172,20 +235,21 @@ export async function withPriority(
 
 export type CodebaseCache = Map<string, Promise<AttentionQueueItemSources['codebase']>>;
 
-function codebaseFor(
-  source: { store: Pick<IWorkflowStore, 'getCodebase'> },
+/** The codebase `run` is in, read once per `codebases`; null when it is in none. */
+export function codebaseFor(
+  source: { store: Pick<IWorkflowStore, 'getProjectIdentity'> },
   run: WorkflowRun,
   codebases: CodebaseCache
 ): Promise<AttentionQueueItemSources['codebase']> {
   if (run.codebase_id === null) return Promise.resolve(null);
-  const cached = codebases.get(run.codebase_id) ?? source.store.getCodebase(run.codebase_id);
+  const cached = codebases.get(run.codebase_id) ?? source.store.getProjectIdentity(run.codebase_id);
   codebases.set(run.codebase_id, cached);
   return cached;
 }
 
 /** The project `run` belongs to, by the rule its queue item reports. */
 export async function runProject(
-  source: { store: Pick<IWorkflowStore, 'getCodebase'> },
+  source: { store: Pick<IWorkflowStore, 'getProjectIdentity'> },
   run: WorkflowRun,
   codebases: CodebaseCache = new Map()
 ): Promise<ProjectRef | null> {
@@ -223,23 +287,8 @@ async function itemsFor(
 ): Promise<RunAttentionQueueItem[]> {
   if (attention.kind === 'stalled_tool_calls' && (await isOwnerLost(run))) return [];
   return toAttentionQueueItems(run, attention, {
-    codebase: await codebaseFor(source, run, codebases),
-    branch: await source.branchOf(run),
-    // Only a run started for an item has one, so most reads skip the store.
-    ...(await queueItemOf(
-      source.store,
-      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
-    )),
-    // The wait stores no provider, so a binary that reads it strictly still reads it.
-    ...(attention.kind === 'usage_limit'
-      ? {
-          limitProvider: limitFailureProvider(
-            await source.store.listEventsForRuns([run.id], ['node_failed']),
-            run.id,
-            attention.nodeId
-          ),
-        }
-      : {}),
+    ...(await itemSources(source, run, codebases)),
+    ...(attention.kind === 'usage_limit' ? { limit: await readRunLimit(source.store, run) } : {}),
   });
 }
 
@@ -262,8 +311,48 @@ async function ownQueuedAttention(
     : undefined;
 }
 
+/** What the queue item of a run says of the run beyond its attention. */
+async function itemSources(
+  source: AttentionQueueSource,
+  run: WorkflowRun,
+  codebases: CodebaseCache
+): Promise<AttentionQueueItemSources> {
+  return {
+    codebase: await codebaseFor(source, run, codebases),
+    branch: await source.branchOf(run),
+    // Only a run started for an item has one, so most reads skip the store.
+    ...(await queueItemOf(
+      source.store,
+      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
+    )),
+  };
+}
+
+/** The `stopping` item of `run`, which was asked to stop. */
+async function stoppingItem(
+  source: AttentionQueueSource,
+  run: WorkflowRun,
+  stopRequested: RunStopRequest,
+  codebases: CodebaseCache
+): Promise<RunAttentionQueueItem> {
+  const sources = await itemSources(source, run, codebases);
+  return {
+    kind: 'stopping',
+    ref: runItemRef(run.id),
+    project: projectRefForRun(run, sources.codebase),
+    ...(sources.item === null ? {} : { item: sources.item }),
+    priority: sources.priority,
+    revision: 1,
+    labels: {},
+    pausedAt: stopRequested.at,
+    run: heldRun(run, sources),
+    stopRequested,
+  };
+}
+
 /**
- * The items `run` holds on its own: one for a paused run, one per stalled stream of a
+ * The items `run` holds on its own: one for a paused run, one for a run asked to stop, which
+ * its stalls no longer matter to, one per stalled stream of any other
  * running run, and none for any other run or for a parent whose walk reaches a child,
  * which is an item by its own row. The list and the stream use this one rule, and
  * each passes the owners it observed as `isOwnerLost`.
@@ -274,8 +363,17 @@ export async function attentionQueueItemsForRun(
   codebases: CodebaseCache = new Map(),
   isOwnerLost: OwnerLostCheck = () => false
 ): Promise<RunAttentionQueueItem[]> {
+  const stop = runStopRequest(run);
+  if (stop !== undefined)
+    return (await isOwnerLost(run)) ? [] : [await stoppingItem(source, run, stop, codebases)];
   const attention = await ownQueuedAttention(source, run);
   return attention === undefined ? [] : itemsFor(source, run, attention, codebases, isOwnerLost);
+}
+
+/** A requested stop that `run`'s gone executor never carried out. */
+function stopRequestOf(run: WorkflowRun): { stopRequested?: RunStopRequest } {
+  const stop = runStopRequest(run);
+  return stop === undefined ? {} : { stopRequested: stop };
 }
 
 /** The `owner_lost` item of `run`, whose owner `lost` proves gone. */
@@ -285,14 +383,7 @@ async function ownerLostItem(
   lost: LostOwner,
   codebases: CodebaseCache
 ): Promise<RunAttentionQueueItem> {
-  const sources: AttentionQueueItemSources = {
-    codebase: await codebaseFor(source, run, codebases),
-    branch: await source.branchOf(run),
-    ...(await queueItemOf(
-      source.store,
-      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
-    )),
-  };
+  const sources = await itemSources(source, run, codebases);
   return {
     kind: 'owner_lost',
     ref: runItemRef(run.id),
@@ -305,6 +396,7 @@ async function ownerLostItem(
     run: heldRun(run, sources),
     observedStatus: run.status,
     ...lost,
+    ...stopRequestOf(run),
   };
 }
 
@@ -343,10 +435,11 @@ async function runAttentionQueueItems(
     store: {
       listAttentionQueueRows: () => source.store.listAttentionQueueRows(),
       getWorkflowRunForAttention: id => source.store.getWorkflowRunForAttention(id),
-      getCodebase: id => source.store.getCodebase(id),
+      getProjectIdentity: id => source.store.getProjectIdentity(id),
       getItem: id => source.store.getItem(id),
       getItemPriority: id => source.store.getItemPriority(id),
       listEventsForRuns: (...args) => source.store.listEventsForRuns(...args),
+      listAttentionClaims: () => source.store.listAttentionClaims(),
       getWorkflowRun: async id => {
         // The batch already reports this row. Rereading it could log stored parser text;
         // treating it as missing would instead invent a missing-child queue item.
@@ -378,7 +471,7 @@ async function runAttentionQueueItems(
 /**
  * Every open item in the install: the one entry every surface lists through. The items
  * paused and stalled runs hold come first, in the store's order (most recently started run first),
- * then the runs whose owner is gone (`owner_lost`), oldest first, then the items no run
+ * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first, then the items no run
  * holds. A host that also needs the queue rows passes the ones it
  * read as `runs`, so both come from one read.
  */
@@ -389,7 +482,14 @@ export async function listAttentionQueue(
   const rows = runs ?? (await source.store.listAttentionQueueRows());
   const unfinished = splitAttentionRead((await source.ownerLost?.runs()) ?? []);
   const lost = await lostOwnersOf(source, unfinished.values);
-  const held = await runAttentionQueueItems(source, rows, run => lost.has(run.id));
+  // The rows are the paused and stalled runs; a run asked to stop is often neither.
+  const listed = new Set(splitAttentionRead(rows).values.map(run => run.id));
+  const stopping = unfinished.values.filter(
+    run => runStopRequest(run) !== undefined && !listed.has(run.id)
+  );
+  const held = await runAttentionQueueItems(source, [...rows, ...stopping], run =>
+    lost.has(run.id)
+  );
   // A run both reads could not read is reported once.
   const reported = new Set(splitAttentionRead(held).degraded.map(report => report.runId));
   const codebases: CodebaseCache = new Map();
@@ -398,12 +498,12 @@ export async function listAttentionQueue(
     const owner = lost.get(run.id);
     if (owner !== undefined) ownerLost.push(await ownerLostItem(source, run, owner, codebases));
   }
-  return [
+  return withAttentionClaims(source, [
     ...held,
     ...unfinished.degraded.filter(report => !reported.has(report.runId)),
     ...ownerLost,
     ...((await source.itemsWithoutRun?.()) ?? []),
-  ];
+  ]);
 }
 
 /**
@@ -453,8 +553,8 @@ async function runQueueItems(
 ): Promise<RunAttentionQueueItem[]> {
   const lost = (await lostOwnersOf(source, [run])).get(run.id);
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
-  const own = await ownQueuedAttention(source, run);
-  if (own !== undefined) return itemsFor(source, run, own, new Map(), () => false);
+  const own = await attentionQueueItemsForRun(source, run);
+  if (own.length > 0) return own;
   const resolution = await resolveRunAttention(source.store, run);
   if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =
@@ -481,7 +581,8 @@ async function readRunAndItems(
   runId: string
 ): Promise<{ run: WorkflowRun; items: RunAttentionQueueItem[] } | undefined> {
   const run = await source.store.getWorkflowRun(runId);
-  return run === null ? undefined : { run, items: await runQueueItems(source, run) };
+  if (run === null) return undefined;
+  return { run, items: await withAttentionClaims(source, await runQueueItems(source, run)) };
 }
 
 /**
@@ -518,7 +619,8 @@ export type AttentionItemRefRead = (
  * Read the item `ref` names: an item no run holds, or else the item of the run it names. A
  * run an older version paused at a removed pause shape (`isRemovedPauseReason`) is one item
  * whatever pause its ref names: an old `legacy:` or gate ref reads that item, with its reason
- * and `abandon`, never as moved. Every operation that takes a ref reads it here.
+ * and `abandon`, never as moved. So is a run asked to stop: its questions are withdrawn, so a
+ * ref to one reads the stop. Every operation that takes a ref reads it here.
  */
 export async function readAttentionQueueItemByRef(
   source: AttentionQueueSource,
@@ -527,7 +629,8 @@ export async function readAttentionQueueItemByRef(
   const withoutRun = (await source.itemsWithoutRun?.())?.find(
     (item): item is AttentionQueueItemWithoutRun => !isAttentionDegraded(item) && item.ref === ref
   );
-  if (withoutRun !== undefined) return { kind: 'found', item: withoutRun };
+  if (withoutRun !== undefined)
+    return { kind: 'found', item: await withAttentionClaim(source, withoutRun) };
   // An ask, a set of waits or a stop that closed is no longer an item: its ref names nothing open.
   if (isItemWithoutRunRef(ref)) return { kind: 'none' };
   const runId = runIdOfRef(ref);
@@ -537,7 +640,9 @@ export async function readAttentionQueueItemByRef(
   const { run, items } = read;
   const named =
     items.find(item => item.ref === ref) ??
-    items.find(item => item.kind === 'unreadable' && isRemovedPauseReason(item.reason));
+    (runStopRequest(run) === undefined
+      ? items.find(item => item.kind === 'unreadable' && isRemovedPauseReason(item.reason))
+      : items[0]);
   if (named !== undefined) return { kind: 'found', item: named, run };
   const [other] = items;
   return other === undefined ? { kind: 'none', run } : { kind: 'moved', item: other, run };

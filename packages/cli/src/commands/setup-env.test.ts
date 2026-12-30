@@ -7,11 +7,17 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import {
   checkExistingConfig,
+  claudeCredentialsInTheWay,
+  effectiveEnv,
+  envLayers,
+  formatExistingConfigSummary,
   generateEnvContent,
   writeScopedEnv,
   serializeEnv,
   resolveScopedEnvPath,
 } from './setup-env';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
+import { loadArchonEnv } from '@archon/paths/env-loader';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parse as parseDotenv } from 'dotenv';
 
@@ -25,6 +31,114 @@ describe('setup env file', () => {
 
   afterEach(async () => {
     await removeTempTree(TEST_DIR);
+  });
+
+  describe('envLayers', () => {
+    it.each(['home', 'project'] as const)(
+      'layers the env as loadArchonEnv applies it, writing the %s file',
+      scope => {
+        const home = join(TEST_DIR, 'home');
+        const repo = join(TEST_DIR, 'repo');
+        const homeFile = join(home, '.env');
+        const repoFile = join(repo, '.archon', '.env');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(join(repo, '.archon'), { recursive: true });
+        writeFileSync(homeFile, 'IN_FILES=home\nIN_ALL=home\nBLANKED=home\n');
+        writeFileSync(repoFile, 'IN_FILES=project\nIN_ALL=project\nBLANKED=\n');
+        const inheritedEnv = { ARCHON_HOME: home, IN_SHELL: 'shell', IN_ALL: 'shell' };
+        const savedHome = process.env.ARCHON_HOME;
+        process.env.ARCHON_HOME = home;
+        try {
+          const loaded: NodeJS.ProcessEnv = { ...inheritedEnv };
+          loadArchonEnv(repo, { env: loaded });
+
+          const layers = envLayers({
+            scope,
+            repoPath: repo,
+            targetEnvPath: scope === 'home' ? homeFile : repoFile,
+            inheritedEnv,
+          });
+          expect(layers.map(({ place }) => place)).toEqual([
+            'your shell environment',
+            homeFile,
+            repoFile,
+          ]);
+          expect(effectiveEnv(layers)).toEqual(loaded);
+          expect(loaded).toMatchObject({ IN_ALL: 'project', IN_SHELL: 'shell', BLANKED: '' });
+        } finally {
+          if (savedHome === undefined) delete process.env.ARCHON_HOME;
+          else process.env.ARCHON_HOME = savedHome;
+        }
+      }
+    );
+  });
+
+  describe('claudeCredentialsInTheWay', () => {
+    const API_KEY = { CLAUDE_API_KEY: 'mine' };
+    const OAUTH_TOKEN = { CLAUDE_CODE_OAUTH_TOKEN: 'mine' };
+
+    it.each<{
+      name: string;
+      own: Record<string, string>;
+      shell?: Record<string, string>;
+      home?: Record<string, string>;
+      project: Record<string, string>;
+    }>([
+      {
+        name: "ANTHROPIC_API_KEY hides the project's own API key",
+        own: API_KEY,
+        shell: { ANTHROPIC_API_KEY: 'a' },
+        project: { CLAUDE_API_KEY: 'b' },
+      },
+      {
+        name: "every key is set, and the project's file blanks the operator's own",
+        own: API_KEY,
+        shell: { ANTHROPIC_API_KEY: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'b' },
+        home: { ANTHROPIC_API_KEY: 'c' },
+        project: { CLAUDE_CODE_OAUTH_TOKEN: 'd', CLAUDE_API_KEY: '' },
+      },
+      {
+        name: 'an OAuth token has an API key and another token over it',
+        own: OAUTH_TOKEN,
+        shell: { CLAUDE_CODE_OAUTH_TOKEN: 'a', CLAUDE_API_KEY: 'b' },
+        home: { ANTHROPIC_API_KEY: 'c' },
+        project: { CLAUDE_CODE_OAUTH_TOKEN: 'd' },
+      },
+      {
+        name: 'a login has every key set',
+        own: {},
+        shell: { ANTHROPIC_API_KEY: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'b' },
+        project: { ANTHROPIC_API_KEY: 'c', CLAUDE_API_KEY: 'd' },
+      },
+    ])('names all that must go when $name', ({ own, shell = {}, home = {}, project }) => {
+      const layers = [
+        { place: 'shell', env: shell },
+        { place: 'home', env: { ...home, ...own } },
+        { place: 'project', env: project },
+      ];
+      const inTheWay = claudeCredentialsInTheWay(layers, 'home', {
+        label: 'Claude',
+        entries: Object.entries(own),
+        exclusive: [],
+      });
+
+      expect(inTheWay).not.toEqual([]);
+      for (const { places } of inTheWay) expect(places).not.toEqual([]);
+      // Following the advice, and nothing more, leaves the operator's credential in use.
+      const followed = effectiveEnv(
+        layers.map(({ place, env }) => ({
+          place,
+          env: Object.fromEntries(
+            Object.entries(env).filter(
+              ([key]) => !inTheWay.some(entry => entry.key === key && entry.places.includes(place))
+            )
+          ),
+        }))
+      );
+      const inUse = claudeEnvCredential(followed);
+      expect(inUse).toBe(Object.keys(own)[0] as typeof inUse);
+      expect(inUse && followed[inUse]).toBe(Object.values(own)[0]);
+    });
   });
 
   describe('checkExistingConfig', () => {
@@ -56,8 +170,8 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const result = checkExistingConfig(envPath);
 
       expect(result).not.toBeNull();
-      expect(result?.hasClaude).toBe(true);
-      expect(result?.hasCodex).toBe(true);
+      expect(result?.credentialInEnv.claude).toBe(true);
+      expect(result?.credentialInEnv.codex).toBe(true);
       expect(result?.platforms.github).toBe(false);
       expect(result?.platforms.slack).toBe(true);
     });
@@ -82,10 +196,10 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         envPath,
         'CODEX_ID_TOKEN=id\nCODEX_ACCESS_TOKEN=access\nCODEX_REFRESH_TOKEN=rt\nCODEX_ACCOUNT_ID=acct\n'
       );
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
 
       writeFileSync(envPath, 'CODEX_ACCESS_TOKEN=users-own\n');
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
     });
 
     it('counts the env names a provider declares it reads, such as CODEX_API_KEY', () => {
@@ -94,10 +208,12 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const envPath = join(envDir, '.env');
 
       writeFileSync(envPath, 'CODEX_API_KEY=sk-codex\n');
-      expect(checkExistingConfig(envPath)).toMatchObject({ hasCodex: true, hasClaude: false });
+      expect(checkExistingConfig(envPath)).toMatchObject({
+        credentialInEnv: { codex: true, claude: false },
+      });
 
       writeFileSync(envPath, 'OPENAI_API_KEY=sk-openai\n');
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
     });
 
     it('tells a forge-plugin token apart from the GitHub webhook platform', () => {
@@ -126,9 +242,56 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const result = checkExistingConfig(envPath);
 
       expect(result).not.toBeNull();
-      expect(result?.hasPi).toBe(true);
-      expect(result?.hasClaude).toBe(false);
-      expect(result?.hasCodex).toBe(false);
+      expect(result?.credentialInEnv.pi).toBe(true);
+      expect(result?.credentialInEnv.claude).toBe(false);
+      expect(result?.credentialInEnv.codex).toBe(false);
+    });
+  });
+
+  describe('formatExistingConfigSummary', () => {
+    function summaryOf(content: string): string {
+      const envPath = join(TEST_DIR, '.env');
+      writeFileSync(envPath, content);
+      const existing = checkExistingConfig(envPath);
+      if (!existing) throw new Error('expected an existing config');
+      return formatExistingConfigSummary(existing);
+    }
+
+    it('does not report a native-login Claude install as not configured', () => {
+      const summary = summaryOf(
+        '# AI Assistants\n# Claude: uses your `claude /login` session\nDEFAULT_AI_ASSISTANT=claude\n'
+      );
+
+      expect(summary).toContain('Claude: no credential in .env; native login not checked');
+      expect(summary).not.toContain('Not configured');
+    });
+
+    it('does not report a Codex install without an env key as not configured', () => {
+      const summary = summaryOf('DEFAULT_AI_ASSISTANT=codex\n');
+
+      expect(summary).toContain('Codex: no credential in .env; native login not checked');
+      expect(summary).not.toContain('Not configured');
+    });
+
+    it('says a credential is in .env without printing its value', () => {
+      const summary = summaryOf(
+        [
+          'CLAUDE_API_KEY=sk-ant-test',
+          'ARCHON_CODEX_ID_TOKEN=token1',
+          'ARCHON_CODEX_ACCESS_TOKEN=token2',
+          'ARCHON_CODEX_REFRESH_TOKEN=token3',
+          'ARCHON_CODEX_ACCOUNT_ID=account1',
+          'SLACK_BOT_TOKEN=xoxb-test',
+          'SLACK_APP_TOKEN=xapp-test',
+        ].join('\n')
+      );
+
+      expect(summary).toContain('Claude: credential in .env');
+      expect(summary).toContain('Codex: credential in .env');
+      expect(summary).toContain('Platforms: Slack');
+      for (const secret of ['sk-ant-test', 'token1', 'token2', 'token3', 'account1', 'xoxb-test']) {
+        expect(summary).not.toContain(secret);
+      }
     });
   });
 
@@ -137,7 +300,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: false, defaultAssistant: undefined },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
       expect(content).not.toContain('DEFAULT_AI_ASSISTANT=');
     });
@@ -162,7 +324,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
             defaultAssistant: 'claude',
           },
           platforms: { github: false, slack: false },
-          botDisplayName: 'Archon',
         })
       );
 
@@ -183,7 +344,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           github: false,
           slack: false,
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Using SQLite (default)');
@@ -208,7 +368,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain(
@@ -226,7 +385,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).not.toContain('CLAUDE_BIN_PATH=');
@@ -252,7 +410,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           allowedUsers: 'user1,user2',
           botMention: 'mybot',
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('GH_TOKEN=ghp_testtoken');
@@ -280,7 +437,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           github: false,
           slack: false,
         },
-        botDisplayName: 'Archon',
       });
 
       // Codex reads CODEX_* itself, so Archon's copies must not use its names (#3562).
@@ -293,44 +449,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       });
       expect(Object.keys(env).filter(key => key.startsWith('CODEX_'))).toEqual([]);
       expect(content).toContain('DEFAULT_AI_ASSISTANT=codex');
-    });
-
-    it('should include custom bot display name', () => {
-      const content = generateEnvContent({
-        ai: {
-          claude: true,
-          claudeAuthType: 'global',
-          codex: false,
-          pi: false,
-          defaultAssistant: 'claude',
-        },
-        platforms: {
-          github: false,
-          slack: false,
-        },
-        botDisplayName: 'MyCustomBot',
-      });
-
-      expect(content).toContain('BOT_DISPLAY_NAME=MyCustomBot');
-    });
-
-    it('should not include bot display name when default', () => {
-      const content = generateEnvContent({
-        ai: {
-          claude: true,
-          claudeAuthType: 'global',
-          codex: false,
-          pi: false,
-          defaultAssistant: 'claude',
-        },
-        platforms: {
-          github: false,
-          slack: false,
-        },
-        botDisplayName: 'Archon',
-      });
-
-      expect(content).not.toContain('BOT_DISPLAY_NAME=');
     });
 
     it('should include Slack configuration', () => {
@@ -351,7 +469,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           appToken: 'xapp-test',
           allowedUserIds: 'U123',
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('SLACK_BOT_TOKEN=xoxb-test');
@@ -371,7 +488,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'pi',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('ANTHROPIC_API_KEY=sk-ant-test');
@@ -383,7 +499,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: true, defaultAssistant: 'pi' },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Pi configured');
@@ -403,7 +518,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Pi not configured');
@@ -422,7 +536,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('OPENROUTER_API_KEY=or-key');
@@ -706,7 +819,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       XAI_API_KEY: 'new-key',
@@ -720,7 +833,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       OPENAI_API_KEY: 'keep-me',

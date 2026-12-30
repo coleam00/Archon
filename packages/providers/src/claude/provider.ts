@@ -10,11 +10,11 @@
  * Authentication:
  * - Credentials reach the subprocess via process.env (host runs only, already
  *   cleaned by stripCwdEnv) PLUS any per-request `requestOptions.env`, merged LAST.
- *   A delivered per-user credential (`userCredentialEnvKeys`) replaces every
- *   install-wide Claude credential. `buildRequestSubprocessEnv` logs
- *   `claude.credential_input` from that final env: what Archon handed Claude Code,
- *   not which source Claude Code then picks (its settings or a cloud backend can
- *   still decide).
+ *   A delivered stored credential (`userCredentialEnvKeys`: the run's project
+ *   default, else the install's) replaces every Claude credential in the env.
+ *   `buildRequestSubprocessEnv` logs `claude.credential_input` from that final env:
+ *   what Archon handed Claude Code, not which source Claude Code then picks (its
+ *   settings or a cloud backend can still decide).
  *
  * Binary resolution:
  * - In compiled binaries, `pathToClaudeCodeExecutable` is resolved from
@@ -51,6 +51,7 @@ import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/pr
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
+import { anthropicApiKeySource } from './credential-env';
 import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
@@ -60,6 +61,7 @@ import { createLogger } from '@archon/paths';
 import { withResumedOutcome, resumedOutcome } from '../shared/resumed';
 import { closeOpenToolCalls } from '../shared/tool-calls';
 import { diagnoseBinary } from '../shared/binary-diagnostics';
+import { assessClaudeCodeVersion, requireSupportedClaudeCode } from './version-floor';
 import {
   buildPluginListCommand,
   type PluginScope,
@@ -136,7 +138,7 @@ export function buildRequestSubprocessEnv(
     for (const key of CLOUD_SELECTOR_KEYS) env[key] = '0';
     // Native settings env otherwise overwrites the delivered identity.
     env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST = '1';
-  } else if (env.CLAUDE_API_KEY && !env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
+  } else if (anthropicApiKeySource(env) === 'CLAUDE_API_KEY') {
     env.ANTHROPIC_API_KEY = env.CLAUDE_API_KEY;
     getLog().debug('claude.api_key_mirrored');
   }
@@ -357,6 +359,11 @@ function buildBaseClaudeOptions(
     ...(requestOptions?.forkSession !== undefined
       ? { forkSession: requestOptions.forkSession }
       : {}),
+    // Inline `settings` (a workflow node's plugin overlay) and `sandbox` reach Claude
+    // Code over stdin, not its command line, as `mcp:` servers already do. Unset is
+    // deprecated and warns whenever Archon names the executable. Needs Claude Code
+    // CLAUDE_CODE_MIN_VERSION or newer (./version-floor.ts), checked at node start.
+    settingsDelivery: 'initialize',
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     systemPrompt: claudeSystemPrompt(requestOptions),
@@ -473,6 +480,7 @@ async function* buildQueryOptions(
   const resolvedCliPath = isContainerRun
     ? undefined
     : await resolveClaudeBinaryPath(assistantDefaults.claudeBinaryPath);
+  if (resolvedCliPath !== undefined) await requireSupportedClaudeCode(resolvedCliPath);
 
   // A container run gets ONLY the Archon-managed bag + a minimal base — host
   // process.env never crosses the boundary (the isolation invariant); the host
@@ -511,6 +519,7 @@ async function* buildQueryOptions(
       options,
       requestOptions.nodeConfig,
       cwd,
+      requestOptions,
       skillSearch,
       () =>
         readClaudePluginInventory(
@@ -629,7 +638,8 @@ export class ClaudeProvider implements IAgentProvider {
       'claude-binary',
       'Claude binary',
       () => resolveClaudeBinaryWithSource(config.claudeBinaryPath),
-      request.signal
+      request.signal,
+      assessClaudeCodeVersion
     );
   }
 

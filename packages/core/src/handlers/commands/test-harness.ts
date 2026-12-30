@@ -20,7 +20,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
+import type { Codebase, CommandResult, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
@@ -33,6 +33,7 @@ import {
   type WorktreeCreationEnvironment,
 } from '@archon/isolation';
 import { join } from 'path';
+import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as gitUtils from '@archon/git';
 import * as workflowDiscovery from '@archon/workflows/workflow-discovery';
@@ -42,7 +43,6 @@ import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as SessionDb from '../../db/sessions';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as WorkflowEventDb from '../../db/workflow-events';
-import type * as WorkflowNodeSessionDb from '../../db/workflow-node-sessions';
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '../../services/run-owner-stop';
 
 export const operator: RunActor = { kind: 'operator' };
@@ -53,6 +53,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo.git',
     default_cwd: '/workspace/owner/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -135,6 +136,12 @@ export function startRequest(request: WorkflowRequest | undefined): WorkflowRequ
   return request as WorkflowRequest;
 }
 
+/** The text of a command's reply; a workflow hand-off has none and fails the test. */
+export function replyText(result: CommandResult): string {
+  if (result.workflow !== undefined) throw new Error('expected a reply, got a workflow hand-off');
+  return result.message;
+}
+
 export const EMPTY_DASHBOARD_COUNTS = {
   all: 0,
   running: 0,
@@ -192,14 +199,10 @@ export const mockFindCodebaseByDefaultCwd = mock<typeof CodebaseDb.findCodebaseB
 export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
   Promise.resolve(makeCodebase())
 );
-export const mockGetCodebaseCommands = mock<typeof CodebaseDb.getCodebaseCommands>(() =>
-  Promise.resolve({})
-);
-export const mockUpdateCodebaseCommands = mock<typeof CodebaseDb.updateCodebaseCommands>(() =>
-  Promise.resolve()
-);
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
-export const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 export const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() =>
   Promise.resolve(null)
 );
@@ -216,6 +219,9 @@ export const mockCancelWorkflowRun = mock<typeof WorkflowDb.cancelWorkflowRun>((
 );
 export const mockCancelResumableRunsForConversation = mock<
   typeof WorkflowDb.cancelResumableRunsForConversation
+>(() => Promise.resolve([]));
+export const mockListResumableRunsForConversation = mock<
+  typeof WorkflowDb.listResumableRunsForConversation
 >(() => Promise.resolve([]));
 export const mockListDashboardRuns = mock<typeof WorkflowDb.listDashboardRuns>(() =>
   Promise.resolve({ runs: [], total: 0, counts: EMPTY_DASHBOARD_COUNTS })
@@ -259,7 +265,8 @@ export let spyIsWorktreePath: ReturnType<typeof spyOn>;
 export let spyFindWorktreeByBranch: ReturnType<typeof spyOn>;
 export let spyMkdirAsync: ReturnType<typeof spyOn>;
 
-// Spies for fs/promises (avoid global mock.module pollution)
+// Spies for fs and fs/promises (avoid global mock.module pollution)
+export let spyExistsSync: ReturnType<typeof spyOn>;
 export let spyFsAccess: ReturnType<typeof spyOn>;
 export let spyFsMkdir: ReturnType<typeof spyOn>;
 export let spyFsReaddir: ReturnType<typeof spyOn>;
@@ -272,7 +279,6 @@ export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   updateConversation: mockUpdateConversation,
 }));
@@ -281,10 +287,8 @@ mock.module('../../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   createCodebase: mockCreateCodebase,
-  getCodebaseCommands: mockGetCodebaseCommands,
-  updateCodebaseCommands: mockUpdateCodebaseCommands,
   deleteCodebase: mockDeleteCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
 }));
 
 mock.module('../../db/sessions', () => ({
@@ -294,12 +298,14 @@ mock.module('../../db/sessions', () => ({
 
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getActiveWorkflowRun: mockGetActiveWorkflowRun,
   cancelWorkflowRun: mockCancelWorkflowRun,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
+  listResumableRunsForConversation: mockListResumableRunsForConversation,
   listDashboardRuns: mockListDashboardRuns,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
@@ -311,6 +317,7 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -319,15 +326,11 @@ mock.module('../../db/workflow-events', () => ({
   createWorkflowEvent: mockCreateWorkflowEvent,
 }));
 
-// Mock the node-session DB layer so /workflow reset-sessions exercises the real
-// operation (resetWorkflowNodeSessions) without touching a database. Safe from
+// Mock the node-session DB layer so nothing the handlers load opens a database. Safe from
 // mock.module pollution because command-handler.test.ts runs as its own isolated
 // `bun test` invocation (declared by @archon-test-isolated).
-export const mockDeleteWorkflowNodeSessions = mock<
-  typeof WorkflowNodeSessionDb.deleteWorkflowNodeSessions
->(() => Promise.resolve({ deleted: 0 }));
 mock.module('../../db/workflow-node-sessions', () => ({
-  deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
+  deleteWorkflowNodeSessions: mock(() => Promise.resolve({ deleted: 0 })),
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),
   upsertWorkflowNodeSession: mock(() => Promise.resolve()),
 }));
@@ -390,19 +393,22 @@ export const mockIsolationDestroy = mock(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: [],
     })
 );
 
 const {
   generatedTaskBranch,
+  IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
+  IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
+  dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -483,10 +489,13 @@ mock.module('../../services/cleanup/run-lock', () => ({
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
+  readCleanupRemote: mock(),
   checkRemoval: mock(),
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
+  readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));
@@ -528,23 +537,21 @@ export function clearAllMocks(): void {
   mockGetCodebase.mockClear();
   mockFindCodebaseByDefaultCwd.mockClear();
   mockCreateCodebase.mockClear();
-  mockGetCodebaseCommands.mockClear();
-  mockUpdateCodebaseCommands.mockClear();
   mockDeleteCodebase.mockClear();
-  mockListCodebases.mockClear();
+  mockListCodebaseClaims.mockClear();
   mockGetActiveSession.mockClear();
   mockDeactivateSession.mockClear();
   // Workflow db mocks
   mockGetActiveWorkflowRun.mockClear();
   mockCancelWorkflowRun.mockClear();
   mockCancelResumableRunsForConversation.mockClear();
+  mockListResumableRunsForConversation.mockClear();
   mockListDashboardRuns.mockClear();
   mockGetWorkflowRun.mockClear();
   mockResumeWorkflowRun.mockClear();
   mockFailWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockClear();
   mockCreateWorkflowEvent.mockClear();
-  mockDeleteWorkflowNodeSessions.mockClear();
   // Isolation mocks
   mockIsolationCreate.mockClear();
   mockIsolationDestroy.mockClear();
@@ -576,6 +583,9 @@ export function setupSpies(): void {
   spyFindWorktreeByBranch = spyOn(gitUtils, 'findWorktreeByBranch').mockResolvedValue(null);
   spyMkdirAsync = spyOn(gitUtils, 'mkdirAsync').mockResolvedValue();
 
+  // The fixtures' project directories are not on disk.
+  spyExistsSync = spyOn(fs, 'existsSync').mockReturnValue(true);
+
   // fs/promises spies (avoid global mock.module pollution)
   spyFsAccess = spyOn(fsPromises, 'access').mockImplementation(() =>
     Promise.reject(new Error('ENOENT'))
@@ -605,6 +615,7 @@ export function restoreSpies(): void {
   spyIsWorktreePath?.mockRestore();
   spyFindWorktreeByBranch?.mockRestore();
   spyMkdirAsync?.mockRestore();
+  spyExistsSync?.mockRestore();
   spyFsAccess?.mockRestore();
   spyFsMkdir?.mockRestore();
   spyFsReaddir?.mockRestore();

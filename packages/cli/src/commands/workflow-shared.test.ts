@@ -17,8 +17,9 @@ import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
 import { resolveAttentionRunId } from './workflow-attention';
-import { resolveContinuationDeclaration } from './workflow-run-preflight';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
+import { commandHostOf } from '../utils/command-host';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 
 describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   const FULL_ID = '0b1ee8da-1111-2222-3333-444455556666';
@@ -141,25 +142,11 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         expect(find).toHaveBeenLastCalledWith(FULL_ID, 'cb-1');
       }
       await expect(
-        workflowEventEmitCommand(host, FULL_ID, 'workflow_completed', {}, '/repo')
+        workflowEventEmitCommand(commandHostOf(host), FULL_ID, 'workflow_completed', {}, '/repo')
       ).rejects.toThrow(' in this project.');
       await expect(resolveAttentionRunId(host, FULL_ID, '/repo')).rejects.toThrow(
         ' in this project.'
       );
-      for (const options of [{ adoptRunId: FULL_ID }, { supersedesRunId: FULL_ID }]) {
-        await expect(
-          resolveContinuationDeclaration(host, options, {
-            ...CODEBASE,
-            kind: 'repo',
-            repository_url: null,
-            default_branch: null,
-            commands: {},
-            ai_assistant_type: 'claude',
-            created_at: new Date(),
-            updated_at: new Date(),
-          })
-        ).rejects.toThrow(' in this project.');
-      }
       expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();
       find.mockResolvedValueOnce([run, { ...run, id: FULL_ID + '-other' }]);
       await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow(
@@ -175,6 +162,55 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       find.mockRestore();
       scopeSpy.mockRestore();
     }
+  });
+
+  describe('a queued start read in a chat project', () => {
+    const { id } = QUEUED_START.request;
+    let scopeSpy: ReturnType<typeof spyOn<typeof chatScope, 'readChatProjectScope'>>;
+
+    beforeEach(async () => {
+      scopeSpy = spyOn(chatScope, 'readChatProjectScope');
+      const workflowDb = await import('@archon/core/db/workflows');
+      (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([]);
+    });
+    afterEach(() => {
+      scopeSpy.mockRestore();
+    });
+
+    /** Everything `workflow get` gave: its exit code, or what it threw, and its output. */
+    async function read(host: ReturnType<typeof createTestWorkflowHost>, json: boolean) {
+      consoleSpy.mockClear();
+      stdoutSpy.mockClear();
+      const end = await workflowGetCommand(host, id, json, undefined, '/repo').catch(String);
+      const [document] = stdoutSpy.mock.calls;
+      return { end, text: consoleSpy.mock.calls, json: document?.[0] };
+    }
+
+    it.each([false, true])(
+      'gives its own project what it gives without a scope (json=%s)',
+      async json => {
+        const { host } = queueStart(createTestWorkflowHost());
+        scopeSpy.mockReturnValue(undefined);
+        const unscoped = await read(host, json);
+        expect(unscoped.end).toBe(0);
+        scopeSpy.mockReturnValue('project');
+        expect(await read(host, json)).toEqual(unscoped);
+      }
+    );
+
+    it.each(['queued', 'withdrawn'] as const)(
+      'refuses the %s start of another project as an unknown id',
+      async status => {
+        const { host, listResourceSlots } = queueStart(createTestWorkflowHost(), { status });
+        scopeSpy.mockReturnValue('other-project');
+        for (const json of [false, true]) {
+          const unknown = await read(createTestWorkflowHost(), json);
+          expect(JSON.stringify(unknown)).toContain(`No workflow run '${id}' in this project.`);
+          expect(await read(host, json)).toEqual(unknown);
+        }
+        expect(listResourceSlots).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('resolves a unique short prefix to the full run id (get)', async () => {
@@ -355,7 +391,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     ]);
 
     await workflowEventEmitCommand(
-      createTestWorkflowHost(),
+      commandHostOf(createTestWorkflowHost()),
       '0b1ee8da',
       'workflow_started',
       undefined,
@@ -380,7 +416,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       sibling_run_id: 'peer',
     };
     await workflowEventEmitCommand(
-      createTestWorkflowHost(),
+      commandHostOf(createTestWorkflowHost()),
       FULL_ID,
       'workflow.checkout_shared',
       data
@@ -398,7 +434,12 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
 
   it('rejects incomplete checkout-sharing data before any write', async () => {
     await expect(
-      workflowEventEmitCommand(createTestWorkflowHost(), FULL_ID, 'workflow.checkout_shared', {})
+      workflowEventEmitCommand(
+        commandHostOf(createTestWorkflowHost()),
+        FULL_ID,
+        'workflow.checkout_shared',
+        {}
+      )
     ).rejects.toThrow();
     expect(mockPersistWorkflowEvent).not.toHaveBeenCalled();
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
@@ -408,12 +449,17 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   it('propagates checkout-sharing persistence failure without reporting success', async () => {
     mockPersistWorkflowEvent.mockRejectedValueOnce(new Error('sharing INSERT rejected'));
     await expect(
-      workflowEventEmitCommand(createTestWorkflowHost(), FULL_ID, 'workflow.checkout_shared', {
-        parent_run_id: 'parent',
-        parent_node_id: 'work',
-        working_path: '/repo',
-        sibling_run_id: 'peer',
-      })
+      workflowEventEmitCommand(
+        commandHostOf(createTestWorkflowHost()),
+        FULL_ID,
+        'workflow.checkout_shared',
+        {
+          parent_run_id: 'parent',
+          parent_node_id: 'work',
+          working_path: '/repo',
+          sibling_run_id: 'peer',
+        }
+      )
     ).rejects.toThrow('sharing INSERT rejected');
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
     expect(consoleSpy).not.toHaveBeenCalled();
@@ -423,7 +469,12 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     'persists %s before reporting success',
     async eventType => {
       const data = { node_output: 'done' };
-      await workflowEventEmitCommand(createTestWorkflowHost(), FULL_ID, eventType, data);
+      await workflowEventEmitCommand(
+        commandHostOf(createTestWorkflowHost()),
+        FULL_ID,
+        eventType,
+        data
+      );
       expect(mockPersistWorkflowEvent).toHaveBeenCalledWith({
         workflow_run_id: FULL_ID,
         event_type: eventType,
@@ -439,7 +490,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     async eventType => {
       mockPersistWorkflowEvent.mockRejectedValueOnce(new Error('database unavailable'));
       await expect(
-        workflowEventEmitCommand(createTestWorkflowHost(), FULL_ID, eventType, {
+        workflowEventEmitCommand(commandHostOf(createTestWorkflowHost()), FULL_ID, eventType, {
           error: 'producer failed',
         })
       ).rejects.toThrow('database unavailable');
@@ -461,7 +512,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     ]);
 
     await workflowEventEmitCommand(
-      createTestWorkflowHost(),
+      commandHostOf(createTestWorkflowHost()),
       '0b1ee8da',
       'workflow_started',
       undefined,
@@ -490,7 +541,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     ]);
 
     await workflowEventEmitCommand(
-      createTestWorkflowHost(),
+      commandHostOf(createTestWorkflowHost()),
       '0b1ee8da',
       'workflow_started',
       undefined,
@@ -515,7 +566,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
 
     await expect(
       workflowEventEmitCommand(
-        createTestWorkflowHost(),
+        commandHostOf(createTestWorkflowHost()),
         'deadbeef',
         'workflow_started',
         undefined,
@@ -531,7 +582,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
 
     await expect(
       workflowEventEmitCommand(
-        createTestWorkflowHost(),
+        commandHostOf(createTestWorkflowHost()),
         'deadbeef',
         'workflow_started',
         undefined,
@@ -554,7 +605,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
 
     await expect(
       workflowEventEmitCommand(
-        createTestWorkflowHost(),
+        commandHostOf(createTestWorkflowHost()),
         '0b1ee8da',
         'workflow_started',
         undefined,
@@ -577,7 +628,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   });
 });
 
-describe('workflowRunCommand — continuation conversation lookup', () => {
+describe('executeResumedRun — continuation conversation lookup', () => {
   it('refuses before opening a new conversation when the lookup fails', async () => {
     const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
     const conversationDb = await import('@archon/core/db/conversations');
@@ -605,8 +656,7 @@ describe('workflowRunCommand — continuation conversation lookup', () => {
     (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockClear();
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'resume-thread', 'go', {
-        resume: true,
+      executeResumedRun(createTestWorkflowHost(), '/repo/root', 'resume-thread', 'go', {
         continuationRun: makeContinuationRun({
           id: 'run-prior',
           working_path: null,

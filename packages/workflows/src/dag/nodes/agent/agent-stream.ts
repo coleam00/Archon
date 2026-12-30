@@ -5,6 +5,7 @@ import type {
   MessageChunk,
   ProviderAdmissionEvent,
   ProviderCapabilities,
+  ProviderStopReason,
   ResolvedModel,
   ResultChunk,
   SendQueryOptions,
@@ -99,7 +100,8 @@ export interface AgentAttemptState {
   costReportMissing: boolean;
   passSawResult: boolean;
   awaitingSettlement: boolean;
-  stopReason: string | undefined;
+  /** The current pass's: the structured-output gate refuses a pass that stopped at `max_tokens`. */
+  stopReason: ProviderStopReason | undefined;
   numTurns: number | undefined;
   resolvedModel: ResolvedModel | undefined;
   sessionId: string | undefined;
@@ -303,6 +305,7 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   state.numTurns = undefined;
   state.passSawResult = false;
   state.awaitingSettlement = false;
+  state.stopReason = undefined;
   state.tokens = undefined;
   state.cutOff = undefined;
   state.lastWatchdogReset = undefined;

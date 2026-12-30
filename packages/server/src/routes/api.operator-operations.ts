@@ -11,15 +11,20 @@ import {
   depsOf,
   invokeOperation,
   operationNames,
+  operationRefusals,
   type AnyOperation,
   type DepsOf,
   type OperationTable,
   type Refusal,
+  type RefusalKind,
   type RefusalSet,
   type TableDeps,
 } from '@archon/core/operations/operation';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
-import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import {
+  UserLookupFailedError,
+  userLookupBatchOutcomeSchema,
+} from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -32,10 +37,20 @@ import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
 
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
-  return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
+  return REFUSAL_KIND_STATUS[operation.refusals.set.byCode[code].kind];
 }
 
 const errorSchemas = new WeakMap<RefusalSet<Refusal>, z.ZodType>();
+
+/** A 503 from a lookup failure: `error` is the message; `outcomes` is present when a batch stopped partway. */
+const lookupFailedErrorSchema = z
+  .object({
+    error: z.string(),
+    outcomes: z
+      .array(userLookupBatchOutcomeSchema.meta({ id: 'UserLookupBatchOutcome' }))
+      .optional(),
+  })
+  .openapi('UserLookupFailure');
 
 /**
  * A refused operation's body: `error` is the refusal's message, `refusal` what to branch on.
@@ -61,29 +76,25 @@ function registerOperation<Op extends AnyOperation>(
   // A query is a flat object of strings; an operation read by GET must take one.
   if (http.method === 'get' && !(input instanceof z.ZodObject))
     throw new Error(`Operation ${operation.name} is read by GET but takes no object`);
-  // Every operation refuses an input its schema does not match, before `run`; the table
-  // refuses an `admin` entry's caller who may not, before that.
-  const codes = [
-    ...refusals.codes,
-    'input_invalid',
-    ...(operation.permission === 'admin' ? ['not_permitted'] : []),
-  ];
-  const kinds = new Set(codes.map(code => refusals.set.kinds[code]));
+  const refusalLines = new Map<RefusalKind, string[]>();
+  for (const { code, kind, meaning } of operationRefusals(operation))
+    refusalLines.set(kind, [...(refusalLines.get(kind) ?? []), `- \`${code}\`: ${meaning}`]);
   const errorSchema = refusalErrorSchema(refusals.set);
   const refused = Object.fromEntries(
-    [...kinds].map(kind => [
+    [...refusalLines].map(([kind, lines]) => [
       REFUSAL_KIND_STATUS[kind],
       {
         content: { 'application/json': { schema: errorSchema } },
-        description: refusals.set.describe(kind),
+        description: lines.join('\n'),
       },
     ])
   );
   // A `failed` refusal and a thrown failure share 500; a client tells them apart by `refusal`.
-  const serverError = kinds.has('failed')
+  const failed = refusalLines.get('failed');
+  const serverError = failed
     ? {
         content: { 'application/json': { schema: z.union([errorSchema, errorResponseSchema]) } },
-        description: `${refusals.set.describe('failed')}; or a server error`,
+        description: `${failed.join('\n')}\n\nWithout a refusal: a server error.`,
       }
     : jsonError('Server error');
   const definition = createRoute({
@@ -109,7 +120,12 @@ function registerOperation<Op extends AnyOperation>(
       // Only an operation that checks the caller's permission needs to look them up.
       ...(operation.permission === 'anyone'
         ? {}
-        : { 503: jsonError('The caller could not be looked up') }),
+        : {
+            503: {
+              content: { 'application/json': { schema: lookupFailedErrorSchema } },
+              description: 'The caller could not be looked up',
+            },
+          }),
     },
   });
   const refuse = (c: Context, refusal: Refusal): Response =>
@@ -139,7 +155,19 @@ function registerOperation<Op extends AnyOperation>(
       return refuse(c, outcome.refusal);
     } catch (error) {
       // Not knowing who asks is the request's failure, never a refusal of the operation.
-      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
+      if (error instanceof UserLookupFailedError) {
+        getLog().error(
+          { err: error.cause, operation: operation.name },
+          'api.operator_operation_failed'
+        );
+        return c.json(
+          {
+            error: error.message,
+            ...(error.outcomes === undefined ? {} : { outcomes: error.outcomes }),
+          },
+          503
+        );
+      }
       getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
       return apiError(c, 500, http.failure);
     }

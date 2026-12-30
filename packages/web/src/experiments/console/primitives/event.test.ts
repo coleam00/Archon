@@ -304,6 +304,34 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
+describe('toRunEvent — run_credential_sources (#7822)', () => {
+  test('names the credential each provider spends and where its choice comes from', () => {
+    const e = toRunEvent(
+      raw({
+        event_type: 'run_credential_sources',
+        data: {
+          credentials: [
+            {
+              provider: 'claude',
+              vendor: 'anthropic',
+              source: 'archon',
+              name: 'work',
+              scope: 'install',
+            },
+            { provider: 'pi', vendor: 'groq', source: 'archon', name: 'team', scope: 'project' },
+            { provider: 'codex', vendor: 'openai', source: 'native' },
+          ],
+        },
+      })
+    );
+    expect(e.kind).toBe('text');
+    if (e.kind !== 'text') throw new Error('unreachable');
+    expect(e.content).toBe(
+      "Credentials: claude (anthropic) spends 'work' (install default); pi (groq) spends 'team' (project default); codex (openai) uses this host's login"
+    );
+  });
+});
+
 describe('toRunEvent — provider slot wait (#2817)', () => {
   test('reads a slot wait as its state, provider and cap, and words it for the log', () => {
     const slot = { nodeId: 'review', provider: 'codex', attemptId: 'a1', capacity: 2 };

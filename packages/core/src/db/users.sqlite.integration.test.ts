@@ -109,3 +109,22 @@ test('GitHub connect links and relinks without moving a contested identity', asy
   );
   expect((await findOrCreateUserByPlatformIdentity('github', 'alice')).id).toBe(user.id);
 });
+
+test('a sign-in fills a missing email and never replaces one already there', async () => {
+  const created = await findOrCreateUserByPlatformIdentity('web', 'ana', 'Ana', 'ana@example.test');
+  expect(created).toMatchObject({ display_name: 'Ana', email: 'ana@example.test' });
+
+  // Mapped before the email was known, as a trusted header maps a person: the next sign-in fills it.
+  const unnamed = await findOrCreateUserByPlatformIdentity('web', 'bo');
+  await findOrCreateUserByPlatformIdentity('web', 'bo', 'Bo', 'bo@example.test');
+  expect(await getUserById(unnamed.id)).toMatchObject({
+    display_name: 'Bo',
+    email: 'bo@example.test',
+  });
+
+  // A GitHub profile's email stays.
+  const { updateUserGithubProfile } = await import('./users');
+  await updateUserGithubProfile(created.id, { email: 'ana@github.example' });
+  await findOrCreateUserByPlatformIdentity('web', 'ana', 'Ana', 'ana@example.test');
+  expect((await getUserById(created.id))?.email).toBe('ana@github.example');
+});

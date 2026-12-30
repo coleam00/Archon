@@ -1,4 +1,4 @@
-import type { DagNode, IncludeDirective } from './schemas';
+import type { AuthoredNode } from './schemas';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
 import {
   COMPILED_LOOP_COMMAND,
@@ -29,9 +29,9 @@ export interface CommandFileUse {
  * Every command-file use in a node list, loop_group bodies and composed fan-out bodies
  * included. Include directives are skipped: their commands are read once they expand.
  */
-export function commandFileUses(nodes: readonly (DagNode | IncludeDirective)[]): CommandFileUse[] {
+export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[] {
   const uses: CommandFileUse[] = [];
-  const visit = (node: DagNode | IncludeDirective, path: string, inFanOutBody: boolean): void => {
+  const visit = (node: AuthoredNode, path: string, inFanOutBody: boolean): void => {
     if (isIncludeDirective(node)) return;
     const nodeId = path + node.id;
     if (isAgentNode(node) && node.source.kind === 'command') {
@@ -58,8 +58,6 @@ export function commandFileUses(nodes: readonly (DagNode | IncludeDirective)[]):
 }
 
 /** The distinct command-file names a node list uses. */
-export function collectFileBackedCommandNames(
-  nodes: readonly (DagNode | IncludeDirective)[]
-): Set<string> {
+export function collectFileBackedCommandNames(nodes: readonly AuthoredNode[]): Set<string> {
   return new Set(commandFileUses(nodes).map(use => use.name));
 }

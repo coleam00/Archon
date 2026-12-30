@@ -15,9 +15,9 @@ import { observesItem } from './schemas/item-role';
 import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
+import { packGraphSettingSchema, packGraphSettingsFileSchema } from './schemas/pack-settings';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
-import { resolvedBodyNodes } from './graph-plan';
+import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -176,19 +176,6 @@ export const packCopySchema = z.object({
 });
 export type PackCopy = z.infer<typeof packCopySchema>;
 
-/**
- * One setting the pack declares (`.pack/pack.yaml` `inputs:`) and what this project sets it
- * to. `value` is the project's own value from its settings file for the pack, null when it
- * sets none and the `default` applies. Values are text, as every workflow input is.
- */
-const packGraphSettingSchema = z.object({
-  name: z.string(),
-  description: z.string().nullable(),
-  type: z.enum(['string', 'bool', 'list', 'enum']),
-  default: z.string().nullable(),
-  value: z.string().nullable(),
-});
-
 export const packGraphSchema = z.object({
   pack: z.string(),
   /**
@@ -261,11 +248,7 @@ export const packGraphSchema = z.object({
   ),
   /** The pack's declared settings with this project's values, in declaration order. */
   settings: z.array(packGraphSettingSchema),
-  /**
-   * The project's settings file for the pack, as a path within the project, and what is
-   * wrong with it: an unknown key or a value of the wrong type. It may not exist.
-   */
-  settingsFile: z.object({ path: z.string(), problems: z.array(z.string()) }),
+  settingsFile: packGraphSettingsFileSchema,
   arrows: z.array(packGraphArrowSchema),
   /** The body of each fan-out include a stage or another body names, once per workflow. */
   fanOutBlocks: z.array(z.object({ workflow: z.string(), nodes: z.array(packGraphNodeSchema) })),
@@ -350,13 +333,24 @@ export async function packCopies(
   return { loaded, otherCopies };
 }
 
+/**
+ * A pack's stages: its discovered workflows from every scope, as both `archon pack bindings`
+ * and `archon validate workflows` resolve its binding names against them.
+ */
+export function packStages(
+  workflows: readonly WorkflowWithSource[],
+  packKey: string
+): WorkflowWithSource[] {
+  return workflows.filter(entry => entry.workflow.pack?.key === packKey);
+}
+
 /** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
   from: string
 ): readonly WorkflowWithSource[] {
-  const workflows = discovered.workflows.filter(entry => entry.workflow.pack?.key === packKey);
+  const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
     // The same pack under another key: a project pack folder is keyed by its name, the
     // installed copy by `<owner>.<name>`, and an author often types the other one.
@@ -565,7 +559,9 @@ const sameLink = (a: PackGraphLink | null, b: PackGraphLink | null): boolean =>
     ? a === b
     : a.kind === b.kind && a.holder === b.holder && a.items === b.items;
 
-function declaredArrows(input: GraphInput): DeclaredArrow[] {
+function declaredArrows(
+  input: Pick<GraphInput, 'packKey' | 'stages' | 'declared'>
+): DeclaredArrow[] {
   const names = input.stages.map(stage => stage.name);
   return Object.entries(input.declared ?? {}).flatMap(([id, binding]): DeclaredArrow[] => {
     const kinded = kindedPackBinding(binding);
@@ -583,10 +579,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
-      const { settled, option } = kinded.binding.asks_settled;
-      const options =
-        option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-      return options.map(value => ({
+      const { settled } = kinded.binding.asks_settled;
+      return asksSettledOptions(kinded.binding.asks_settled).map(value => ({
         binding: { binding: id, problems: [...problems] },
         from: { stage, settled, ...(value === undefined ? {} : { option: value }) },
         to,
@@ -658,7 +652,7 @@ function stageRoles(nodes: Stage['nodes']): PackGraph['stages'][number]['roles']
       if (Array.isArray(model) && fallback !== undefined)
         for (const role of model.slice(0, -1))
           roles.set(`${role}\0${fallback}`, { role, fallback });
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(nodes);
@@ -701,17 +695,23 @@ function graphStage(
     observes: observesItem(stage),
     asks: stage.result?.asks !== undefined,
     waits: stage.result?.waits !== undefined,
-    options: stageAskOptions(stage.result?.options),
+    options: stageAskOptions(stage.result),
     nodes: stageNodes(stage),
     ...stageDisplay(stage.display),
   };
 }
 
+/** The stages `bindings` start, in declaration order. */
+function startedStages(stages: readonly Stage[], bindings: readonly PackBinding[]): string[] {
+  const names = stages.map(stage => stage.name);
+  return bindings.flatMap(binding => packWorkflowName(names, binding.workflow) ?? []);
+}
+
 /** The stages a timer, event or fire binding of the pack starts, in declaration order. */
 function entryStages(input: GraphInput): string[] {
-  const names = input.stages.map(stage => stage.name);
-  return Object.values(input.declared ?? {}).flatMap(binding =>
-    declaredFrom(binding) === undefined ? (packWorkflowName(names, binding.workflow) ?? []) : []
+  return startedStages(
+    input.stages,
+    Object.values(input.declared ?? {}).filter(binding => declaredFrom(binding) === undefined)
   );
 }
 
@@ -826,12 +826,9 @@ export interface DeclaredStop {
 }
 
 /**
- * The outcomes of `stages` that stop their item when only the bindings declared beside them
- * start stages (`declaredItemFate`): what `archon validate workflows` reports before anything
- * is installed. A declared binding counts when it names stages that loaded and starts a step
- * on the ended run's own item, as the pack graph counts an installed one. With no declaration (a
- * workflow outside a pack) nothing starts. An installed trigger file is `archon trigger
- * check`'s to read.
+ * The outcomes that stop their item (`declaredItemFate`) and are not stated in `returns.stops`,
+ * of the stages a declared binding starts, when only the declared bindings start stages. One
+ * moves the item on when its stages loaded and it starts a step on the ended run's own item.
  */
 export function declaredStops(
   packKey: string,
@@ -841,25 +838,20 @@ export function declaredStops(
   // A declaration names a stage of the pack, or a workflow outside it, taken to be a step.
   const observing = new Set(stages.filter(observesItem).map(stage => stage.name));
   const bound = itemStepStarts(
-    declaredArrows({
-      packKey,
-      stages,
-      declared,
-      installed: [],
-      workflows: [],
-      discoveryErrors: [],
-    })
+    declaredArrows({ packKey, stages, declared })
       .filter(arrow => arrow.binding.problems.length === 0)
       .map(arrow => ({ ...arrow, startsStep: !observing.has(arrow.to) }))
   );
+  const started = new Set(startedStages(stages, Object.values(declared ?? {})));
   return stages.flatMap(stage => {
     const outcome = declaredOutcome(stage);
-    if (outcome === undefined) return [];
+    if (outcome === undefined || !started.has(stage.name)) return [];
     const unless = [
       ...(stage.result?.asks !== undefined ? (['asks'] as const) : []),
       ...(stage.result?.waits !== undefined ? (['waits'] as const) : []),
     ];
     return outcomeValues(outcome.form)
+      .filter(value => !stage.result?.stops?.includes(value))
       .filter(value => {
         const starts = bound.has(arrowKey({ stage: stage.name, outcome: value }, ''));
         return declaredItemFate(stage, value, starts) === 'stops';

@@ -3,8 +3,8 @@ import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundle
 
 describe('bundled-build', () => {
   // In dev/test mode the placeholders must be the dev defaults.
-  // `scripts/build-binaries.sh` rewrites this file only during binary
-  // compilation and restores it afterwards via an EXIT trap.
+  // `scripts/compile-archon.ts` substitutes the binary values at compile
+  // time and never rewrites this file.
   it('BUNDLED_IS_BINARY is false in dev mode', () => {
     expect(BUNDLED_IS_BINARY).toBe(false);
   });

@@ -46,7 +46,7 @@ mock.module('../db/connection', () => ({
 const { registerRepository, registerFolder, inspectProjectBaseBranch } = await import(
   './sql-registration'
 );
-const { getCodebase, updateCodebase, listCodebases } = await import('../db/codebases');
+const { getCodebase, updateCodebase, listCodebaseClaims } = await import('../db/codebases');
 // This test hosts a workflow run, so it registers providers the way CLI and server do.
 registerBuiltinProviders();
 const originalHome = process.env.ARCHON_HOME;
@@ -98,6 +98,7 @@ async function worktree(local: string, id: string, identifier: string): Promise<
   if (!codebase) throw new Error('fixture codebase missing');
   const env = await new WorktreeProvider().create({
     codebaseId: id,
+    project: codebase,
     canonicalRepoPath: toRepoPath(local),
     workflowType: 'task',
     identifier,
@@ -108,13 +109,13 @@ async function worktree(local: string, id: string, identifier: string): Promise<
 
 test('feature checkout stores null; worktrees follow a renamed advertised default despite stale origin/HEAD', async () => {
   const { remote, local } = await fixture('follow');
-  const before = await listCodebases();
+  const before = await listCodebaseClaims();
   expect(await inspectProjectBaseBranch({ path: local })).toEqual({
     kind: 'repo',
     defaultBranch: 'dev',
     reason: null,
   });
-  expect(await listCodebases()).toEqual(before);
+  expect(await listCodebaseClaims()).toEqual(before);
   const result = await registerRepository(local);
   expect(result.defaultBranch).toBeNull();
   expect((await getCodebase(result.codebaseId))?.default_branch).toBeNull();
@@ -145,9 +146,7 @@ test('explicit branch is stored and used, preserved on re-registration, and unkn
   } catch (error) {
     registrationMessage = (error as Error).message;
   }
-  expect(registrationMessage).toContain(
-    "Configured base branch 'unknown' not found on remote 'origin'"
-  );
+  expect(registrationMessage).toContain("Base branch 'unknown' not found on remote 'origin'");
   await expect(syncWorkspace(toRepoPath(other.local), toBranchName('unknown'))).rejects.toThrow(
     registrationMessage
   );
@@ -241,7 +240,7 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
     reason: 'unknown_head',
   });
   await expect(registerRepository(local, { baseBranch: 'absent' })).rejects.toThrow(
-    "Configured base branch 'absent' not found on remote 'upstream'"
+    "Base branch 'absent' not found on remote 'upstream'"
   );
   expect(await inspectProjectBaseBranch({ path: root })).toEqual({ kind: 'folder' });
   await expect(inspectProjectBaseBranch({ path: join(root, 'missing') })).rejects.toThrow(
@@ -269,6 +268,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   const provider = new WorktreeProvider(async () => ({ remote: 'upstream' }));
   const env = await provider.create({
     codebaseId: project.codebaseId,
+    project: { name: project.name, storage_key: null },
     canonicalRepoPath: toRepoPath(local),
     workflowType: 'task',
     identifier: 'upstream-dispatch',

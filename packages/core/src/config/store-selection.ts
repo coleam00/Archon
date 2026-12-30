@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
-import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
+import { getFileStoreRoot } from '@archon/paths/archon-paths';
+import { FileStoreUnsupportedError, readReplacedFile } from '@archon/workflows/file-store';
 import type { WorkflowStoreKind } from '@archon/workflows/store';
 import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
@@ -37,6 +40,26 @@ export async function loadOpenedStoreKind(): Promise<ArchonStoreKind> {
   if ((await loadStoreSelection()) === 'files') return 'files';
   // Loaded here so a file-store install does not load the database adapters.
   return (await import('../db/connection')).getDatabaseType();
+}
+
+/**
+ * The history of a store other than `kind` that this ARCHON_HOME holds: a SQLite database or
+ * a file store, named with its path, or undefined. Switching stores keeps the old one, and
+ * its runs have no row in the open store, so their files would read as orphans there. A
+ * PostgreSQL database leaves nothing in the home to find.
+ */
+export async function otherStoreHistory(kind: ArchonStoreKind): Promise<string | undefined> {
+  // Loaded here so a file-store install does not load the database adapters.
+  const { getSqliteDbPath } = await import('../db/connection');
+  const sqlitePath = getSqliteDbPath();
+  const sqlite = existsSync(sqlitePath) ? `a SQLite database (${sqlitePath})` : '';
+  const fileStorePath = join(getFileStoreRoot(), 'head.json');
+  // A miss here lets orphan cleanup delete the store's run files, so a commit replacing the
+  // file must not read as no store.
+  const { value: head } = await readReplacedFile(fileStorePath);
+  const files = head === undefined ? '' : `a file store (${getFileStoreRoot()})`;
+  const others = kind === 'files' ? [sqlite] : kind === 'sqlite' ? [files] : [sqlite, files];
+  return others.filter(Boolean).join(' and ') || undefined;
 }
 
 export async function assertFileStoreConfiguration(): Promise<void> {

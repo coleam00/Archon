@@ -88,6 +88,7 @@ export function itemConformance(host: ConformanceHost): void {
         kind: 'part_of',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       const order = (await host.store.getItemRuns(key, 'order'))?.item;

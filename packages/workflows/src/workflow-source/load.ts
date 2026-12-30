@@ -7,9 +7,18 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
   type WorkflowSourceConfig,
 } from '../schemas/workflow-run';
-import type { BaseRunDefinitions, RunDefinitions } from '../schemas/run-metadata';
+import type {
+  BaseRunDefinitions,
+  RunDefinitions,
+  RunPackSettings,
+} from '../schemas/run-definitions';
+import type { PackSettingsSource } from '../pack-settings';
 import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
-import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
+import {
+  sourceReadError,
+  WorkflowSourceGoneError,
+  WorkflowSourceIntegrityError,
+} from './integrity';
 import {
   digestEntries,
   entryKey,
@@ -214,6 +223,26 @@ export async function resolveRunSourceCapture(
 }
 
 /**
+ * Why a keyed run's stored source is gone, when its store entry or its link to it is missing;
+ * undefined otherwise. A resume's admission asks only this, without loading the capture: any
+ * other failure (an unreadable record, a replaced link, a changed capture) belongs to the full
+ * read every continuing path still does ({@link resolveRunSourceCapture}), which reports it.
+ */
+export async function recordedSourceGone(
+  metadata: Record<string, unknown> | undefined
+): Promise<WorkflowSourceGoneError | undefined> {
+  const state = readWorkflowSourceState(metadata);
+  if (state.kind !== 'recorded' || state.record.store_key === undefined) return undefined;
+  try {
+    await assertRecordedEntry(state.record.root, state.record.store_key);
+    return undefined;
+  } catch (error) {
+    if (error instanceof WorkflowSourceGoneError) return error;
+    return undefined;
+  }
+}
+
+/**
  * The installed packs a not-yet-started `workflow:` child reads: its parent's verified
  * capture, so the child cannot run a pack at a different revision from its parent after
  * `archon plugin update` or `remove`. Undefined for a parent with no source record,
@@ -254,6 +283,77 @@ export function preparedSourceConfigRoot(
   return prepared?.definitions?.from === 'base'
     ? join(prepared.anchor.root, PROJECT_SCOPE_DIR)
     : cwd;
+}
+
+/** How a base is named in messages: `<remote>/<branch>`, or the local branch alone. */
+export function baseRefName(base: { remote?: string; branch: string }): string {
+  return base.remote === undefined ? base.branch : `${base.remote}/${base.branch}`;
+}
+
+/** A project root holding a run's pack settings, and where they came from. */
+export interface FrozenPackSettings {
+  root: string;
+  record: RunPackSettings;
+}
+
+/** Frozen settings as a reader takes them: messages name the side a file is from, never `root`. */
+export function frozenPackSettingsSource({ root, record }: FrozenPackSettings): PackSettingsSource {
+  return {
+    root,
+    origin: file =>
+      record.local_files.some(local => local.path === file)
+        ? `uncommitted in ${record.checkout}`
+        : `on ${baseRefName(record)} at ${record.commit.slice(0, 12)}`,
+  };
+}
+
+/**
+ * The pack settings a run's capture holds, or undefined when it recorded none. A
+ * `workflow:` child freezes its parent's, so nothing the parent's checkout changed since
+ * reaches them.
+ */
+export function recordedPackSettings(
+  metadata: Record<string, unknown> | undefined
+): FrozenPackSettings | undefined {
+  const state = readWorkflowSourceState(metadata);
+  return state.kind === 'recorded'
+    ? capturedPackSettings(state.record.root, state.record.pack_settings)
+    : undefined;
+}
+
+function capturedPackSettings(
+  captureRoot: string,
+  record: RunPackSettings | undefined
+): FrozenPackSettings | undefined {
+  return record && { root: join(captureRoot, PROJECT_SCOPE_DIR), record };
+}
+
+/**
+ * Where a run prepared from `prepared` reads its pack settings: the capture when it holds
+ * them, else `cwd`. See {@link runPackSettings}.
+ */
+export function preparedPackSettings(
+  prepared: { anchor: { root: string }; packSettings?: RunPackSettings } | undefined,
+  cwd: string
+): PackSettingsSource {
+  return settingsSource(
+    prepared && capturedPackSettings(prepared.anchor.root, prepared.packSettings),
+    cwd
+  );
+}
+
+/** Where a run reads its pack settings: its capture when it recorded them there, else `cwd`. */
+export function runPackSettings(
+  metadata: Record<string, unknown> | undefined,
+  cwd: string
+): PackSettingsSource {
+  return settingsSource(recordedPackSettings(metadata), cwd);
+}
+
+function settingsSource(frozen: FrozenPackSettings | undefined, cwd: string): PackSettingsSource {
+  // A run prepared by an older Archon has no record, so it reads its checkout as that version
+  // did; it never reads as a run with no settings.
+  return frozen === undefined ? { root: cwd } : frozenPackSettingsSource(frozen);
 }
 
 /**

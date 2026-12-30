@@ -197,6 +197,15 @@ describe('config-loader', () => {
   });
 
   describe('loadGlobalConfig', () => {
+    test('a missing file loads as empty, is not created, and is seen once it exists', async () => {
+      mockFsReadFile.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      expect(await loadGlobalConfig()).toEqual({});
+      expect(mockFsWriteFile).not.toHaveBeenCalled();
+
+      mockFsReadFile.mockResolvedValue('botName: MyBot\n');
+      expect(await loadGlobalConfig()).toEqual({ botName: 'MyBot' });
+    });
+
     test.each([
       'worktree: [.cache]',
       'worktree:\n  linkFiles: .cache',
@@ -494,14 +503,12 @@ assistants:
         expect(written()).toBe('assistants:\n  codex:\n    model: gpt-b\n');
       });
 
-      test('the first-run template keeps its comments', async () => {
-        mockFsReadFile.mockResolvedValue('# Archon Global Configuration\n\n# botName: Archon\n');
+      test('a file that holds only comments keeps them', async () => {
+        mockFsReadFile.mockResolvedValue('# My settings\n\n# botName: Archon\n');
 
         await updateGlobalConfig({ defaultAssistant: 'claude' });
 
-        expect(written()).toBe(
-          '# Archon Global Configuration\n\n# botName: Archon\n\ndefaultAssistant: claude\n'
-        );
+        expect(written()).toBe('# My settings\n\n# botName: Archon\n\ndefaultAssistant: claude\n');
       });
 
       test('a file that is only `~` or `null` takes the save', async () => {

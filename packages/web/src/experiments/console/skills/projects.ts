@@ -12,40 +12,36 @@ export async function getProject(id: string): Promise<Project> {
   return toProject(raw);
 }
 
-export async function addProjectByUrl(
-  url: string,
-  baseBranch: string | null = null
-): Promise<Project> {
-  const raw = await requestJson('/api/codebases', 'post', {
-    body: {
-      url,
-      base_branch: baseBranch,
-    } satisfies components['schemas']['AddCodebaseBody'],
-  });
-  return toProject(raw);
+/** The project registration answered with: its id, name, kind, key and checkout path. */
+export type AddedProject = components['schemas']['ProjectAddResult']['project'];
+
+async function addProject(body: components['schemas']['ProjectAddInput']): Promise<AddedProject> {
+  return (await requestJson('/api/project/add', 'post', { body })).project;
 }
 
-export async function addProjectByPath(
+export function addProjectByUrl(
+  url: string,
+  baseBranch: string | null = null
+): Promise<AddedProject> {
+  return addProject({ url, ...(baseBranch === null ? {} : { baseBranch }) });
+}
+
+export function addProjectByPath(
   path: string,
   baseBranch: string | null = null,
   folder = false
-): Promise<Project> {
-  const raw = await requestJson('/api/codebases', 'post', {
-    body: {
-      path,
-      ...(folder ? { folder: true } : {}),
-      base_branch: baseBranch,
-    } satisfies components['schemas']['AddCodebaseBody'],
+): Promise<AddedProject> {
+  return addProject({
+    path,
+    ...(folder ? { folder: true } : {}),
+    ...(baseBranch === null ? {} : { baseBranch }),
   });
-  return toProject(raw);
 }
 
-export async function renameProject(id: string, name: string): Promise<Project> {
-  const raw = await requestJson('/api/codebases/{id}', 'patch', {
-    params: { id },
-    body: { name } satisfies components['schemas']['RenameCodebaseBody'],
+export async function renameProject(id: string, name: string): Promise<void> {
+  await requestJson('/api/project/rename', 'post', {
+    body: { project: id, name } satisfies components['schemas']['ProjectRenameInput'],
   });
-  return toProject(raw);
 }
 
 export async function removeProject(id: string): Promise<void> {

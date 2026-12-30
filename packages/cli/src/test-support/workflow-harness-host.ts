@@ -43,8 +43,8 @@ const testFeedCursor = (position: number): WorkflowEventCursor =>
 
 const { createWorkflowOperations } = await import('@archon/core/operations/workflow-operations');
 const operationWorkflowDb = await import('@archon/core/db/workflows');
-const operationSessionDb = await import('@archon/core/db/workflow-node-sessions');
 const operationIsolationDb = await import('@archon/core/db/isolation-environments');
+const operationHoldsDb = await import('@archon/core/db/holds');
 const hostCodebases = await import('@archon/core/db/codebases');
 const hostUsers = await import('@archon/core/db/users');
 const hostConversations = await import('@archon/core/db/conversations');
@@ -71,12 +71,18 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),
         requestOperatorPause: (...args) => operationWorkflowDb.requestOperatorPause(...args),
+        requestRunStop: (...args) => operationWorkflowDb.requestRunStop(...args),
+        listHolds: async () => ({ holds: [], allows: [] }),
+        setRunHold: (...args) => operationHoldsDb.setRunHold(...args),
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
-        deleteWorkflowNodeSessions: operationSessionDb.deleteWorkflowNodeSessions,
+        listResumableRunsForConversation: (...args) =>
+          operationWorkflowDb.listResumableRunsForConversation(...args),
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
+        failWorkflowRun: (...args) => operationWorkflowDb.failWorkflowRun(...args),
+        updateWorkflowRun: (...args) => operationWorkflowDb.updateWorkflowRun(...args),
       },
       hostStore: {
         isolation: {
@@ -100,6 +106,10 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
+  // No start is queued, so an id with no run names nothing (`queueStart` queues one).
+  host.deps.store.getResourceStartRequest = async () => null;
+  // No database to watch: waits fall back to their own poll over the faked rows.
+  host.deps.store.subscribeAttention = undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;
   host.deps.store.getWorkflowEventHead = async () => testFeedCursor(committedTestEvents.length);
@@ -119,8 +129,9 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.loadConfig = coreCapabilities.loadConfig;
   host.deps.getUserAiPrefs = coreCapabilities.getUserAiPrefs;
   host.deps.isPerUserGitHubEnabled = coreCapabilities.isPerUserGitHubEnabled;
-  // No user has connected a stored provider credential; tests that need one set this port.
-  host.deps.getUserProviderCredential = async () => undefined;
+  // The install stores no credential, so every vendor runs on the provider's own login;
+  // tests that need a stored or refused selection set this port.
+  host.deps.selectRunCredential = async () => ({ state: 'native' });
   host.deps.getUserGithubToken = async id =>
     (await coreCapabilities.getDecryptedAccessToken(id)) ?? undefined;
   host.operations = createSqlWorkflowOperations();

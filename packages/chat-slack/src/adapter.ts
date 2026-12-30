@@ -7,10 +7,21 @@ import {
   splitMessage,
 } from '@archon/chat-contract';
 import { formatCostFooter } from './blocks';
-import { logFailure } from './log';
+import { logFailure, platformErrorOf } from './log';
 import { descriptor } from './descriptor';
 
 const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
+
+// chat.postMessage's answers that the blocks themselves are not valid: the only failures a
+// block-free re-post can fix. Slack answered ok:false and stored nothing, so the plain-text post
+// is a new message. Any other failure, such as a lost response or a 5xx after Slack stored the
+// message, may already be in the thread and must not be repeated.
+const BLOCK_REJECTIONS: ReadonlySet<string> = new Set(['invalid_blocks', 'invalid_blocks_format']);
+
+function isBlockRejection(err: unknown): boolean {
+  const answered = platformErrorOf(err);
+  return answered !== undefined && BLOCK_REJECTIONS.has(answered);
+}
 
 export interface SlackMessageRef {
   channel: string;
@@ -198,7 +209,7 @@ export class SlackAdapter {
         text:
           kind === 'archon'
             ? 'Usage: `/archon <message>` — talk to Archon in this channel.'
-            : `Usage: \`${descriptor.workflowCommand.prefix}<subcommand>\` — \`list\`, \`reload\`, \`run <name> <args>\` or \`reset-sessions <workflow-name>\`. Run control (status, get, cancel, resume, abandon) is \`archon workflow <verb>\` in the CLI, or the run's controls in the Web UI; a pause is answered with \`archon workflow answer --ref <ref>\`.`,
+            : `Usage: \`${descriptor.workflowCommand.prefix}<subcommand>\` — \`list\`, \`reload\` or \`run <name> <args>\`. Run control (status, get, cancel, resume, abandon) and resetting saved sessions are \`archon workflow <verb>\` in the CLI, or the run's controls in the Web UI; a pause is answered with \`archon workflow answer --ref <ref>\`.`,
       });
       return;
     }
@@ -262,8 +273,8 @@ export class SlackAdapter {
           text: body.slice(0, 150) + (body.length > 150 ? '...' : ''),
         });
       } catch (err) {
-        // Keep the existing plain-text fallback for Slack clients rejecting markdown blocks.
         logFailure('chat.markdown', err);
+        if (!isBlockRejection(err)) throw err;
         await this.getApp().client.chat.postMessage({ channel, thread_ts: threadTs, text: body });
       }
     }

@@ -1,10 +1,16 @@
 import { z } from 'zod';
 import { liveRunCondition } from './workflow-run-reads';
+import {
+  belongsTo,
+  holdsElsewhere,
+  readLiveAdmissionRuns,
+  resourceWaiters,
+  type LiveAdmissionRun,
+} from './live-admission-runs';
 import { readReusableCheckouts } from './reusable-checkouts';
 import { holdsCheckout } from '@archon/workflows/checkout-rule';
 import {
   admissionCapacity,
-  capacityWaiters,
   recordedResourceCapacity,
   heldCheckouts,
   type ResourceSlotOccupancy,
@@ -16,10 +22,17 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { liveUsageLimits, type ProviderUsageLimits } from '@archon/workflows/provider-usage-limits';
+import type { ReusableCheckout } from '@archon/workflows/checkout-keys';
+import {
+  liveUsageLimits,
+  NO_STORED_CREDENTIALS,
+  type NodeFailureReader,
+  type UsageLimits,
+} from '@archon/workflows/provider-usage-limits';
+import { readCredentialChoices } from '../credentials/selection';
 import { runEventsSql } from './run-events-sql';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
-import { readHoldCover } from './holds';
+import { readHoldCover, type HoldCover } from './holds';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
  *
@@ -34,17 +47,24 @@ import { readHoldCover } from './holds';
  * Holder kinds and their liveness:
  * - `run`: a workflow run, live until the run is terminal or gone, or until the run,
  *   paused at a pause `continuablePauseCursor` names, gives its slot back
- *   (`releasePausedRunSlot`). A run released for an unreadable source keeps it.
+ *   (`releasePausedRunSlot`). A run released for an unreadable source keeps it. A run hold
+ *   (`setRunHold`) keeps a terminal run's holder live until the hold is withdrawn.
  * - `attempt`: one provider attempt, released by its owner when the provider stream
  *   has closed, or here when its owner process is provably gone (`@archon/paths/process-owner`).
  */
+import { resumeRunHolder } from '@archon/workflows/start-admission';
 import {
+  readCapacityWait,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
-import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-config';
+import {
+  checkedAdmissionConfig,
+  loadAdmissionConfig,
+  type AdmissionConfig,
+} from '../config/concurrency-config';
 import { getDatabase, getDatabaseType, getDialect } from './connection';
-import { normalizeMetadata } from './workflow-run-normalization';
+import { forgetAdvisoryXactLock, takeAdvisoryXactLock } from './adapters/transaction-notes';
 import { getLog } from './workflow-run-shared';
 import {
   isOwnerProvablyGone,
@@ -66,18 +86,60 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
-const ADMISSION_LOCK_KEY = 1797;
+/** The advisory lock `lockAdmission` takes on PostgreSQL. */
+export const ADMISSION_LOCK_KEY = 1797;
 
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
  * resources, so one lock covers every slot. A claim decided by the install hold alone takes
- * it shared (`decideClaim`). On SQLite every transaction already holds the
+ * it shared (`shareAdmissionWithoutLimit`). On SQLite every transaction already holds the
  * database's write lock from BEGIN.
+ *
+ * Every admission of every machine waits behind this lock, so it is held for as few round
+ * trips as the decision needs. The install-wide facts are read once per transaction
+ * (`readAdmissionFacts`), and each slot adds only its own rows (`resourceStartOccupancy`). The
+ * concurrency config is read before the lock and only checked under it
+ * (`checkedAdmissionConfig`), and nothing else runs while it is held but this transaction's own
+ * statements: no file read, no second pooled connection. A transaction that already holds it
+ * sends nothing (`takeAdvisoryXactLock`).
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
   if (getDatabaseType() === 'postgresql')
-    await query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+    await takeAdvisoryXactLock(query, ADMISSION_LOCK_KEY, 'exclusive');
+}
+
+/**
+ * On PostgreSQL, take the admission lock shared and keep it when no run limit is set once it is
+ * held (true), for a claim no rule but holds can keep out (`decideClaim`). `config` is read before
+ * the lock; a limit written while the claim waited still decides the claim, as the config is
+ * checked once the lock is granted (`checkedAdmissionConfig`). When a limit is set, or its config
+ * cannot be read, false tells the caller to take `lockAdmission` and decide again, after rolling
+ * back to the savepoint taken before the shared lock, which releases it: advisory locks do not
+ * upgrade, and exclusive after shared deadlocks with another holder doing the same. A config
+ * error is then reported by the run-limit step, after the hold. On SQLite, false: the write lock
+ * from BEGIN already orders everything.
+ */
+export async function shareAdmissionWithoutLimit(
+  query: TransactionQuery,
+  config: AdmissionConfig
+): Promise<boolean> {
+  if (getDatabaseType() !== 'postgresql' || !noRunLimit(config)) return false;
+  await query('SAVEPOINT admission_shared');
+  await takeAdvisoryXactLock(query, ADMISSION_LOCK_KEY, 'shared');
+  if (noRunLimit(await checkedAdmissionConfig(config))) return true;
+  await query('ROLLBACK TO SAVEPOINT admission_shared');
+  forgetAdvisoryXactLock(query, ADMISSION_LOCK_KEY);
+  return false;
+}
+
+/** Whether `config` sets no run limit; one that cannot be read counts as set. */
+function noRunLimit(config: AdmissionConfig): boolean {
+  try {
+    return config.runLimit() === undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -118,28 +180,6 @@ export async function liveItemRuns(
 }
 
 /**
- * On PostgreSQL, take the admission lock shared and keep it when no run limit is set once it is
- * held (true). The limit is read after the lock is granted, as `runLimitFact` reads it under
- * the exclusive lock, so a limit written while the claim waited still decides the claim. When a
- * limit is set, or its config cannot be read, rolling back to the savepoint taken before the
- * lock releases it, and false tells the caller to take `lockAdmission` and decide again:
- * advisory locks do not upgrade, and exclusive after shared deadlocks with another holder doing
- * the same. A config error is then reported by the run-limit step, after the hold. On SQLite,
- * false: the write lock from BEGIN already orders everything.
- */
-export async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<boolean> {
-  if (getDatabaseType() !== 'postgresql') return false;
-  await query('SAVEPOINT admission_shared');
-  await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
-  const unlimited = await loadRunLimit().then(
-    limit => limit === undefined,
-    () => false
-  );
-  if (!unlimited) await query('ROLLBACK TO SAVEPOINT admission_shared');
-  return unlimited;
-}
-
-/**
  * The run trees that count against the run limit, as their roots' ids, oldest first. A tree is
  * a top-level run and its `workflow:` sub-runs. It counts from its root's admission until every
  * run in it is terminal, whatever its runs are doing (pending, running, paused, resumed), so
@@ -172,14 +212,15 @@ export async function countedTrees(query: TransactionQuery): Promise<string[]> {
 }
 
 /**
- * The run limit (`concurrency.runs`), how many run trees count against it (`countedTrees`) and
- * the oldest one's root. Null when no limit is set. Read under `lockAdmission` by every
- * admission point, so the config is read fresh each time.
+ * The run limit (`concurrency.runs`) in `config`, how many run trees count against it
+ * (`countedTrees`) and the oldest one's root. Null when no limit is set. The trees are read
+ * under `lockAdmission` by every admission point.
  */
 export async function readRunLimit(
-  query: TransactionQuery
+  query: TransactionQuery,
+  config: AdmissionConfig
 ): Promise<(RunLimit & { oldest: string | undefined }) | null> {
-  const limit = await loadRunLimit();
+  const limit = config.runLimit();
   if (limit === undefined) return null;
   const trees = await countedTrees(query);
   return { limit, live: trees.length, oldest: trees[0] };
@@ -195,20 +236,19 @@ export async function lockResourceSlot(
   resource: string,
   declaredCapacity?: number
 ): Promise<{ capacity: number }> {
-  const recorded = recordedResourceCapacity(undefined, declaredCapacity);
-  await query(
+  // The upsert always writes, so it takes SQLite's writer lock and PostgreSQL's row lock, and
+  // returns the row in the same round trip.
+  const slot = await query<{ capacity: number | string }>(
     `INSERT INTO remote_agent_resource_slots (resource_key, capacity) VALUES ($1, $2)
-       ON CONFLICT(resource_key) DO ${
-         declaredCapacity === undefined ? 'NOTHING' : 'UPDATE SET capacity = excluded.capacity'
-       }`,
-    [resource, recorded]
+       ON CONFLICT(resource_key) DO UPDATE SET capacity = ${
+         declaredCapacity === undefined
+           ? 'remote_agent_resource_slots.capacity'
+           : 'excluded.capacity'
+       }
+     RETURNING capacity`,
+    [resource, recordedResourceCapacity(undefined, declaredCapacity)]
   );
-  // A no-op write takes SQLite's writer lock and PostgreSQL's row lock before any read.
-  await query(
-    'UPDATE remote_agent_resource_slots SET resource_key = resource_key WHERE resource_key = $1',
-    [resource]
-  );
-  return { capacity: await recordedSlotCapacity(query, resource) };
+  return { capacity: slotCapacity(slot.rows[0]?.capacity) };
 }
 
 /** The slot's recorded capacity, or the default for a slot not created yet. */
@@ -217,7 +257,10 @@ async function recordedSlotCapacity(query: TransactionQuery, resource: string): 
     'SELECT capacity FROM remote_agent_resource_slots WHERE resource_key = $1',
     [resource]
   );
-  const stored = slot.rows[0]?.capacity;
+  return slotCapacity(slot.rows[0]?.capacity);
+}
+
+function slotCapacity(stored: number | string | undefined): number {
   return recordedResourceCapacity(stored === undefined ? undefined : Number(stored), undefined);
 }
 
@@ -225,21 +268,36 @@ async function recordedSlotCapacity(query: TransactionQuery, resource: string): 
  * The capacity admission uses now (`admissionCapacity`): the install config's number for the
  * resource wins over `recorded`.
  */
-export async function configuredAdmissionCapacity(
+export function configuredAdmissionCapacity(
+  config: AdmissionConfig,
   resource: string,
   recorded: number
-): Promise<number> {
-  return admissionCapacity((await loadResourceCapacities()).get(resource), recorded).limit;
+): number {
+  return admissionCapacity(config.resourceCapacities().get(resource), recorded).limit;
+}
+
+/**
+ * The capacity a hand start is checked against: `configuredAdmissionCapacity` of the number it
+ * declares, else of the one its slot `recorded`. A hand start never records its own number.
+ */
+export function handStartCapacity(
+  config: AdmissionConfig,
+  start: { resource: string; capacity?: number },
+  recorded: number
+): number {
+  const capacity = recordedResourceCapacity(recorded, start.capacity);
+  return configuredAdmissionCapacity(config, start.resource, capacity);
 }
 
 /** `lockResourceSlot`, returning the capacity admission uses now (`configuredAdmissionCapacity`). */
 export async function lockResourceSlotForAdmission(
   query: TransactionQuery,
+  config: AdmissionConfig,
   resource: string,
   declaredCapacity?: number
 ): Promise<{ capacity: number }> {
   const { capacity } = await lockResourceSlot(query, resource, declaredCapacity);
-  return { capacity: await configuredAdmissionCapacity(resource, capacity) };
+  return { capacity: configuredAdmissionCapacity(config, resource, capacity) };
 }
 
 /**
@@ -248,10 +306,12 @@ export async function lockResourceSlotForAdmission(
  */
 export async function readResourceSlotForAdmission(
   query: TransactionQuery,
+  config: AdmissionConfig,
   resource: string
 ): Promise<{ capacity: number }> {
   return {
-    capacity: await configuredAdmissionCapacity(
+    capacity: configuredAdmissionCapacity(
+      config,
       resource,
       await recordedSlotCapacity(query, resource)
     ),
@@ -277,7 +337,8 @@ export async function lockConfiguredResourceSlot(
 
 /**
  * The SQL condition under which a `run` holder row (`holders` names the table or its alias)
- * names a live run: one that exists and is not terminal. Every reader and the cleanup take
+ * names a live run: one that exists and is not terminal, or one a run hold keeps (the run
+ * ended without its host process trees confirmed gone). Every reader and the cleanup take
  * the rule from here.
  *
  * The run side stays a bare column its primary key can serve, because this runs on every
@@ -289,55 +350,62 @@ function liveRunHolderCondition(holders: string): string {
     getDatabaseType() === 'postgresql'
       ? `CAST(${holders}.holder_id AS UUID)`
       : `${holders}.holder_id`;
-  return `EXISTS (
+  return `(EXISTS (
     SELECT 1 FROM remote_agent_workflow_runs w
      WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList})
-  )`;
+  ) OR EXISTS (SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = ${holderRunId}))`;
 }
 
 /**
- * Read a slot's holders, oldest first, without writing: the live ones, and the `attempt`
- * holders whose owner process is provably gone. A `run` holder whose run ended is neither.
+ * Read a slot's holders, oldest first, without writing: the live ones, the `attempt` holders
+ * whose owner process is provably gone, and whether a `run` holder's run ended.
  */
 async function readSlotHolders(
   query: TransactionQuery,
   resource: string
-): Promise<{ live: ResourceSlotHolder[]; goneAttempts: ResourceSlotHolder[] }> {
-  const rows = await query<HolderRow>(
-    `SELECT holder_kind, holder_id, owner_host, owner_pid, owner_instance
-       FROM remote_agent_resource_slot_holders
+): Promise<{ live: ResourceSlotHolder[]; goneAttempts: ResourceSlotHolder[]; endedRuns: boolean }> {
+  const rows = await query<HolderRow & { live: boolean | number }>(
+    `SELECT holder_kind, holder_id, owner_host, owner_pid, owner_instance,
+       CASE WHEN holder_kind = 'run' THEN ${liveRunHolderCondition('h')} ELSE TRUE END AS live
+       FROM remote_agent_resource_slot_holders h
       WHERE resource_key = $1
-        AND (holder_kind <> 'run' OR ${liveRunHolderCondition('remote_agent_resource_slot_holders')})
       ORDER BY acquired_at, holder_id`,
     [resource]
   );
   const live: ResourceSlotHolder[] = [];
   const goneAttempts: ResourceSlotHolder[] = [];
+  let endedRuns = false;
   for (const row of rows.rows) {
+    if (!row.live) {
+      endedRuns = true;
+      continue;
+    }
     const holder = holderFromRow(resource, row);
     if (holder.kind === 'attempt' && isOwnerProvablyGone(holder.owner)) goneAttempts.push(holder);
     else live.push(holder);
   }
-  return { live, goneAttempts };
+  return { live, goneAttempts, endedRuns };
 }
 
 /**
- * Release holders whose run ended or whose owner process is provably gone, then return the live
- * ones, oldest first. `readOnly` leaves the dead holders in place and only skips them.
+ * Return a slot's live holders, oldest first, releasing the holders whose run ended or whose
+ * owner process is provably gone. `readOnly` leaves the dead holders in place and only skips
+ * them.
  */
 export async function liveResourceSlotHolders(
   query: TransactionQuery,
   resource: string,
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<ResourceSlotHolder[]> {
-  if (readOnly) return (await readSlotHolders(query, resource)).live;
-  await query(
-    `DELETE FROM remote_agent_resource_slot_holders
-      WHERE resource_key = $1 AND holder_kind = 'run'
-        AND NOT ${liveRunHolderCondition('remote_agent_resource_slot_holders')}`,
-    [resource]
-  );
-  const { live, goneAttempts } = await readSlotHolders(query, resource);
+  const { live, goneAttempts, endedRuns } = await readSlotHolders(query, resource);
+  if (readOnly) return live;
+  if (endedRuns)
+    await query(
+      `DELETE FROM remote_agent_resource_slot_holders
+        WHERE resource_key = $1 AND holder_kind = 'run'
+          AND NOT ${liveRunHolderCondition('remote_agent_resource_slot_holders')}`,
+      [resource]
+    );
   for (const holder of goneAttempts) await removeResourceSlotHolder(query, resource, holder);
   return live;
 }
@@ -353,6 +421,39 @@ export async function countLiveSlotHolders(resource: string): Promise<number> {
   const db = getDatabase();
   const read: TransactionQuery = (sql, params) => db.query(sql, params);
   return (await readSlotHolders(read, resource)).live.length;
+}
+
+/**
+ * Every paused run that waits for its slot and may not take it back now: the resume claim's own
+ * rule (`resumeRunHolder`), read in one read-only snapshot that waits on no writer. A run with no
+ * admitted resource waits for none.
+ */
+export async function runsKeptFromSlot(): Promise<ReadonlySet<string>> {
+  const config = await loadAdmissionConfig();
+  return getDatabase().withTransaction(
+    async query => {
+      const live = await readLiveAdmissionRuns(query);
+      const slots = new Map<
+        string,
+        Pick<ResourceSlotOccupancy, 'capacity' | 'holders' | 'waiters'>
+      >();
+      const kept = new Set<string>();
+      for (const { id, status, metadata, resource_key: resource } of live) {
+        if (status !== 'paused' || resource === null || !readCapacityWait(metadata)) continue;
+        let slot = slots.get(resource);
+        if (slot === undefined) {
+          const { capacity } = await readResourceSlotForAdmission(query, config, resource);
+          const holders = await liveResourceSlotHolders(query, resource, { readOnly: true });
+          const holding = new Set(holders.flatMap(({ kind, id }) => (kind === 'run' ? [id] : [])));
+          slot = { capacity, holders, waiters: resourceWaiters(live, resource, holding) };
+          slots.set(resource, slot);
+        }
+        if (resumeRunHolder(slot, { id, status, metadata })) kept.add(id);
+      }
+      return kept;
+    },
+    { readOnly: true }
+  );
 }
 
 interface HolderRow {
@@ -429,37 +530,25 @@ export async function removeResourceSlotHolder(
  */
 export async function pendingRunSlotFull(input: {
   resource: string;
-  capacity: number;
+  capacity?: number;
   runId: string;
 }): Promise<boolean> {
-  const run = await getDatabase().query<{ status: string }>(
+  const query: TransactionQuery = (sql, params) => getDatabase().query(sql, params);
+  const run = await query<{ status: string }>(
     'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
     [input.runId]
   );
   if (run.rows[0]?.status !== 'pending') return false;
+  const recorded = await recordedSlotCapacity(query, input.resource);
   return (
     (await countLiveSlotHolders(input.resource)) >=
-    (await configuredAdmissionCapacity(input.resource, input.capacity))
+    handStartCapacity(await loadAdmissionConfig(), input, recorded)
   );
 }
 
-/**
- * The install's live usage limits (`liveUsageLimits`) among `runs`, live run rows as read in
- * `query`, with their waiting nodes' `node_failed` rows read in the same transaction. An event
- * whose data does not read names no provider, as the attention queue reads it.
- */
-async function readLiveUsageLimits(
-  query: TransactionQuery,
-  runs: readonly { id: string; status: WorkflowRunStatus; metadata: unknown }[]
-): Promise<ProviderUsageLimits> {
-  const paused = runs
-    .filter(run => run.status === 'paused')
-    .map(run => ({
-      id: String(run.id),
-      status: run.status,
-      metadata: normalizeMetadata(run.metadata, { workflowRunId: String(run.id) }),
-    }));
-  return liveUsageLimits(paused, Date.now(), async ids => {
+/** The `node_failed` rows of runs, read in `query` (`NodeFailureReader`). */
+export function nodeFailureReader(query: TransactionQuery): NodeFailureReader {
+  return async ids => {
     const params: unknown[] = [];
     const rows = await query<{ workflow_run_id: string; step_name: string | null; data: unknown }>(
       runEventsSql('workflow_run_id, step_name, data', params, ids, ['node_failed']),
@@ -473,7 +562,7 @@ async function readLiveUsageLimits(
       byRun.set(runId, failures);
     }
     return byRun;
-  });
+  };
 }
 
 const eventDataSchema = z.record(z.string(), z.unknown());
@@ -488,78 +577,102 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
 }
 
 /**
- * What a run-start slot holds, read under its lock (`lockResourceSlot`) and `lockAdmission`:
- * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
- * hold, the items with priority, the providers' live usage limits, and the queued start
- * requests in queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent
- * withdrawal cannot race their admission. The checkouts of `sharers` are left out: the start
+ * The install-wide facts every slot of one admission decides with, read once per transaction:
+ * under `lockAdmission` by an admission, or in a read-only snapshot by a report. They are the
+ * concurrency config, the active worktrees a start
+ * can name by branch, the items with priority, the live runs and the slots they hold, the items
+ * they hold (`itemHolders`), the holds, and the live usage limits. A start a hold keeps is out
+ * of its slot's queue (`resourceStartOccupancy`).
+ */
+export interface AdmissionFacts {
+  /** Checked under the lock (`checkedAdmissionConfig`). */
+  config: AdmissionConfig;
+  reusableCheckouts: readonly ReusableCheckout[];
+  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
+  priorityItems: ReadonlySet<string>;
+  live: readonly LiveAdmissionRun[];
+  heldItems: ReadonlyMap<string, string>;
+  holds: HoldCover;
+  usageLimits: UsageLimits;
+}
+
+/** `config` is read before the transaction takes `lockAdmission` (`loadAdmissionConfig`). */
+export async function readAdmissionFacts(
+  query: TransactionQuery,
+  config: AdmissionConfig
+): Promise<AdmissionFacts> {
+  const live = await readLiveAdmissionRuns(query);
+  const itemRuns: ItemRunRow[] = live.flatMap(run =>
+    run.item_id !== null && run.parent_run_id === null
+      ? [{ ...run, item_id: run.item_id, admitted: run.resource_key !== null }]
+      : []
+  );
+  const paused = live.filter(run => run.status === 'paused');
+  return {
+    config: await checkedAdmissionConfig(config),
+    reusableCheckouts: await readReusableCheckouts(query),
+    priorityItems: await readPriorityItems(query),
+    live,
+    heldItems: itemHolders(itemRuns),
+    holds: await readHoldCover(query),
+    // An event whose data does not read names no provider, as the attention queue reads it.
+    // Only a usage limit asks which credential a project spends, and only a paused run has one.
+    usageLimits: await liveUsageLimits(
+      paused,
+      Date.now(),
+      nodeFailureReader(query),
+      paused.length === 0 ? NO_STORED_CREDENTIALS : await readCredentialChoices(query)
+    ),
+  };
+}
+
+/**
+ * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the
+ * transaction's `facts`: live holders, capacity waiters, the checkouts live admitted runs
+ * hold, and the queued start requests in queue order (`queueOrderSql`). The queued rows are
+ * locked too, so a concurrent withdrawal cannot race their admission; `readOnly` locks none, for
+ * a report read in a read-only transaction. The checkouts of `sharers` are left out: the start
  * works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
+  facts: AdmissionFacts,
   resource: string,
   capacity: number,
   options: { readOnly?: boolean; sharers?: ReadonlySet<string> } = {}
 ): Promise<ResourceSlotOccupancy> {
   const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
-  const live = await query<{
-    id: string;
-    status: WorkflowRunStatus;
-    metadata: unknown;
-    working_path: string | null;
-    launch: unknown;
-    resource_key: string | null;
-    foreign_membership: boolean | number;
-  }>(
-    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key,
-       EXISTS (
-         SELECT 1 FROM remote_agent_resource_slot_holders h
-          WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
-            AND h.resource_key <> $1
-       ) AS foreign_membership
-       FROM remote_agent_workflow_runs w
-       LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
-      WHERE ${liveRunCondition('w')}
-      ORDER BY w.started_at, w.id`,
-    [resource]
-  );
   const queued = await query<Record<string, unknown>>(
     `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
        FROM remote_agent_resource_start_requests r
       WHERE r.resource_key = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}${getDialect().rowLock()}`,
+      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
     [resource]
   );
-  const isLocal = (row: (typeof live.rows)[number]) =>
-    holding.has(String(row.id)) || (!row.foreign_membership && row.resource_key === resource);
-  const liveRuns = live.rows.filter(isLocal).map(row => {
-    if (row.resource_key !== resource)
-      throw new Error(`Resource '${resource}' holder '${row.id}' has no matching admitted request`);
-    return {
-      id: String(row.id),
-      status: row.status,
-      metadata: normalizeMetadata(row.metadata, { workflowRunId: String(row.id) }),
-      working_path: row.working_path,
-      launch: parseLaunch(row.launch),
-    };
+  const isLocal = (run: LiveAdmissionRun): boolean => belongsTo(run, resource, holding);
+  const liveRuns = facts.live.filter(isLocal).map(run => {
+    if (run.resource_key !== resource)
+      throw new Error(`Resource '${resource}' holder '${run.id}' has no matching admitted request`);
+    return { ...run, launch: parseLaunch(run.launch) };
   });
-  const reusable = await readReusableCheckouts(query);
+  const reusable = facts.reusableCheckouts;
   let unknownForeignCheckoutHolder: string | undefined;
-  const foreign = live.rows
+  const foreign = facts.live
     .filter(
-      row =>
-        !isLocal(row) &&
+      run =>
+        !isLocal(run) &&
         holdsCheckout({
-          status: row.status,
-          admitted: row.resource_key !== null || Boolean(row.foreign_membership),
+          status: run.status,
+          admitted: run.resource_key !== null || holdsElsewhere(run, resource),
+          held: run.held,
         })
     )
     .map(row => {
-      const run = { id: String(row.id), working_path: row.working_path };
+      const run = { id: row.id, working_path: row.working_path };
       if (row.launch === null) {
-        if (row.foreign_membership && !row.working_path) {
+        if (holdsElsewhere(row, resource) && !row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_missing_checkout_unknown');
           unknownForeignCheckoutHolder ??= run.id;
         }
@@ -582,13 +695,12 @@ export async function resourceStartOccupancy(
   const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
   // A queued start a hold keeps is out of the queue while it does: it is neither admitted nor
   // ahead of a start no hold keeps, so a held project does not stall another on the resource.
-  const cover = await readHoldCover(query);
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
   for (const row of queued.rows) {
     try {
       const start = parseQueuedResourceStart(row, resource);
-      const holds = await cover.keeping({
+      const holds = await facts.holds.keeping({
         codebaseId: start.launch.run.codebase_id,
         itemId: start.itemId,
       });
@@ -607,15 +719,15 @@ export async function resourceStartOccupancy(
     capacity,
     reusableCheckouts: reusable,
     holders,
-    waiters: capacityWaiters(liveRuns.filter(run => !holding.has(run.id))),
+    waiters: resourceWaiters(facts.live, resource, holding),
     queue,
     queueError,
     heldCheckouts: heldCheckouts(liveRuns.filter(keepsOut), reusable),
     foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
     unknownForeignCheckoutHolder,
-    heldItems: itemHolders(await liveItemRuns(query)),
-    priorityItems: await readPriorityItems(query),
-    usageLimits: await readLiveUsageLimits(query, live.rows),
+    heldItems: facts.heldItems,
+    priorityItems: facts.priorityItems,
+    usageLimits: facts.usageLimits,
   };
 }
 

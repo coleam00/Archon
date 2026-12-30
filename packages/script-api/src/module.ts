@@ -47,9 +47,28 @@ function engineEnv(name: string): string {
  * A `with:` binding or workflow input by its declared name, as text; empty when nothing
  * bound it. Pass the name as a string literal: the load-time check that every input a
  * script reads is provided sees only `input('<name>')` written out in the node's own script.
+ * It reads the file the engine lists in `ARCHON_ENV_FILES`, so the value is whole at every
+ * size, also when it is too large for the environment.
  */
 export function input(name: string): string {
-  return process.env[`INPUTS_${name.replace(/-/g, '_').toUpperCase()}`] ?? '';
+  // The engine's `inputEnvKey` folding, copied because this file imports only built-ins;
+  // the workflows package's env-delivery conformance test holds the two together.
+  const key = `INPUTS_${name.replace(/-/g, '_').toUpperCase()}`;
+  const file = deliveredEnvFiles()[key];
+  return file !== undefined ? readFileSync(file, 'utf8') : (process.env[key] ?? '');
+}
+
+/** `ARCHON_ENV_FILES`: env key to the file the engine delivered its value in. */
+function deliveredEnvFiles(): Record<string, string> {
+  const raw = process.env.ARCHON_ENV_FILES;
+  if (raw === undefined || raw === '') return {};
+  try {
+    return JSON.parse(raw) as Record<string, string>;
+  } catch (error) {
+    throw new Error(`ARCHON_ENV_FILES is not a JSON object of env key to file path: ${raw}`, {
+      cause: error,
+    });
+  }
 }
 
 /** This run's id. */
@@ -85,8 +104,9 @@ export function refuse(reason: string): void {
 }
 
 /**
- * The host CLI gave no usable answer: it could not be started, or it exited without the
- * JSON its command prints. After a write, the write may or may not have happened.
+ * The host CLI did not do what was asked: it refused, it failed, or it gave no usable answer.
+ * When it refused a write, such as a state value that is too large or a name that is not
+ * allowed, nothing was written. When it failed or gave no answer, the write may have happened.
  */
 export class HostCommandError extends Error {
   constructor(
@@ -187,7 +207,8 @@ function withJsonFile<T>(value: unknown, use: (path: string) => T): T {
  * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
  * is set for a write and says whether it was refused, applied but unverified, or left
  * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
- * a `rate_limited` limit ends, when the forge reported it.
+ * a `rate_limited` limit ends, when the forge reported it. The message ends with the
+ * operator's next step when the host gives one, as it does for a missing credential.
  */
 export class ForgeError extends Error {
   readonly kind: ForgeFailure['error']['kind'];
@@ -197,7 +218,10 @@ export class ForgeError extends Error {
     readonly op: keyof ForgeOperations,
     readonly failure: ForgeFailure
   ) {
-    super(`forge ${op} ${failure.mutation?.outcome ?? 'failed'}: ${failure.error.message}`);
+    const remedy = failure.remedy === undefined ? '' : `. ${failure.remedy}`;
+    super(
+      `forge ${op} ${failure.mutation?.outcome ?? 'failed'}: ${failure.error.message}${remedy}`
+    );
     this.name = 'ForgeError';
     this.kind = failure.error.kind;
     this.mutation = failure.mutation;
@@ -235,6 +259,11 @@ export function forge<Op extends keyof ForgeOperations>(
   if (unrecorded)
     console.error(
       answer.stderr || `forge ${op} answered, but the host could not record it on the run.`
+    );
+  // Also before a failure is thrown: a write that did not verify may have posted its text.
+  if (response.textMasked === true)
+    console.error(
+      `forge ${op}: a known secret, or text in the format of a key, was replaced with [REDACTED] in the text of this write.`
     );
   if (!response.ok) throw new ForgeError(op, response as ForgeFailure);
   // The write was applied, but the forge rewrote the body: the result's `bodyDigest` is the
@@ -276,6 +305,21 @@ export interface StateWriteOptions {
   readonly held?: boolean;
 }
 
+export interface StateScopeOptions {
+  /** Address the install's documents, shared across projects, instead of the project's. */
+  readonly install?: boolean;
+}
+
+function scopeFlag(options: StateScopeOptions): string[] {
+  return options.install ? ['--install'] : [];
+}
+
+/**
+ * How often `state.update` tries. Only another run's landed write costs a try, so twenty runs
+ * making one change each cost the last at most twenty; this leaves room for more.
+ */
+const UPDATE_TRIES = 50;
+
 function stateWrite(command: string, args: readonly string[], stdin?: string): StateWrite {
   const answer = archon(command, args, stdin);
   if (answer.code === 0 && isRecord(answer.value))
@@ -306,18 +350,69 @@ function prefixFlag(prefix: string | undefined): string[] {
   return prefix === undefined ? [] : ['--prefix', prefix];
 }
 
-/** The project's state documents (`archon state`), written as this run and node. */
+/**
+ * The project's state documents (`archon state`), written as this run and node. `update`,
+ * `get` and `put` address the install's documents instead with `{ install: true }`.
+ */
 export const state = {
-  get(name: string): StateDocument {
-    return stateRead('state get', [name]) as StateDocument;
+  /**
+   * Change a document: `change` gets its current value, null when the document does not exist
+   * or was deleted, and returns the next one, never null. Returns the revision written. Runs
+   * that change one document at once all take effect: when another write lands first, `change`
+   * runs again on the new value. So it must not act outside, such as a forge call, a message
+   * or a file.
+   *
+   * `change` is synchronous; when it throws, nothing is written and the error passes through.
+   * `T` is the caller's claim about the stored value, which is not checked. Throws after a
+   * bounded number of tries, with nothing written, and {@link HostCommandError} when the host
+   * refuses the write, with nothing written, or when it fails or gives no answer, in which
+   * case the change may have been written.
+   */
+  update<T>(
+    name: string,
+    change: (current: T | null) => T,
+    options: StateScopeOptions = {}
+  ): StateRevision {
+    for (let tried = 1; ; tried++) {
+      const current = state.get(name, options);
+      const next: unknown = change(current.value as T | null);
+      if (next instanceof Promise)
+        throw new Error(
+          `state document '${name}' was not changed: the change function returned a promise; it must be synchronous`
+        );
+      if (next === null)
+        throw new Error(
+          `state document '${name}' was not changed: the change function returned null, which means no document; state.delete removes a project's document`
+        );
+      if (JSON.stringify(next) === undefined)
+        throw new Error(
+          `state document '${name}' was not changed: the change function returned no JSON value; it must return the next value`
+        );
+      const written = state.put(name, next, { ...options, ifRevision: current.revision });
+      if (written.ok) return written.revision;
+      // Refused, so nothing was written. Without a lease option, only a moved revision refuses.
+      if (tried === UPDATE_TRIES)
+        throw new Error(
+          `state document '${name}' was not changed: another write landed first in each of ${String(UPDATE_TRIES)} tries`
+        );
+      // A random pause, so runs that collided do not collide again in step.
+      Bun.sleepSync(Math.random() * 250);
+    }
+  },
+  get(name: string, options: StateScopeOptions = {}): StateDocument {
+    return stateRead('state get', [name, ...scopeFlag(options)]) as StateDocument;
   },
   /** Replace the document. `ifRevision` is required: 0 creates it. */
   put(
     name: string,
     value: unknown,
-    options: StateWriteOptions & { readonly ifRevision: number }
+    options: StateWriteOptions & StateScopeOptions & { readonly ifRevision: number }
   ): StateWrite {
-    return stateWrite('state put', [name, ...writeFlags(options)], JSON.stringify(value));
+    return stateWrite(
+      'state put',
+      [name, ...scopeFlag(options), ...writeFlags(options)],
+      JSON.stringify(value)
+    );
   },
   /** Apply `set`, `remove` and `append` operations; without `ifRevision`, to the latest revision. */
   patch(name: string, ops: readonly StatePatchOp[], options: StateWriteOptions = {}): StateWrite {
@@ -424,7 +519,8 @@ function ownItemWrite(
   if (own === null) throw new ItemWriteError(command, null, 'no_item');
   const answer = archon(command, [
     '--project',
-    own.item.projectKey,
+    // The id: the key can also be another project's name, which is refused as ambiguous.
+    own.project?.id ?? own.item.projectKey,
     ...args(own.item.key),
     '--json',
   ]);
@@ -608,9 +704,14 @@ export interface TriggerFireOptions {
    * takes them.
    */
   readonly model?: readonly string[];
+  /** Give the item these starts are on priority (`--priority`); refused without an item. */
+  readonly priority?: boolean;
 }
 
-/** A fire's receipt and the admission its binding's request got; null when it got none. */
+/**
+ * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
+ * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+ */
 export interface TriggerFired {
   readonly receiptId: string;
   readonly disposition: StartDisposition | null;
@@ -618,12 +719,14 @@ export interface TriggerFired {
 
 export const trigger = {
   /**
-   * Fire a trigger binding (`archon trigger fire`): `binding` is the binding's config
-   * file, `inputs` its event inputs. The run starts under the binding's resource,
-   * capacity and overlap policy, and records this run and node as its source.
+   * Fire a trigger binding (`archon trigger fire`). `{ rule: 'sweep' }` names a rule of this
+   * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
+   * project; a string is the path of a binding file no pack registered. `inputs` are its event
+   * inputs. The run starts under the binding's resource, capacity and overlap policy, and
+   * records this run and node as its source.
    */
   fire(
-    binding: string,
+    binding: string | { readonly rule: string },
     inputs: Readonly<Record<string, unknown>> = {},
     options: TriggerFireOptions = {}
   ): TriggerFired {
@@ -642,10 +745,10 @@ export const trigger = {
     const model = (options.model ?? []).flatMap(spec => ['--model', spec]);
     const answer = withJsonFile(sorted, path =>
       archon('trigger fire', [
-        '--binding',
-        binding,
+        ...(typeof binding === 'string' ? ['--binding', binding] : ['--rule', binding.rule]),
         ...config,
         ...model,
+        ...(options.priority === true ? ['--priority'] : []),
         ...delivery,
         ...item,
         '--inputs',

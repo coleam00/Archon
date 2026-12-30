@@ -1,5 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
@@ -7,40 +8,35 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import {
-  destinationCorrelationId,
-  resolveDiscoveryCwdForCodebase,
-  type RunDestination,
-  type WorkflowRunOptions,
-} from './workflow-shared';
+  pausedUsageLimitWait,
+  workflowWaitDue,
+  type WorkflowDeadlineWaitContext,
+} from '@archon/workflows/schemas/run-wait';
+import { getLog, resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
- * waits are excluded at the source: they are a decision, not a deadline.
+ * waits are excluded at the source: an answer continues them, and only a wake pass records
+ * the expiry of one with a deadline.
  */
 export interface DurableWaitCursor {
   stepName: string;
   cursor: ReturnType<typeof deadlineWaitCursor>;
-  signaled: boolean;
+  /** The wait as last read: `workflowWaitDue` says whether it is due. */
+  context: WorkflowDeadlineWaitContext;
 }
 
-/** A run this process should resume itself once its wait's deadline arrives. */
+/** A run this process should resume itself once its wait comes due. */
 export interface PendingWaitContinuation {
   run: WorkflowRun;
   wait: DurableWaitCursor;
-  /**
-   * The platform conversation the first attempt ran under. Threaded into every
-   * continuation so the resumed segment's dispatch and result card stay in the run's
-   * original thread instead of generating a second conversation. An origin-free run
-   * stays headless.
-   */
-  destination: RunDestination;
 }
 
 /**
  * Read the wait this process owns off a run row, if any.
  *
  * `undefined` means the run is not paused on a time, event or usage-limit wait — a terminal
- * run, or an `attention` wait, which has no deadline to enforce.
+ * run, or an `attention` wait, which this process does not wake.
  */
 export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefined {
   const wait = pendingWorkflowWaitDeadline(run);
@@ -48,15 +44,48 @@ export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefi
   return {
     stepName: workflowWaitStepName(wait),
     cursor: deadlineWaitCursor(wait),
-    signaled: wait.kind === 'event' && wait.signaledAt !== undefined,
+    context: wait,
   };
 }
 
-/** How soon a sleeping owner notices that another host moved or released its run. */
-const WAIT_CONTINUATION_POLL_MS = 5_000;
+/**
+ * How soon a waiting process notices that another host moved or released its run, or that a
+ * switch of credential default released the usage limit it waits on.
+ */
+export const WAIT_CONTINUATION_POLL_MS = 5_000;
 
 /**
- * Sleep until this run's wait is due, then let the caller resume it.
+ * Whether the store lists `run` as due for a wake pass now. It owns that rule, including when a
+ * refused continuation may be tried again.
+ */
+export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
+  try {
+    // The whole list: this run could sit past the default page. `Date.now()` is the clock the
+    // callers judge the wait's deadline by.
+    const due = await host.deps.store.listDueWorkflowContinuations(
+      new Date(Date.now()),
+      Number.MAX_SAFE_INTEGER
+    );
+    return due.some(({ id }) => id === run.id);
+  } catch (error) {
+    // This process may be the run's only waker, so a failed read must not end its wait. The next
+    // poll asks again.
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.due_continuations_read_failed');
+    return false;
+  }
+}
+
+/**
+ * Whether the store lists `run` as due although its usage-limit wait is before its reset: a
+ * switch of credential default released the limit. Any other run is answered without a read.
+ */
+async function usageLimitReleasedEarly(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
+  return pausedUsageLimitWait(run) !== undefined && (await listedAsDue(host, run));
+}
+
+/**
+ * Sleep until this run's wait is due, then let the caller resume it: its deadline passed, its
+ * event was signaled, or a switch of credential default released its usage limit.
  *
  * The row is re-read every poll rather than trusting the cursor copied at pause
  * time: `archon serve`'s scan, an operator's `resume`/`resignal`/`abandon`, or a
@@ -69,10 +98,9 @@ export async function awaitDurableWaitDeadline(
   runId: string,
   wait: DurableWaitCursor
 ): Promise<'resume' | 'stop'> {
-  if (wait.signaled) return 'resume';
-  for (;;) {
-    const remainingMs = Date.parse(wait.cursor.resumeAt) - Date.now();
-    if (remainingMs <= 0) return 'resume';
+  let context = wait.context;
+  while (!workflowWaitDue(context, Date.now())) {
+    const remainingMs = Date.parse(context.resumeAt) - Date.now();
     await new Promise<void>(resolve =>
       setTimeout(resolve, Math.min(remainingMs, WAIT_CONTINUATION_POLL_MS))
     );
@@ -86,11 +114,14 @@ export async function awaitDurableWaitDeadline(
     ) {
       return 'stop';
     }
-    if (next.signaled) return 'resume';
+    // Only now: the due list names a run, not which of its waits.
+    if (await usageLimitReleasedEarly(host, latest)) return 'resume';
+    context = next.context;
   }
+  return 'resume';
 }
 
-/** The invocation parameters of one continuation attempt, in `workflowRunCommand`'s shape. */
+/** The invocation parameters of one continuation attempt, in `executeResumedRun`'s shape. */
 export interface WaitResumeAttempt {
   cwd: string;
   workflowName: string;
@@ -102,7 +133,6 @@ export interface WaitResumeAttempt {
 export async function buildWaitResumeAttempt(
   host: WorkflowHost,
   run: WorkflowRun,
-  destination: RunDestination,
   wait: DurableWaitCursor
 ): Promise<WaitResumeAttempt> {
   if (!run.working_path) {
@@ -121,43 +151,39 @@ export async function buildWaitResumeAttempt(
     options: {
       continuationRun: run,
       continuationCursor: wait.cursor,
-      resume: true,
       codebaseId: run.codebase_id ?? undefined,
-      ...(destination.kind === 'conversation'
-        ? { conversationId: destinationCorrelationId(destination) }
-        : {}),
       discoveryCwd,
     },
   };
 }
 
 /**
- * The refusal in a resume attempt's cause chain that means another actor took the run, so
- * this process says so and stops instead of reporting a failure.
+ * The refusal in a cause chain of the loop's own wait continuation that means another actor
+ * took run `ownWaitRunId` between segments, so this process says so and stops instead of
+ * reporting a failure. The loop released the run while it slept, so any of these counts:
  *
- * `already_continuing` always counts: another process won the claim or holds the endpoint.
+ * - `already_continuing`: another process won the claim and the row is `running`;
+ * - a lost compare-and-swap on that run at any status: another actor completed, failed,
+ *   cancelled or re-paused it after this loop's last poll. The poll returns `'stop'` for the
+ *   same moved row, and the loop must exit the same way whichever of the two notices first;
+ * - a collision on that run's live-owner endpoint: another process, typically serve's wake,
+ *   holds the run this loop let go.
  *
- * `ownWaitRunId` names the run whose durable wait this process's own loop is continuing (none
- * on the first attempt). For that continuation, a lost compare-and-swap on that run at any
- * status also counts: another actor completed, failed, cancelled or re-paused the run after
- * this loop's last poll. The poll returns `'stop'` for the same moved row, and the loop must
- * exit the same way whichever of the two notices first. An attempt the operator asked for
- * (a fresh run or a hand `workflow resume`) has no own wait: a claim lost to a
- * cancel, failure or completion leaves nothing continuing it, so it stays an error.
+ * Only the own-wait loop asks. A first attempt is a resume the operator asked for: its
+ * refusal must reach the launcher's receipt, because nothing tells this process that the
+ * endpoint's holder is executing the run rather than exiting after a pause (#7638).
  */
 export function supersedingRefusal(
   error: unknown,
-  ownWaitRunId?: string
+  ownWaitRunId: string
 ): ResumeRefusal | undefined {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
     const refusal = resumeRefusalOf(current);
     if (refusal?.kind === 'already_continuing') return refusal;
-    if (
-      ownWaitRunId !== undefined &&
-      refusal?.kind === 'not_resumable' &&
-      refusal.lostClaim?.runId === ownWaitRunId
-    )
+    if (refusal?.kind === 'not_resumable' && refusal.lostClaim?.runId === ownWaitRunId)
+      return refusal;
+    if (current instanceof RunLiveOwnerAlreadyOwnedError && current.runId === ownWaitRunId)
       return refusal;
     if (depth >= MAX_CAUSE_DEPTH) return undefined;
     current = current.cause;

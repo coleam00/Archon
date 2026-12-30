@@ -36,6 +36,7 @@ function fixture(mode = 'ok') {
     { name: 'ready', color: 'abcdef', description: null },
   ];
   let writes = 0;
+  let viewerReads = 0;
   const issueList = (method: string, init?: RequestInit) => {
     if (method === 'POST') {
       const payload = JSON.parse(String(init?.body)) as {
@@ -77,13 +78,21 @@ function fixture(mode = 'ok') {
     );
     return label ? Response.json(label) : Response.json({}, { status: 404 });
   };
-  // Some tokens read the repository without `permissions`; 'drop-labels' models one.
+  // Some tokens read the repository without `permissions`; 'drop-labels' models one. REST
+  // reports every flag false for a GitHub App ('app'), whose GraphQL `viewerPermission` is null.
+  const pushes = mode !== 'no-push' && mode !== 'app';
   const repository = () =>
     Response.json({
       html_url: 'https://github.com/owner/repo',
-      ...(mode === 'drop-labels' ? {} : { permissions: { push: mode !== 'no-push' } }),
+      ...(mode === 'drop-labels' ? {} : { permissions: { push: pushes } }),
     });
-  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const viewerPermission = () => {
+    viewerReads++;
+    return Response.json({
+      data: { repository: { viewerPermission: mode === 'app' ? null : 'READ' } },
+    });
+  };
+  const rest = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const path = url.origin + url.pathname;
     const method = init?.method ?? 'GET';
@@ -120,6 +129,11 @@ function fixture(mode = 'ok') {
     }
     throw new Error(`unexpected ${path}`);
   };
+  // The GraphQL read is not a write; route it before `rest` counts one.
+  const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+    String(input) === 'https://api.github.com/graphql'
+      ? Promise.resolve(viewerPermission())
+      : rest(input, init);
   return {
     issue,
     labels,
@@ -128,6 +142,7 @@ function fixture(mode = 'ok') {
       issues = rows;
     },
     writes: () => writes,
+    viewerReads: () => viewerReads,
   };
 }
 const run = (
@@ -181,6 +196,18 @@ test('a create sends every label in its one write and answers with the labels re
     result: { value: { changed: true, labels: ['other', 'ready', 'triaged'] } },
   });
   expect(fake.writes()).toBe(1);
+  // A token REST says can push is never asked again.
+  expect(fake.viewerReads()).toBe(0);
+});
+
+test('a GitHub App token, which REST shows without push, creates the issue with its labels', async () => {
+  const app = fixture('app');
+  expect(await run(labelled, app)).toMatchObject({
+    ok: true,
+    result: { value: { outcome: 'applied', changed: true, labels: ['other', 'ready'] } },
+  });
+  expect(app.writes()).toBe(1);
+  expect(app.viewerReads()).toBe(1);
 });
 
 test('a create whose labels do not read back is unverified, and its retry is refused, not applied', async () => {
@@ -209,7 +236,11 @@ test('a labelled create refuses before writing when the repository lacks a name 
   const noPush = fixture('no-push');
   expect(await run(labelled, noPush)).toMatchObject({
     ok: false,
-    error: { kind: 'authorization' },
+    error: {
+      kind: 'authorization',
+      message:
+        'the token cannot push to owner/repo; GitHub creates the issue without its labels for such a token',
+    },
     mutation: { outcome: 'refused' },
   });
   expect(fake.writes() + noPush.writes()).toBe(0);
@@ -752,7 +783,8 @@ test('opened issues are read newest first down to the cutoff, without pull reque
     expect(url.searchParams.get('state')).toBe('open');
     expect(url.searchParams.get('sort')).toBe('created');
     expect(url.searchParams.get('direction')).toBe('desc');
-    expect(url.searchParams.get('since')).toBe(since);
+    // The cutoff moves on every observe pass; in the URL it would make every read a new one.
+    expect(url.searchParams.has('since')).toBe(false);
   }
 });
 

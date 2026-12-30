@@ -6,7 +6,6 @@ import { readComposedMeta } from '../../compiled-command';
 import { executeDagWorkflow } from '../../dag-executor';
 import { dryRunWorkflow, formatDryRunTrace } from '../../dry-run';
 import { expandWorkflowIncludes } from '../../include-expander';
-import { resolvedBodyNodes } from '../../graph-plan';
 import { getLog } from '../log';
 import { createBoundaryErrorHistory } from '../skip-node';
 import {
@@ -15,7 +14,9 @@ import {
   createMockPlatform,
   dagOptions,
   deliveredMessages,
+  isEngineHousekeepingCall,
   makeWorkflowRun,
+  spyOnNodeExec,
 } from '../test-utils';
 import type { setupIncludeExpansionTests } from './composition-include-resume';
 
@@ -301,7 +302,7 @@ export function registerBoundaryReportingTests(
       const workflow = expansion.workflows.get('boundary-reporting')!;
       const group = workflow.nodes[0];
       if (group.kind !== 'loop_group') throw new Error('expected loop');
-      for (const node of resolvedBodyNodes(group.loop_group)) {
+      for (const node of group.loop_group.nodes) {
         if (node.id !== 'inc__left' && node.id !== 'inc__right') continue;
         const boundary = readComposedMeta(node)?.boundaries?.[0];
         if (!boundary) throw new Error('expected boundary');
@@ -320,6 +321,21 @@ export function registerBoundaryReportingTests(
               )
           ).toBe(true);
         }
+      });
+      // The subject is when the engine reports, so no shell and no git starts.
+      const outputs = new Map([
+        ['printf go', 'go'],
+        ['echo entry', 'entry\n'],
+        ['echo ran', 'ran\n'],
+        ['echo continue', 'continue\n'],
+      ]);
+      const execSpy = spyOnNodeExec().mockImplementation(async (command, args, options) => {
+        if (isEngineHousekeepingCall([command, args])) return { stdout: '', stderr: '' };
+        const script = options?.input ?? '';
+        if (script === 'false') throw Object.assign(new Error('exit 1'), { code: 1 });
+        const stdout = outputs.get(script);
+        if (stdout === undefined) throw new Error(`Unexpected script: ${script}`);
+        return { stdout, stderr: '' };
       });
       const errors = spyOn(getLog(), 'error');
       errors.mockClear();
@@ -416,6 +432,7 @@ export function registerBoundaryReportingTests(
         ]);
         expect(reports()).toHaveLength(2);
       } finally {
+        execSpy.mockRestore();
         errors.mockRestore();
       }
     });
@@ -555,7 +572,12 @@ export function registerBoundaryReportingTests(
         depends_on: ['source'],
         when: "$source.output == 'go'",
       },
-      { id: 'outer', include: 'collision-middle', with: { route: '$source.output' } },
+      {
+        id: 'outer',
+        include: 'collision-middle',
+        depends_on: ['source'],
+        with: { route: '$source.output' },
+      },
     ]);
     const expanded = expandWorkflowIncludes(
       new Map<string, WorkflowDefinition>([
@@ -568,8 +590,9 @@ export function registerBoundaryReportingTests(
     expect(expanded.errors).toEqual([]);
     const workflow = expanded.workflows.get('collision-parent')!;
     for (const node of workflow.nodes) {
+      // Only the two gated includes fail; 'outer' merely waits for its source.
       for (const boundary of readComposedMeta(node)?.boundaries ?? [])
-        boundary.when = "$source.output = 'go'";
+        if (boundary.when !== undefined) boundary.when = "$source.output = 'go'";
     }
     const deps = createMockDeps();
     const platform = createMockPlatform();

@@ -23,9 +23,9 @@ import { checkInstalledProviders } from './doctor-providers';
 import { copyPlugin, listPlugins, removePlugin } from './plugin-installed';
 import { pluginCommand } from './plugin';
 import { installBinaryPlugin } from './plugin-binary';
-import { brokenReceiptNote } from './plugin-common';
+import { brokenReceiptNote } from '@archon/core/plugins/common';
 import { installPlugin } from './plugin-install';
-import { parsePluginRef } from './plugin-source';
+import { parsePluginRef } from '@archon/core/plugins/source';
 import { spyOnJsonStdout, spyOnStderr } from '../test-support/workflow-harness-output';
 import { captureCommand } from '../test-support/command';
 import { workflowListCommand, workflowTestCommand } from './workflow-list';
@@ -209,7 +209,7 @@ test('repair prerequisites admit each old provider alongside other old receipts'
         scan.receipts,
         scan.broken,
         undefined,
-        { pluginsDir, projectDir: root, archonVersion: '1.2.3' },
+        { pluginsDir, archonVersion: '1.2.3' },
         async () => {
           throw new Error('acquisition reached');
         }
@@ -233,7 +233,12 @@ test('list and doctor distinguish old protocols and retain healthy peer versions
     clearRegistry();
     try {
       registerProvider(processProviderRegistration(peer.descriptor, ['unused']));
-      await listPlugins({ configPath: join(pluginsDir, 'config.yaml'), pluginsDir });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        archonVersion: '0.0.0',
+        projectDir: pluginsDir,
+      });
       const check = await checkInstalledProviders(providerRegistry);
       expect(check.status).toBe('fail');
       expect(check.message).toContain('peer (1.2.3)');
@@ -289,7 +294,12 @@ test.each([
       expect(check.status).toBe('fail');
       expect(check.message).toContain(`Invalid plugin receipt location ${file}`);
       expect(check.message).not.toContain(`archon plugin update ${id}`);
-      await listPlugins({ configPath: join(pluginsDir, 'config.yaml'), pluginsDir });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        archonVersion: '0.0.0',
+        projectDir: pluginsDir,
+      });
       await workflowListCommand(root, { json: true });
       const list = JSON.parse(String(stdout.mock.calls[0]?.[0]));
       expect(list.errors[0].error).toContain(`Invalid plugin receipt location ${file}`);
@@ -432,7 +442,6 @@ test.each([...MAINTAINED_PROVIDER_IDS])(
       expect(scan.broken[0].message).toContain(`archon plugin remove ${entry.id}`);
       await removePlugin(parsePluginRef(entry.id), {
         pluginsDir,
-        projectDir: home,
         archonVersion: '1.2.3',
       });
       expect((await scanReceipts(pluginsDir)).broken).toEqual([]);

@@ -11,16 +11,14 @@ import {
   type MessageChunk,
   type ResultUsageTotal,
 } from '@archon/provider-contract';
-import * as sessionDb from '../db/sessions';
 import { formatToolCall } from '@archon/workflows/utils/tool-formatter';
 import { withStaleResumeRetry } from '@archon/workflows/stale-resume';
 import { classifyAndFormatError, formatProviderFailure } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import type { getAgentProvider } from '../services/provider-admission';
-import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { getLog } from './agent-log';
-import * as messageDb from '../db/messages';
 import { joinReplyBlocks, shiftReplyChunk, type ReplyChunk } from './batch-reply';
+import { chatWriters } from './chat-writers';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -36,7 +34,7 @@ async function tryPersistSessionId(
   assistantSessionId: string | null
 ): Promise<void> {
   try {
-    await sessionDb.updateSession(sessionId, assistantSessionId);
+    await chatWriters.updateSession(sessionId, assistantSessionId);
   } catch (error) {
     getLog().error(
       {
@@ -69,13 +67,20 @@ export interface ChatTurn {
 /**
  * The chat message for a failed turn's result. The provider's typed failure decides the
  * advice, as it decides retry in the workflow engine. A result without one comes from a
- * provider that does not report `failure` yet; its subtype and SDK detail still go
- * through credential redaction and are shown as diagnostics without inferred advice.
+ * provider that does not report `failure` yet; its subtype and SDK detail are shown as
+ * diagnostics without inferred advice.
  */
-function resultFailureMessage(msg: ResultChunk, surface: WorkflowCommandSurface): string {
-  if (msg.failure !== undefined) return formatProviderFailure(msg.failure);
+function resultFailureMessage(
+  msg: ResultChunk,
+  { platform, credentialValues }: ChatTurnInput
+): string {
+  if (msg.failure !== undefined) return formatProviderFailure(msg.failure, credentialValues);
   const errorDetail = [msg.errorSubtype, ...(msg.errors ?? [])].filter(Boolean).join(': ');
-  return classifyAndFormatError(new Error(errorDetail || 'AI result error'), surface);
+  return classifyAndFormatError(
+    new Error(errorDetail || 'AI result error'),
+    platform,
+    credentialValues
+  );
 }
 
 export function reportChatTurn(
@@ -107,6 +112,8 @@ export interface ChatTurnInput {
   readonly session: { id: string; assistant_session_id: string | null };
   readonly conversation: Conversation;
   readonly requestOptions: SendQueryOptions;
+  /** See `ChatTurnRequest.credentialValues`. */
+  readonly credentialValues: readonly string[];
 }
 
 /** Usage summed over every `result` chunk of the turn, as the workflow engine sums a node. */
@@ -241,12 +248,13 @@ async function reportFailedResult(
       conversationId,
       errorSubtype: msg.errorSubtype,
       failureClass: msg.failure?.class,
+      evidence: msg.failure?.evidence,
       errors: msg.errors,
       stopReason: msg.stopReason,
     },
     'ai_result_error'
   );
-  await platform.sendMessage(conversationId, resultFailureMessage(msg, platform));
+  await platform.sendMessage(conversationId, resultFailureMessage(msg, input));
   if (newSessionId) {
     await tryPersistSessionId(session.id, newSessionId);
   }
@@ -265,7 +273,7 @@ function persistReply(input: ChatTurnInput, text: string): void {
   const { platform, conversationId, conversation } = input;
   // Adapter-owned storage must not get a second copy of the assistant reply (#1182).
   if (platform.capabilities.messagePersistence === 'core' && text) {
-    messageDb.addMessage(conversation.id, 'assistant', text).catch((e: unknown) => {
+    chatWriters.addMessage(conversation.id, 'assistant', text).catch((e: unknown) => {
       const err = e instanceof Error ? e : new Error(String(e));
       getLog().warn(
         { err, errorType: err.constructor.name, conversationId },

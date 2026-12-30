@@ -16,10 +16,10 @@
  * (see #1302 / #1303 three-path model). Writing there would be incoherent
  * (values would be silently deleted on the next run).
  *
- * Writes are merge-only by default: existing non-empty values are preserved,
- * user-added custom keys survive, and a timestamped backup is written before
- * every rewrite. A confirmed GitHub authentication replacement affects only its auth keys.
- * `--force` skips the merge (proposed wins) but still backs up.
+ * Writes merge by default: an answer replaces a different saved value once the
+ * operator agrees (`settleSavedAnswers`), everything else saved survives, and a
+ * timestamped backup is written before every rewrite. `--force` skips the merge
+ * and replaces the file, but still backs up.
  */
 import {
   intro,
@@ -38,9 +38,10 @@ import { join } from 'path';
 import { type Document, isScalar, parseDocument, Scalar, YAMLMap } from 'yaml';
 import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
-import { updateGlobalConfig } from '@archon/core/config/config-loader';
+import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
-import { repoScopeRefusal } from '@archon/paths/env-loader';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
+import { archonEnvFiles, repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
 import {
@@ -50,11 +51,21 @@ import {
   getLog,
   type SetupConfig,
   type SetupOptions,
+  type SetupTarget,
 } from './setup-shared';
 import { reconcilePiCredential } from './setup-pi-credential';
+import { settleSavedAnswers } from './setup-saved-answers';
 import {
   checkExistingConfig,
+  claudeCredentialAnswer,
+  claudeCredentialsInTheWay,
+  conflictingAnswers,
+  effectiveEnv,
+  envLayers,
+  type ExistingConfig,
+  formatExistingConfigSummary,
   generateEnvContent,
+  readEnvFile,
   resolveScopedEnvPath,
   writeScopedEnv,
 } from './setup-env';
@@ -64,13 +75,14 @@ import {
   collectGitHubConfig,
   reconcileGitHubAuth,
 } from './setup-github';
-import { collectBotDisplayName, collectPlatforms, collectSlackConfig } from './setup-platforms';
+import { collectPlatforms, collectSlackConfig } from './setup-platforms';
 import { setupLaunchCommand, spawnTerminalWithSetup } from './setup-spawn';
 import {
   createPlatformSelection,
   platformNames,
   SETUP_PLATFORMS,
 } from './setup-platform-selection';
+import type { PlainExit } from '../utils/exit-codes';
 
 // =============================================================================
 // File Generation and Writing
@@ -140,7 +152,7 @@ export function bootstrapProjectConfig(projectPath: string): BootstrapProjectCon
 /**
  * Main setup command entry point. Resolves to the process exit code.
  */
-export async function setupCommand(options: SetupOptions): Promise<number> {
+export async function setupCommand(options: SetupOptions): Promise<PlainExit> {
   try {
     await runSetup(options);
     return 0;
@@ -166,28 +178,35 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const scope = options.scope ?? 'home';
   const force = options.force ?? false;
   const targetEnvPath = resolveScopedEnvPath(scope, options.repoPath);
-  const target = { scope, force, repoPath: options.repoPath, targetEnvPath };
 
   reportLegacyRepoEnv(options.repoPath);
   refuseUnloadableProjectEnv(options.repoPath);
   const existing = checkExistingConfig(targetEnvPath);
+  const target: SetupTarget = {
+    scope,
+    force,
+    repoPath: options.repoPath,
+    targetEnvPath,
+    saved: force ? {} : readEnvFile(targetEnvPath),
+    inheritedEnv: options.inheritedEnv ?? process.env,
+  };
   const mode = await selectSetupMode(existing, force);
   const s = spinner();
   const ai = await collectAIConfig(options);
-  const inheritedEnv = options.inheritedEnv ?? process.env;
   // Right after the Pi answers, so a conflict is settled before the platform questions
-  // and cancelling here doesn't throw away the platform and bot-name answers.
-  const replaceKeys = await reconcilePiCredential(ai, target, inheritedEnv);
+  // and cancelling here doesn't throw away the platform answers.
+  const agreedKeys = await reconcilePiCredential(ai, target, target.inheritedEnv);
   let config: SetupConfig;
   if (mode === 'add') {
-    config = await collectAdditionalConfig(ai, existing, scope, force, s);
+    config = await collectAdditionalConfig(ai, existing, target, s);
   } else {
     const platforms = await collectPlatforms();
-    config = { ai, platforms, botDisplayName: 'Archon' };
-    await collectPlatformCredentials(config, platforms, scope);
-    config.botDisplayName = await collectBotDisplayName();
+    config = { ai, platforms };
+    await collectPlatformCredentials(config, platforms, target);
   }
-  const writeResult = await writeConfiguration(config, target, inheritedEnv, replaceKeys, s);
+  const writeResult = await writeConfiguration(config, target, agreedKeys, s);
+  // Before the later steps, which can still end setup with the credential already saved.
+  warnOverriddenClaudeCredential(config.ai, target);
 
   await writeInstallDefaults(config.ai);
   await writePiModelPreference(config.ai);
@@ -245,8 +264,9 @@ function reportLegacyRepoEnv(repoPath: string): void {
  * for a project Archon then cannot start in.
  */
 function refuseUnloadableProjectEnv(repoPath: string): void {
-  const projectEnvPath = resolveScopedEnvPath('project', repoPath);
-  if (!existsSync(projectEnvPath)) return;
+  // The loader's repo-scope file: none when the project's .archon/.env is the install's own.
+  const projectEnvPath = archonEnvFiles(repoPath).repo;
+  if (projectEnvPath === undefined || !existsSync(projectEnvPath)) return;
   const refusal = repoScopeRefusal(
     projectEnvPath,
     parseDotenv(readFileSync(projectEnvPath, 'utf8'))
@@ -257,20 +277,14 @@ function refuseUnloadableProjectEnv(repoPath: string): void {
   }
 }
 
-type SetupMode = 'fresh' | 'add' | 'update';
-type ExistingConfig = ReturnType<typeof checkExistingConfig>;
+type SetupMode = 'add' | 'update';
 
-async function selectSetupMode(existing: ExistingConfig, force: boolean): Promise<SetupMode> {
-  if (!existing) return 'fresh';
-  const platforms = platformNames(existing.platforms);
-  const summary = [
-    `Claude: ${existing.hasClaude ? 'Configured' : 'Not configured'}`,
-    `Codex: ${existing.hasCodex ? 'Configured' : 'Not configured'}`,
-    `Pi: ${existing.hasPi ? 'Configured' : 'Not configured'}`,
-    `Platforms: ${platforms.length > 0 ? platforms.join(', ') : 'None'}`,
-  ].join('\n');
-
-  note(summary, 'Existing Configuration Found');
+async function selectSetupMode(
+  existing: ExistingConfig | null,
+  force: boolean
+): Promise<SetupMode> {
+  if (!existing) return 'update';
+  note(formatExistingConfigSummary(existing), 'Existing Configuration Found');
 
   const modeChoice = await select({
     message: 'What would you like to do?',
@@ -280,10 +294,15 @@ async function selectSetupMode(existing: ExistingConfig, force: boolean): Promis
         label: 'Add providers or platforms',
         hint: force
           ? 'Re-enter existing platform credentials and configure additions before replacing the file'
-          : 'Keep existing credentials, configure selected providers and new platforms',
+          : 'Keep existing credentials, and ask before replacing one you enter again',
       },
-      { value: 'update', label: 'Update config', hint: 'Modify existing settings' },
-      { value: 'fresh', label: 'Start fresh', hint: 'Replace all configuration' },
+      {
+        value: 'update',
+        label: 'Update config',
+        hint: force
+          ? 'Replace the whole file with what you enter; a backup is saved'
+          : 'Enter settings again; everything you do not re-enter is kept',
+      },
     ],
   });
 
@@ -294,9 +313,8 @@ async function selectSetupMode(existing: ExistingConfig, force: boolean): Promis
 
 async function collectAdditionalConfig(
   ai: SetupConfig['ai'],
-  existing: ExistingConfig,
-  scope: 'home' | 'project',
-  force: boolean,
+  existing: ExistingConfig | null,
+  target: SetupTarget,
   s: ReturnType<typeof spinner>
 ): Promise<SetupConfig> {
   s.start('Loading existing configuration...');
@@ -311,19 +329,18 @@ async function collectAdditionalConfig(
     platforms: createPlatformSelection(
       platform => (existing?.platforms[platform] ?? false) || newPlatforms[platform]
     ),
-    botDisplayName: 'Archon',
   };
 
-  if (force) {
+  if (target.force) {
     log.info('--force replaces the env file. Re-enter credentials for all configured platforms.');
   }
 
   await collectPlatformCredentials(
     config,
     createPlatformSelection(
-      platform => config.platforms[platform] && (force || !existing?.platforms[platform])
+      platform => config.platforms[platform] && (target.force || !existing?.platforms[platform])
     ),
-    scope
+    target
   );
   return config;
 }
@@ -331,14 +348,14 @@ async function collectAdditionalConfig(
 async function collectPlatformCredentials(
   config: SetupConfig,
   platforms: SetupConfig['platforms'],
-  scope: 'home' | 'project'
+  target: SetupTarget
 ): Promise<void> {
   const collectors = {
     github: async () => {
-      config.github = await collectGitHubConfig(scope);
+      config.github = await collectGitHubConfig(target);
     },
     slack: async () => {
-      config.slack = await collectSlackConfig();
+      config.slack = await collectSlackConfig(target);
     },
   } satisfies Record<keyof SetupConfig['platforms'], () => Promise<void>>;
 
@@ -348,38 +365,27 @@ async function collectPlatformCredentials(
 }
 
 /**
- * Settle GitHub auth against the saved env files, then write the scoped env file. Saved
- * values for `replaceKeys` are dropped first so the user's Pi choice takes effect.
+ * Settle GitHub auth and then every other answer against the saved env files, and write the
+ * scoped env file. The auth check and the write take the same decision, so the file checked
+ * is the file written. `agreedKeys` are saved keys the operator already agreed to drop.
  */
 async function writeConfiguration(
   config: SetupConfig,
-  target: Parameters<typeof reconcileGitHubAuth>[1],
-  inheritedEnv: NodeJS.ProcessEnv,
-  replaceKeys: readonly string[],
+  target: SetupTarget,
+  agreedKeys: readonly string[],
   s: ReturnType<typeof spinner>
 ): Promise<ReturnType<typeof writeScopedEnv>> {
   const { scope, force, repoPath, targetEnvPath } = target;
-  const githubAuth = await reconcileGitHubAuth(config, target);
+  const githubKeys = await reconcileGitHubAuth(config, target);
+  const decision = await settleSavedAnswers(config, target, [...agreedKeys, ...githubKeys]);
 
   s.start('Writing configuration...');
 
   let writeResult: ReturnType<typeof writeScopedEnv>;
   try {
     const envContent = generateEnvContent(config);
-    assertEffectiveGitHubAuth(config, envContent, {
-      scope,
-      force,
-      targetEnvPath,
-      inheritedEnv,
-      ...githubAuth,
-    });
-    writeResult = writeScopedEnv(envContent, {
-      scope,
-      repoPath,
-      force,
-      replaceGitHubAuth: githubAuth.replaceGitHubAuth,
-      replaceKeys,
-    });
+    assertEffectiveGitHubAuth(config, envContent, target, decision);
+    writeResult = writeScopedEnv(envContent, { scope, repoPath, force, decision });
   } catch (error) {
     s.stop('Failed to write configuration');
     const err = error as NodeJS.ErrnoException;
@@ -396,14 +402,14 @@ async function writeConfiguration(
 /**
  * Save the chosen Pi model through the global config writer when Pi is not the default
  * assistant; as the default, `writeInstallDefaults` already saved it with the default.
- * `collectPiConfig` already stopped setup when the file does not load, so a refusal here
+ * `loadInstallConfigOrStop` already stopped setup when the file does not load, so a refusal here
  * comes from the write itself (a provider cap admission would refuse, YAML that cannot be
  * patched, I/O). It only warns, since the env file is already written.
  */
 async function writePiModelPreference(ai: SetupConfig['ai']): Promise<void> {
   if (!ai.pi || !ai.piModel || ai.defaultAssistant === 'pi') return;
   try {
-    await updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
+    await cliWriters.updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
     log.info(`Pi model ${ai.piModel} saved to ${getArchonConfigPath()}`);
   } catch (err) {
     // The error names the file and what to change. Surface it so it's not silent.
@@ -417,7 +423,7 @@ async function writePiModelPreference(ai: SetupConfig['ai']): Promise<void> {
 function reportEnvWrite(writeResult: ReturnType<typeof writeScopedEnv>): void {
   if (writeResult.preservedKeys.length > 0) {
     log.info(
-      `Preserved ${writeResult.preservedKeys.length} existing value(s) (use --force to overwrite): ${writeResult.preservedKeys.join(', ')}`
+      `Kept ${writeResult.preservedKeys.length} saved value(s): ${writeResult.preservedKeys.join(', ')}`
     );
   }
   if (writeResult.backupPath) {
@@ -425,17 +431,53 @@ function reportEnvWrite(writeResult: ReturnType<typeof writeScopedEnv>): void {
   }
 }
 
+/**
+ * Say so when the Claude credential the operator just gave is not the one Claude will use, and
+ * where the others are set. It only reports: the shell, the other scope's file and a key Pi also
+ * reads are the operator's to change. Names and places only, never values.
+ */
+function warnOverriddenClaudeCredential(ai: SetupConfig['ai'], target: SetupTarget): void {
+  const answer = claudeCredentialAnswer(ai);
+  if (!answer) return;
+  // The written file holds what every earlier question settled. It still contradicts the answer
+  // only when the operator chose to keep the saved credential.
+  const written = readEnvFile(target.targetEnvPath);
+  if (conflictingAnswers([answer], written).length > 0) return;
+
+  const layers = envLayers(target, written);
+  const inTheWay = claudeCredentialsInTheWay(layers, target.targetEnvPath, answer);
+  if (inTheWay.length === 0) return;
+
+  const ownKey = answer.entries[0]?.[0];
+  const given = ownKey ? `the ${answer.label} you entered` : 'your `claude /login` session';
+  const inUse = claudeEnvCredential(effectiveEnv(layers));
+  const headline = inUse
+    ? `Claude will use ${inUse === ownKey ? 'a different ' : ''}${inUse}, not ${given}.`
+    : `Claude will not use ${given}.`;
+  const saved = ownKey ? ` It is saved as ${ownKey} in ${target.targetEnvPath}.` : '';
+  const blocks = inTheWay.map(
+    ({ key, places }) =>
+      `${key} ${key === ownKey ? 'has another value, or a blank one,' : 'is set'} in:\n` +
+      places.map(place => `  - ${place}`).join('\n')
+  );
+  const advice = [`To use ${given}, remove each key above from every place listed for it.`];
+  if (inTheWay.some(({ key }) => key === 'ANTHROPIC_API_KEY')) {
+    if (ownKey === 'CLAUDE_API_KEY') {
+      advice.push('Or set ANTHROPIC_API_KEY to the key you entered in every place that sets it.');
+    }
+    advice.push('Pi also reads ANTHROPIC_API_KEY for its Anthropic models.');
+  }
+  const projectFile = target.scope === 'home' ? archonEnvFiles(target.repoPath).repo : undefined;
+  if (projectFile && inTheWay.some(({ places }) => places.includes(projectFile))) {
+    advice.push(`${projectFile} applies only in that project.`);
+  }
+  log.warning([`${headline}${saved}`, ...blocks, ...advice].join('\n'));
+}
+
 function configuredProviderNames(ai: SetupConfig['ai']): string[] {
   const aiConfigured: string[] = [];
-  if (ai.claude) {
-    const authMethod =
-      ai.claudeAuthType === 'global'
-        ? 'global auth'
-        : ai.claudeAuthType === 'apiKey'
-          ? 'API key'
-          : 'OAuth token';
-    aiConfigured.push(`Claude (${authMethod})`);
-  }
+  // No auth method: the operator may have kept a saved credential of another kind.
+  if (ai.claude) aiConfigured.push('Claude');
   if (ai.codex && ai.codexTokens) {
     aiConfigured.push('Codex');
   }
@@ -450,11 +492,7 @@ function showSetupSummary(
   config: SetupConfig,
   scope: NonNullable<SetupOptions['scope']>,
   targetPath: string,
-  {
-    skillInstalledPath,
-    projectPath,
-    projectConfigCreatedPath,
-  }: Awaited<ReturnType<typeof installProjectSkill>>
+  { skillDirs, projectConfigCreatedPath }: Awaited<ReturnType<typeof installProjectSkill>>
 ): void {
   const platforms = platformNames(config.platforms);
   const aiConfigured = configuredProviderNames(config.ai);
@@ -475,12 +513,10 @@ function showSetupSummary(
     );
   }
 
-  if (skillInstalledPath) {
-    const codexInstalledPath = join(projectPath, '.agents', 'skills', 'archon-cli');
+  if (skillDirs.length > 0) {
     summaryLines.push('');
     summaryLines.push('Archon skill installed:');
-    summaryLines.push(`  ${skillInstalledPath}  (Claude Code)`);
-    summaryLines.push(`  ${codexInstalledPath}  (Codex)`);
+    for (const dir of skillDirs) summaryLines.push(`  ${dir}`);
     if (projectConfigCreatedPath) {
       summaryLines.push('');
       summaryLines.push('Project config created:');
@@ -531,7 +567,7 @@ async function installProjectSkill(
   repoPath: string,
   s: ReturnType<typeof spinner>
 ): Promise<{
-  skillInstalledPath: string | null;
+  skillDirs: readonly string[];
   projectPath: string;
   projectConfigCreatedPath: string | null;
 }> {
@@ -542,7 +578,7 @@ async function installProjectSkill(
 
   if (isCancel(shouldCopySkill)) cancelSetup();
 
-  let skillInstalledPath: string | null = null;
+  let skillDirs: readonly string[] = [];
   let projectPath = repoPath;
   let projectConfigCreatedPath: string | null = null;
 
@@ -557,7 +593,7 @@ async function installProjectSkill(
 
     s.start('Installing Archon skill...');
     try {
-      await copyArchonSkill(skillTargetRaw);
+      skillDirs = await copyArchonSkill(skillTargetRaw);
     } catch (err) {
       s.stop('Archon skill installation failed');
       cancel(`Could not install skill: ${(err as NodeJS.ErrnoException).message}`);
@@ -565,7 +601,6 @@ async function installProjectSkill(
     }
     s.stop('Archon skill installed');
     projectPath = skillTargetRaw;
-    skillInstalledPath = join(skillTargetRaw, '.claude', 'skills', 'archon-cli');
 
     const bootstrapResult = bootstrapProjectConfig(skillTargetRaw);
     if (bootstrapResult.state === 'created') {
@@ -578,7 +613,7 @@ async function installProjectSkill(
     }
   }
 
-  return { skillInstalledPath, projectPath, projectConfigCreatedPath };
+  return { skillDirs, projectPath, projectConfigCreatedPath };
 }
 
 /**

@@ -20,8 +20,7 @@
  * precedence: each pack resolves its includes within itself, and only its manifest
  * entrypoints are dispatchable, as `owner/plugin:<entrypoint>`.
  */
-import { type ProviderRegistry } from '@archon/provider-contract';
-import type { WorkflowLoadResult } from './schemas';
+import type { WorkflowLoadResult, WorkflowSource } from './schemas';
 import {
   WorkflowSourceUnavailableError,
   assertCapturedFilesPresent,
@@ -66,7 +65,6 @@ export { isValidWorkflowFolderSegment } from './packaged-workflow';
 export async function discoverWorkflows(
   cwd: string | null,
   options: {
-    providers: ProviderRegistry;
     loadDefaults?: boolean;
     commandFolder?: string;
     loadDefaultCommands?: boolean;
@@ -84,7 +82,7 @@ export async function discoverWorkflows(
      * config.
      */
     envVarNames?: readonly string[];
-    /** Continuing a run already admitted; see `DiscoveryContext.admittedRun`. */
+    /** Continuing a run already admitted; see `ParseContext.admittedRun`. */
     admittedRun?: boolean;
   }
 ): Promise<WorkflowLoadResult> {
@@ -92,7 +90,6 @@ export async function discoverWorkflows(
   const context: DiscoveryContext = {
     cwd,
     roots,
-    providers: options.providers,
     capture:
       roots.kind === 'captured'
         ? await loadWorkflowSource(
@@ -116,13 +113,27 @@ export async function discoverWorkflows(
   // can never inherit the bundled file's warnings (see ParsedWorkflowFile).
   const workflowsByFile: ScopeFiles = new Map();
 
-  if (options.loadDefaults !== false) await loadBundledScope(context, workflowsByFile);
-  await loadGlobalScope(context, workflowsByFile);
+  if (options.loadDefaults !== false)
+    await labellingErrors(context, 'bundled', () => loadBundledScope(context, workflowsByFile));
+  await labellingErrors(context, 'global', () => loadGlobalScope(context, workflowsByFile));
   // Skipped when cwd is null — surfaces bundled + home scopes only, which is the right answer
   // for callers without a project context (e.g. UI listing workflows before any codebase is registered).
   if (cwd === null) return finishDiscovery(context, workflowsByFile, 'no_project_context');
-  await loadProjectScope(context, cwd, workflowsByFile);
+  await labellingErrors(context, 'project', () => loadProjectScope(context, cwd, workflowsByFile));
   return finishDiscovery(context, workflowsByFile);
+}
+
+/** Load one scope and label the errors it added to the context with that scope. */
+async function labellingErrors<T>(
+  context: DiscoveryContext,
+  source: WorkflowSource,
+  load: () => Promise<T>
+): Promise<T> {
+  const { allErrors } = context;
+  const before = allErrors.length;
+  const loaded = await load();
+  allErrors.push(...allErrors.splice(before).map(error => ({ ...error, source })));
+  return loaded;
 }
 
 /**
@@ -137,19 +148,24 @@ async function finishDiscovery(
 ): Promise<WorkflowLoadResult> {
   const { allErrors } = context;
   const verifiedFiles = context.capture?.verifiedFiles;
-  const installed = await discoverInstalled(context);
+  const installed = await labellingErrors(context, 'installed', () => discoverInstalled(context));
   for (const [filename, { workflow, source }] of workflowsByFile) {
     if (installed.reservedNames.has(workflow.name.toLowerCase())) {
       allErrors.push({
         filename: workflow.name,
         error: `The ${source} workflow named '${workflow.name}' is not loaded: that name belongs to an installed plugin. Rename it.`,
         errorType: 'validation_error',
+        source,
       });
       workflowsByFile.delete(filename);
     }
   }
+  // Read before expansion, which drops a file it refuses from the map.
+  const sourceByFile = new Map([...workflowsByFile].map(([file, { source }]) => [file, source]));
   const legacy = await expandScope(context, workflowsByFile);
-  allErrors.push(...legacy.errors);
+  allErrors.push(
+    ...legacy.errors.map(error => ({ ...error, source: sourceByFile.get(error.filename) }))
+  );
   await assertCapturedFilesPresent(verifiedFiles);
   const workflows = [...legacy.workflows, ...installed.workflows];
   if (context.roots.kind === 'captured') {
@@ -192,7 +208,6 @@ export async function discoverWorkflowsWithConfig(
     commands?: { folder?: string };
     envVars?: Record<string, string>;
   }>,
-  providers: ProviderRegistry,
   /**
    * Where source is read from, when that is not `cwd`, and the settings that govern it.
    *
@@ -223,7 +238,6 @@ export async function discoverWorkflowsWithConfig(
     envVarNames = configEnvVarNames(cfg);
   }
   return discoverWorkflows(cwd, {
-    providers,
     loadDefaults,
     commandFolder,
     loadDefaultCommands,

@@ -6,13 +6,13 @@
  * that is an intermittent CI timeout; for a model provider it is a paid request through the
  * login of whatever machine runs the suite, and the test can still pass.
  *
- * `scripts/test-preload.ts` sets `ARCHON_TEST_NETWORK=blocked`, installs the guard, raises
- * recorded refusals from `afterEach` (code under test may swallow its own network errors),
- * and passes `network-guard-preload.ts` to every Bun child through `BUN_OPTIONS`. A child has
- * no `afterEach`: there the refusal is only the thrown error. The compiled Claude Code binary
- * is a Bun program and loads the preload too, so its model call is refused in that process.
- * The Codex binary is native: its app-server spawner refuses to start it instead
- * (`refuseIfNetworkBlocked`).
+ * `test-process-preload.ts` installs the guard in the test process and in every Bun child.
+ * `scripts/test-preload.ts` imports it, passes it to children through `BUN_OPTIONS`, sets
+ * `ARCHON_TEST_NETWORK=blocked`, and raises recorded refusals from `afterEach` (code under
+ * test may swallow its own network errors). A child has no `afterEach`: there the refusal is
+ * only the thrown error. The compiled Claude Code binary is a Bun program and loads the
+ * preload too, so its model call is refused in that process. The Codex binary is native: its
+ * app-server spawner refuses to start it instead (`refuseIfNetworkBlocked`).
  *
  * Allowed without an opt-in: loopback (`127.0.0.0/8`, `::1`, `localhost`) and local sockets (a
  * unix socket or Windows named pipe path), which fixtures, IPC and run-owner endpoints use.
@@ -29,6 +29,8 @@
  * 3. Blame is per `afterEach`: a refusal from `beforeAll` or `afterAll` is raised by a
  *    neighbouring test, and one after the last `afterEach` of a file is dropped.
  */
+
+import { isLoopbackHost } from './loopback';
 
 export const NETWORK_GUARD_ENV = 'ARCHON_TEST_NETWORK';
 
@@ -61,17 +63,9 @@ function refusal(target: string): Error {
   return new Error(`Test network guard (${NETWORK_GUARD_ENV}) refused ${target}. ${OPT_IN}`);
 }
 
+/** An unset or empty host is Node's default host, localhost. */
 function isLoopback(host: string | undefined): boolean {
-  if (host === undefined || host === '') return true; // Node's default host is localhost.
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (bare === 'localhost') return true;
-  const { isIP } = require('node:net') as typeof import('node:net');
-  if (isIP(bare) === 4) return bare.startsWith('127.');
-  if (isIP(bare) !== 6) return false;
-  // The URL parser writes every spelling of an IPv6 address the same way: `::1`, and an
-  // IPv4-mapped loopback (`::ffff:127.x.y.z`) as `::ffff:7fxx:...`.
-  const canonical = new URL(`http://[${bare}]`).hostname;
-  return canonical === '[::1]' || canonical.startsWith('[::ffff:7f');
+  return host === undefined || host === '' || isLoopbackHost(host);
 }
 
 /** Throws for a remote destination while the guard is on; `undefined` host means local. */

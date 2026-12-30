@@ -3,14 +3,21 @@
  * attention list of its scope, and everything in it is drawn and counted here, so the two pages
  * cannot show or count different things. While the list is first read it shows skeleton rows and
  * never says nothing needs you (#222).
+ *
+ * It also holds the results of the cards' run actions (`useRunActions`). When an action with a
+ * result to show closes its card, the result is shown above the list, until it is dismissed or
+ * the page is left. An abandon has one only when it left something behind.
  */
 import type { ReactElement } from 'react';
+import { useKeptResults } from '../lib/action-results';
+import { inItemFilter } from '../lib/item-key';
 import { waitingCount } from '../lib/pending-input';
 import type { RunsAttention } from '../primitives/run';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { ClosedCardResults } from './ClosedCardResults';
 import { EmptyState } from './EmptyState';
-import { PendingInputList, type PendingInputListProps } from './PendingInputList';
+import { listedCardKeys, PendingInputList, type PendingInputListProps } from './PendingInputList';
 
 /** The page's status: the read's error, else that it is being read, else how many wait. */
 export function waitingStatus(
@@ -40,27 +47,43 @@ function LoadingRows(): ReactElement {
   );
 }
 
+const NONE_LISTED: ReadonlySet<string> = new Set();
+
 export function NeedsYouBody({
   attention,
   error,
   emptyTitle,
+  itemFilter = [],
   ...list
 }: {
   attention: RunsAttention | undefined;
   error: Error | undefined;
   emptyTitle: string;
-} & Omit<PendingInputListProps, 'waiting'>): ReactElement | null {
+  /** The items `attention` was narrowed to (`waitingOn`), none for all of them. */
+  itemFilter?: readonly string[];
+} & Omit<PendingInputListProps, 'waiting' | 'keep'>): ReactElement | null {
+  const listed = attention === undefined ? NONE_LISTED : listedCardKeys(attention);
+  const { closed, keep, dismiss } = useKeptResults(listed, attention?.askedAt);
   const incomplete = error !== undefined || (attention?.degraded.length ?? 0) > 0;
   if (attention === undefined && !incomplete) return <LoadingRows />;
   const empty =
     attention === undefined ||
     (waitingCount(attention) === 0 && list.itemAsks.answered.length === 0);
-  // An empty list is the answer only when everything was read.
-  if (empty && !incomplete) return <EmptyState title={emptyTitle} />;
+  // A card the filter hides is not listed either, but it has not closed.
+  const results = closed.filter(({ card }) => inItemFilter(card, itemFilter));
   return (
     <>
+      {/* `-top-4` takes up the scroll area's `pt-4`, where cards would show above it. */}
+      <ClosedCardResults
+        results={results}
+        showProject={list.showProject}
+        onDismiss={dismiss}
+        className="sticky -top-4"
+      />
+      {/* An empty list is the answer only when everything was read. */}
+      {empty && !incomplete ? <EmptyState title={emptyTitle} /> : null}
       {incomplete ? <IncompleteRead error={error} unread={attention?.degraded ?? []} /> : null}
-      {empty ? null : <PendingInputList waiting={attention} {...list} />}
+      {empty ? null : <PendingInputList waiting={attention} keep={keep} {...list} />}
     </>
   );
 }

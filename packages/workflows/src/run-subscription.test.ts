@@ -326,4 +326,44 @@ describe('followWorkflowEventFeed', () => {
     await follower.close();
     expect(detached).toBe(true);
   });
+
+  it.each([
+    ['while the rung tick reads', 0],
+    ['after the rung tick finished', 15],
+  ])('a ring while the doorbell attaches starts the one tick chain, %s', async (_, attachMs) => {
+    const store = await makeStore();
+    let reading = 0;
+    let mostAtOnce = 0;
+    let reads = 0;
+    const slowStore: Pick<IWorkflowStore, 'readWorkflowEventsAfter'> = {
+      readWorkflowEventsAfter: async (cursor, options) => {
+        reading += 1;
+        reads += 1;
+        mostAtOnce = Math.max(mostAtOnce, reading);
+        try {
+          await new Promise(resolve => setTimeout(resolve, 10));
+          return await store.readWorkflowEventsAfter(cursor, options);
+        } finally {
+          reading -= 1;
+        }
+      },
+    };
+    const follower = await followWorkflowEventFeed(
+      slowStore,
+      await store.getWorkflowEventHead(),
+      async () => undefined,
+      {
+        pollIntervalMs: 20,
+        doorbell: async onEvent => {
+          onEvent();
+          await new Promise(resolve => setTimeout(resolve, attachMs));
+          return () => undefined;
+        },
+        logFields: {},
+      }
+    );
+    while (reads < 6) await new Promise(resolve => setTimeout(resolve, 5));
+    await follower.close();
+    expect(mostAtOnce).toBe(1);
+  });
 });

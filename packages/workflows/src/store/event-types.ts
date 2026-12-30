@@ -184,8 +184,8 @@ export const WORKFLOW_EVENT_TYPES = [
   // paused instead of failed. `data` carries `node_id`, `path` (when known), `error` and
   // `retry_at`; any host that can read the source continues it.
   'source_released',
-  // An operator's pause request took effect at a node boundary: the run moved from running
-  // to paused in the same transaction. `data` carries `requested` (who asked, through
+  // An operator's pause request took effect between nodes, loop rounds or list items: the run
+  // moved from running to paused in the same transaction. `data` carries `requested` (who asked, through
   // which surface, when) and `paused_at`.
   'operator_paused',
   'workflow_artifact',
@@ -226,6 +226,18 @@ export const WORKFLOW_EVENT_TYPES = [
   // anyway. `data` carries `provider`, optional `vendor`, `source` and the check's
   // `evidence`. Absence means every check decided OR the run predates this event type.
   'credential_check_inconclusive',
+  // #7550 — a provider's model listing could not be read at run start, so the efforts the
+  // run's nodes send were not checked against what its models offer, and the run started
+  // anyway. `data` carries `provider` and `reason`. Absence means every listing was read,
+  // none was needed, the host cannot list, OR the run predates this event type.
+  'model_effort_check_inconclusive',
+  // #6520 — the credential each provider of the run spends. `data.credentials` is a list of
+  // `{ provider, vendor, source: 'archon', name, scope }` (the stored credential by name,
+  // chosen from its project's default, `scope: 'project'`, or the install's) or
+  // `{ provider, vendor?, source: 'native' }` (the provider's own login on this host),
+  // written once per invocation (start and each resume) after delivery succeeds. Absence
+  // means the run has no AI node OR predates this event type.
+  'run_credential_sources',
   'workflow_cleanup_warning',
   // #2781 — the run's workflow declares `deprecated:`. Written by the executor at
   // run start for every deprecated workflow, whatever surface started it (the
@@ -233,9 +245,10 @@ export const WORKFLOW_EVENT_TYPES = [
   // `data.notice` is the composed message; absence means not deprecated OR the run
   // predates this event type.
   'workflow_deprecation_notice',
-  // A notice a node of the run emitted (`workflow notice`): something the run did that
-  // nobody has to act on. `data` is `workflowNoticeDataSchema`: `text`, `labels` and the
-  // emitting `node`; the row's timestamp is when. Never pauses the run.
+  // A notice: something about the run that never pauses it and cannot be answered. A node
+  // emits one (`workflow notice`), and so does the engine, as a run starts (`run-start.ts`)
+  // or a trigger fire is skipped. `data` is `workflowNoticeDataSchema`: `text`, `labels` and
+  // the emitting `node`, null for the engine's; the row's timestamp is when.
   'workflow_notice',
   // The engine sent a stalled session a message, or found its provider cannot take one.
   // `data` is `stallMessageEventDataSchema` (`schemas/workflow-event.ts`).

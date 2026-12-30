@@ -1,0 +1,90 @@
+/**
+ * Named operator tokens: create one, list them, revoke one. Each is the implementation of its
+ * declaration in `./operator-declarations`; the operator table holds them, and its `admin`
+ * permission is the one check of who may. A request that carries a token acts as the operator
+ * under its name (the server's `api-request-auth`); these operations only manage the tokens.
+ */
+import { declaredAnswererNameSchema } from '@archon/workflows/schemas/run-wait';
+import { z } from 'zod';
+import type * as operatorTokenStore from '../db/operator-tokens';
+import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { operatorDeclarations } from './operator-declarations';
+import { surfaceUnsupportedRefusals, surfaceUnsupportedRefusalSchema } from './model-surfaces';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
+
+/** What the token operations read: the token store. */
+export interface OperatorTokenDeps {
+  operatorTokens: Pick<
+    typeof operatorTokenStore,
+    'createOperatorToken' | 'listOperatorTokens' | 'revokeOperatorToken'
+  >;
+}
+
+export const operatorTokenRefusals = refusalSet({
+  name: 'OperatorTokenRefusal',
+  schema: z.discriminatedUnion('code', [
+    notPermittedRefusalSchema,
+    surfaceUnsupportedRefusalSchema,
+    z.object({ code: z.literal('unknown_token'), message: z.string() }),
+    inputInvalidRefusalSchema,
+  ]),
+  byCode: {
+    ...notPermittedRefusals,
+    ...surfaceUnsupportedRefusals,
+    unknown_token: {
+      kind: 'unknown',
+      meaning: 'No live operator token has this id. It may already be revoked.',
+    },
+  },
+});
+const { refuse } = operatorTokenRefusals;
+
+const operatorTokenSchema = z.object({ id: z.string(), name: z.string(), createdAt: z.string() });
+
+const operation = operationOver<OperatorTokenDeps>();
+
+const operatorTokenCreate = operation(operatorDeclarations.operatorTokenCreate, {
+  // The rule every declared name is held to, so a token's name records as `--as` does.
+  input: z.strictObject({ name: declaredAnswererNameSchema }),
+  result: z.object({
+    token: operatorTokenSchema.extend({
+      /** The token itself: in this answer only, never stored or shown again. */
+      token: z.string(),
+    }),
+  }),
+  refusals: { set: operatorTokenRefusals, codes: [] },
+  run: async (deps, { name }) => ({
+    ok: true,
+    result: { token: await deps.operatorTokens.createOperatorToken(name) },
+  }),
+});
+
+const operatorTokenList = operation(operatorDeclarations.operatorTokenList, {
+  input: z.strictObject({}),
+  result: z.object({ tokens: z.array(operatorTokenSchema) }),
+  refusals: { set: operatorTokenRefusals, codes: [] },
+  run: async deps => ({
+    ok: true,
+    result: { tokens: await deps.operatorTokens.listOperatorTokens() },
+  }),
+});
+
+const operatorTokenRevoke = operation(operatorDeclarations.operatorTokenRevoke, {
+  input: z.strictObject({ id: z.uuid() }),
+  result: z.object({ id: z.string() }),
+  refusals: { set: operatorTokenRefusals, codes: ['unknown_token'] },
+  run: async (deps, { id }) =>
+    (await deps.operatorTokens.revokeOperatorToken(id))
+      ? { ok: true, result: { id } }
+      : refuse({
+          code: 'unknown_token',
+          message: `No live operator token has the id ${id}; the token list shows the live ones (on the CLI: \`archon ${operatorDeclarations.operatorTokenList.cli.command.join(' ')}\`).`,
+        }),
+});
+
+/** The operator token operations; entries on the operator table. */
+export const operatorTokenOperationEntries = {
+  operatorTokenCreate,
+  operatorTokenList,
+  operatorTokenRevoke,
+} as const;

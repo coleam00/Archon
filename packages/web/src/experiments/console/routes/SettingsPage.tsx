@@ -9,11 +9,12 @@ import { AttentionAlertsPanel } from '../components/AttentionAlertsPanel';
 
 /**
  * Global (installation-wide) console "AI Settings" — sectioned: Model Tiers (the
- * config tiers editor, ungated) → Agents (per-agent credential cards: keys +
+ * config tiers editor) → Agents (per-agent credential cards: keys +
  * subscription login, #1956) → Defaults (default assistant + per-provider
  * model) → System → GitHub → Alerts. Mounted at `/console/settings`; the config
- * write paths (PATCH /api/config/* → ~/.archon/config.yaml) are install-wide,
- * except Alerts, which is saved per browser.
+ * write paths (PATCH /api/config/* → ~/.archon/config.yaml) are install-wide and
+ * only the operator or an admin may use them, except Alerts, which is saved per
+ * browser.
  */
 export function SettingsPage(): ReactElement {
   return (

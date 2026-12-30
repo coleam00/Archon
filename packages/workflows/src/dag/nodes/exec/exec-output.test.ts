@@ -277,10 +277,10 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     await removeTempTree(testDir);
   });
 
-  // Spy on the module boundary runSubprocess calls (@archon/git's execFileAsync), the same
-  // way the script-injection tests above do.
   function spyOnExec() {
-    return spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
+    const execSpy = spyOnNodeExec();
+    execSpy.mockResolvedValue({ stdout: '', stderr: '' });
+    return execSpy;
   }
 
   function untilBashTimeout(execSpy: ReturnType<typeof spyOnExec>): number | undefined {
@@ -351,7 +351,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
   });
 
   // The loop_group predicate call site (groupBashPath). The body node is AI-only (prompt),
-  // not bash, so the ONLY execFileAsync call here is the until_bash invocation itself.
+  // not bash, so the ONLY node command here is the until_bash invocation itself.
   it('applies the node timeout to a loop_group until_bash subprocess', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-group',
@@ -386,9 +386,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     }
   });
 
-  // A node that declares no timeout reaches runSubprocess with no deadline. Spying there
-  // rather than at execFileAsync keeps the check platform-independent: on Windows bash and
-  // script nodes spawn through execOwnedProcessGroup. The loop until_bash site is covered
+  // A node that declares no timeout reaches runSubprocess with no deadline. The loop until_bash site is covered
   // above and the resumed loop_group probe in the '#2707 step 3' escalation block.
   it.each([
     ['bash node', { id: 'b', bash: 'echo UNDECLARED' }],
@@ -1554,10 +1552,12 @@ describe('bash and script nodes record one subprocess result the same way', () =
       if (data === undefined) return undefined;
       // Drop what differs by design: the run's ids and clock and the node's own kind
       // (`type`, `runtime`, which only a script record carries at its top level). Mask the
-      // 'Bash'/'Script' word in its label.
+      // 'Bash'/'Script' word in its label and the executable its error names.
       const masked = JSON.stringify(data, (key, value: unknown) =>
         NODE_IDENTITY_KEYS.has(key) ? undefined : value
-      ).replaceAll(/\b(Bash|Script) node\b/g, '<Kind> node');
+      )
+        .replaceAll(/\b(Bash|Script) node\b/g, '<Kind> node')
+        .replaceAll(/ running '[^']*'/g, " running '<command>'");
       return JSON.parse(masked) as Record<string, unknown>;
     };
     const outputFormat =

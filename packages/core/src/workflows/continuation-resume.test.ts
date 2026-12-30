@@ -1,5 +1,9 @@
 // @archon-test-isolated
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import type { IWorkflowEngine, WorkflowResumeInput } from '@archon/workflows/engine-port';
 import type { WorkflowDeps } from '@archon/workflows/deps';
@@ -51,14 +55,19 @@ beforeEach(() => {
 });
 
 function headlessHost(run: WorkflowRun, released?: ResumeCheckoutReleasedError) {
+  const failWorkflowRun = mock(async () => ({ failed: true }));
   const resume = mock<IWorkflowEngine['resume']>(async () => ({
     runId: run.id,
     settled: Promise.resolve({ success: true, workflowRunId: run.id }),
   }));
   const engine = { resume } as unknown as IWorkflowEngine;
-  const store = { getWorkflowRun: async () => run, readCheckoutRefusal: async () => released };
+  const store = {
+    getWorkflowRun: async () => run,
+    readCheckoutRefusal: async () => released,
+    failWorkflowRun,
+  };
   const deps = { store } as unknown as WorkflowDeps;
-  return { host: { deps, engine }, resume };
+  return { host: { deps, engine }, resume, failWorkflowRun };
 }
 const headlessContext = async () =>
   ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: 'sdk-run' }) as const;
@@ -134,4 +143,46 @@ test('a lost claim closes its live owner before returning the refusal', async ()
   });
   expect(close).toHaveBeenCalledTimes(1);
   expect(closed).toBe(true);
+});
+
+const trackTempRoot = trackTempRoots();
+
+test('a run whose stored source entry is gone is failed and refused, never resumed', async () => {
+  const home = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-continuation-source-')));
+  const link = join(home, 'workflow-source', 'runs', pausedRun.id);
+  const entry = join(home, 'workflow-source', 'store', 'a'.repeat(64));
+  // The run's link is in place, but the entry it points at is gone.
+  await mkdir(join(link, '..'), { recursive: true });
+  await symlink(entry, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const keyed: WorkflowRun = {
+    ...pausedRun,
+    metadata: {
+      execution_claim: 'claim-1',
+      workflow_source: {
+        version: 1,
+        root: link,
+        origin: '/authoring',
+        captured_at: '2026-01-01T00:00:00.000Z',
+        digest: 'digest',
+        store_key: 'a'.repeat(64),
+        file_count: 0,
+        byte_count: 0,
+      },
+    },
+  };
+  const { host, resume, failWorkflowRun } = headlessHost(keyed);
+
+  const admission = await resumeRunContinuation(host, keyed.id, headlessContext);
+
+  expect(admission).toMatchObject({
+    kind: 'refused',
+    refusal: { kind: 'source_unavailable', message: expect.stringContaining(entry) },
+  });
+  expect(failWorkflowRun).toHaveBeenCalledWith(keyed.id, expect.stringContaining(link), {
+    exitReason: 'source_unavailable',
+    expectedExecutionClaim: 'claim-1',
+    pausedUnderClaim: true,
+  });
+  expect(resolveRunWorkflow).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
 });

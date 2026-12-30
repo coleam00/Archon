@@ -2,7 +2,7 @@
  * How long an unadopted staging directory survives before it is reclaimed.
  *
  * Generous on purpose: it must comfortably exceed the gap between capturing and adopting,
- * which spans discovery, isolation, and — for `--detach` — a child process starting. Not a
+ * which spans discovery, isolation, and the executor process starting. Not a
  * timeout on anything; adoption MOVES the capture out of staging, so anything still here
  * after this long belongs to no run.
  *

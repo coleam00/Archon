@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
+import { remoteDispatchHosts, type DispatchHosts, type PluginDiscovery } from './discovery';
 import {
   contentDigest,
   summarizeChecks,
@@ -17,6 +18,55 @@ const metadata = {
   capabilities: ['resolve' as const],
   token_env: [],
 };
+
+const discovery: PluginDiscovery = {
+  plugins: [],
+  unavailable: [],
+  byHost: new Map(),
+  remoteAliases: new Map([
+    ['ssh.forge.example', 'forge.example'],
+    ['ssh.forge.example:443', 'forge.example'],
+  ]),
+  hostConfig: new Map(),
+  pluginTokenEnv: new Map(),
+};
+
+const forgeHosts: DispatchHosts = {
+  repository: 'forge.example',
+  selected: 'forge.example',
+  aliased: false,
+};
+
+test.each([
+  ['SSH.FORGE.EXAMPLE', 'FORGE.EXAMPLE', true],
+  ['ssh.forge.example:443', 'forge.example', true],
+  ['ssh.forge.example', 'ssh.forge.example', false],
+  ['ssh.forge.example', 'other.example', false],
+  ['undeclared.example', 'forge.example', false],
+  ['ssh.forge.example:8443', 'forge.example', false],
+] as const)('an alias %s accepts only its declared canonical host %s', (host, observed, valid) => {
+  const remote = `ssh://git@${host}/team/repo.git`;
+  expect(
+    matchesForgeOperationResponse(
+      { operationId: 'alias', op: 'resolve', remote },
+      {
+        operationId: 'alias',
+        ok: true,
+        result: {
+          op: 'resolve',
+          value: {
+            kind: 'resolved',
+            forge: 'test',
+            repo: { host: observed, path: 'team/repo' },
+            plugin: { name: 'test', version: '1.0.0' },
+          },
+        },
+      },
+      metadata,
+      remoteDispatchHosts(discovery, remote, host.toLowerCase())
+    )
+  ).toBe(valid);
+});
 
 test.each([
   ['https://forge.example/team/repo', 'forge.example', true],
@@ -51,7 +101,7 @@ test.each([
         },
       },
       metadata,
-      requestedHost
+      remoteDispatchHosts(discovery, remote, requestedHost)
     )
   ).toBe(valid);
 });
@@ -78,7 +128,7 @@ test('a resolved answer to an issue or pull request URL must name its subject', 
     web: true as const,
   };
   const matches = (response: ReturnType<typeof resolved>) =>
-    matchesForgeOperationResponse(request, response, metadata, 'forge.example');
+    matchesForgeOperationResponse(request, response, metadata, forgeHosts);
   expect(matches(resolved({ kind: 'pr', number: 1 }))).toBe(true);
   expect(matches(resolved())).toBe(false);
 });
@@ -126,7 +176,7 @@ test('an applied review answers the request only when it echoes its commit, key 
         },
       },
       metadata,
-      'forge.example'
+      forgeHosts
     );
   expect(answer()).toBe(true);
   expect(answer({ commit: 'commit-b' })).toBe(false);
@@ -157,12 +207,7 @@ test('a checks observation answers a revision request only at that revision', ()
     },
   });
   const matches = (requested: string | undefined, answered: string) =>
-    matchesForgeOperationResponse(
-      request(requested),
-      observation(answered),
-      metadata,
-      'forge.example'
-    );
+    matchesForgeOperationResponse(request(requested), observation(answered), metadata, forgeHosts);
   expect(matches('pinned', 'pinned')).toBe(true);
   expect(matches('pinned', 'head')).toBe(false);
   expect(matches(undefined, 'head')).toBe(true);
@@ -203,7 +248,7 @@ test('a stored attachment answers the request only when its digest, size and typ
         },
       },
       metadata,
-      'forge.example'
+      forgeHosts
     );
   expect(answer()).toBe(true);
   expect(answer({ digest: 'f'.repeat(64) })).toBe(false);
@@ -249,13 +294,11 @@ test('a merge refusal answers only for the requested pull request, with a merge 
       },
     },
   });
-  expect(matchesForgeOperationResponse(request, refusal(51), metadata, 'forge.example')).toBe(true);
-  expect(matchesForgeOperationResponse(request, refusal(52), metadata, 'forge.example')).toBe(
+  expect(matchesForgeOperationResponse(request, refusal(51), metadata, forgeHosts)).toBe(true);
+  expect(matchesForgeOperationResponse(request, refusal(52), metadata, forgeHosts)).toBe(false);
+  expect(matchesForgeOperationResponse(request, refusal(51, 'closed'), metadata, forgeHosts)).toBe(
     false
   );
-  expect(
-    matchesForgeOperationResponse(request, refusal(51, 'closed'), metadata, 'forge.example')
-  ).toBe(false);
 });
 
 describe('body-write receipts', () => {
@@ -278,7 +321,7 @@ describe('body-write receipts', () => {
     },
   });
   const matches = (request: ForgeRequest, response: ForgeResponse): boolean =>
-    matchesForgeOperationResponse(request, response, metadata, 'forge.example');
+    matchesForgeOperationResponse(request, response, metadata, forgeHosts);
 
   test('an upsert proves its marked comment by marker digest, or by the exact body without one', () => {
     const rewritten = contentDigest(`${marker}\nRound 1 rewritten`);
@@ -299,36 +342,57 @@ describe('body-write receipts', () => {
     expect(mismatchedResultField(upsert, unproved)).toBe('markerDigest');
   });
 
-  test('a body edit receipt must name the requested target as well as the pull request', () => {
-    const edit = { operationId: 'edit', op: 'pr.edit-body', ref, body } as const;
-    const edited = (target: typeof ref): ForgeResponse => ({
+  test('an edit receipt must name the requested target, pull request, head and title', () => {
+    const edit = {
+      operationId: 'edit',
+      op: 'pr.edit',
+      ref,
+      headRevision: 'headsha',
+      title: 'New title',
+      body,
+    } as const;
+    const edited = (
+      facts: { target?: typeof ref; number?: number; head?: string; title?: string } = {}
+    ): ForgeResponse => ({
       operationId: 'edit',
       ok: true,
       result: {
-        op: 'pr.edit-body',
+        op: 'pr.edit',
         value: {
-          target,
+          target: facts.target ?? ref,
           outcome: 'applied',
           changed: true,
           pr: {
             schemaVersion: 1,
-            ...ref,
+            repo: ref.repo,
+            number: facts.number ?? ref.number,
             url: 'https://forge.example/team/repo/pull/7',
             head: 'feature',
             base: 'dev',
             is_draft: false,
             state: 'open',
             head_repo: ref.repo,
-            head_revision: null,
+            head_revision: facts.head ?? 'headsha',
             base_revision: null,
             maintainer_can_modify: null,
           },
+          titleDigest: contentDigest(facts.title ?? edit.title),
           bodyDigest: contentDigest('stored'),
         },
       },
     });
-    expect(matches(edit, edited(ref))).toBe(true);
-    expect(matches(edit, edited({ ...ref, number: 8 }))).toBe(false);
-    expect(storedBody(edit, edited(ref))).toBe('differently');
+    expect(matches(edit, edited())).toBe(true);
+    expect(matches(edit, edited({ target: { ...ref, number: 8 } }))).toBe(false);
+    expect(matches(edit, edited({ number: 8 }))).toBe(false);
+    expect(matches(edit, edited({ head: 'another' }))).toBe(false);
+    expect(matches(edit, edited({ title: 'Old title' }))).toBe(false);
+    expect(storedBody(edit, edited())).toBe('differently');
+
+    // An edit of one text says nothing about the other.
+    const { title: _title, ...bodyOnly } = edit;
+    expect(matches(bodyOnly, edited({ title: 'Old title' }))).toBe(true);
+    const { body: _body, ...titleOnly } = edit;
+    expect(matches(titleOnly, edited())).toBe(true);
+    expect(storedBody(titleOnly, edited())).toBeUndefined();
   });
 });

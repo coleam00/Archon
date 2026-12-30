@@ -56,6 +56,7 @@ describe('GET /api/artifacts/:runId/* path separators', () => {
       name: 'workspace',
       kind: 'repo',
       default_cwd: '/home/u/workspace',
+      storage_key: null,
     }));
     const { app } = makeApp();
     const escape = encodeURIComponent(`..\\${runId}-old\\plan.md`);

@@ -1,533 +1,168 @@
 ---
 title: Troubleshooting
-description: Common issues and solutions when running Archon locally or in Docker.
+description: Read this when a login, provider, checkout or project is broken and the error message did not settle it.
 category: reference
+area: cli
 audience: [user, operator]
 status: current
 sidebar:
-  order: 7
+  order: 17
 ---
 
-Common issues and their solutions when running Archon.
-
-For credential checks below, trace the value Archon actually uses rather than checking only one file:
-
-- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
-- **CLI or compiled server:** Skip the checkout-root file. Check the inherited environment after CWD key stripping, then `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations and load order](/reference/configuration/#env-file-locations) for CLI workflow credential exceptions.
-- **Docker:** Check the Compose `.env` and the container environment, then the container's Archon env files in the same user/repo order. See [Docker configuration](/deployment/docker/#configure-env).
-
-Replace `/path/to/env-file` in each command with each applicable file above. A missing key in one file does not mean it is unset in Archon. Shell commands such as the GitHub API test use your current shell's value; set it to the effective credential you traced before testing.
-
-## Codex credential preflight fails while other Codex work succeeds
-
-Multiple Codex processes can try to refresh the same native ChatGPT login. One
-process may keep a rejected refresh token after another has saved a working login,
-causing a credential check to report "no usable login".
-
-The Codex login check runs in `archon doctor` and before a run. A Codex API key,
-or a ChatGPT login Archon delivers, is usable once resolved, with no read. Otherwise Archon first
-reads the native account with `refreshToken: false`. A normal read proves that
-Codex can resolve its native account (`usable`), not that a server-side token
-refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
-When Codex is configured for a model provider that needs no OpenAI login, a read
-that returns no account reports `not_checked` and stops, without refreshing.
-
-A no-account result that requires OpenAI authentication then asks Codex whether it
-stores a login at all (`getAuthStatus`, without the token). When it stores none,
-the check reports Codex as `not_connected` and stops: there is nothing to refresh,
-and the fix is to run `codex login` or connect a credential. When a login is
-stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
-no account, Archon reads once more in a fresh process without forcing a refresh, so
-it can recover a login another process just saved. All three stages share the
-caller's deadline. Three no-account results for a stored login remain `unusable` and
-block the run until you run `codex login` again. When the final fresh read returns a
-status, `codex.native_login_rechecked` logs only the resulting credential state,
-without account or token values.
-No stage bypasses authentication or sends a model request. An error, timeout or
-malformed response at any stage makes the check inconclusive: the run starts with a
-`credential_check_inconclusive` warning, as any inconclusive credential check does.
-
-For host execution, run `archon doctor` under the same OS user and environment as
-the server. Doctor checks only the configured host assistant. When that assistant
-is Codex, its Assistant login line must read `codex: usable` to show the native
-account is resolvable. A line reading `codex: uses the credential connected in Archon` means
-doctor skipped the native check because an `openai` credential is connected; it
-says nothing about the native login. If the native login remains unavailable, run
-`codex login` under that user and environment and check again. Neither `codex login status`
-nor a successful plain preflight read proves that a server-side refresh will succeed.
-
-Codex does not support workflow container execution (`containerExec: false`). Run
-Codex workflows on the host: omit `--container` and disable any effective workflow
-or global/project configuration `container.enabled` setting. See the
-[container selection rules](/reference/configuration/#container-isolation-folder-projects).
-Repairing container credentials does not enable this capability. See
-[container provider support](/guides/container-isolation/#provider-support).
-
-A host credential preflight refusal before run creation leaves no run to resume:
-repeat the original `archon workflow run` command after fixing the login.
-
-## Claude signs in with the wrong account or reports "Not logged in"
-
-Each Claude request and credential check logs `provider.plugin.log` through `provider.claude` with a `credentialInput` field and the env key names in `credentialKeys`, never their values. The field says what Archon handed Claude Code, not which account Claude Code then chose:
-
-- `delivered`: a per-user credential the user connected in Archon replaced every install-wide Claude credential.
-- `forwarded`: Archon passed install-wide credentials, an auth header or a cloud-backend selector (the names in `credentialKeys`); Claude Code picks among them and its own settings.
-- `none`: Archon passed no Claude credential, so Claude Code's own login (`claude /login`), its settings, or a container image's environment decide.
-
-The record is logged at `info`, so the CLI shows it only with `--verbose`, and a `LOG_LEVEL` of `warn` or quieter in Archon's environment hides it even then.
-
-## Project uses an unexpected provider
-
-New projects follow the configured provider when a conversation is created: repository
-`.archon/config.yaml` `assistant:`, global `defaultAssistant`, `DEFAULT_AI_ASSISTANT`,
-then the first registered built-in provider. `.claude` and `.codex` directories no
-longer select a provider. Set `assistant:` in repository configuration to choose one.
-
-Projects registered by older versions retain their stored provider. Upgrades cannot
-distinguish an explicit choice from a registration-time snapshot, so they preserve
-all stored values, and a stored provider outranks configuration. No command clears a
-stored provider yet, so such a project keeps it.
-
-A project's provider applies to new conversations. Existing conversations retain the
-provider recorded when they were created. Older Archon binaries can still open the
-database, but resolve a project with no stored provider to Claude instead of the
-configured default on downgrade.
-
-## Bot Not Responding
-
-**Check if the application is running:**
-
-If running locally:
-```bash
-# Check the server process
-curl http://localhost:3090/api/health
-# Expected: {"status":"ok",...}
-```
-
-If running via Docker:
-```bash
-docker compose ps
-# Should show 'app' with state 'Up'
-```
-
-**Check application logs:**
-
-Local:
-```bash
-# Server logs are printed to stdout when running `bun run dev`
-```
-
-Docker:
-```bash
-docker compose logs -f app
-```
-
-**Verify bot token:**
-```bash
-grep SLACK_BOT_TOKEN /path/to/env-file
-```
-
-**Test with health check:**
-```bash
-curl http://localhost:3090/api/health
-# Expected: {"status":"ok",...}
-```
-
-## Removed adapter warning
-
-**Symptom:** The server starts normally but logs a `platform.bundled_adapter_removed` warning that names Telegram, Discord, Gitea or GitLab.
-
-**Cause:** Archon no longer bundles those adapters. Slack (through the `chat-slack` plugin) is the only supported chat platform and GitHub the only supported forge. The warning means the variables that used to start the removed adapter are still set:
-
-| Adapter | Variables that trigger the warning |
-| --- | --- |
-| Telegram | `TELEGRAM_BOT_TOKEN` |
-| Discord | `DISCORD_BOT_TOKEN` |
-| GitLab | `GITLAB_TOKEN` and `GITLAB_WEBHOOK_SECRET` |
-| Gitea | `GITEA_URL`, `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` |
-
-The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` routes no longer exist. `GITLAB_TOKEN`, `GITLAB_URL`, `GITEA_TOKEN`, `GITEA_URL` and `FORGEJO_URL` still authenticate clones of private repositories on those hosts; see [Authentication environment variables](/reference/variables/#authentication-environment-variables).
-
-**Fix:** Unset `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `GITLAB_WEBHOOK_SECRET` or `GITEA_WEBHOOK_SECRET` in every env source Archon loads, or install a community chat plugin that claims that platform's id (`telegram`, `discord`, `gitlab` or `gitea`), which also silences the notice. To build one, use as a community plugin: follow [Publishing plugins](/guides/publishing-plugins/) and the [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md), using [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) as worked examples. Stored conversations from a removed platform stay readable. Resuming a run that started on a removed adapter reports that the adapter was removed.
-
-## Database Connection Errors
-
-**Check database health:**
-```bash
-archon doctor
-# The database check reports whether the database is reachable
-```
-
-**For SQLite (default):**
-
-SQLite requires no setup. The database is created automatically at `~/.archon/archon.db`. If you see errors, check that the `~/.archon/` directory exists and is writable.
-
-**For remote PostgreSQL:**
-```bash
-# Verify DATABASE_URL
-echo $DATABASE_URL
-
-# Test connection directly
-psql $DATABASE_URL -c "SELECT 1"
-```
-
-**Verify tables exist (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
-
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
-```
-
-## Clone Command Fails
-
-**Verify GitHub token:**
-```bash
-grep GH_TOKEN /path/to/env-file
-# Should have both GH_TOKEN and GITHUB_TOKEN set
-```
-
-**Test token validity:**
-```bash
-# Test GitHub API access
-curl -H "Authorization: token $GH_TOKEN" https://api.github.com/user
-```
-
-**Check workspace permissions:**
-
-The workspace directory is `~/.archon/workspaces/` by default (or `/.archon/workspaces/` in Docker). Make sure it exists and is writable.
-
-**Try manual clone:**
-```bash
-git clone https://github.com/user/repo ~/.archon/workspaces/test-repo
-```
-
-## GitHub Webhook Not Triggering
-
-**Verify webhook delivery:**
-1. Go to your webhook settings in GitHub
-2. Click on the webhook
-3. Check "Recent Deliveries" tab
-4. Look for successful deliveries (green checkmark)
-
-**Check webhook secret:**
-```bash
-grep WEBHOOK_SECRET /path/to/env-file
-# Must match exactly what you entered in GitHub
-```
-
-**Verify ngrok is running (local dev):**
-```bash
-# Check ngrok status
-curl http://localhost:4040/api/tunnels
-# Or visit http://localhost:4040 in browser
-```
-
-**Check application logs for webhook processing:**
-
-Local:
-```bash
-# Look for GitHub-related log lines in server output
-```
-
-Docker:
-```bash
-docker compose logs -f app | grep GitHub
-```
-
-## Port Conflicts
-
-**Check if port 3090 is already in use:**
-
-macOS/Linux:
-```bash
-lsof -i :3090
-```
-
-Windows:
-```bash
-netstat -ano | findstr :3090
-```
-
-You can override the port with the `PORT` environment variable:
-```bash
-PORT=4000 bun run dev
-```
-
-When running in a git worktree, Archon automatically allocates a unique port (3190-4089 range) so you don't need to worry about conflicts with the main instance.
-
-### Stale Processes (Windows)
-
-**Symptom:** The Web UI shows a spinning indicator with no response, and the terminal shows no activity — even though you've started `bun run dev`.
-
-**Cause:** A previous `bun` or `node` process is still holding the port. This is common on Windows when the terminal is closed without stopping the server.
-
-**Diagnose:**
-
-```powershell
-netstat -ano | findstr :3090
-```
-
-Note the PID in the last column, then verify which process it is:
-
-```powershell
-tasklist | findstr 12345
-```
-
-(Replace `12345` with the actual PID.)
-
-**Fix — kill by PID** (preferred):
-
-```powershell
-taskkill /F /PID 12345
-```
-
-If multiple stale processes are present:
-
-```powershell
-taskkill /F /IM bun.exe
-taskkill /F /IM node.exe
-```
-
-:::caution
-Do not kill `claude.exe` processes — those are active Claude Code sessions.
-:::
-
-See also: [Windows Setup](/deployment/windows/) for more Windows-specific guidance.
-
-## E2E Testing / agent-browser
-
-**`agent-browser: command not found`:**
-
-`agent-browser` is an optional external dependency -- see the [E2E Testing Guide](/deployment/e2e-testing/) for installation.
+Start with these two commands. Most errors name their own fix, so this page has only what an error cannot tell you.
 
 ```bash
-npm install -g agent-browser
-agent-browser install
+archon doctor                  # logins, providers, database, holds, forge, projects
+archon workflow get <run-id>   # why one run failed
 ```
 
-**agent-browser daemon fails to start (Windows):**
+`archon doctor --json` gives a program every check with its state. Run `doctor` as the same user, and with the same environment, as the process that has the problem. A server started by the system often has another `PATH` and other variables than your terminal.
 
-agent-browser has a [known Windows bug](https://github.com/vercel-labs/agent-browser/issues/56). Use WSL as a workaround -- see [E2E Testing on WSL](/deployment/e2e-testing-wsl/).
+For a run that waits, failed or hangs, see [stop, resume or restart](/guides/stop-and-resume/). For work that did not start, see [starts](/guides/starts/). The two most common cases:
 
-**agent-browser daemon fails to start (macOS/Linux):**
+- **I answered and nothing happens.** No waker runs, so nothing continues the paused run. Run `archon workflow resume --run <run-id>`, and [start a waker](/guides/starts/#who-starts-the-work).
+- **I added the label and nothing starts.** `archon event list` shows whether a watcher runs, when it last read the label, and whose labels count.
 
-Kill stale daemons and retry:
-```bash
-pkill -f daemon.js
-agent-browser open http://localhost:3090
-```
+## A setting or key has no effect
 
-## Docker
+- **A variable:** another file may set it, or your app's `.env` names it, which removes it. See [environment](/reference/environment/#a-variable-has-no-effect).
+- **A key in `config.yaml`:** see [configuration](/reference/configuration/#a-setting-has-no-effect-or-the-file-is-refused).
+- **Either one, on a server:** restart `archon serve` after a change.
 
-These issues are specific to running Archon inside Docker containers.
+**A field in a workflow file** can have no effect too. Archon drops a field it does not know, or a wrong value in an optional one, with a warning, and runs without it. `archon validate workflows <name>` shows the warnings.
 
-### Container Won't Start
+## Claude or Codex is not found
 
-**Check logs for specific errors:**
-```bash
-docker compose logs app
-```
-
-**Verify environment variables:**
-```bash
-# Check if .env is properly formatted
-docker compose config
-```
-
-**Rebuild without cache:**
-```bash
-docker compose build --no-cache
-docker compose up -d
-```
-
-If using the `with-db` profile, add `--profile with-db` to the above commands.
-
-### Docker Database Issues
-
-**For local PostgreSQL (`with-db` profile):**
-```bash
-# Check if postgres container is running
-docker compose --profile with-db ps postgres
-
-# Check postgres logs
-docker compose logs -f postgres
-
-# Test direct connection
-docker compose exec postgres psql -U postgres -c "SELECT 1"
-```
-
-**Verify tables exist (Docker PostgreSQL):**
-```bash
-docker compose exec postgres psql -U postgres -d remote_coding_agent -c "\dt"
-
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
-```
-
-### Docker Clone Issues
-
-**Check workspace permissions inside the container:**
-```bash
-docker compose exec app ls -la /.archon/workspaces
-```
-
-**Try manual clone inside the container:**
-```bash
-docker compose exec app git clone https://github.com/user/repo /.archon/workspaces/test-repo
-```
-
-## "Claude Code not found" When Running Compiled Binary
-
-**Symptom:** A workflow that uses Claude fails with:
-
-```
-Claude Code not found. Archon looked for it at ~/.local/bin/claude and on PATH.
-```
-
-**Cause:** Compiled Archon binaries (`archon` from the curl/PowerShell installer or Homebrew) do not bundle Claude Code. They look for it at the native installer's path (`~/.local/bin/claude`, or `%USERPROFILE%\.local\bin\claude.exe` on Windows), then for `claude` on `PATH`, unless `CLAUDE_BIN_PATH` or `assistants.claude.claudeBinaryPath` points elsewhere. This error means no pin is set and neither lookup found an executable. `PATH` is the one Archon was started with: a server started by a service manager may not see your shell's `PATH`. An invalid pin fails with a different error that names the setting (`CLAUDE_BIN_PATH is set to ... but the file does not exist`), in every mode and without falling back to autodetection; correct or remove that setting. Source/dev mode (`bun run`) with no pin resolves Claude Code through `node_modules`.
-
-**Fix:** Install Claude Code with the native installer, which Archon then finds on its own:
-
-```bash
-# macOS / Linux / WSL
-curl -fsSL https://claude.ai/install.sh | bash
-
-# Windows (PowerShell)
-irm https://claude.ai/install.ps1 | iex
-```
-
-If Claude Code is installed somewhere else, such as through npm, set `CLAUDE_BIN_PATH` to it:
-
-```bash
-export CLAUDE_BIN_PATH="$(npm root -g)/@anthropic-ai/claude-code/cli.js"
-```
-
-For a durable setup, set the path in `~/.archon/config.yaml` instead:
+The installed Archon does not contain Claude Code or Codex. Install them, then run `archon doctor`. If one is installed and still not found, Archon was started with another `PATH`. Name the file in `~/.archon/config.yaml`:
 
 ```yaml
 assistants:
   claude:
     claudeBinaryPath: /absolute/path/to/claude
+  codex:
+    codexBinaryPath: /absolute/path/to/codex
 ```
 
-When Claude is selected, setup auto-detects and writes `CLAUDE_BIN_PATH` for you. Run `archon setup --providers claude` to select Claude and configure its path. After setup, run `archon doctor` to confirm the binary actually spawns. Docker users do not need to do anything — the image pre-sets the variable.
+`CLAUDE_BIN_PATH` and `CODEX_BIN_PATH` do the same. A wrong path there is an error. Archon does not go on searching.
 
-See the [AI Assistants → Binary path configuration](/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only) guide for the full install matrix.
+**The provider plugin has the wrong version.** Each provider is a plugin that must match Archon's version. After you update Archon by any other way than `archon update`, add them again: `archon provider add claude codex`.
 
-## Workflows Time Out Waiting for the First Event
+## Claude uses the wrong account
 
-**Symptom:** A workflow node produces no output and eventually fails on a first-event timeout.
+Run the workflow with `--verbose`, or look in the server's log, for `provider.plugin.log` with `credentialInput`:
 
-**Cause:** A slow environment (cold model, constrained machine) can exceed the default 60-second wait for the AI provider's first event.
+| Value | Meaning |
+|---|---|
+| `delivered` | Archon gave Claude the credential stored for this project or install |
+| `forwarded` | Archon passed on keys from its environment. `credentialKeys` names them |
+| `none` | Archon gave none. Claude uses its own login |
 
-**Fix:** Raise the timeout:
+For `forwarded`, a key in an `.env` file wins over the login you expect. Remove it. To choose an account per project, see [credentials](/getting-started/credentials/).
+
+## Codex says it has no usable login
+
+Run `codex login` as the user that runs the server, then `archon doctor`. The line must say `codex: usable`. If it says that Codex uses the credential connected in Archon, then doctor did not test the login itself.
+
+When several Codex processes refresh one login at the same moment, one of them can hold a rejected token for a while. Archon reads the login again before it refuses, so an error that stays is real.
+
+Codex does not work in container runs. Leave out `--container`, or use Claude.
+
+## A Claude node waits and then fails before the first output
+
+A slow machine or model can need longer than the 60 seconds that Archon gives Claude to begin. Raise the limit in `~/.archon/.env`:
 
 ```bash
-ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
+ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000
 ```
 
-> Running `archon` from inside a Claude Code session (or another coding agent) is a supported, normal way to drive Archon — it no longer emits a warning.
-
-## Worktree Belongs to a Different Clone
-
-**Symptom:** Running a workflow (especially with `--branch <name>`) from one local clone surfaces one of these errors:
-
-- `Worktree at <path> belongs to a different clone (<other-clone-path>). Remove it from that clone or use a different codebase registration.`
-- `Cannot verify worktree ownership at <path>: <reason>`
-- `Cannot adopt <path>: path contains a full git checkout, not a worktree.`
-- `Cannot adopt <path>: .git pointer is not a git-worktree reference.`
-
-**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. For a fresh run from a separate clone, bind it to the existing project instead:
+## A clone or a GitHub call fails
 
 ```bash
-archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree
+archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operations":["pr.view"]}'
 ```
 
-Use `archon project list` to find the registered name or ID. `--no-worktree` executes in the clone; isolated execution uses the registered checkout. See [workflow run](/reference/cli/#workflow-run-name-message). Removing a worktree or changing the branch name does not resolve a registration refusal.
+This makes one real read with the credential Archon would use, and says why it fails. One credential is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. In GitHub App mode, set neither: the server refuses to start with one. See [forge](/reference/forge/).
 
-Inspect the run with `archon workflow get <full-run-id>`, or run `archon workflow runs` from the registered checkout. From the separate clone, `workflow runs` falls back to an install-wide list limited to 20 rows by default.
+## Why did a node do that?
 
-If this checkout replaces a moved or retired checkout, use `/update-project "<name>" <new-absolute-path>` to repair the registration. Keep its existing workspace storage: it contains state, artifacts and logs. For legacy nested GitLab projects, follow the [storage recovery steps below](#legacy-nested-gitlab-storage-recovery) before changing the path.
+Read the transcript. It has one JSON object per line, with a `type`:
 
-**Registered checkout not found:** `Project "<name>" is registered at <path>, which cannot be found` means a project owning one of this checkout's remotes is stored at a path that does not exist. Archon cannot tell a deleted checkout from one on a volume that is not mounted, so the refusal names every way out. If the volume is unmounted, mount it and retry. If the path was a linked worktree an older version registered and this is the same project, move it with `/update-project "<name>" <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. When it is another project that shares one of this checkout's remotes, such as a fork's upstream, remove it with `/remove-project "<name>"` and register again. Both commands work on the server's database; a CLI install that uses the file store (`store: files`) has neither, so restore a checkout of that project at the registered path instead, which clears the refusal on any store. A path that cannot be read for another reason, such as a permission error, is treated as a live checkout. Archon never repairs the row itself.
+| `type` | Holds |
+|---|---|
+| `node_start`, `node_complete`, `node_error`, `node_skipped` | The life of a node, named in `step` |
+| `assistant` | What the agent said, in `content` |
+| `tool` | A tool call: `tool_name` and `tool_input` |
+| `exec_output` | What a shell or script node printed, and its `exit_code` |
+| `workflow_resume` | The run was resumed here |
 
-**Ownership errors:** Older registrations or manually changed worktrees can still produce the ownership errors above. Inspect `git worktree list` from the registered checkout and the checkout named in the error. Preserve in-progress work and use the registered checkout's worktree. Only remove an obsolete worktree from its owning checkout after confirming it is no longer needed. Archon refuses to adopt worktrees from another clone.
+```bash
+# the last thing the agent said
+archon workflow logs <run-id> | jq -sr 'map(select(.type == "assistant") | .content) | last // empty'
 
-**Other variants:**
+# every error
+archon workflow logs <run-id> | jq 'select(.type == "node_error" or .type == "workflow_error")'
 
-- `path contains a full git checkout, not a worktree`: something non-Archon created a full git repo at the worktree path. Remove or move it.
-- `.git pointer is not a git-worktree reference`: the `.git` file at that path points somewhere unexpected (submodule, malformed). Inspect it with `cat <path>/.git` and clean up manually.
-- `Cannot verify worktree ownership`: filesystem permission or I/O error reading `<path>/.git`. Check `ls -la <path>` and file permissions on `~/.archon/workspaces`.
+# what one shell or script node printed
+archon workflow logs <run-id> | jq 'select(.type == "exec_output" and .step == "<node-id>")'
+```
 
-### Legacy nested GitLab storage recovery
+A skipped node says why:
 
-A legacy GitLab project whose registered name has more than two segments (for example `group/subgroup/api`) derives its storage root from the basename of its registered checkout path, rather than from its name. Its root is `$ARCHON_HOME/workspaces/_local/<checkout-basename>` (`ARCHON_HOME` defaults to `~/.archon`). This also applies when the saved checkout is an old worktree: a path ending in `worktrees/old-api` uses `_local/old-api`.
+| Reason | Meaning |
+|---|---|
+| `when_condition` | Its `when:` was false |
+| `when_condition_parse_error` | Its `when:` cannot be read, so the node was not run. Fix the expression |
+| `trigger_rule` | A node before it was skipped or failed. After a branch, set `trigger_rule` on the node that joins |
+| `prior_success` | It completed before the run was resumed |
 
-Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
+[Order and conditions](/guides/order-and-conditions/) explains the rules.
 
-If you must move the checkout, identify and back up the existing storage root **before** using `/update-project`. Work out the destination root from the new checkout's basename and migrate the existing state, artifacts and logs there as part of the move. Do not overwrite another project's storage at that destination. A path update alone does not move storage: changing the basename can hide the existing state or select a root already used by another project. Keep the original storage until you have verified the recovered project can see its state and history.
+## The checkout or the project
 
-## Chat Says the Working Directory No Longer Exists
+### Two clones of one repository
 
-**Symptom:** A chat message in a project-scoped conversation is refused with:
+Archon has one project per remote. A second clone is refused with "already registered". Use the registered clone and `--branch` for work side by side. `archon project list` shows where it is.
 
-- `This conversation's working directory no longer exists: <path>`
+### The checkout was moved or deleted
 
-**Cause:** The conversation carries a working-directory override (`cwd`) pointing at a directory that has since been removed — an isolated worktree torn down by `archon isolation cleanup`, the periodic reaper, the Environments list in the web UI, or your own `rm -rf`. The override outlives the directory. Only workflow runs re-resolve isolation; a chat turn uses the recorded path as-is.
+```bash
+archon project move --project <id|name> --path <new-absolute-path>
+```
 
-Archon refuses the turn instead of passing the missing path to the AI provider. It does not silently fall back to the project root, because relocating the agent into the live checkout would widen its write scope without you asking for it. Before this check existed, the provider spawned into the missing directory and the failure surfaced as an unrelated error — `posix_spawn` reports a missing *working directory* as `ENOENT` against the *executable's* path, so Codex reported `No such file or directory (os error 2)` and Claude reported a libc/architecture mismatch. Neither named the directory.
+The project keeps its runs, items and state. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
-**Fix — follow the message:**
+A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 
-**`/setproject <name>`** clears the stale override and rebinds the conversation to a project. It is the one command the message offers.
+### Runs start from an old base branch
 
-The refusal writes nothing and changes no state, so a transient cause (a mount blip, a directory mid-move) costs one refused message and nothing else — the next turn re-evaluates from scratch. Operators can find these events in the logs under `orchestrator.conversation_cwd_missing`, which records the conversation id, the path, and the isolation environment id.
-
-## Project base branch points at an old local branch
-
-Older registrations stored whichever local branch was checked out. Existing stored values
-are preserved because Archon cannot distinguish a past choice from a detected snapshot.
-New registrations store only an explicit choice; `NULL` follows the remote default when needed.
-The engine reads the remote's live HEAD advertisement, so a renamed default is picked up
-without refreshing local `origin/HEAD`. An unreachable remote or unknown HEAD fails resolution
-with configuration guidance rather than guessing a branch.
-
-Find the project with `archon project list`, then make it follow its remote default:
+The project may have a stored base branch. Remove it to follow the default branch of the remote:
 
 ```bash
 archon project set --project <id|name> --clear-base-branch
 ```
 
-or pin the branch it should use with `archon project set --project <id|name> --base-branch <name>`
-(see [`project set`](/reference/cli/#project-set)). This leaves other projects unchanged.
-`worktree.baseBranch` in `.archon/config.yaml` still outranks the project choice, and `--base`
-overrides the base for a single dispatch.
-No database migration is needed: older binaries already accept `NULL` as auto-detection,
-although they retain their older cached remote-HEAD behavior.
+`worktree.baseBranch` in the project's `.archon/config.yaml` still wins over both.
 
-## Stored project path is relative
+### A worktree belongs to a different clone
 
-Workflow runs and isolation cleanup reject a registration whose stored `default_cwd`
-is not absolute before using that path for Git or removing environments. The error
-names the project and gives a recovery command. Changing the invocation directory
-does not repair the registration.
+An older registration or a manual change can leave a worktree of another clone at the path Archon wants. Look at `git worktree list` in both clones. Save what is in it, and remove it from the clone that owns it. Archon does not take it over.
 
-In Archon chat, supply the project's actual absolute path:
+## A repository was renamed or transferred
 
-```text
-/register-project "my-project" /absolute/path/to/project
+GitHub redirects the old address, so most things go on working. But the project still records the old one: an event under the new name matches no project. `archon doctor` finds this and prints a command such as:
+
+```bash
+archon project rename --project <id> --name new-owner/api --repository new-owner/api
 ```
 
-For a legacy relative path, repair registers the replacement path the way a new
-registration would: a path inside a git repository as a repository at its root, a
-path in no repository only with `--folder`. It preserves the registration's ID,
-settings, and history. Repair refuses a
-path or kind change that would move Archon storage or worktrees, including
-cross-run state and repo-local worktrees configured with `worktree.path`. Use a
-replacement path and kind that keep those locations unchanged.
-Use `/register-project --folder "my-project" /absolute/path/to/project` to keep a
-folder project as a folder even when the path contains a Git repository.
-Archon does not guess a replacement or rewrite legacy rows automatically.
+1. Run the command that doctor printed. It changes the name, the recorded remote, and the remotes in the checkout. The project keeps its runs, items and state.
+2. Run `archon doctor` again.
+3. Update what else has the old name: the `repository` in your event bindings, `launch.inputs` in trigger files, and in GitHub App mode the entries under `githubApp.tokenRepositories`. For a pack's rules, run `archon pack bindings` with the new `--repo`. The App must be installed for the new owner.
+
+If the command was interrupted, run it again. If doctor says that another project has the new name, an event probably registered it. Archon does not merge projects: remove the new one with `archon project remove`, then run doctor again. If Archon cloned that project, this deletes the clone with any unpushed work.
+
+If doctor could not check the repository, it does not mean that it moved. A repository your credential cannot see looks the same as a deleted one. Look on GitHub.
+
+## Report a bug
+
+Run `archon version`, and `archon validate workflows <name>` if a workflow is involved. Take the last 50 lines of `archon workflow logs <run-id>`, and remove what is private: a transcript holds prompts and command output. Then open an issue at https://github.com/coleam00/Archon/issues.

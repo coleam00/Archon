@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
-import { useRunActions } from '../lib/use-run-actions';
-import type { Run } from '../primitives/run';
+import { offeredEndings, useRunActions } from '../lib/use-run-actions';
+import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
   ActionFeedback,
@@ -17,56 +18,49 @@ interface RunActionBarProps {
   run: Run;
 }
 
-function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
-  return (
-    run.status === 'running' && (cancelOffersAbandon || run.ownerObservation === 'unreachable')
-  );
-}
-
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
- *   running   → Pause, until a pause is requested · Cancel; Abandon too when the server reports the owner unreachable or
- *               once cancel was refused because no live owner answered or it could not
- *               be stopped. Abandon is then how the operator releases a run whose
- *               process is gone.
- *   paused    → Abandon for attention and provider-limit waits; Resume too for a
+ *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping
+ *   paused    → Cancel, whatever it waits for, until it is asked to stop; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
- *   failed    → Resume · Abandon · Re-run; no Resume for a run that failed at launch,
- *               which has no checkout to resume in
+ *   either    → Abandon once a cancel was refused and the server named abandon as the next
+ *               step, or when it reports the owner unreachable: that is how the operator
+ *               releases a run whose process is gone. A paused run at a question or a
+ *               provider limit offers it from the start (`offeredEndings`)
+ *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
+ *               says refuses one (`resumeRefusal`: no checkout, retired files, or a
+ *               workflow source that could not be used), nor while a restart of the run is
+ *               open: the bar names that restart, with the command to withdraw it while it waits
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
+ * A paused run with no action left keeps the bar while it has a message: a cancel's answer
+ * must outlive the refetch that shows the run stopping.
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
 
-  const abandonableWait =
-    run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
-  if (run.status === 'paused' && !abandonableWait) return null;
+  const endings = offeredEndings(run, cancelOffersAbandon);
+  const silent = notice === null && error === null;
+  if (run.status === 'paused' && !endings.cancel && !endings.abandon && silent) return null;
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.
   const canResume = offersResume(run) && resumeRefused?.closed !== true;
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+      <OpenRestartNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
+        {run.status === 'running' &&
+        run.stopping !== true &&
+        run.operatorPause?.state !== 'requested' ? (
           <PauseButton busy={busy} onClick={() => void call('pause')} />
         ) : null}
 
-        {run.status === 'running' ? (
-          <CancelButton busy={busy} onClick={() => void call('cancel')} />
-        ) : null}
-
-        {offersRunningAbandon(run, cancelOffersAbandon) ? (
+        {endings.cancel ? <CancelButton busy={busy} onClick={() => void call('cancel')} /> : null}
+        {canResume ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
+        {endings.abandon ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
-        ) : null}
-
-        {run.status === 'failed' || abandonableWait ? (
-          <>
-            {canResume ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
-            <AbandonButton busy={busy} onClick={() => void call('abandon')} />
-          </>
         ) : null}
 
         <RerunAction run={run} />
@@ -79,8 +73,43 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' && run.stopReason?.reason !== 'launch_failed') ||
+    (run.status === 'failed' &&
+      run.resumeRefusal === null &&
+      restartReplacing(run) === undefined) ||
     run.attention?.kind === 'usage_limit'
+  );
+}
+
+/** Which restart does a failed run's work now, and how to drop one that still waits. */
+function OpenRestartNote({ run }: RunActionBarProps): ReactElement | null {
+  const open = restartReplacing(run);
+  if (open === undefined) return null;
+  const name = <span className="select-text break-all font-mono">{restartName(open)}</span>;
+  return (
+    <p className="mb-2.75 text-console-12 text-text-secondary">
+      {open.withdrawCommand !== undefined ? (
+        // Not a link: no run has a queued restart's id until its start is admitted.
+        <>
+          Its restart ({name}) waits to start. To drop it:{' '}
+          <span className="select-text break-all font-mono">{open.withdrawCommand}</span>
+        </>
+      ) : (
+        <>
+          Its restart,{' '}
+          {open.runId === null ? (
+            name
+          ) : (
+            <Link
+              to={runDetailPath({ id: open.runId, projectId: run.projectId })}
+              className="underline hover:text-text-primary"
+            >
+              {name}
+            </Link>
+          )}
+          , is under way.
+        </>
+      )}
+    </p>
   );
 }
 

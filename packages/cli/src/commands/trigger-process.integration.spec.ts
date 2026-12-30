@@ -1,11 +1,11 @@
 // @archon-test-isolated
 // @archon-test-scheduled
-// Scheduled-only: its real processes (CLI fires, detached owners, the polling recipes' server,
+// Scheduled-only: its real processes (CLI fires, detached owners, the polling recipe,
 // webhook ingress) take it over the 10 s budget of a normal run.
 /**
  * The trigger behaviour whose subject is a process: the CLI's argv, exit status and stdout
  * receipt; a detached `trigger execute` owner that is killed, signalled, cancelled or
- * abandoned; the published polling recipes; and webhook ingress, whose script imports the
+ * abandoned; the published polling recipe; and webhook ingress, whose script imports the
  * server package this one does not depend on. The commands around each process run in this
  * process. What needs no process is proved in trigger.integration.spec.ts.
  */
@@ -20,10 +20,9 @@ import {
 } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { JsonValue } from '@archon/workflows/output-ref';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { standardWebhooksSourceConfigSchema } from '@archon/adapters/sources/standard-webhooks/source-plugin';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
@@ -36,7 +35,6 @@ import {
   execute,
   heldTriggerRun,
   inProcess,
-  processAlive,
   readRows,
   registerTriggerScratch,
   runProcess,
@@ -47,6 +45,8 @@ import {
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
 import { operatorOperationCommand } from './operator-operations';
+import { processHasExited } from '@archon/paths/test-utils';
+import { isPidProvablyGone } from '@archon/paths/process-owner';
 
 registerTriggerScratch();
 
@@ -90,7 +90,7 @@ async function publishPidsAfterConsumerWaits(
     // Allow several consumer polls while the shell is held at the publication gate.
     await Bun.sleep(100);
     expect(consumed).toBe(false);
-    if (process.platform !== 'win32') expect(processAlive(expected[0])).toBe(true);
+    if (process.platform !== 'win32') expect(processHasExited(expected[0])).toBe(false);
   } finally {
     writeFileSync(`${pidFile}.publish`, '');
   }
@@ -149,7 +149,7 @@ describe('trigger durable execution', () => {
       });
       expect(
         readRows(
-          fixture.databasePath,
+          fixture.archonHome,
           "SELECT id FROM remote_agent_workflow_events WHERE event_type='workflow_failed'"
         )
       ).toEqual([]);
@@ -207,7 +207,7 @@ describe('trigger durable execution', () => {
     expect(JSON.parse(run.metadata).inputs).toEqual({ key: 'from-argv', source: 'cli' });
     expect(
       readRows<{ key: string }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT i.key FROM remote_agent_item_priorities p
            JOIN remote_agent_items i ON i.id = p.item_id`
       )
@@ -215,7 +215,7 @@ describe('trigger durable execution', () => {
   }, 30_000);
 
   test.skipIf(process.platform === 'win32')(
-    'published polling recipes distinguish delimiter collisions and replay on both hosts',
+    'the published polling recipe distinguishes delimiter collisions and replays',
     async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-poll-recipes-')));
       tempRoots.push(root);
@@ -224,22 +224,26 @@ describe('trigger durable execution', () => {
       const workflowsDir = join(projectRoot, '.archon', 'workflows');
       mkdirSync(workflowsDir, { recursive: true });
       expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
+      // Pack settings are read from the base branch, which exists once something is committed.
+      const commit = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit'];
+      expect(
+        await Bun.spawn(['git', ...commit, '-q', '--allow-empty', '-m', 'init'], {
+          cwd: projectRoot,
+        }).exited
+      ).toBe(0);
       const packagesRoot = resolve(import.meta.dir, '../../..');
       const guide = readFileSync(
-        join(packagesRoot, 'docs-web/src/content/docs/guides/workflow-triggers.md'),
+        join(packagesRoot, 'docs-web/src/content/docs/guides/event-sources.md'),
         'utf8'
       );
       const section = guide
         .split('## Poll a system that cannot send webhooks')[1]
-        ?.split('## Preparation')[0];
+        ?.split('\n## ')[0];
       if (!section) throw new Error('Polling guide section missing');
       const yaml = section.match(/```yaml\n([\s\S]*?)```/)?.[1];
       const configJson = section.match(/```json\n([\s\S]*?)```/)?.[1];
-      const scripts = [...section.matchAll(/```bash\n(#!\/bin\/sh[\s\S]*?)```/g)].map(
-        match => match[1]
-      );
-      expect(scripts).toHaveLength(2);
-      if (!yaml || !configJson) throw new Error('Polling workflow or config missing');
+      const script = section.match(/```bash\n(#!\/bin\/sh[\s\S]*?)```/)?.[1];
+      if (!yaml || !configJson || !script) throw new Error('Polling recipe incomplete');
       writeFileSync(join(workflowsDir, 'process-order.yaml'), yaml);
       const validation = await inProcess(archonHome, async () => {
         expect(
@@ -254,23 +258,6 @@ describe('trigger durable execution', () => {
       const config = triggerConfigSchema.parse(JSON.parse(configJson));
       config.binding.runAsUserId = runAsUserId;
       config.binding.launch.cwd = projectRoot;
-      // The server recipe defers to the guide's Standard Webhooks source; only
-      // installation-local values are replaced.
-      const webhookJson = guide
-        .split('## Start workflows from any signed webhook')[1]
-        ?.split('### Sign a delivery')[0]
-        ?.match(/```json\n([\s\S]*?)```/)?.[1];
-      if (!webhookJson) throw new Error('Webhook source config missing');
-      const webhookSource = (
-        JSON.parse(webhookJson) as {
-          sources: [{ sourceInstanceId: string; config: unknown }];
-        }
-      ).sources[0];
-      const webhookConfig = standardWebhooksSourceConfigSchema.parse(webhookSource.config);
-      for (const binding of webhookConfig.bindings) {
-        binding.runAsUserId = runAsUserId;
-        binding.launch.cwd = projectRoot;
-      }
       const configPath = join(root, 'trigger.json');
       writeFileSync(configPath, JSON.stringify(config));
       const shellQuote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -281,72 +268,35 @@ describe('trigger durable execution', () => {
         { mode: 0o700 }
       );
       const cliScript = join(root, 'cli-poll.sh');
-      const serverScript = join(root, 'server-poll.sh');
       writeFileSync(
         cliScript,
-        scripts[0]
+        script
           .replaceAll('/opt/archon/bin/archon', shellQuote(wrapper))
           .replaceAll('/srv/archon/polled-orders.json', shellQuote(configPath))
       );
-      writeFileSync(serverScript, scripts[1]);
       const items = [
         { id: 'order-123', version: '1' },
         { id: 'a@b', version: 'c' },
         { id: 'a', version: 'b@c' },
       ];
-      const portPath = join(root, 'port');
-      const fixturePath = join(root, 'server.ts');
-      writeFileSync(
-        fixturePath,
-        `
-        import { renameSync } from 'node:fs';
-        import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
-        import createSource from ${JSON.stringify(join(packagesRoot, 'adapters/src/sources/standard-webhooks/source-plugin.ts'))};
-        import { SourceReceiptDigestConflictError } from ${JSON.stringify(join(packagesRoot, 'workflows/src/resource-start-store.ts'))};
-        const host = createSqlWorkflowHost();
-        const source = await createSource({ sourceInstanceId: ${JSON.stringify(webhookSource.sourceInstanceId)}, config: ${JSON.stringify(webhookConfig)} });
-        const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
-          if (new URL(request.url).pathname === '/items') return Response.json(${JSON.stringify(items)});
-          const result = await source.receive({ body: await request.text(), headers: Object.fromEntries(request.headers), receivedAt: new Date().toISOString() });
-          if (result.status === 'rejected') return new Response('Invalid signature', { status: 401 });
-          try {
-            return new Response(JSON.stringify(await host.deps.store.acceptStartReceipt(result.acceptance)) + '\\n');
-          } catch (error) {
-            if (error instanceof SourceReceiptDigestConflictError) return new Response('Delivery conflict', { status: 409 });
-            throw error;
-          }
-        }});
-        await Bun.write(${JSON.stringify(`${portPath}.tmp`)}, String(server.port));
-        renameSync(${JSON.stringify(`${portPath}.tmp`)}, ${JSON.stringify(portPath)});
-      `
-      );
       const env = {
         ...process.env,
         ARCHON_HOME: archonHome,
         DATABASE_URL: '',
         TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32),
-        [webhookConfig.signingSecretEnv]:
-          'whsec_' + Buffer.from('recipe-test-key').toString('base64'),
       };
-      const server = Bun.spawn([process.execPath, fixturePath], {
-        cwd: projectRoot,
-        env,
-        stdout: 'pipe',
-        stderr: 'pipe',
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => Response.json(items),
       });
-      const serverOutput = new Response(server.stderr).text();
       try {
-        const port = await waitFor(
-          () => (existsSync(portPath) ? readFileSync(portPath, 'utf8') || undefined : undefined),
-          'recipe fixture port'
-        );
-        const runScript = async (path: string, syntaxOnly = false): Promise<string> => {
-          const child = Bun.spawn(['sh', ...(syntaxOnly ? ['-n'] : []), path], {
+        const runScript = async (): Promise<void> => {
+          const child = Bun.spawn(['sh', cliScript], {
             cwd: projectRoot,
             env: {
               ...env,
-              ORDERS_URL: `http://127.0.0.1:${port}/items`,
-              ARCHON_WEBHOOK_URL: `http://127.0.0.1:${port}/webhook`,
+              ORDERS_URL: `http://127.0.0.1:${String(server.port)}/items`,
             },
             stdout: 'pipe',
             stderr: 'pipe',
@@ -357,16 +307,12 @@ describe('trigger durable execution', () => {
             new Response(child.stderr).text(),
           ]);
           expect(code, stderr || stdout).toBe(0);
-          return stdout;
         };
-        await runScript(cliScript, true);
-        await runScript(serverScript, true);
-        await runScript(cliScript);
-        await runScript(cliScript);
-        const databasePath = join(archonHome, 'archon.db');
+        await runScript();
+        await runScript();
         const runs = await waitFor(() => {
           const rows = readRows<RunRow>(
-            databasePath,
+            archonHome,
             'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs'
           );
           for (const row of rows) if (row.status !== 'completed') activeRuns.add(row.id);
@@ -386,37 +332,19 @@ describe('trigger durable execution', () => {
             .sort()
         ).toEqual(items.map(item => item.id).sort());
         for (const run of runs) activeRuns.delete(run.id);
-        const first = (await runScript(serverScript))
-          .trim()
-          .split('\n')
-          .map(line => JSON.parse(line) as { receiptId: string; replay: boolean });
-        const replay = (await runScript(serverScript))
-          .trim()
-          .split('\n')
-          .map(line => JSON.parse(line) as { receiptId: string; replay: boolean });
-        expect(first).toHaveLength(items.length);
-        expect(replay).toEqual(first.map(result => ({ ...result, replay: true })));
-        expect(first.every(result => result.replay === false)).toBe(true);
-        for (const source of [config.sourceInstanceId, webhookSource.sourceInstanceId]) {
-          const receipts = readRows<{ delivery_id: string; outcome: string }>(
-            databasePath,
-            `SELECT delivery_id,outcome FROM remote_agent_start_receipts WHERE source_instance_id='${source}'`
-          );
-          // A guide mapping that no longer resolves against the recipe body records unmatched receipts.
-          expect(receipts.map(row => row.outcome)).toEqual(items.map(() => 'matched'));
-          const keys = receipts.map(row => row.delivery_id);
-          expect(new Set(keys).size).toBe(items.length);
-        }
+        const receipts = readRows<{ delivery_id: string }>(
+          archonHome,
+          `SELECT delivery_id FROM remote_agent_start_receipts WHERE source_instance_id='${config.sourceInstanceId}'`
+        );
+        expect(new Set(receipts.map(row => row.delivery_id)).size).toBe(items.length);
+        expect(receipts).toHaveLength(items.length);
       } finally {
         for (const run of readRows<RunRow>(
           join(archonHome, 'archon.db'),
           'SELECT id,status FROM remote_agent_workflow_runs'
         ))
           if (!isTerminalRunStatus(run.status)) activeRuns.add(run.id);
-        server.kill();
-        await server.exited;
-        const stderr = await serverOutput;
-        if (stderr) console.error(stderr);
+        await server.stop(true);
       }
     },
     30_000
@@ -435,10 +363,9 @@ describe('trigger durable execution', () => {
     expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
     const runConfigPath = join(root, 'run-config.json');
     writeFileSync(runConfigPath, JSON.stringify({ env: { TRIGGER_CONFIG_PROOF: 'live-config' } }));
-    const databasePath = join(archonHome, 'archon.db');
     const identity = await inProcess(archonHome, host => triggerCommand(host, 'whoami', [], {}));
     const { runAsUserId } = JSON.parse(identity.stdout) as { runAsUserId: string };
-    const forgeConfigPath = join(root, 'forge.json');
+    const forgeEvents = join(root, 'forge-events');
     const forgeBinding = {
       bindingId: 'pr-opened',
       hostId: 'integration-host',
@@ -453,18 +380,6 @@ describe('trigger durable execution', () => {
         isolation: { kind: 'in-place' },
       },
     };
-    const forgeConfig = {
-      version: 1,
-      webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
-      host: 'github.com',
-      bindings: [
-        {
-          ...forgeBinding,
-          selector: { kind: 'pr.lifecycle', actions: ['opened'] },
-          inputMapping: { count: { source: 'field', field: 'subject.number' } },
-        },
-      ],
-    };
     const packagesRoot = resolve(import.meta.dir, '../../..');
     const pluginInstall = join(root, 'installed-github-plugin');
     const built = await Bun.build({
@@ -476,34 +391,50 @@ describe('trigger durable execution', () => {
     if (!built.success)
       throw new Error(`Plugin build failed: ${built.logs.map(String).join('\n')}`);
     const modulePath = join(pluginInstall, 'source-plugin.mjs');
-    const hostConfig = (sourceConfig: JsonValue): JsonValue => ({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'integration-github',
-          module: modulePath,
-          config: sourceConfig,
-        },
-      ],
-    });
-    writeFileSync(forgeConfigPath, JSON.stringify(hostConfig(forgeConfig)));
+    const writeForgeEvents = (count: Record<string, unknown>) =>
+      writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'integration-github',
+            module: modulePath,
+            config: {
+              version: 1,
+              webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+              host: 'github.com',
+            },
+            bindings: [
+              {
+                binding: {
+                  ...forgeBinding,
+                  selector: { kind: 'pr.lifecycle', actions: ['opened'] },
+                  inputMapping: { count },
+                },
+              },
+            ],
+          },
+        ],
+        forgeEvents
+      );
+    await writeForgeEvents({ source: 'field', field: 'subject.number' });
     const ingressScript = join(root, 'receive.ts');
     writeFileSync(
       ingressScript,
       `
       import { createHmac } from 'node:crypto';
       import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
-      import { loadWebhookSourcePlugins } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/source-plugins.ts'))};
+      import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
+      import { sourceBells } from ${JSON.stringify(join(packagesRoot, 'core/src/db/source-bells.ts'))};
       import { hasStartReceiptForDelivery } from ${JSON.stringify(join(packagesRoot, 'core/src/db/resource-starts.ts'))};
       const workflowHost = createSqlWorkflowHost();
-      const host = await loadWebhookSourcePlugins(${JSON.stringify(forgeConfigPath)}, {
+      const host = await loadTestSourceHost(${JSON.stringify(forgeEvents)}, {
         acceptReceipt: workflowHost.deps.store.acceptStartReceipt,
         isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,
         getReceipt: workflowHost.deps.store.getStartReceipt,
+        bells: sourceBells,
       });
       const app = new OpenAPIHono();
       registerWebhookSourceRoutes(app, host);
@@ -516,47 +447,33 @@ describe('trigger durable execution', () => {
         },
       });
       if(response.status !== 200) throw Error('Not accepted: '+response.status);
-      const changed = payload + ' ';
-      const conflict = await app.request('/webhooks/sources/integration-github', {
-        method: 'POST', body: changed, headers: {
-          'x-hub-signature-256': 'sha256='+createHmac('sha256','test-secret').update(changed).digest('hex'),
-          'x-github-delivery': 'delivery-one', 'x-github-event': 'pull_request',
+      // The body is the delivery: sent again under another id, it is the same one.
+      const again = await app.request('/webhooks/sources/integration-github', {
+        method: 'POST', body: payload, headers: {
+          'x-hub-signature-256': signature, 'x-github-delivery': 'delivery-two', 'x-github-event': 'pull_request',
         },
       });
-      if(conflict.status !== 409) throw Error('Not a conflict: '+conflict.status);
+      if(again.status !== 200) throw Error('Not a replay: '+again.status);
       await closeDatabase();
     `
     );
     await runProcess(ingressScript, projectRoot, archonHome, []);
     // Replaying after a policy edit retains the first resolved binding snapshot.
-    writeFileSync(
-      forgeConfigPath,
-      JSON.stringify(
-        hostConfig({
-          ...forgeConfig,
-          bindings: [
-            {
-              ...forgeConfig.bindings[0],
-              inputMapping: { count: { source: 'literal', value: 999 } },
-            },
-          ],
-        })
-      )
-    );
+    await writeForgeEvents({ source: 'literal', value: 999 });
     await runProcess(ingressScript, projectRoot, archonHome, []);
     const listing = await inProcess(archonHome, host => triggerCommand(host, 'list', [], {}));
     expect(JSON.parse(listing.stdout)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           sourceInstanceId: 'integration-github',
-          deliveryId: 'delivery-one',
+          deliveryId: expect.stringMatching(/^payload:[0-9a-f]{64}$/),
           outcome: 'matched',
         }),
       ])
     );
     expect(
       readRows<{ count: number }>(
-        databasePath,
+        archonHome,
         "SELECT count(*) AS count FROM remote_agent_start_receipts WHERE source_instance_id='integration-github'"
       )[0]?.count
     ).toBe(1);
@@ -564,7 +481,7 @@ describe('trigger durable execution', () => {
       expect(await drain(host, 'integration-host')).toHaveLength(1);
     });
     const forgeRun = readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     )[0];
     expect(forgeRun?.status).toBe('completed');
@@ -611,7 +528,6 @@ nodes:
     expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
     const identity = await inProcess(archonHome, host => triggerCommand(host, 'whoami', [], {}));
     const { runAsUserId } = JSON.parse(identity.stdout) as { runAsUserId: string };
-    const databasePath = join(archonHome, 'archon.db');
     const packagesRoot = resolve(import.meta.dir, '../../..');
     const bindingWithoutRevision = {
       bindingId: 'order',
@@ -634,41 +550,41 @@ nodes:
       naming: 'source-plugin.mjs',
     });
     if (!standardBuild.success) throw new Error(standardBuild.logs.map(String).join('\n'));
-    const standardConfigPath = join(root, 'standard-webhooks.json');
-    writeFileSync(
-      standardConfigPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'integration-orders',
-            module: join(standardInstall, 'source-plugin.mjs'),
-            config: {
-              version: 1,
-              signingSecretEnv: 'ARCHON_STANDARD_WEBHOOKS_TEST_SECRET',
-              bindings: [
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'order',
-                  inputMapping: { count: '/order/count' },
-                },
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'undeclared',
-                  inputMapping: { undeclared: '/order/count' },
-                },
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'undeclared-workflow',
-                  resource: 'integration:plain',
-                  launch: { ...bindingWithoutRevision.launch, workflowName: 'plain', inputs: {} },
-                  inputMapping: { count: '/order/count' },
-                },
-              ],
+    const standardEvents = join(root, 'standard-events');
+    await writeEventFiles(
+      [
+        {
+          sourceInstanceId: 'integration-orders',
+          module: join(standardInstall, 'source-plugin.mjs'),
+          config: { version: 1, signingSecretEnv: 'ARCHON_STANDARD_WEBHOOKS_TEST_SECRET' },
+          bindings: [
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'order',
+                inputMapping: { count: '/order/count' },
+              },
             },
-          },
-        ],
-      })
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'undeclared',
+                inputMapping: { undeclared: '/order/count' },
+              },
+            },
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'undeclared-workflow',
+                resource: 'integration:plain',
+                launch: { ...bindingWithoutRevision.launch, workflowName: 'plain', inputs: {} },
+                inputMapping: { count: '/order/count' },
+              },
+            },
+          ],
+        },
+      ],
+      standardEvents
     );
     const standardScript = join(root, 'receive-standard.ts');
     writeFileSync(
@@ -676,19 +592,21 @@ nodes:
       `
       import { createHmac } from 'node:crypto';
       import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
-      import { loadWebhookSourcePlugins } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/source-plugins.ts'))};
+      import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
+      import { sourceBells } from ${JSON.stringify(join(packagesRoot, 'core/src/db/source-bells.ts'))};
       import { hasStartReceiptForDelivery } from ${JSON.stringify(join(packagesRoot, 'core/src/db/resource-starts.ts'))};
       const workflowHost = createSqlWorkflowHost();
       process.env.ARCHON_STANDARD_WEBHOOKS_TEST_SECRET = 'whsec_' + Buffer.from('test-secret').toString('base64');
       let runAsUserRemoved = false;
-      const host = await loadWebhookSourcePlugins(${JSON.stringify(standardConfigPath)}, {
+      const host = await loadTestSourceHost(${JSON.stringify(standardEvents)}, {
         acceptReceipt: workflowHost.deps.store.acceptStartReceipt,
         isKnownUser: async id => !runAsUserRemoved && (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,
         getReceipt: workflowHost.deps.store.getStartReceipt,
+        bells: sourceBells,
       });
       const app = new OpenAPIHono();
       registerWebhookSourceRoutes(app, host);
@@ -726,7 +644,7 @@ nodes:
     await runProcess(standardScript, projectRoot, archonHome, []);
     expect(
       readRows<{ delivery_id: string; outcome: string }>(
-        databasePath,
+        archonHome,
         "SELECT delivery_id, outcome FROM remote_agent_start_receipts WHERE source_instance_id='integration-orders' ORDER BY delivery_id"
       )
     ).toEqual([
@@ -736,27 +654,26 @@ nodes:
     // The drain admits the declared binding and fails for the two it refuses.
     await inProcess(archonHome, async host => {
       const admitted: string[] = [];
-      await expect(
-        triggerCommand(
-          host,
-          'drain',
-          [],
-          { host: 'integration-host' },
-          {
-            dispatch: async requestId => {
-              admitted.push(requestId);
-              return null;
-            },
-          }
-        )
-      ).rejects.toThrow();
+      const status = await triggerCommand(
+        host,
+        'drain',
+        [],
+        { host: 'integration-host' },
+        {
+          dispatch: async requestId => {
+            admitted.push(requestId);
+            return null;
+          },
+        }
+      );
+      expect(status).toBe(1);
       expect(admitted).toHaveLength(1);
       for (const requestId of admitted)
         expect((await execute(host, 'integration-host', requestId)).success).toBe(true);
     });
     expect(
       readRows(
-        databasePath,
+        archonHome,
         'SELECT binding_id,preparation_status FROM remote_agent_start_receipt_bindings ORDER BY binding_id'
       )
     ).toEqual([
@@ -766,7 +683,7 @@ nodes:
     ]);
 
     const standardRun = readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     )[0];
     expect(standardRun?.status).toBe('completed');
@@ -782,7 +699,7 @@ nodes:
     ).toBe('12');
     expect(
       readRows<RequestRow>(
-        databasePath,
+        archonHome,
         'SELECT id,status,launch FROM remote_agent_resource_start_requests'
       )
     ).toHaveLength(1);
@@ -815,7 +732,10 @@ nodes:
         expect(JSON.parse(failed.metadata)).toMatchObject({
           error: 'Process terminated (SIGTERM)',
         });
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'signalled owner to exit');
+        await waitFor(
+          () => (processHasExited(ownerPid) ? true : undefined),
+          'signalled owner to exit'
+        );
         activeRuns.delete(first);
 
         // With the run terminal, the capacity-1 slot admits the next start at once.
@@ -860,7 +780,7 @@ nodes:
       // Git Bash reports MSYS PIDs on Windows, so the PID check is POSIX-only; there the
       // cancel command's own confirmation that the owner's tree stopped is the proof.
       if (process.platform !== 'win32') {
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // The cancelled run released the capacity-1 slot, so a drain admits the queue.
@@ -906,7 +826,7 @@ nodes:
         if (
           process.platform !== 'win32' &&
           runs()[0]?.status === 'cancelled' &&
-          pids.some(processAlive)
+          !pids.every(processHasExited)
         ) {
           released = true;
         }
@@ -959,7 +879,7 @@ nodes:
       expect(abandon.stdout).toContain("Stopped the run's live owner process");
       if (process.platform !== 'win32') {
         expect(abandon.stdout).toContain(`(pid ${String(ownerPid)})`);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // With the owner gone and the run cancelled, the queued start is admitted.
@@ -1027,7 +947,7 @@ nodes:
       expect(fixture.runs()[0]?.status).toBe('cancelled');
       if (process.platform !== 'win32') {
         expect(cancel.pid).toBe(ownerPid);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       await inProcess(fixture.archonHome, async host => {
@@ -1049,7 +969,10 @@ nodes:
         pids = await recordedPids(fixture.pidFile);
         const [ownerPid] = pids;
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        // Wait by the rule cancel and abandon apply, not for `ps` to show a zombie: on Linux a
+        // killed owner can read as a zombie before its socket closes, and a probe then gets
+        // ECONNRESET, which proves nothing. Only a reaped owner fails signal 0 with ESRCH.
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
 
         const cancel = await serverSideCancel(fixture.archonHome, first);
@@ -1079,7 +1002,7 @@ nodes:
         const [ownerPid] = pids;
 
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
         // Nothing settled the row: SIGKILL gives the owner no chance to.
         expect(fixture.runs()[0]?.status).toBe('running');

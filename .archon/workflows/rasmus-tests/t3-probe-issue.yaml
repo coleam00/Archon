@@ -4,7 +4,7 @@ description: |
   verdict. Read-only: it reads the issue, reads the code, reads direction.md, and
   writes nothing. No labels are applied — the parent reports proposals to a human.
 
-  Runs standalone too: archon workflow run t3-probe-issue "<issue-number>"
+  Runs standalone too: archon workflow run --workflow t3-probe-issue --project <project> --message "<issue-number>"
 model: '@mini'
 
 # This workflow only reads the issue, the code and direction.md, so it skips the

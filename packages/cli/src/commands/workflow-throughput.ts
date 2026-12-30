@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -58,7 +58,7 @@ export function printModelThroughput(
 export async function listedRunThroughput<
   Run extends Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'completed_at'>,
 >(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: Run[],
   options: { throughput?: boolean; json?: boolean; verbose?: boolean }
 ) {

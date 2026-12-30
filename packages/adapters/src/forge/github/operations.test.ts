@@ -1,9 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
-import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
+import { checkForgeAccess, dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
+import { cancelledWithFailedJob, pushedBranchGitHub } from './pushed-branch.test-fixture';
 import { readRequiredContexts } from './required-checks';
 import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
@@ -55,11 +56,13 @@ describe('GitHub outbound producer', () => {
       version: '1',
       forge: 'github',
       hosts: ['github.com'],
+      remoteAliases: { 'ssh.github.com': 'github.com', 'ssh.github.com:443': 'github.com' },
       capabilities: [
         'resolve',
         'resolve:subject',
         'checks.state',
         'checks.commit',
+        'checks.commit:since',
         'checks.logs',
         'workitem.view',
         'workitem.comments',
@@ -81,7 +84,7 @@ describe('GitHub outbound producer', () => {
         'pr.view',
         'pr.view:any-state',
         'pr.create',
-        'pr.edit-body',
+        'pr.edit',
         'pr.ready',
         'pr.draft',
         'pr.close',
@@ -100,12 +103,12 @@ describe('GitHub outbound producer', () => {
         'attachment.put',
         'actor.self',
         'repo.overview',
+        'repo.identity',
       ],
       display: { name: 'GitHub', icon: expect.stringMatching(/^[A-Za-z0-9+/]+=*$/) },
       mutationConditions: { 'pr.merge': ['head'] },
       token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
       remedies: {
-        unsupported_op: expect.stringContaining('archon plugin update'),
         no_credential: expect.stringContaining('archon auth github'),
       },
     });
@@ -128,6 +131,20 @@ describe('GitHub outbound producer', () => {
       'Archon/Repo',
     ]),
     ['https URL', 'https://github.com/Archon/Repo.git', 'github.com', 'Archon/Repo'],
+    ['GHES hostname', 'https://constructor/Archon/Repo.git', 'constructor', 'Archon/Repo'],
+    ...[
+      'git@ssh.github.com:Archon/Repo.git',
+      'git@SSH.GitHub.COM:Archon/Repo.git',
+      'ssh://git@ssh.github.com:443/Archon/Repo.git',
+      'ssh://git@SSH.GitHub.COM:443/Archon/Repo.git',
+      'ssh://git@ssh.github.com/Archon/Repo.git',
+    ].map(remote => ['alternate SSH host', remote, 'github.com', 'Archon/Repo']),
+    ...['22', '8443'].map(port => [
+      'alternate SSH nondefault port',
+      `ssh://git@ssh.github.com:${port}/Archon/Repo.git`,
+      `ssh.github.com:${port}`,
+      'Archon/Repo',
+    ]),
     [
       'SSH URL',
       'ssh://git@github.example.test/Archon/Repo.git',
@@ -172,6 +189,83 @@ describe('GitHub outbound producer', () => {
       ok: true,
       result: { op: 'resolve', value: { kind: 'resolved', repo: { host, path } } },
     });
+  });
+
+  test('resolved SSH aliases use canonical GitHub API origins', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ssh.github.com';
+    try {
+      const resolved = await handleGithubOperation(
+        {
+          operationId: 'alias',
+          op: 'resolve',
+          remote: 'ssh://git@ssh.github.com:443/owner/repo.git',
+        },
+        { token: undefined, fetch: failingFetch }
+      );
+      if (
+        !resolved.ok ||
+        resolved.result.op !== 'resolve' ||
+        resolved.result.value.kind !== 'resolved'
+      ) {
+        throw new Error('Expected a resolved repository');
+      }
+      const urls: string[] = [];
+      const read = await handleGithubOperation(
+        { operationId: 'labels', op: 'repo.labels.list', repo: resolved.result.value.repo },
+        {
+          token: 'canonical-secret',
+          fetch: async url => {
+            urls.push(String(url));
+            return json([]);
+          },
+        }
+      );
+      expect(read).toMatchObject({
+        ok: true,
+        result: {
+          op: 'repo.labels.list',
+          value: { repo: { host: 'github.com', path: 'owner/repo' } },
+        },
+      });
+      expect(urls).toEqual(['https://api.github.com/repos/owner/repo/labels?per_page=100&page=1']);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
+  });
+
+  test('an exact-claim reference still uses the canonical GitHub API origin', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ssh.github.com';
+    try {
+      const urls: string[] = [];
+      const read = await handleGithubOperation(
+        {
+          operationId: 'labels-exact',
+          op: 'repo.labels.list',
+          repo: { host: 'github.com', path: 'owner/repo', claimHost: 'ssh.github.com:443' },
+        },
+        {
+          token: 'exact-secret',
+          fetch: async url => {
+            urls.push(String(url));
+            return json([]);
+          },
+        }
+      );
+      expect(read).toMatchObject({
+        ok: true,
+        result: {
+          op: 'repo.labels.list',
+          value: { repo: { host: 'github.com', path: 'owner/repo' } },
+        },
+      });
+      expect(urls).toEqual(['https://api.github.com/repos/owner/repo/labels?per_page=100&page=1']);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
   });
 
   test.each([
@@ -458,28 +552,17 @@ test('passes the public read conformance kit for the head of an unprotected bran
     request =>
       handleGithubOperation(request, {
         token: 'fixture',
-        fetch: async (input, init) => {
+        fetch: async input => {
           const url = String(input);
           // The default branch `main` has another head, so reading it instead of `release` fails.
-          if (url.endsWith('/graphql')) {
-            const { query, variables } = JSON.parse(String(init?.body)) as {
-              query: string;
-              variables: Record<string, unknown>;
-            };
-            return query.includes('ref(qualifiedName') && variables.ref === 'refs/heads/release'
-              ? json({
-                  data: {
-                    repository: { ref: { name: 'release', target: { oid: 'release-head' } } },
-                  },
-                })
-              : json({
-                  data: {
-                    repository: {
-                      defaultBranchRef: { name: 'main', target: { oid: 'main-head' } },
-                    },
-                  },
-                });
-          }
+          if (url.endsWith('/graphql'))
+            return json({
+              data: {
+                repository: { defaultBranchRef: { name: 'main', target: { oid: 'main-head' } } },
+              },
+            });
+          if (url.endsWith('/git/ref/heads/release'))
+            return json({ ref: 'refs/heads/release', object: { sha: 'release-head' } });
           if (url.endsWith('/branches/release')) return json({});
           if (url.includes('/rules/branches/')) return json([]);
           if (!url.includes('release-head')) return json({ message: 'Not Found' }, 404);
@@ -550,10 +633,8 @@ test('a branch head counts only the checks pushes to it ran; the same commit rea
       token: 'fixture',
       fetch: async input => {
         const url = String(input);
-        if (url.endsWith('/graphql'))
-          return json({
-            data: { repository: { ref: { name: 'dev', target: { oid: headSha } } } },
-          });
+        if (url.endsWith('/git/ref/heads/dev'))
+          return json({ ref: 'refs/heads/dev', object: { sha: headSha } });
         if (url.endsWith('/branches/dev')) return json({});
         if (url.includes('/rules/branches/')) return json([]);
         // The push to dev passed. A hand dispatch of the same workflow failed on the same
@@ -615,6 +696,30 @@ test('a branch head counts only the checks pushes to it ran; the same commit rea
       },
     },
   ]);
+  expect(failures).toEqual([]);
+});
+
+test('passes the read conformance kit for a branch head whose run was cancelled', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const github = pushedBranchGitHub(repo.path, [
+    { commit: 'dev-head', runs: cancelledWithFailedJob },
+  ]);
+  const failures = await runForgeReadConformance(
+    request => handleGithubOperation(request, { token: 'fixture', fetch: github.fetch }),
+    [
+      {
+        name: 'dev head with a cancelled run',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'dev' },
+        },
+        expected: { revision: 'dev-head', state: 'none', units: [], settled: null },
+      },
+    ]
+  );
   expect(failures).toEqual([]);
 });
 
@@ -831,7 +936,128 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
-  test.each([403, 429, 503])(
+  const UPGRADE_MESSAGE =
+    'Upgrade to GitHub Pro or make this repository public to enable this feature.';
+  const refused = (message: string, headers?: Record<string, string>) =>
+    Response.json({ message }, { status: 403, headers });
+
+  type RefusedRulesOptions = {
+    branch?: unknown;
+    calls?: string[];
+  };
+
+  /** A rulesets read GitHub refuses, beside the classic branch read `options.branch` answers. */
+  const refusedRulesPolicy =
+    (rules: Response, options: RefusedRulesOptions = {}) =>
+    async (input: string | URL | Request) => {
+      const url = String(input);
+      const answer = (value: Response | unknown) =>
+        value instanceof Response ? value : json(value);
+      if (url.includes('/pulls/'))
+        return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
+      if (url.includes('/rules/branches/release%2F1')) {
+        options.calls?.push('rules');
+        return rules;
+      }
+      if (url.endsWith('/branches/release%2F1')) {
+        options.calls?.push('branch');
+        return answer(options.branch ?? {});
+      }
+      if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return json({
+          check_runs: [{ id: 7, name: 'build', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return json([{ id: 9, context: 'Lint', state: 'success' }]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+  // `rules/branches` is a read-level endpoint: a token that can read the repository gets 200 on
+  // a Pro or Team repository, and only a private repository on GitHub Free answers 403 for lack
+  // of the feature. A token with no access answers 404, and a rate limit is not that 403.
+  test('a rulesets 403 with no rate-limit headers counts as no rulesets when the classic read succeeds', async () => {
+    const calls: string[] = [];
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused('the response message is not read'), {
+        branch: {
+          protection: {
+            required_status_checks: {
+              enforcement_level: 'non_admins',
+              contexts: ['lint', 'e2e'],
+            },
+          },
+        },
+        calls,
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(
+      response.result.value.required?.units.map(unit => [
+        unit.unit.kind,
+        unit.unit.name,
+        unit.nativeState,
+      ])
+    ).toEqual([
+      ['commit_status', 'Lint', 'success'],
+      ['check', 'e2e', 'expected'],
+    ]);
+    // The rule reads the two policy endpoints and nothing else: no repository read, no `/user`.
+    expect([...calls].sort()).toEqual(['branch', 'rules']);
+  });
+
+  test('a rulesets 403 with no classic checks has a known empty required set', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE)),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(response.result.value.required).toEqual({
+      units: [],
+      summary: {
+        state: 'none',
+        counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+      },
+    });
+  });
+
+  test.each([
+    ['exhausted quota', { 'x-ratelimit-remaining': '0' }],
+    ['retry-after', { 'retry-after': '60' }],
+  ] as [string, Record<string, string>][])(
+    'a rate-limited rulesets 403 (%s) stays unknown',
+    async (_name, headers) => {
+      const calls: string[] = [];
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE, headers), { calls }),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+      expect([...calls].sort()).toEqual(['branch', 'rules']);
+    }
+  );
+
+  // The classic read of the same observation is what proves the token can read the repository,
+  // so a rulesets 403 beside a failed classic read proves nothing.
+  test('a rulesets 403 whose classic branch read failed stays unknown', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE), {
+        branch: json({ message: 'refused' }, 403),
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+  });
+
+  // A bare 403 is the GitHub Free limitation above, not an unknown set, when the classic read
+  // of the same observation succeeds.
+  test.each([429, 503])(
     'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
     async status => {
       const response = await handleGithubOperation(checksRequest, {
@@ -1475,9 +1701,10 @@ test('dispatch resolves HTTPS default ports through exact or bare host claims', 
       result.response.result.value.kind !== 'resolved'
     )
       throw new Error('Expected resolved repository');
-    expect(result.response.result.value.repo.hostClaim).toEqual(
-      byHost.has(`${host}:443`) ? undefined : true
+    expect(result.response.result.value.repo.claimHost).toEqual(
+      byHost.has(`${host}:443`) ? undefined : host
     );
+    expect(result.response.result.value.repo.hostClaim).toBeUndefined();
     const qualified = await dispatchForge(
       {
         operationId: 'qualified-port',
@@ -1540,6 +1767,8 @@ test('dispatch resolves only claimed GitHub remotes', async () => {
     [`https://${host}/team/repo.git`, host],
     [`ssh://git@${host}/team/repo.git`, host],
     ['git@github.com:team/repo.git', 'github.com'],
+    ['git@ssh.github.com:team/repo.git', 'github.com'],
+    ['ssh://git@SSH.GitHub.COM:443/team/repo.git', 'github.com'],
   ]) {
     const result = await dispatchForge(
       { operationId: 'resolve-dispatch', op: 'resolve', remote },
@@ -1572,6 +1801,79 @@ test('dispatch resolves only claimed GitHub remotes', async () => {
       result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
     });
   }
+});
+
+test("an exact host claim wins plugin and credential selection over the plugin's own alias", async () => {
+  const discovery = await discoverPlugins({
+    config: {
+      plugins: [
+        {
+          plugin: 'github',
+          command: process.execPath,
+          args: [resolve(import.meta.dir, 'plugin.ts')],
+        },
+      ],
+      hosts: {
+        'ssh.github.com:443': { plugin: 'github', token_env: 'SSH_TOKEN' },
+        'github.com': { plugin: 'github', token_env: 'GH_TOKEN' },
+      },
+      scanPath: false,
+    },
+    env: {},
+  });
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  for (const [request, subject] of [
+    [
+      {
+        operationId: 'alias-ssh',
+        op: 'resolve',
+        remote: 'ssh://git@ssh.github.com:443/owner/repo.git',
+      },
+      undefined,
+    ],
+    [
+      {
+        operationId: 'alias-web',
+        op: 'resolve',
+        remote: 'https://ssh.github.com:443/owner/repo/pull/42',
+        web: true,
+      },
+      { kind: 'pr', number: 42 },
+    ],
+  ] as const) {
+    const resolved = await dispatchForge(request, { discovery, env: {} });
+    expect(resolved.plugin).toEqual({ name: 'github', version: '1' });
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: {
+        op: 'resolve',
+        value: { kind: 'resolved', forge: 'github', repo, ...(subject ? { subject } : {}) },
+      },
+    });
+    // No credential is set, so the preflight refuses before the plugin runs and names the
+    // variable the exact claim configures.
+    expect(
+      await checkForgeAccess(
+        { remote: request.remote, operations: ['repo.labels.list'] },
+        { discovery, env: {} }
+      )
+    ).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: expect.stringContaining('SSH_TOKEN'),
+    });
+  }
+  expect(
+    await checkForgeAccess(
+      { remote: 'git@github.com:owner/repo.git', operations: ['repo.labels.list'] },
+      { discovery, env: {} }
+    )
+  ).toMatchObject({
+    ok: false,
+    error: { kind: 'no_credential' },
+    // `GH_TOKEN` is configured here, and setting it beside App credentials stops the server.
+    remedy: expect.stringMatching(/GH_TOKEN.*does not start.*GitHub App credentials/),
+  });
 });
 
 describe('temporary failures are told apart by status, header or error type', () => {

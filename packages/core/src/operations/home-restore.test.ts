@@ -21,13 +21,20 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { getLogLevel, projectKeyForCodebase, setLogLevel, setLogSink } from '@archon/paths';
+import { currentProcessOwner } from '@archon/paths/process-owner';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createCodebase } from '../db/codebases';
 import { closeDatabase, getSqliteDbPath, resetDatabase } from '../db/connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
-import { CO_WRITER_GRACE_MS, recordWakePass, wakerPassPath } from '../workflows/wake-last-pass';
-import type { BackupHomeResult, HomeBackupDeps } from './home-backup';
+import {
+  CO_WRITER_GRACE_MS,
+  recordWakePass,
+  wakerPassPath,
+  writeWakeLastPass,
+} from '../workflows/wake-last-pass';
+import type { BackupHomeResult } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import type { RestoreHomeResult } from './home-restore';
 import { invokeOperation, type PermissionDeps } from './operation';
 import { operatorOperations } from './operator-operations';
@@ -55,11 +62,12 @@ let tick = 0;
 // The operator, who every call here acts as, is let through with no role read.
 function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
+      freeBytes: async () => Number.MAX_SAFE_INTEGER,
     },
   };
 }
@@ -74,7 +82,8 @@ async function restored(path: string): Promise<RestoreHomeResult> {
 }
 
 /** The key of the test's one project, folder project `restore` at the home. */
-const projectKey = () => projectKeyForCodebase({ name: 'restore', default_cwd: home }, home);
+const projectKey = () =>
+  projectKeyForCodebase({ name: 'restore', default_cwd: home, storage_key: null }, home);
 
 /** A run in the store, ended unless `live`, on item `item` of project `restore` when given. */
 async function addRun(live = false, item?: string): Promise<string> {
@@ -179,6 +188,8 @@ beforeEach(async () => {
   await writeFile(join(home, 'credential-key'), KEY_SECRET, { mode: 0o644 });
   await mkdir(join(home, 'bindings', 'acme'), { recursive: true });
   await writeFile(join(home, 'bindings', 'acme', 'widgets.json'), '{}\n');
+  await mkdir(join(home, 'events', 'sources'), { recursive: true });
+  await writeFile(join(home, 'events', 'sources', 'github.json'), '{"version":1}\n');
   // The home's store, created and migrated as any command creates it, with one project.
   codebaseId = (await createCodebase({ name: 'restore', default_cwd: home })).id;
   await closeDatabase();
@@ -202,6 +213,9 @@ describe('restore', () => {
     const { value: result, output } = await capturingOutput(() => restored(path));
     expect(await readFile(join(home, 'config.yaml'), 'utf8')).toBe('defaultAssistant: claude\n');
     expect(await readFile(join(home, 'bindings', 'acme', 'widgets.json'), 'utf8')).toBe('{}\n');
+    expect(await readFile(join(home, 'events', 'sources', 'github.json'), 'utf8')).toBe(
+      '{"version":1}\n'
+    );
     expect(await readFile(join(home, 'credential-key'), 'utf8')).toBe(KEY_SECRET);
     expect(await readFile(join(home, '.env'), 'utf8')).toBe(`ANTHROPIC_API_KEY=${ENV_SECRET}\n`);
     if (posix)
@@ -410,12 +424,33 @@ describe('restore refuses, with nothing in the home changed', () => {
     await recordWakePass('once', true, []);
     expect(await refusedUnchanged(path)).toMatchObject({ code: 'waker_may_run', record: 'once' });
     await rm(wakerPassPath('once'));
-    // A watch or server waker names when restore can run again once it is stopped.
-    await recordWakePass('watch', true, []);
+    // A watch or server waker on this host names when restore can run again once it is
+    // stopped. Its pass is after the test clock, so it is within the grace.
+    const watchPath = wakerPassPath('watch');
+    const at = '2026-12-11T00:01:00.000Z';
+    const pass = { at, pid: process.pid, ok: true, parts: {} };
+    await writeWakeLastPass(watchPath, { ...pass, host: currentProcessOwner.host });
     const watch = await refusedUnchanged(path);
-    expect(watch).toMatchObject({ code: 'waker_may_run', record: 'watch' });
-    expect(watch.message).toContain('If one still runs, stop it');
-    expect(watch.message).toMatch(/run restore again from \S+Z on\./);
+    expect(watch).toMatchObject({ code: 'waker_may_run', record: 'watch', path: watchPath });
+    expect(watch.message).toContain(
+      `run restore again from ${new Date(Date.parse(at) + CO_WRITER_GRACE_MS).toISOString()} on.`
+    );
+  });
+
+  test('while a watch record from another host or an older Archon may run, saying it will not expire', async () => {
+    const { path } = await backedUp();
+    const watchPath = wakerPassPath('watch');
+    const pass = { at: '2026-12-01T00:00:00.000Z', pid: process.pid, ok: true, parts: {} };
+    for (const record of [{ ...pass, host: 'another-host' }, pass]) {
+      await writeWakeLastPass(watchPath, record);
+      const refusal = await refusedUnchanged(path);
+      expect(refusal).toMatchObject({ code: 'waker_may_run', record: 'watch', path: watchPath });
+      expect(refusal.message).toContain('the record will not expire');
+      expect(refusal.message).toContain(`delete ${watchPath} and run restore again`);
+      expect(refusal.message).not.toContain('run restore again from');
+      // Restore deletes no waker record.
+      expect(existsSync(watchPath)).toBe(true);
+    }
   });
 
   test('when there is no backup at the path, naming where to find one', async () => {
@@ -530,9 +565,9 @@ test('refuses a run that went live once the install hold was set, checked again 
   // The run goes live, from another connection, the first time restore reads the clock while
   // its install hold is in the store: only a check made after the hold can see it.
   let wentLive = false;
-  const { install, roleOf } = deps();
+  const { install, userOf } = deps();
   const liveUnderTheHold: HomeBackupDeps & PermissionDeps = {
-    roleOf,
+    userOf,
     install: {
       ...install,
       now: () => {

@@ -19,6 +19,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly plugin: {
           readonly name: string;
@@ -37,6 +38,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -75,6 +77,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -119,6 +122,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly at: {
           readonly kind: 'revision';
@@ -128,6 +132,8 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'branch';
           readonly name: string;
+          readonly sinceCommit?: string;
+          readonly checks?: ReadonlyArray<string>;
         };
       };
       readonly result: {
@@ -162,6 +168,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly branch: string | null;
         readonly revision: string;
@@ -197,6 +204,7 @@ declare module 'archon:script' {
         readonly requiredUnknownReason?: string | null;
         readonly approvalPending?: boolean | null;
         readonly runsPending?: boolean | null;
+        readonly runsCancelled?: boolean | null;
       };
     };
     'checks.logs': {
@@ -205,6 +213,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly unit: {
           readonly kind: 'check' | 'commit_status';
@@ -218,6 +227,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly unit: {
           readonly kind: 'check' | 'commit_status';
@@ -242,6 +252,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -252,6 +263,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -278,6 +290,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -287,11 +300,13 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly headRepo: {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly head: string;
           readonly base?: string;
@@ -304,6 +319,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -316,6 +332,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -343,6 +360,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
       };
       readonly result: {
@@ -350,6 +368,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly labels: ReadonlyArray<{
           readonly name: string;
@@ -363,6 +382,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -373,6 +393,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -401,6 +422,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -411,6 +433,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -444,6 +467,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly label: string;
       };
@@ -452,6 +476,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly label: string;
         readonly items: ReadonlyArray<{
@@ -460,6 +485,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -479,6 +505,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -489,6 +516,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -503,6 +531,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -513,6 +542,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -536,6 +566,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
       };
@@ -544,6 +575,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly items: ReadonlyArray<{
@@ -552,6 +584,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -574,6 +607,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly text: string;
         readonly kind?: 'issue' | 'pr';
@@ -585,6 +619,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly text: string;
         readonly items: ReadonlyArray<{
@@ -593,6 +628,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -614,6 +650,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -624,6 +661,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -636,6 +674,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -663,6 +702,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -673,6 +713,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -691,6 +732,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -701,6 +743,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -715,6 +758,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -725,6 +769,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -743,6 +788,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly path: string;
         readonly revision: string;
@@ -752,6 +798,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly path: string;
         readonly revision: string;
@@ -764,6 +811,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
       };
       readonly result: {
@@ -771,6 +819,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly actor: {
           readonly host: string;
@@ -786,6 +835,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly limit?: number;
@@ -795,6 +845,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly url: string;
@@ -854,6 +905,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -877,6 +929,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -896,6 +949,25 @@ declare module 'archon:script' {
         }>;
       };
     };
+    'repo.identity': {
+      readonly request: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+      };
+      readonly result: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly current_path: string;
+      };
+    };
     'pr.merge': {
       readonly request: {
         readonly ref: {
@@ -903,6 +975,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -919,6 +992,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -929,6 +1003,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -941,6 +1016,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -968,6 +1044,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -990,6 +1067,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1000,6 +1078,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1023,11 +1102,13 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly headRepo: {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly head: string;
         readonly headRevision: string;
@@ -1042,12 +1123,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1056,6 +1139,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1068,6 +1152,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1075,17 +1160,20 @@ declare module 'archon:script' {
         };
       };
     };
-    'pr.edit-body': {
+    'pr.edit': {
       readonly request: {
         readonly ref: {
           readonly repo: {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
-        readonly body: string;
+        readonly headRevision: string;
+        readonly title?: string;
+        readonly body?: string;
       };
       readonly result: {
         readonly target: {
@@ -1093,12 +1181,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1107,6 +1197,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1119,11 +1210,13 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
           readonly maintainer_can_modify: boolean | null;
         };
+        readonly titleDigest: string;
         readonly bodyDigest: string;
       };
     };
@@ -1134,6 +1227,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1144,12 +1238,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1158,6 +1254,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1170,6 +1267,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1184,6 +1282,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1194,12 +1293,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1208,6 +1309,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1220,6 +1322,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1234,6 +1337,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1244,12 +1348,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1258,6 +1364,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1270,6 +1377,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1284,6 +1392,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1296,12 +1405,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1311,6 +1422,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1330,6 +1442,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1340,6 +1453,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1353,12 +1467,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1368,6 +1484,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1381,6 +1498,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1397,6 +1515,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly title: string;
         readonly body: string;
@@ -1409,12 +1528,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1424,6 +1545,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1444,6 +1566,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1455,12 +1578,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1470,6 +1595,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1487,6 +1613,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1498,12 +1625,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1513,6 +1642,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1532,6 +1662,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1542,6 +1673,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1554,12 +1686,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1569,6 +1703,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1588,6 +1723,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1598,6 +1734,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1610,12 +1747,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1625,6 +1764,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1642,6 +1782,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1653,12 +1794,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1668,6 +1811,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1685,6 +1829,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1696,12 +1841,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1711,6 +1858,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1727,6 +1875,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly name: string;
         readonly color: string;
@@ -1738,12 +1887,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1761,6 +1912,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1773,12 +1925,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1789,6 +1943,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1805,6 +1960,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1816,12 +1972,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1836,6 +1994,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1854,6 +2013,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1865,6 +2025,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1888,6 +2049,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1899,12 +2061,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1914,6 +2078,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1930,6 +2095,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly contentType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
         readonly content: string;
@@ -1939,6 +2105,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1963,6 +2130,7 @@ declare module 'archon:script' {
         readonly protocol: 1;
         readonly forge: string;
         readonly hosts: ReadonlyArray<string>;
+        readonly remoteAliases?: Readonly<Record<string, string>>;
         readonly capabilities: ReadonlyArray<string>;
         readonly token_env: ReadonlyArray<string>;
         readonly remedies?: {
@@ -1992,6 +2160,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly host?: never;
         readonly remote?: never;
@@ -2020,18 +2189,20 @@ declare module 'archon:script' {
       readonly retryAt?: string;
     };
     readonly mutation?: {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit-body' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2078,6 +2249,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
         readonly schemaVersion: 1;
@@ -2090,6 +2262,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         } | null;
         readonly head_revision: string | null;
         readonly base_revision: string | null;
@@ -2101,6 +2274,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2114,18 +2288,20 @@ declare module 'archon:script' {
         readonly descriptionDigest: string;
       };
     } | {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit-body' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2172,6 +2348,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
         readonly schemaVersion: 1;
@@ -2184,6 +2361,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         } | null;
         readonly head_revision: string | null;
         readonly base_revision: string | null;
@@ -2195,6 +2373,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2213,6 +2392,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2222,18 +2402,20 @@ declare module 'archon:script' {
       };
       readonly leaveBehind: string;
     } | {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit-body' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2277,6 +2459,7 @@ declare module 'archon:script' {
       readonly outcome: 'outcome_unknown';
     };
     readonly credentialSource?: string;
+    readonly textMasked?: true;
     readonly itemRecord?: {
       readonly recorded: true;
       readonly landing: 'recorded' | 'kept';
@@ -2515,6 +2698,7 @@ declare module 'archon:script' {
           readonly outcome: 'cancelled_by_engine' | 'cancelled_by_workflow' | 'cancelled_out_of_band' | 'cancelled_unattributed';
           readonly child_run_id: string;
           readonly cancel_reason?: 'approval_rejected' | 'operator' | 'halt_node' | 'precondition_failed' | 'conversation_reset' | 'fan_out';
+          readonly error?: string;
         }>;
       };
       readonly loop_group_path?: ReadonlyArray<{
@@ -2533,6 +2717,10 @@ declare module 'archon:script' {
       readonly key: string;
       readonly title?: string | null;
     };
+    readonly project: {
+      readonly id: string;
+      readonly name: string;
+    } | null;
     readonly standing: {
       readonly runId: string | null;
       readonly state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
@@ -2573,6 +2761,12 @@ declare module 'archon:script' {
         readonly kind: 'restart';
         readonly runId: string;
       } | {
+        readonly kind: 'operator_start';
+      } | {
+        readonly kind: 'timer';
+        readonly receiptId: string;
+        readonly sourceInstanceId: string;
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -2599,7 +2793,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -2609,7 +2803,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -2619,7 +2813,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -2631,6 +2825,94 @@ declare module 'archon:script' {
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
+      readonly capacityWait?: {
+        readonly since: string;
+        readonly slot: {
+          readonly resource: string;
+          readonly limit: number;
+          readonly source: 'install_config' | 'start';
+          readonly holders: ReadonlyArray<{
+            readonly runId: string;
+            readonly workflowName: string | null;
+          }>;
+          readonly waiters: ReadonlyArray<{
+            readonly runId: string;
+            readonly workflowName: string | null;
+            readonly since: string;
+          }>;
+          readonly queued: ReadonlyArray<{
+            readonly requestId: string;
+            readonly hostId: string;
+            readonly workflowName: string | null;
+          }>;
+        };
+        readonly ahead: {
+          readonly runId: string;
+          readonly workflowName: string | null;
+          readonly since: string;
+        } | null;
+        readonly runHolds: ReadonlyArray<{
+          readonly id: string;
+          readonly target: {
+            readonly scope: 'install';
+          } | {
+            readonly scope: 'project';
+            readonly projectKey: string;
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'item';
+            readonly item: {
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+            };
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'run';
+            readonly runId: string;
+          };
+          readonly setBy: string;
+          readonly setAt: string;
+          readonly reason: string | null;
+          readonly setId: string | null;
+          readonly until: {
+            readonly kind: 'item_landed';
+            readonly item: {
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+            };
+            readonly read: {
+              readonly answer: 'not_yet' | 'met' | 'cannot';
+              readonly why: string;
+              readonly at: string;
+            };
+          } | {
+            readonly kind: 'pull_request_merged';
+            readonly pullRequest: string;
+            readonly read: {
+              readonly answer: 'not_yet' | 'met' | 'cannot';
+              readonly why: string;
+              readonly at: string;
+            };
+          } | {
+            readonly kind: 'unreadable';
+            readonly read: {
+              readonly answer: 'not_yet' | 'met' | 'cannot';
+              readonly why: string;
+              readonly at: string;
+            };
+          } | null;
+        }>;
+      } | null;
       readonly operatorPause: {
         readonly state: 'requested' | 'paused';
         readonly requested: {
@@ -2641,6 +2923,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -2663,6 +2946,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2674,6 +2958,55 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly stopRecord?: {
+        readonly limit?: {
+          readonly name: string;
+          readonly starts: number;
+          readonly granted: number;
+          readonly used: number;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly receiptId?: string;
+        };
+        readonly refused?: ReadonlyArray<{
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly reason: string;
+          readonly refusedAt: string;
+          readonly fileSetting?: {
+            readonly setting: string;
+            readonly path: string;
+            readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
+          };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
+          };
+          readonly problem?: string;
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly retryable?: boolean;
+        }>;
+      };
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
@@ -2704,6 +3037,12 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
     }>;
+    readonly withdrawn: ReadonlyArray<{
+      readonly receiptId: string;
+      readonly bindingId: string;
+      readonly workflow: string | null;
+      readonly receivedAt: string;
+    }>;
     readonly holds: ReadonlyArray<{
       readonly id: string;
       readonly target: {
@@ -2711,6 +3050,10 @@ declare module 'archon:script' {
       } | {
         readonly scope: 'project';
         readonly projectKey: string;
+        readonly project: {
+          readonly id: string;
+          readonly name: string;
+        } | null;
       } | {
         readonly scope: 'item';
         readonly item: {
@@ -2719,10 +3062,47 @@ declare module 'archon:script' {
           readonly key: string;
           readonly title?: string | null;
         };
+        readonly project: {
+          readonly id: string;
+          readonly name: string;
+        } | null;
+      } | {
+        readonly scope: 'run';
+        readonly runId: string;
       };
       readonly setBy: string;
       readonly setAt: string;
       readonly reason: string | null;
+      readonly setId: string | null;
+      readonly until: {
+        readonly kind: 'item_landed';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | {
+        readonly kind: 'pull_request_merged';
+        readonly pullRequest: string;
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | {
+        readonly kind: 'unreadable';
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | null;
     }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
@@ -2769,6 +3149,7 @@ declare module 'archon:script' {
         readonly kind: 'pr' | 'issue';
         readonly number: number;
       } | null;
+      readonly sinceCommit: string | null;
       readonly workflow: string;
       readonly runId: string;
       readonly waitingSince: string;
@@ -2776,7 +3157,7 @@ declare module 'archon:script' {
       readonly overdue: boolean;
     }>;
     readonly questions: ReadonlyArray<{
-      readonly kind: 'attention';
+      readonly kind: 'ask';
       readonly ref: string;
       readonly project: {
         readonly key: string;
@@ -2812,6 +3193,7 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly name?: string;
       readonly form: 'message' | 'approval' | 'select' | 'multi_select';
       readonly options: ReadonlyArray<{
         readonly id: string;
@@ -2827,6 +3209,7 @@ declare module 'archon:script' {
         readonly confidence?: 'low' | 'medium' | 'high';
       };
       readonly noRecommendation?: string;
+      readonly deadline?: string;
       readonly context?: string;
       readonly artifacts?: ReadonlyArray<{
         readonly type: 'archon_artifact';
@@ -2836,6 +3219,15 @@ declare module 'archon:script' {
       readonly askedIn?: {
         readonly runId: string;
         readonly workflow: string;
+      };
+      readonly claim?: {
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly byProof: 'token' | 'declared' | null;
+        readonly leaseEnds: string;
       };
     } | {
       readonly kind: 'usage_limit';
@@ -2874,6 +3266,18 @@ declare module 'archon:script' {
       };
       readonly resetAt: string;
       readonly provider?: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
     } | {
       readonly kind: 'stalled';
       readonly ref: string;
@@ -2993,6 +3397,48 @@ declare module 'archon:script' {
         readonly requestId: string;
         readonly hostId: string;
       };
+      readonly stopRequested?: {
+        readonly at: string;
+        readonly by: string | null;
+      };
+    } | {
+      readonly kind: 'stopping';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly run: {
+        readonly id: string;
+        readonly workflow: string;
+        readonly parentRunId: string | null;
+        readonly fanOut: {
+          readonly parentRunId: string;
+          readonly nodeId: string;
+          readonly index: number;
+        } | null;
+        readonly context: {
+          readonly artifactsDir: string | null;
+          readonly transcript: string | null;
+          readonly workingPath: string | null;
+          readonly branch: string | null;
+        };
+      };
+      readonly stopRequested: {
+        readonly at: string;
+        readonly by: string | null;
+      };
     } | {
       readonly kind: 'overdue_wait';
       readonly ref: string;
@@ -3059,23 +3505,117 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
-        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+        readonly reason: string;
         readonly refusedAt: string;
         readonly fileSetting?: {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
+        };
+        readonly checkoutHeld?: {
+          readonly runId: string;
+          readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          readonly itemKey?: string;
+          readonly requestId?: string;
+        };
+        readonly problem?: string;
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly retryable?: boolean;
+      }>;
+      readonly handOffIncomplete?: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
+      readonly refusedStarts?: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly hostId: string | null;
+        readonly workflow: string | null;
+        readonly itemKey: string | null;
+        readonly reason: string;
+        readonly limit?: {
+          readonly name: string;
+          readonly starts: number;
+          readonly granted: number;
+          readonly used: number;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly receiptId?: string;
+        };
+        readonly fileSetting?: {
+          readonly setting: string;
+          readonly path: string;
+          readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
+        };
+        readonly checkoutHeld?: {
+          readonly runId: string;
+          readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          readonly itemKey?: string;
+          readonly requestId?: string;
         };
         readonly binding?: {
           readonly file: string;
           readonly reason: string;
           readonly fix: string;
         };
-      }>;
-      readonly handOffIncomplete?: ReadonlyArray<{
-        readonly file: string;
-        readonly reason: string;
-        readonly fix: string;
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
+        };
+        readonly problem?: string;
+        readonly inputs?: ReadonlyArray<string>;
+        readonly reasonText: string;
+        readonly causedBy?: {
+          readonly runId: string;
+          readonly workflow: string;
+        };
+        readonly restartOf?: string;
+        readonly retryable: boolean;
       }>;
       readonly cause?: string;
       readonly failed?: {
@@ -3084,7 +3624,7 @@ declare module 'archon:script' {
         readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
-      readonly checkout: string | null;
+      readonly restartable?: true;
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3112,7 +3652,13 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeAfterFix?: true;
       };
-      readonly checkout: string | null;
+      readonly timer?: {
+        readonly sourceInstanceId: string;
+        readonly bindingId: string;
+        readonly count: number;
+        readonly firstFailedAt: string;
+        readonly lastFailedAt: string;
+      };
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
     } | {
@@ -3138,7 +3684,7 @@ declare module 'archon:script' {
         readonly bindingId: string;
         readonly hostId: string | null;
         readonly workflow: string | null;
-        readonly itemKey: string;
+        readonly itemKey: string | null;
         readonly reason: string;
         readonly limit?: {
           readonly name: string;
@@ -3153,6 +3699,7 @@ declare module 'archon:script' {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
         };
         readonly checkoutHeld?: {
           readonly runId: string;
@@ -3174,8 +3721,29 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'readd_label';
           readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly fault?: {
+          readonly kind: 'input';
+          readonly input: string;
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'item';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'wake';
+          readonly field: string;
+          readonly problem: 'missing' | 'unusable';
+        } | {
+          readonly kind: 'checkout';
+        } | {
+          readonly kind: 'unnamed';
         };
         readonly problem?: string;
+        readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
@@ -3183,6 +3751,12 @@ declare module 'archon:script' {
         };
         readonly restartOf?: string;
         readonly retryable: boolean;
+      };
+      readonly messages?: {
+        readonly source: string;
+        readonly count: number;
+        readonly firstReceivedAt: string;
+        readonly lastReceivedAt: string;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -3209,6 +3783,7 @@ declare module 'archon:script' {
         readonly workflow: string | null;
         readonly itemKey: string | null;
         readonly ownerId: string;
+        readonly unread?: string;
       };
     } | {
       readonly kind: 'unreadable_start';
@@ -3234,6 +3809,156 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+      readonly drainFailed?: {
+        readonly cause: string;
+        readonly failedAt: string;
+      };
+    } | {
+      readonly kind: 'undrained_start';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly start: {
+        readonly requestId: string;
+        readonly resource: string;
+        readonly hostId: string;
+        readonly blockerRunId: string | null;
+      };
+    } | {
+      readonly kind: 'unmet_hold';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly hold: {
+        readonly id: string;
+        readonly target: {
+          readonly scope: 'install';
+        } | {
+          readonly scope: 'project';
+          readonly projectKey: string;
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
+        } | {
+          readonly scope: 'item';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
+        } | {
+          readonly scope: 'run';
+          readonly runId: string;
+        };
+        readonly setBy: string;
+        readonly setAt: string;
+        readonly reason: string | null;
+        readonly setId: string | null;
+      };
+      readonly until: {
+        readonly kind: 'item_landed';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+      } | {
+        readonly kind: 'pull_request_merged';
+        readonly pullRequest: string;
+      };
+      readonly cause: {
+        readonly kind: 'item_ended';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+      } | {
+        readonly kind: 'pull_request_closed';
+      } | {
+        readonly kind: 'pull_request_unreadable';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        } | null;
+      } | {
+        readonly kind: 'waits_on_each_other';
+      };
+      readonly why: string;
+    } | {
+      readonly kind: 'drain_failed';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly host: {
+        readonly hostId: string;
+        readonly cause: string | null;
+        readonly failedAt: string | null;
+      };
+      readonly starts: ReadonlyArray<{
+        readonly kind: 'trigger';
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+        readonly reason: string | null;
+      } | {
+        readonly kind: 'queued';
+        readonly requestId: string;
+        readonly resource: string;
+      } | {
+        readonly kind: 'damaged_receipt';
+        readonly document: string;
+      }>;
+      readonly drainWith: string;
     } | {
       readonly kind: 'usage_limited_start';
       readonly ref: string;
@@ -3259,6 +3984,18 @@ declare module 'archon:script' {
         readonly workflow: string;
       };
       readonly provider: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
       readonly resetAt: string;
       readonly heldBy: string;
     } | {
@@ -3288,6 +4025,25 @@ declare module 'archon:script' {
           readonly name: string;
         } | null;
       }>;
+      readonly rules: ReadonlyArray<{
+        readonly sourceInstanceId: string;
+        readonly bindingId: string;
+        readonly file: string;
+      }>;
+      readonly starts: ReadonlyArray<{
+        readonly kind: 'trigger';
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+        readonly reason: string | null;
+      } | {
+        readonly kind: 'queued';
+        readonly requestId: string;
+        readonly resource: string;
+      } | {
+        readonly kind: 'damaged_receipt';
+        readonly document: string;
+      }>;
       readonly lastPass: string | null;
       readonly wakeWith: ReadonlyArray<string>;
     } | {
@@ -3313,6 +4069,85 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+    } | {
+      readonly kind: 'overdue_clock';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly rules: ReadonlyArray<{
+        readonly bindingId: string;
+        readonly sourceInstanceId: string;
+        readonly file: string;
+        readonly workflow: string;
+        readonly hostId: string;
+        readonly scheduledFor: string;
+        readonly timeZone: string;
+      }>;
+      readonly watched: boolean;
+      readonly startWith: ReadonlyArray<string>;
+    } | {
+      readonly kind: 'event_sources';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly files: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
+    } | {
+      readonly kind: 'container_leaked';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly leakedBy: {
+        readonly runId: string;
+        readonly workflow: string;
+      } | null;
+      readonly container: {
+        readonly envId: string;
+        readonly name: string | null;
+      };
+      readonly error: string;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3322,12 +4157,12 @@ declare module 'archon:script' {
       readonly at: string;
       readonly via: string | null;
       readonly answer: {
+        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | {
         readonly decision: string;
         readonly text: string;
       } | {
-        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | null;
       readonly by: {
@@ -3335,6 +4170,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3359,6 +4195,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3371,6 +4208,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -3385,13 +4223,14 @@ declare module 'archon:script' {
       readonly via: string | null;
       readonly ref: string;
       readonly question: string;
+      readonly name?: string;
       readonly answer: {
+        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | {
         readonly decision: string;
         readonly text: string;
       } | {
-        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | null;
       readonly chosen: {
@@ -3404,6 +4243,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3435,6 +4275,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3447,6 +4288,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -3491,6 +4333,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3516,6 +4359,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3610,7 +4454,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -3620,7 +4464,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -3630,7 +4474,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -3638,7 +4482,7 @@ declare module 'archon:script' {
     };
   };
 
-  /** A page of the project's items with a run started in a window, each as `ItemRead` but for usage coverage and the item's spend. */
+  /** A page of the project's items with a run started in a window, each as `ItemRead` but for the item's spend, and with each run's stored total as its `spend`: for a run that has not ended, null or left from when it last stopped (paused, failed or cancelled). */
   export type ItemWindow = {
     readonly window: {
       readonly since: string;
@@ -3651,6 +4495,10 @@ declare module 'archon:script' {
         readonly key: string;
         readonly title?: string | null;
       };
+      readonly project: {
+        readonly id: string;
+        readonly name: string;
+      } | null;
       readonly standing: {
         readonly runId: string | null;
         readonly state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
@@ -3691,6 +4539,12 @@ declare module 'archon:script' {
           readonly kind: 'restart';
           readonly runId: string;
         } | {
+          readonly kind: 'operator_start';
+        } | {
+          readonly kind: 'timer';
+          readonly receiptId: string;
+          readonly sourceInstanceId: string;
+        } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
           readonly sourceInstanceId: string;
@@ -3717,6 +4571,94 @@ declare module 'archon:script' {
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+        readonly capacityWait?: {
+          readonly since: string;
+          readonly slot: {
+            readonly resource: string;
+            readonly limit: number;
+            readonly source: 'install_config' | 'start';
+            readonly holders: ReadonlyArray<{
+              readonly runId: string;
+              readonly workflowName: string | null;
+            }>;
+            readonly waiters: ReadonlyArray<{
+              readonly runId: string;
+              readonly workflowName: string | null;
+              readonly since: string;
+            }>;
+            readonly queued: ReadonlyArray<{
+              readonly requestId: string;
+              readonly hostId: string;
+              readonly workflowName: string | null;
+            }>;
+          };
+          readonly ahead: {
+            readonly runId: string;
+            readonly workflowName: string | null;
+            readonly since: string;
+          } | null;
+          readonly runHolds: ReadonlyArray<{
+            readonly id: string;
+            readonly target: {
+              readonly scope: 'install';
+            } | {
+              readonly scope: 'project';
+              readonly projectKey: string;
+              readonly project: {
+                readonly id: string;
+                readonly name: string;
+              } | null;
+            } | {
+              readonly scope: 'item';
+              readonly item: {
+                readonly id: string;
+                readonly projectKey: string;
+                readonly key: string;
+                readonly title?: string | null;
+              };
+              readonly project: {
+                readonly id: string;
+                readonly name: string;
+              } | null;
+            } | {
+              readonly scope: 'run';
+              readonly runId: string;
+            };
+            readonly setBy: string;
+            readonly setAt: string;
+            readonly reason: string | null;
+            readonly setId: string | null;
+            readonly until: {
+              readonly kind: 'item_landed';
+              readonly item: {
+                readonly id: string;
+                readonly projectKey: string;
+                readonly key: string;
+                readonly title?: string | null;
+              };
+              readonly read: {
+                readonly answer: 'not_yet' | 'met' | 'cannot';
+                readonly why: string;
+                readonly at: string;
+              };
+            } | {
+              readonly kind: 'pull_request_merged';
+              readonly pullRequest: string;
+              readonly read: {
+                readonly answer: 'not_yet' | 'met' | 'cannot';
+                readonly why: string;
+                readonly at: string;
+              };
+            } | {
+              readonly kind: 'unreadable';
+              readonly read: {
+                readonly answer: 'not_yet' | 'met' | 'cannot';
+                readonly why: string;
+                readonly at: string;
+              };
+            } | null;
+          }>;
+        } | null;
         readonly operatorPause: {
           readonly state: 'requested' | 'paused';
           readonly requested: {
@@ -3727,6 +4669,7 @@ declare module 'archon:script' {
             } | {
               readonly userId: string;
             } | null;
+            readonly byProof: 'token' | 'declared' | null;
             readonly fromRun: {
               readonly runId: string;
               readonly nodePath: string;
@@ -3749,6 +4692,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -3760,6 +4704,55 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly stopRecord?: {
+          readonly limit?: {
+            readonly name: string;
+            readonly starts: number;
+            readonly granted: number;
+            readonly used: number;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly receiptId?: string;
+          };
+          readonly refused?: ReadonlyArray<{
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly reason: string;
+            readonly refusedAt: string;
+            readonly fileSetting?: {
+              readonly setting: string;
+              readonly path: string;
+              readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              readonly settingsFile?: string;
+            };
+            readonly checkoutHeld?: {
+              readonly runId: string;
+              readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              readonly itemKey?: string;
+              readonly requestId?: string;
+            };
+            readonly problem?: string;
+            readonly binding?: {
+              readonly file: string;
+              readonly reason: string;
+              readonly fix: string;
+            };
+            readonly route?: {
+              readonly kind: 'redeliver';
+              readonly deliveryId: string;
+            } | {
+              readonly kind: 'resend';
+              readonly messageId: string;
+            } | {
+              readonly kind: 'readd_label';
+              readonly label: string;
+            } | {
+              readonly kind: 'wake';
+            };
+            readonly retryable?: boolean;
+          }>;
+        };
       }>;
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
@@ -3790,6 +4783,12 @@ declare module 'archon:script' {
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }>;
+      readonly withdrawn: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+        readonly receivedAt: string;
+      }>;
       readonly holds: ReadonlyArray<{
         readonly id: string;
         readonly target: {
@@ -3797,6 +4796,10 @@ declare module 'archon:script' {
         } | {
           readonly scope: 'project';
           readonly projectKey: string;
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
         } | {
           readonly scope: 'item';
           readonly item: {
@@ -3805,10 +4808,47 @@ declare module 'archon:script' {
             readonly key: string;
             readonly title?: string | null;
           };
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
+        } | {
+          readonly scope: 'run';
+          readonly runId: string;
         };
         readonly setBy: string;
         readonly setAt: string;
         readonly reason: string | null;
+        readonly setId: string | null;
+        readonly until: {
+          readonly kind: 'item_landed';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | {
+          readonly kind: 'pull_request_merged';
+          readonly pullRequest: string;
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | {
+          readonly kind: 'unreadable';
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | null;
       }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;
@@ -3855,6 +4895,7 @@ declare module 'archon:script' {
           readonly kind: 'pr' | 'issue';
           readonly number: number;
         } | null;
+        readonly sinceCommit: string | null;
         readonly workflow: string;
         readonly runId: string;
         readonly waitingSince: string;
@@ -3862,7 +4903,7 @@ declare module 'archon:script' {
         readonly overdue: boolean;
       }>;
       readonly questions: ReadonlyArray<{
-        readonly kind: 'attention';
+        readonly kind: 'ask';
         readonly ref: string;
         readonly project: {
           readonly key: string;
@@ -3898,6 +4939,7 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly name?: string;
         readonly form: 'message' | 'approval' | 'select' | 'multi_select';
         readonly options: ReadonlyArray<{
           readonly id: string;
@@ -3913,6 +4955,7 @@ declare module 'archon:script' {
           readonly confidence?: 'low' | 'medium' | 'high';
         };
         readonly noRecommendation?: string;
+        readonly deadline?: string;
         readonly context?: string;
         readonly artifacts?: ReadonlyArray<{
           readonly type: 'archon_artifact';
@@ -3922,6 +4965,15 @@ declare module 'archon:script' {
         readonly askedIn?: {
           readonly runId: string;
           readonly workflow: string;
+        };
+        readonly claim?: {
+          readonly by: {
+            readonly declared: string;
+          } | {
+            readonly userId: string;
+          } | null;
+          readonly byProof: 'token' | 'declared' | null;
+          readonly leaseEnds: string;
         };
       } | {
         readonly kind: 'usage_limit';
@@ -3960,6 +5012,18 @@ declare module 'archon:script' {
         };
         readonly resetAt: string;
         readonly provider?: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
       } | {
         readonly kind: 'stalled';
         readonly ref: string;
@@ -4079,6 +5143,48 @@ declare module 'archon:script' {
           readonly requestId: string;
           readonly hostId: string;
         };
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
+      } | {
+        readonly kind: 'stopping';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly run: {
+          readonly id: string;
+          readonly workflow: string;
+          readonly parentRunId: string | null;
+          readonly fanOut: {
+            readonly parentRunId: string;
+            readonly nodeId: string;
+            readonly index: number;
+          } | null;
+          readonly context: {
+            readonly artifactsDir: string | null;
+            readonly transcript: string | null;
+            readonly workingPath: string | null;
+            readonly branch: string | null;
+          };
+        };
+        readonly stopRequested: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | {
         readonly kind: 'overdue_wait';
         readonly ref: string;
@@ -4145,23 +5251,117 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
-          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+          readonly reason: string;
           readonly refusedAt: string;
           readonly fileSetting?: {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
+          };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
+          };
+          readonly problem?: string;
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly retryable?: boolean;
+        }>;
+        readonly handOffIncomplete?: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
+        readonly refusedStarts?: ReadonlyArray<{
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly hostId: string | null;
+          readonly workflow: string | null;
+          readonly itemKey: string | null;
+          readonly reason: string;
+          readonly limit?: {
+            readonly name: string;
+            readonly starts: number;
+            readonly granted: number;
+            readonly used: number;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly receiptId?: string;
+          };
+          readonly fileSetting?: {
+            readonly setting: string;
+            readonly path: string;
+            readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
+          };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
           };
           readonly binding?: {
             readonly file: string;
             readonly reason: string;
             readonly fix: string;
           };
-        }>;
-        readonly handOffIncomplete?: ReadonlyArray<{
-          readonly file: string;
-          readonly reason: string;
-          readonly fix: string;
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
+          };
+          readonly problem?: string;
+          readonly inputs?: ReadonlyArray<string>;
+          readonly reasonText: string;
+          readonly causedBy?: {
+            readonly runId: string;
+            readonly workflow: string;
+          };
+          readonly restartOf?: string;
+          readonly retryable: boolean;
         }>;
         readonly cause?: string;
         readonly failed?: {
@@ -4170,7 +5370,7 @@ declare module 'archon:script' {
           readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
-        readonly checkout: string | null;
+        readonly restartable?: true;
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -4198,7 +5398,13 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeAfterFix?: true;
         };
-        readonly checkout: string | null;
+        readonly timer?: {
+          readonly sourceInstanceId: string;
+          readonly bindingId: string;
+          readonly count: number;
+          readonly firstFailedAt: string;
+          readonly lastFailedAt: string;
+        };
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
       } | {
@@ -4224,7 +5430,7 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly hostId: string | null;
           readonly workflow: string | null;
-          readonly itemKey: string;
+          readonly itemKey: string | null;
           readonly reason: string;
           readonly limit?: {
             readonly name: string;
@@ -4239,6 +5445,7 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
           };
           readonly checkoutHeld?: {
             readonly runId: string;
@@ -4260,8 +5467,29 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'readd_label';
             readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly fault?: {
+            readonly kind: 'input';
+            readonly input: string;
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'item';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'wake';
+            readonly field: string;
+            readonly problem: 'missing' | 'unusable';
+          } | {
+            readonly kind: 'checkout';
+          } | {
+            readonly kind: 'unnamed';
           };
           readonly problem?: string;
+          readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
@@ -4269,6 +5497,12 @@ declare module 'archon:script' {
           };
           readonly restartOf?: string;
           readonly retryable: boolean;
+        };
+        readonly messages?: {
+          readonly source: string;
+          readonly count: number;
+          readonly firstReceivedAt: string;
+          readonly lastReceivedAt: string;
         };
       } | {
         readonly kind: 'preparation_lost';
@@ -4295,6 +5529,7 @@ declare module 'archon:script' {
           readonly workflow: string | null;
           readonly itemKey: string | null;
           readonly ownerId: string;
+          readonly unread?: string;
         };
       } | {
         readonly kind: 'unreadable_start';
@@ -4320,6 +5555,156 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+        readonly drainFailed?: {
+          readonly cause: string;
+          readonly failedAt: string;
+        };
+      } | {
+        readonly kind: 'undrained_start';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly start: {
+          readonly requestId: string;
+          readonly resource: string;
+          readonly hostId: string;
+          readonly blockerRunId: string | null;
+        };
+      } | {
+        readonly kind: 'unmet_hold';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly hold: {
+          readonly id: string;
+          readonly target: {
+            readonly scope: 'install';
+          } | {
+            readonly scope: 'project';
+            readonly projectKey: string;
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'item';
+            readonly item: {
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+            };
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'run';
+            readonly runId: string;
+          };
+          readonly setBy: string;
+          readonly setAt: string;
+          readonly reason: string | null;
+          readonly setId: string | null;
+        };
+        readonly until: {
+          readonly kind: 'item_landed';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+        } | {
+          readonly kind: 'pull_request_merged';
+          readonly pullRequest: string;
+        };
+        readonly cause: {
+          readonly kind: 'item_ended';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+        } | {
+          readonly kind: 'pull_request_closed';
+        } | {
+          readonly kind: 'pull_request_unreadable';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          } | null;
+        } | {
+          readonly kind: 'waits_on_each_other';
+        };
+        readonly why: string;
+      } | {
+        readonly kind: 'drain_failed';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly host: {
+          readonly hostId: string;
+          readonly cause: string | null;
+          readonly failedAt: string | null;
+        };
+        readonly starts: ReadonlyArray<{
+          readonly kind: 'trigger';
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string | null;
+          readonly reason: string | null;
+        } | {
+          readonly kind: 'queued';
+          readonly requestId: string;
+          readonly resource: string;
+        } | {
+          readonly kind: 'damaged_receipt';
+          readonly document: string;
+        }>;
+        readonly drainWith: string;
       } | {
         readonly kind: 'usage_limited_start';
         readonly ref: string;
@@ -4345,6 +5730,18 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly provider: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
         readonly resetAt: string;
         readonly heldBy: string;
       } | {
@@ -4374,6 +5771,25 @@ declare module 'archon:script' {
             readonly name: string;
           } | null;
         }>;
+        readonly rules: ReadonlyArray<{
+          readonly sourceInstanceId: string;
+          readonly bindingId: string;
+          readonly file: string;
+        }>;
+        readonly starts: ReadonlyArray<{
+          readonly kind: 'trigger';
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string | null;
+          readonly reason: string | null;
+        } | {
+          readonly kind: 'queued';
+          readonly requestId: string;
+          readonly resource: string;
+        } | {
+          readonly kind: 'damaged_receipt';
+          readonly document: string;
+        }>;
         readonly lastPass: string | null;
         readonly wakeWith: ReadonlyArray<string>;
       } | {
@@ -4399,6 +5815,85 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+      } | {
+        readonly kind: 'overdue_clock';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly rules: ReadonlyArray<{
+          readonly bindingId: string;
+          readonly sourceInstanceId: string;
+          readonly file: string;
+          readonly workflow: string;
+          readonly hostId: string;
+          readonly scheduledFor: string;
+          readonly timeZone: string;
+        }>;
+        readonly watched: boolean;
+        readonly startWith: ReadonlyArray<string>;
+      } | {
+        readonly kind: 'event_sources';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly files: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
+      } | {
+        readonly kind: 'container_leaked';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly leakedBy: {
+          readonly runId: string;
+          readonly workflow: string;
+        } | null;
+        readonly container: {
+          readonly envId: string;
+          readonly name: string | null;
+        };
+        readonly error: string;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -4408,12 +5903,12 @@ declare module 'archon:script' {
         readonly at: string;
         readonly via: string | null;
         readonly answer: {
+          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | {
           readonly decision: string;
           readonly text: string;
         } | {
-          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | null;
         readonly by: {
@@ -4421,6 +5916,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4445,6 +5941,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4457,6 +5954,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -4471,13 +5969,14 @@ declare module 'archon:script' {
         readonly via: string | null;
         readonly ref: string;
         readonly question: string;
+        readonly name?: string;
         readonly answer: {
+          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | {
           readonly decision: string;
           readonly text: string;
         } | {
-          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | null;
         readonly chosen: {
@@ -4490,6 +5989,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4521,6 +6021,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4533,6 +6034,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -4577,6 +6079,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4602,6 +6105,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4746,6 +6250,7 @@ declare module 'archon:script' {
     } | {
       readonly userId: string;
     } | null;
+    readonly byProof: 'token' | 'declared' | null;
     readonly fromRun: {
       readonly runId: string;
       readonly nodePath: string;
@@ -4758,6 +6263,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -4842,6 +6348,8 @@ declare module 'archon:script' {
    * A `with:` binding or workflow input by its declared name, as text; empty when nothing
    * bound it. Pass the name as a string literal: the load-time check that every input a
    * script reads is provided sees only `input('<name>')` written out in the node's own script.
+   * It reads the file the engine lists in `ARCHON_ENV_FILES`, so the value is whole at every
+   * size, also when it is too large for the environment.
    */
   export function input(name: string): string;
   /** This run's id. */
@@ -4861,8 +6369,9 @@ declare module 'archon:script' {
    */
   export function refuse(reason: string): void;
   /**
-   * The host CLI gave no usable answer: it could not be started, or it exited without the
-   * JSON its command prints. After a write, the write may or may not have happened.
+   * The host CLI did not do what was asked: it refused, it failed, or it gave no usable answer.
+   * When it refused a write, such as a state value that is too large or a name that is not
+   * allowed, nothing was written. When it failed or gave no answer, the write may have happened.
    */
   export class HostCommandError extends Error {
       /** The command without its arguments, such as `forge pr.view` or `state put`. */
@@ -4886,7 +6395,8 @@ declare module 'archon:script' {
    * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
    * is set for a write and says whether it was refused, applied but unverified, or left
    * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
-   * a `rate_limited` limit ends, when the forge reported it.
+   * a `rate_limited` limit ends, when the forge reported it. The message ends with the
+   * operator's next step when the host gives one, as it does for a missing credential.
    */
   export class ForgeError extends Error {
       readonly op: keyof ForgeOperations;
@@ -4935,11 +6445,32 @@ declare module 'archon:script' {
       /** Refuse the write unless this run holds the document's live lease. */
       readonly held?: boolean;
   }
-  /** The project's state documents (`archon state`), written as this run and node. */
+  export interface StateScopeOptions {
+      /** Address the install's documents, shared across projects, instead of the project's. */
+      readonly install?: boolean;
+  }
+  /**
+   * The project's state documents (`archon state`), written as this run and node. `update`,
+   * `get` and `put` address the install's documents instead with `{ install: true }`.
+   */
   export const state: {
-      get(name: string): StateDocument;
+      /**
+       * Change a document: `change` gets its current value, null when the document does not exist
+       * or was deleted, and returns the next one, never null. Returns the revision written. Runs
+       * that change one document at once all take effect: when another write lands first, `change`
+       * runs again on the new value. So it must not act outside, such as a forge call, a message
+       * or a file.
+       *
+       * `change` is synchronous; when it throws, nothing is written and the error passes through.
+       * `T` is the caller's claim about the stored value, which is not checked. Throws after a
+       * bounded number of tries, with nothing written, and {@link HostCommandError} when the host
+       * refuses the write, with nothing written, or when it fails or gives no answer, in which
+       * case the change may have been written.
+       */
+      update<T>(name: string, change: (current: T | null) => T, options?: StateScopeOptions): StateRevision;
+      get(name: string, options?: StateScopeOptions): StateDocument;
       /** Replace the document. `ifRevision` is required: 0 creates it. */
-      put(name: string, value: unknown, options: StateWriteOptions & {
+      put(name: string, value: unknown, options: StateWriteOptions & StateScopeOptions & {
           readonly ifRevision: number;
       }): StateWrite;
       /** Apply `set`, `remove` and `append` operations; without `ifRevision`, to the latest revision. */
@@ -5111,18 +6642,27 @@ declare module 'archon:script' {
        * takes them.
        */
       readonly model?: readonly string[];
+      /** Give the item these starts are on priority (`--priority`); refused without an item. */
+      readonly priority?: boolean;
   }
-  /** A fire's receipt and the admission its binding's request got; null when it got none. */
+  /**
+   * A fire's receipt and the admission its binding's request got; null when it got none. In a dry
+   * run nothing starts: `disposition` is null and `receiptId` names no receipt.
+   */
   export interface TriggerFired {
       readonly receiptId: string;
       readonly disposition: StartDisposition | null;
   }
   export const trigger: {
       /**
-       * Fire a trigger binding (`archon trigger fire`): `binding` is the binding's config
-       * file, `inputs` its event inputs. The run starts under the binding's resource,
-       * capacity and overlap policy, and records this run and node as its source.
+       * Fire a trigger binding (`archon trigger fire`). `{ rule: 'sweep' }` names a rule of this
+       * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
+       * project; a string is the path of a binding file no pack registered. `inputs` are its event
+       * inputs. The run starts under the binding's resource, capacity and overlap policy, and
+       * records this run and node as its source.
        */
-      fire(binding: string, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
+      fire(binding: string | {
+          readonly rule: string;
+      }, inputs?: Readonly<Record<string, unknown>>, options?: TriggerFireOptions): TriggerFired;
   };
 }

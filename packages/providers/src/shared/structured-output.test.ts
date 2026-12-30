@@ -86,8 +86,8 @@ After careful evaluation, here is the JSON:
     expect(tryParseStructuredOutput("{'verdict':'ok'}")).toEqual({ verdict: 'ok' });
   });
 
-  test('tier 3 repairs a max_tokens-truncated tail', () => {
-    // Response cut mid-object by a token cap — jsonrepair closes the structure.
+  test('tier 3 closes an unterminated object', () => {
+    // A reply that stopped at max_tokens is refused by the engine whatever this returns.
     expect(tryParseStructuredOutput('{"summary":"done","items":["a","b"')).toEqual({
       summary: 'done',
       items: ['a', 'b'],

@@ -6,8 +6,7 @@ import { join, sep, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { Codebase } from '../types';
-import { quoteCommandArg } from '../utils/command-args';
-import { getArchonWorkspacesPath } from '@archon/paths';
+import { moveProjectRemedy } from '../utils/codebase-path';
 
 const mockQuery = createMockQuery();
 let transactionOpen = false;
@@ -41,10 +40,8 @@ mock.module('./connection', () => ({
 
 import {
   createCodebase,
-  removeUnregisteredCheckout,
+  withRegistrationLock,
   getCodebase,
-  updateCodebaseCommands,
-  getCodebaseCommands,
   findCodebaseByRepoUrl,
   findCodebaseByDefaultCwd,
   findCodebaseByPathPrefix,
@@ -52,11 +49,10 @@ import {
   renameCodebase,
   deleteCodebase,
   CodebaseNotFoundError,
-  CodebaseStorageIdentityChangeError,
   InvalidCodebaseDefaultCwdError,
-  listCodebases,
   listCodebaseRegistrations,
 } from './codebases';
+import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 
 describe('codebases', () => {
   beforeEach(() => {
@@ -70,6 +66,7 @@ describe('codebases', () => {
     name: 'test-project',
     repository_url: 'https://github.com/user/repo',
     default_cwd: '/workspace/test-project',
+    storage_key: null,
     default_branch: 'main',
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -89,27 +86,29 @@ describe('codebases', () => {
         ).rejects.toBeInstanceOf(InvalidCodebaseDefaultCwdError);
         await expect(
           updateCodebase({ id: 'id', name: 'project' }, { default_cwd: path })
-        ).rejects.toThrow('/register-project ' + quoteCommandArg('project') + ' <absolute-path>');
+        ).rejects.toThrow(moveProjectRemedy('project'));
         expect(mockQuery).not.toHaveBeenCalled();
       });
     }
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByRepoUrl('url'),
+      () => findCodebaseByRepoUrl('https://github.com/user/repo'),
       () => findCodebaseByDefaultCwd('projects/repo'),
-      () => listCodebases(),
     ];
     for (const [index, read] of readers.entries()) {
       test(`reader ${index} rejects legacy values without guessing`, async () => {
         mockQuery.mockResolvedValueOnce(
           createQueryResult([
-            { ...mockCodebase, name: 'Client "Ops"', default_cwd: 'projects/repo' },
+            {
+              ...mockCodebase,
+              name: 'Client "Ops"',
+              default_cwd: 'projects/repo',
+              storage_key: null,
+            },
           ])
         );
-        await expect(read()).rejects.toThrow(
-          '/register-project ' + quoteCommandArg('Client "Ops"') + ' <absolute-path>'
-        );
+        await expect(read()).rejects.toThrow(moveProjectRemedy('Client "Ops"'));
       });
     }
 
@@ -158,8 +157,8 @@ describe('codebases', () => {
 
       expect(result).toEqual(codebaseWithoutOptional);
       expect(mockQuery).toHaveBeenCalledWith(
-        'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['test-project', null, '/workspace/test-project', null, null, 'repo']
+        'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind, storage_key) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+        ['test-project', null, '/workspace/test-project', null, null, 'repo', '_local/test-project']
       );
     });
   });
@@ -190,7 +189,7 @@ describe('codebases', () => {
         await rm(detached, { recursive: true });
       });
 
-      await removeUnregisteredCheckout(checkout, remove);
+      await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
 
       expect(registrationLock?.[0]).toContain('pg_advisory_xact_lock');
       expect(mockQuery.mock.calls[0]).toEqual(registrationLock);
@@ -209,7 +208,7 @@ describe('codebases', () => {
       await rm(detached, { recursive: true });
     });
 
-    await removeUnregisteredCheckout(checkout, remove);
+    await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
 
     expect(remove).toHaveBeenCalledTimes(1);
     await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -224,7 +223,9 @@ describe('codebases', () => {
       await rm(detached, { recursive: true });
     });
 
-    await expect(removeUnregisteredCheckout(checkout, remove)).rejects.toBe(transactionFailure);
+    await expect(
+      removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove)
+    ).rejects.toBe(transactionFailure);
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(await readdir(root)).toEqual([]);
@@ -237,9 +238,13 @@ describe('codebases', () => {
     transactionFailure = new Error('commit failed');
     const removeFailure = new Error('rm failed');
 
-    const failure = await removeUnregisteredCheckout(checkout, async () => {
-      throw removeFailure;
-    }).catch((error: unknown) => error);
+    const failure = await removeCheckoutUnlessRegistered(
+      { withRegistrationLock },
+      checkout,
+      async () => {
+        throw removeFailure;
+      }
+    ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(AggregateError);
     expect((failure as AggregateError).errors).toEqual([transactionFailure, removeFailure]);
@@ -328,88 +333,6 @@ describe('codebases', () => {
     });
   });
 
-  describe('updateCodebaseCommands', () => {
-    test('serializes commands to JSON', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      const commands = {
-        plan: { path: '.claude/commands/plan.md', description: 'Plan feature' },
-        execute: { path: '.claude/commands/execute.md', description: 'Execute plan' },
-      };
-
-      await updateCodebaseCommands('codebase-123', commands);
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_codebases SET commands = $1, updated_at = NOW() WHERE id = $2',
-        [JSON.stringify(commands), 'codebase-123']
-      );
-    });
-  });
-
-  describe('getCodebaseCommands', () => {
-    test('deserializes commands from JSON', async () => {
-      const commands = {
-        plan: { path: '.claude/commands/plan.md', description: 'Plan feature' },
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-
-      expect(result).toEqual(commands);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT commands FROM remote_agent_codebases WHERE id = $1',
-        ['codebase-123']
-      );
-    });
-
-    test('returns empty object for non-existent codebase', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await getCodebaseCommands('non-existent');
-
-      expect(result).toEqual({});
-    });
-
-    test('returns empty object when commands is null', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: null }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-
-      expect(result).toEqual({});
-    });
-
-    test('returns mutable object even when source is frozen (SQLite behavior)', async () => {
-      const frozenCommands = Object.freeze({
-        plan: { path: '.archon/commands/plan.md', description: 'Plan feature' },
-      });
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: frozenCommands }]));
-
-      const commands = await getCodebaseCommands('codebase-123');
-
-      // Must not throw - result should be a mutable copy
-      commands['new-command'] = { path: 'test.md', description: 'Test' };
-      expect(commands['new-command']).toEqual({ path: 'test.md', description: 'Test' });
-      // Original frozen object should be unchanged
-      expect(frozenCommands).not.toHaveProperty('new-command');
-    });
-
-    test('throws on corrupt JSON string (SQLite TEXT column)', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: '{not valid json' }]));
-
-      await expect(getCodebaseCommands('codebase-123')).rejects.toThrow(
-        /Corrupt commands JSON for codebase codebase-123/
-      );
-    });
-
-    test('parses valid JSON string from SQLite TEXT column', async () => {
-      const commands = { plan: { path: 'plan.md', description: 'Plan' } };
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: JSON.stringify(commands) }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-      expect(result).toEqual(commands);
-    });
-  });
-
   describe('findCodebaseByRepoUrl', () => {
     test('finds matching codebase', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([mockCodebase]));
@@ -417,16 +340,10 @@ describe('codebases', () => {
       const result = await findCodebaseByRepoUrl('https://github.com/user/repo');
 
       expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_codebases WHERE repository_url = $1',
-        ['https://github.com/user/repo']
-      );
     });
 
     test('returns null when not found', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       const result = await findCodebaseByRepoUrl('https://github.com/other/repo');
 
@@ -524,101 +441,39 @@ describe('codebases', () => {
   });
 
   describe('renameCodebase', () => {
-    // A remote-derived name that parseOwnerRepo rejects resolves storage from the
-    // checkout basename, exactly like a bare name does — so this rename is safe.
-    const adoCodebase: Codebase = {
-      ...mockCodebase,
-      name: '_git/QUIBIQ%20EDI%20Service',
-      default_cwd: '/home/user/code/qes',
-    };
-
-    test('renames when the storage location stays the same', async () => {
+    test('names and records the identity in one statement, after the identity lock', async () => {
       mockQuery
-        .mockResolvedValueOnce(createQueryResult([adoCodebase]))
         .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([{ name: 'other' }]))
+        .mockResolvedValueOnce(createQueryResult([mockCodebase]))
         .mockResolvedValueOnce(createQueryResult([], 1))
-        .mockResolvedValueOnce(createQueryResult([{ ...adoCodebase, name: 'qes' }]));
+        .mockResolvedValueOnce(createQueryResult([{ ...mockCodebase, name: 'user/repo' }]));
 
-      const renamed = await renameCodebase(adoCodebase.id, 'qes');
+      expect((await renameCodebase(mockCodebase.id, 'user/repo')).project.name).toBe('user/repo');
 
-      expect(renamed.name).toBe('qes');
-      // The PostgreSQL identity lock is taken before the duplicate check reads names.
-      expect(mockQuery.mock.calls[1]?.[0]).toBe(
-        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))'
-      );
-      expect(mockQuery.mock.calls[2]).toEqual([
-        'SELECT name FROM remote_agent_codebases WHERE id <> $1',
-        [adoCodebase.id],
+      expect(mockQuery.mock.calls.slice(0, 3)).toEqual([
+        ['SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [expect.any(String)]],
+        ['SELECT * FROM remote_agent_codebases'],
+        [
+          'UPDATE remote_agent_codebases SET name = $1, repository_url = $2, storage_key = COALESCE(storage_key, $3), updated_at = NOW() WHERE id = $4',
+          ['user/repo', mockCodebase.repository_url, '_local/test-project', mockCodebase.id],
+        ],
       ]);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_codebases SET name = $1, updated_at = NOW() WHERE id = $2',
-        ['qes', adoCodebase.id]
-      );
     });
 
-    test('returns the codebase unchanged when the name is the same', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockCodebase]));
+    test('writes nothing when the name is the same', async () => {
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([]))
+        .mockResolvedValueOnce(createQueryResult([mockCodebase]))
+        .mockResolvedValueOnce(createQueryResult([mockCodebase]));
 
-      expect(await renameCodebase(mockCodebase.id, mockCodebase.name)).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect((await renameCodebase(mockCodebase.id, mockCodebase.name)).project).toEqual(
+        mockCodebase
+      );
+      expect(mockQuery.mock.calls.some(([sql]) => String(sql).startsWith('UPDATE'))).toBe(false);
     });
 
     test('throws CodebaseNotFoundError for an unknown id', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
       await expect(renameCodebase('missing', 'qes')).rejects.toBeInstanceOf(CodebaseNotFoundError);
-    });
-
-    test('throws CodebaseNotFoundError when the codebase disappears before the update', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([adoCodebase]))
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([], 0));
-
-      await expect(renameCodebase(adoCodebase.id, 'qes')).rejects.toBeInstanceOf(
-        CodebaseNotFoundError
-      );
-    });
-
-    test('rejects a rename that would move the repo storage location', async () => {
-      const github = { ...mockCodebase, name: 'user/repo' };
-      mockQuery.mockResolvedValueOnce(createQueryResult([github]));
-
-      const error = await renameCodebase(github.id, 'repo').catch(e => e);
-
-      expect(error).toBeInstanceOf(CodebaseStorageIdentityChangeError);
-      expect(error.message).toContain(join('user', 'repo'));
-      expect(error.message).toContain(join('_local', 'test-project'));
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-    });
-
-    test('rejects a rename that would move worktrees even when storage stays put', async () => {
-      // A clone lives under the workspaces tree; with an unparseable name its
-      // worktree base comes from that path, while storage falls back to
-      // `_local/<basename>`. Renaming to that fallback keeps storage but
-      // would move worktrees.
-      const clone: Codebase = {
-        ...adoCodebase,
-        default_cwd: join(getArchonWorkspacesPath(), '_git', 'qes', 'source'),
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([clone]));
-
-      const error = await renameCodebase(clone.id, '_local/source').catch(e => e);
-
-      expect(error).toBeInstanceOf(CodebaseStorageIdentityChangeError);
-      expect(error.message).toContain(join('_git', 'qes', 'worktrees'));
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-    });
-
-    test('rejects a rename that would move the folder storage location', async () => {
-      const folder: Codebase = { ...mockCodebase, kind: 'folder', name: 'Client Ops' };
-      mockQuery.mockResolvedValueOnce(createQueryResult([folder]));
-
-      await expect(renameCodebase(folder.id, 'Other Ops')).rejects.toBeInstanceOf(
-        CodebaseStorageIdentityChangeError
-      );
     });
   });
 

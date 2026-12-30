@@ -7,7 +7,6 @@
  */
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -65,7 +64,7 @@ async function writePackWorkflow(
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {
-  const result = await discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false });
+  const result = await discoverWorkflows(cwd, { loadDefaults: false });
   const wf = result.workflows.find(w => w.workflow.name === name);
   if (!wf) throw new Error(`workflow ${name} not found: ${JSON.stringify(result.errors)}`);
   return wf.workflow;
@@ -76,16 +75,27 @@ function nodeOutput(store: InMemoryStore, step: string): string {
   return String(event?.data?.node_output).trim();
 }
 
-/** Deps whose AI provider records each prompt and whose project env sets `env`. */
+/** Deps whose AI provider records each prompt and its env, and whose project env sets `env`. */
 function recordingDeps(
   store: IWorkflowStore,
   env: Record<string, string> = {}
-): { deps: WorkflowDeps; prompts: string[] } {
+): {
+  deps: WorkflowDeps;
+  prompts: string[];
+  providerEnvs: Record<string, string | undefined>[];
+} {
   const prompts: string[] = [];
+  const providerEnvs: Record<string, string | undefined>[] = [];
   const provider = {
     ...makeProvider(),
-    sendQuery: mock(function* (prompt: string) {
+    sendQuery: mock(function* (
+      prompt: string,
+      _cwd: string,
+      _resume: string | undefined,
+      options?: { env?: Record<string, string | undefined> }
+    ) {
       prompts.push(prompt);
+      providerEnvs.push(options?.env ?? {});
       yield { type: 'agent_message_chunk', text: 'ai-output' };
       yield { type: 'result', sessionId: 'sess', cost: 0.01, tokens: { input: 7, output: 3 } };
     }),
@@ -102,6 +112,7 @@ function recordingDeps(
       ),
     },
     prompts,
+    providerEnvs,
   };
 }
 
@@ -157,7 +168,6 @@ nodes:
     const { workflows } = await discoverWorkflowsWithConfig(
       cwd,
       deps.loadConfig,
-      providerRegistry,
       preparedSource.roots
     );
     const host = workflows.find(w => w.workflow.name === 'host')?.workflow;
@@ -284,7 +294,6 @@ nodes:
       'name: host\ndescription: d\nnodes:\n  - id: blk\n    include: beta-block\n    with: { doc: ["$PACK_DIR/.shared/doc.md"] }\n'
     );
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.find(w => w.workflow.name === 'host')).toBeUndefined();
@@ -293,13 +302,63 @@ nodes:
     );
   });
 
+  it("names the node's own pack in ARCHON_NODE_EXECUTION, and none outside a pack", async () => {
+    const show = (id: string): string =>
+      `  - id: ${id}\n    runtime: bun\n    script: console.log(JSON.parse(process.env.ARCHON_NODE_EXECUTION).pack?.key ?? 'none')\n`;
+    await writePackWorkflow(
+      'beta',
+      'beta-block',
+      `name: beta-block
+description: d
+nodes:
+  - id: rounds
+    loop_group:
+      max_iterations: 2
+      until_bash: test -f second || { touch second; false; }
+      nodes:
+${show('body').replace(/^/gm, '      ').trimEnd()}
+`
+    );
+    await writeFile(
+      join(cwd, '.archon', 'workflows', 'flat-block.yaml'),
+      `name: flat-block\ndescription: d\nnodes:\n${show('own')}`
+    );
+    await writePackWorkflow(
+      'alpha',
+      'host',
+      `name: host\ndescription: d\nnodes:\n${show('own')}  - id: ask\n    prompt: hi\n  - id: blk\n    include: beta-block\n  - id: flat\n    include: flat-block\n`
+    );
+
+    const store = new InMemoryStore();
+    const { deps, providerEnvs } = recordingDeps(store);
+    const result = await executeWorkflow(
+      deps,
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('host'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    expect(result.success).toBe(true);
+    expect(nodeOutput(store, 'own')).toBe('alpha');
+    expect(nodeOutput(store, 'flat__own')).toBe('none');
+    const rounds = store.events.filter(
+      e => e.event_type === 'node_completed' && e.step_name === 'blk__rounds.body'
+    );
+    expect(rounds.map(e => String(e.data?.node_output).trim())).toEqual(['beta', 'beta']);
+    expect(providerEnvs.map(env => JSON.parse(env.ARCHON_NODE_EXECUTION ?? '{}').pack)).toEqual([
+      { key: 'alpha' },
+    ]);
+  });
+
   it('fails the load of a workflow that is not in a pack, naming the node', async () => {
     await writeFile(
       join(cwd, '.archon', 'workflows', 'flat.yaml'),
       'name: flat\ndescription: flat\nnodes:\n  - id: reader\n    bash: cat "$PACK_DIR/x"\n'
     );
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.find(w => w.workflow.name === 'flat')).toBeUndefined();

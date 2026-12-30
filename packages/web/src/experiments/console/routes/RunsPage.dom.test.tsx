@@ -9,6 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
 import { toRun } from '../primitives/run';
+import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -205,6 +206,58 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   }
 });
 
+test('Retry reads a failed runs feed again, and the error stays until a read succeeds', async () => {
+  let healthy = false;
+  const restore = serveRunsFeed(async () =>
+    healthy
+      ? Response.json({
+          runs: [
+            {
+              id: 'recovered-run',
+              workflow_name: 'implement',
+              codebase_id: null,
+              status: 'running',
+              started_at: '2026-10-12T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+          counts: {
+            all: 1,
+            running: 1,
+            paused: 0,
+            failed: 0,
+            cancelled: 0,
+            completed: 0,
+            pending: 0,
+          },
+        })
+      : new Response('', { status: 500 })
+  );
+  const alert = (root: HTMLElement): HTMLElement | null =>
+    root.querySelector<HTMLElement>('[role="alert"]');
+  const retry = (root: HTMLElement): HTMLElement | undefined =>
+    [...(alert(root)?.querySelectorAll<HTMLElement>('button') ?? [])].find(
+      button => button.textContent === 'Retry'
+    );
+  try {
+    const root = await mountBeforeFeed();
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    await press(retry(root));
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    healthy = true;
+    await press(retry(root));
+    await settle();
+    expect(root.textContent).not.toContain('Could not load runs.');
+    expect(root.querySelector('[data-run-id="recovered-run"]')).not.toBeNull();
+  } finally {
+    restore();
+  }
+});
+
 test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
   set(K.railAttention, {
     runs: [],
@@ -340,5 +393,100 @@ test.each(['all', 'web'])(
     expect(
       [...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)
     ).toContainEqual(expect.stringContaining('approve'));
+  }
+);
+
+const waitingRun: Parameters<typeof toRun>[0] = {
+  id: 'run-1',
+  workflow_name: 'stage-build',
+  codebase_id: null,
+  status: 'paused',
+  started_at: '2026-12-01T00:00:00.000Z',
+  attention: {
+    kind: 'attention',
+    runId: 'run-1',
+    nodeId: 'ship',
+    message: 'Ship it?',
+    occurrence: 'g1',
+    ref: 'run-1:g1',
+    form: 'approval',
+    options: [{ id: 'approve' }, { id: 'reject' }],
+  },
+};
+const ownerGone = {
+  runId: 'run-1',
+  workflow: 'stage-build',
+  label: 'Owner gone',
+  reason: 'The process that ran it is gone.',
+  command: null,
+  resumable: true,
+};
+
+test.each([
+  ['Cards', 'Running', 'running', [ownerGone]],
+  ['Rows', 'Running', 'running', [ownerGone]],
+  ['Cards', 'Paused', 'paused', []],
+] as const)(
+  'in %s on the %s tab, what an abandon left behind stays on the page after the run leaves the active runs',
+  async (view, tab, status, stuck) => {
+    const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
+    const counts = {
+      all: 1,
+      running: 0,
+      paused: 0,
+      failed: 0,
+      cancelled: 0,
+      completed: 0,
+      pending: 0,
+    };
+    set(K.runs('all'), { runs: [toRun({ ...waitingRun, status })], total: 1, counts });
+    set(K.railAttention, { runs: [], stuck, entries: [], asks: [], degraded: [] });
+    const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+    globalThis.confirm = () => true;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL): Promise<Response> => {
+        const path = String(input);
+        if (path === '/api/run/abandon')
+          return Response.json(abandonAnswer({ cascadeFailures: 2, cleanupWarnings: [warning] }));
+        if (path === '/api/workflows/runs/run-1') return Response.json(detailFixture);
+        if (path.startsWith('/api/runs/attention'))
+          return Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} });
+        if (path.startsWith('/api/dashboard/runs')) {
+          const run = {
+            ...waitingRun,
+            attention: null,
+            status: 'cancelled',
+            completed_at: new Date().toISOString(),
+          };
+          return Response.json({ runs: [run], total: 1, counts });
+        }
+        throw new Error(`Unexpected request ${path}`);
+      },
+      { preconnect: original.fetch.preconnect }
+    );
+    try {
+      const mounted = await mountTree(
+        <MemoryRouter>
+          <RunsPage />
+        </MemoryRouter>
+      );
+      unmount = mounted.unmount;
+      const root = mounted.container;
+      const button = (label: string): Element | undefined =>
+        [...root.querySelectorAll('button')].find(each => each.textContent?.startsWith(label));
+      await press(segment(root, view));
+      await press(button(tab));
+      await press(button('Abandon'));
+      await settle();
+      await settle();
+      expect(button('Abandon')).toBeUndefined();
+      expect(root.textContent).toContain('2 sub-run(s) could not be stopped');
+      expect(root.textContent).toContain(warning);
+      await press(button('Dismiss'));
+      expect(root.textContent).not.toContain(warning);
+    } finally {
+      globalThis.fetch = original.fetch;
+      globalThis.confirm = original.confirm;
+    }
   }
 );

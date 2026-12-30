@@ -1,15 +1,17 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
- * continuations no waker resumes. A stall's card shows its open calls and the run page's
+ * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
+ * waits for a waker while none passes. A stall's card shows its open calls and the run page's
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
  * item's and a failed run's card also link the run and offer the steps their text names as
- * buttons: a stopped item's restart, and a failed run's resume, restart and abandon. A refused
- * restart's card offers that restart again as a button.
+ * buttons: a stopped item's restart, with resume first when the run's error says to fix and
+ * resume it, and a failed run's resume, restart and abandon. A refused restart's card offers
+ * that restart again as a button.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
+import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
 import { useNow } from '../lib/use-now';
@@ -37,9 +39,15 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
+  undrained_start: 'Undrained start',
+  unmet_hold: 'Wait needs someone',
+  drain_failed: 'Drain failed',
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  overdue_clock: 'Clock time not started',
+  event_sources: 'Event sources',
+  container_leaked: 'Container left behind',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */
@@ -103,14 +111,14 @@ function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   );
 }
 
-/** A stopped item's text, then its run's restart when the text offers one. */
+/** A stopped item's text, then the resume and restart buttons in the order the text names them. */
 function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
   return (
     <>
       <TextLines lines={entry.lines} />
       {entry.restartable ? (
         <div className="mt-2">
-          <StoppedRunActions run={entry.stoppedIn} />
+          <StoppedRunActions run={entry.stoppedIn} resumeAfterFix={entry.resumeAfterFix} />
         </div>
       ) : null}
     </>
@@ -147,6 +155,13 @@ function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
   }
 }
 
+/** What a card calls its entry, with how often a timer that failed more than once did. */
+function kindLabel(entry: AttentionEntry): string {
+  const label = KIND_LABELS[entry.kind];
+  const count = entry.kind === 'run_failed' ? (entry.timer?.count ?? 1) : 1;
+  return count === 1 ? label : `${label} ${String(count)} times`;
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
@@ -173,7 +188,7 @@ function EntryCard({
       <div className="py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {KIND_LABELS[entry.kind]}
+            {kindLabel(entry)}
           </span>
           {run === undefined ? null : (
             <>
@@ -230,17 +245,26 @@ function cardKey(entry: AttentionEntry): string {
     : entry.ref;
 }
 
+/** An entry's card, as its actions' results name it. */
+export function entryCard(entry: AttentionEntry): ActedCard {
+  return { key: cardKey(entry), item: entry.item, projectName: entry.project?.name ?? null };
+}
+
 export function AttentionEntryList({
   entries,
   showProject,
+  keep,
 }: {
   entries: readonly AttentionEntry[];
   showProject: boolean;
+  keep: KeepResult;
 }): ReactElement {
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
+        <CardResults key={cardKey(entry)} card={entryCard(entry)} keep={keep}>
+          <EntryCard entry={entry} showProject={showProject} />
+        </CardResults>
       ))}
     </>
   );

@@ -419,5 +419,81 @@ export function registerDialectTests() {
     test('rowLock is empty because SQLite has no row locks', () => {
       expect(sqliteDialect.rowLock('w')).toBe('');
     });
+
+    describe('jsonMerge()', () => {
+      async function runMerge(
+        stored: string | null,
+        patch: Record<string, unknown>,
+        column = 'metadata'
+      ): Promise<Record<string, unknown>> {
+        const db = new SqliteAdapter(':memory:');
+        try {
+          await db.query('CREATE TABLE merge_probe (id TEXT PRIMARY KEY, metadata TEXT)');
+          await db.query('INSERT INTO merge_probe (id, metadata) VALUES ($1, $2)', [
+            'row-1',
+            stored,
+          ]);
+          await db.query(
+            `UPDATE merge_probe SET metadata = ${sqliteDialect.jsonMerge(column, 2)} WHERE id = $1`,
+            ['row-1', JSON.stringify(patch)]
+          );
+          const { rows } = await db.query<{ metadata: string }>(
+            'SELECT metadata FROM merge_probe WHERE id = $1',
+            ['row-1']
+          );
+          return JSON.parse(rows[0].metadata) as Record<string, unknown>;
+        } finally {
+          await db.close();
+        }
+      }
+
+      test('merges top-level keys into an object, clears null patch keys, and keeps nested nulls', async () => {
+        const stored = JSON.stringify({
+          existing: 1,
+          drop: 2,
+          keepNull: null,
+          'a.b': 'dotted',
+        });
+        expect(
+          await runMerge(stored, { a: 1, drop: null, nested: { k: null }, flag: false })
+        ).toEqual({
+          existing: 1,
+          keepNull: null,
+          'a.b': 'dotted',
+          a: 1,
+          nested: { k: null },
+          flag: false,
+        });
+      });
+
+      test.each([
+        ['JSON null', 'null'],
+        ['SQL NULL', null],
+        ['non-empty array', '[1]'],
+        ['empty array', '[]'],
+        ['number', '7'],
+        ['string', '"hello"'],
+        ['JSON-object-in-string', '"{\\"probe\\":true}"'],
+        ['boolean true', 'true'],
+        ['boolean false', 'false'],
+        ['malformed JSON', '{"key": bad}'],
+      ])('treats stored %s as {} when merging a patch', async (_label, stored) => {
+        expect(await runMerge(stored, { a: 1 })).toEqual({ a: 1 });
+        expect(await runMerge(stored, { a: 1, drop: null })).toEqual({ a: 1 });
+        expect(await runMerge(stored, { drop: null })).toEqual({});
+        expect(await runMerge(stored, {})).toEqual({});
+      });
+
+      test('handles a compound jsonRemove column expression for object and non-object values', async () => {
+        const column = sqliteDialect.jsonRemove('metadata', 'removed');
+        expect(await runMerge(JSON.stringify({ removed: 1, keep: 2 }), { a: 1 }, column)).toEqual({
+          keep: 2,
+          a: 1,
+        });
+        expect(await runMerge('[1]', { a: 1 }, column)).toEqual({ a: 1 });
+        expect(await runMerge('null', { a: 1 }, column)).toEqual({ a: 1 });
+        expect(await runMerge('7', { a: 1 }, column)).toEqual({ a: 1 });
+      });
+    });
   });
 }

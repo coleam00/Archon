@@ -12,6 +12,10 @@ import pino from 'pino';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { type LogDestination, rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
+import { restoreWrite } from './writable-tree';
+
+/** Poll `processHasExited(pid)` to wait for an exit: `kill(pid, 0)` reads a zombie as alive. */
+export { processHasExited } from './plugin-process';
 
 /**
  * The default per-test budget on every platform: `bun test` runs there with `--timeout` set to this
@@ -80,14 +84,25 @@ const TRANSIENT_CODES = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPER
  * free warns instead of throwing — but it does warn, so a genuine leak stays visible. An
  * error outside `TRANSIENT_CODES` takes that same exit immediately rather than retrying
  * against a condition that will not clear. (`force: true` already absorbs "already gone".)
+ * A tree refused for any reason first gets write back through `restoreWrite`, once: a test
+ * that published a workflow source leaves a sealed, read-only tree behind.
  */
 export async function removeTempTree(path: string): Promise<void> {
+  let restored = false;
   for (let attempt = 1; ; attempt++) {
     try {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
+      // A published workflow source is sealed read-only, and Bun's `rm` reports a sealed
+      // tree under more than one code (EACCES, ENOTEMPTY). Give write back once, on the
+      // first failure, and retry; a tree that still refuses is reported like any other.
+      if (!restored) {
+        restored = true;
+        await restoreWrite(path).catch(() => undefined);
+        continue;
+      }
       if (attempt >= MAX_ATTEMPTS || code === undefined || !TRANSIENT_CODES.has(code)) {
         console.warn(`temp cleanup failed for ${path}: ${String(error)}`);
         return;

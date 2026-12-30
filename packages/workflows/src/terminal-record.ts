@@ -21,6 +21,7 @@ import {
   skipCauseSchema,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { shortError } from './short-error';
 import { observeArtifactManifest } from './terminal-artifact-manifest';
 import {
   isExecNodeRecord,
@@ -729,7 +730,8 @@ function returnedText(value: unknown): string[] {
   });
 }
 
-const boundedReason = (lines: readonly string[]): string[] =>
+/** The first lines with text in them, cut to the number and length a stream line's `reason` holds. */
+export const boundedReason = (lines: readonly string[]): string[] =>
   lines
     .filter(line => line !== '')
     .slice(0, REASON_LINES)
@@ -751,17 +753,16 @@ export function failedOutcomeReason(record: TerminalRecord | null): string[] {
 
 /**
  * Why a run that ended needs a look, for a reader of that one run: the failed-outcome
- * reason, or for a failed run the first line of its first failed node's error, or else of
- * the run's own, led by that node's recorded failure kind. Error text is whatever a
+ * reason, or for a failed run its first failed node's error, or else the run's own, on one
+ * line (`shortError`), led by that node's recorded failure kind. Error text is whatever a
  * command or provider printed, so it stays out of the attention stream, which uses
- * structured failure facts instead.
+ * structured failure facts and `launchFailureReason` instead.
  */
 export function terminalReason(record: TerminalRecord | null): string[] {
   if (record?.status !== 'failed') return failedOutcomeReason(record);
   const failed = firstFailedNodeState(record);
-  const reason = boundedReason([firstLine(failed?.error ?? record.error ?? '') ?? '']);
+  const reason = shortError(failed?.error ?? record.error ?? '', record.run_id);
+  if (reason === '') return [];
   const kind = failed?.failure_kind;
-  return kind === undefined
-    ? reason
-    : reason.map((line, i) => (i === 0 ? `(${kind}) ${line}` : line));
+  return [kind === undefined ? reason : `(${kind}) ${reason}`];
 }

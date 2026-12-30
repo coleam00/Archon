@@ -10,6 +10,7 @@ import { TERMINAL_WORKFLOW_STATUSES, readSourceRelease } from '../schemas/workfl
 import { preparedWorkflowLaunchSchema } from '../schemas/resource-start';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
+  CONFORMANCE_CONVERSATION_ID,
   pauseAtAttention,
   wait,
   schedule,
@@ -52,9 +53,9 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
     );
 
     test('a run created without a reserved id carries an id resource admission accepts', async () => {
-      // A hand `--detach` start creates its row without reserving an id, then queues it for
-      // admission. A store that fell back to another id shape produced runs no admission
-      // could accept, and the detached process cancelled them a second later.
+      // A start may create its row without reserving an id, then queue it for admission. A
+      // store that fell back to another id shape produced runs no admission could accept,
+      // and their owner cancelled them a second later.
       const run = await create(store);
       expect(run.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
       const launch = {
@@ -106,6 +107,25 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       const run = await running(store);
       const before = await store.getWorkflowRun(run.id);
       expect(await store.updateWorkflowRunMetadataIfPending(run.id, { request: true })).toBe(false);
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+    });
+
+    test("a pending run's conversations are recorded with its origin, and only while pending", async () => {
+      // One conversation as both: the conformance targets hold one, and both columns start null.
+      const conversations = {
+        conversationId: CONFORMANCE_CONVERSATION_ID,
+        parentConversationId: CONFORMANCE_CONVERSATION_ID,
+      };
+      const pending = await create(store);
+      expect(await store.recordPendingRunConversation(pending.id, conversations)).toBe(true);
+      expect(await store.getWorkflowRun(pending.id)).toMatchObject({
+        conversation_id: CONFORMANCE_CONVERSATION_ID,
+        parent_conversation_id: CONFORMANCE_CONVERSATION_ID,
+        origin: conversations,
+      });
+      const run = await running(store);
+      const before = await store.getWorkflowRun(run.id);
+      expect(await store.recordPendingRunConversation(run.id, conversations)).toBe(false);
       expect(await store.getWorkflowRun(run.id)).toEqual(before);
     });
 

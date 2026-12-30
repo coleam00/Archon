@@ -1,12 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 import * as skill from '../skills';
-import type { BaseBranchInspection } from '../skills/projects';
-import type { Project } from '../primitives/project';
+import type { AddedProject, BaseBranchInspection } from '../skills/projects';
 
 interface AddProjectDialogProps {
   open: boolean;
   onClose: () => void;
-  onAdded: (project: Project) => void;
+  onAdded: (project: AddedProject) => void;
 }
 
 type Mode = 'url' | 'path';

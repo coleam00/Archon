@@ -69,12 +69,10 @@ describe('workflow types', () => {
       const missing = run('alpha', '--check');
       expect(missing.status).toBe(1);
       expect(missing.stderr).toContain(`${generated} is missing or stale`);
-      expect(existsSync(join(root, 'home', 'config.yaml'))).toBe(false);
       expect(existsSync(join(root, 'home', 'archon.db'))).toBe(false);
 
       const written = run('alpha');
       expect(written.status).toBe(0);
-      expect(existsSync(join(root, 'home', 'config.yaml'))).toBe(true);
       expect(written.stdout).toContain(`Wrote ${generated} (1 node output(s) in 1 workflow(s))`);
       expect(readFileSync(generated, 'utf8')).toContain("readonly level: 'low' | 'high';");
       expect(run('.archon/workflows/alpha', '--check').status).toBe(0);
@@ -96,6 +94,21 @@ describe('workflow types', () => {
       const noOut = run('sorter', '--json');
       expect(noOut.status).toBe(1);
       expect(JSON.parse(noOut.stdout)).toMatchObject({ ok: false });
+
+      // A home workflow read past a broken project file: the file is named beside the result.
+      mkdirSync(join(root, 'home', 'workflows'), { recursive: true });
+      writeFileSync(join(root, 'home', 'workflows', 'sorter.yaml'), workflow('low'));
+      writeFileSync(join(folder, 'sorter.yaml'), workflow('low').replace('nodes:', 'nodess:'));
+      const past = run('sorter', '--out', 'past.gen.ts', '--json');
+      expect(past.status).toBe(0);
+      expect(past.stderr).toContain('sorter.yaml: ');
+      expect(Object.keys(JSON.parse(past.stdout)).sort()).toEqual([
+        'nodes',
+        'ok',
+        'path',
+        'status',
+        'workflows',
+      ]);
     },
     testTimeout(60_000)
   );
@@ -126,10 +139,14 @@ describe('workflow types', () => {
         }).stderr;
 
       expect(check()).toContain(`No pack or workflow 'alpha' in ${inside}`);
-      const added = spawnSync(process.execPath, [CLI_ENTRY, 'project', 'add', notes, '--folder'], {
-        encoding: 'utf8',
-        env,
-      });
+      const added = spawnSync(
+        process.execPath,
+        [CLI_ENTRY, 'project', 'add', '--path', notes, '--folder'],
+        {
+          encoding: 'utf8',
+          env,
+        }
+      );
       expect(added.status).toBe(0);
       expect(existsSync(join(root, 'home', 'archon.db'))).toBe(true);
       expect(check()).toContain(

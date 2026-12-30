@@ -1,12 +1,7 @@
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { Codebase } from '../types';
-import {
-  buildInvokeWorkflowTool,
-  buildRegisterProjectTool,
-  type ChatLaunch,
-  type ProjectRegistration,
-} from './chat-tools';
+import { buildInvokeWorkflowTool, type ChatLaunch } from './chat-tools';
 
 function makeCodebase(name: string): Codebase {
   return {
@@ -14,6 +9,7 @@ function makeCodebase(name: string): Codebase {
     name,
     repository_url: null,
     default_cwd: `/repos/${name}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -34,7 +30,7 @@ describe('invoke_workflow', () => {
     const launches: ChatLaunch[] = [];
     const tool = buildInvokeWorkflowTool({
       workflows,
-      listCodebases: () => Promise.resolve(codebases),
+      listCodebaseClaims: () => Promise.resolve(codebases),
       onLaunch: launch => {
         launches.push(launch);
         return null;
@@ -60,7 +56,7 @@ describe('invoke_workflow', () => {
   test('an unexpected project lookup failure reaches the provider failure channel', async () => {
     const tool = buildInvokeWorkflowTool({
       workflows,
-      listCodebases: async () => {
+      listCodebaseClaims: async () => {
         throw new Error('registry unavailable');
       },
       onLaunch: () => {
@@ -102,7 +98,7 @@ describe('invoke_workflow project references', () => {
     const launches: ChatLaunch[] = [];
     const tool = buildInvokeWorkflowTool({
       workflows,
-      listCodebases: () => Promise.resolve(codebases),
+      listCodebaseClaims: () => Promise.resolve(codebases),
       onLaunch: launch => {
         launches.push(launch);
         return null;
@@ -157,7 +153,7 @@ describe('invoke_workflow declared inputs', () => {
     const launches: ChatLaunch[] = [];
     const tool = buildInvokeWorkflowTool({
       workflows: [workflow],
-      listCodebases: () => Promise.resolve([makeCodebase('owner/my-app')]),
+      listCodebaseClaims: () => Promise.resolve([makeCodebase('owner/my-app')]),
       onLaunch: launch => {
         launches.push(launch);
         return null;
@@ -211,7 +207,7 @@ test('invoke_workflow resolves a project registered after the tool was built', a
   const launches: ChatLaunch[] = [];
   const tool = buildInvokeWorkflowTool({
     workflows: [makeTestWorkflowWithSource({ name: 'archon-ship' })],
-    listCodebases: () => Promise.resolve(registered),
+    listCodebaseClaims: () => Promise.resolve(registered),
     onLaunch: launch => {
       launches.push(launch);
       return null;
@@ -223,24 +219,69 @@ test('invoke_workflow resolves a project registered after the tool was built', a
   expect(launches[0]?.codebase.name).toBe('fresh-app');
 });
 
-describe('register_project', () => {
-  function build(impl: (r: ProjectRegistration) => Promise<string>) {
-    const registerProject = mock(impl);
-    return { tool: buildRegisterProjectTool({ registerProject }), registerProject };
-  }
-
-  test('passes folder: true through and omits it when absent', async () => {
-    const { tool, registerProject } = build(() => Promise.resolve('ok'));
-    await tool.handler({ name: 'app', path: '/srv/app', folder: true });
-    await tool.handler({ name: 'app', path: '/srv/app' });
-    expect(registerProject.mock.calls).toEqual([
-      [{ projectName: 'app', projectPath: '/srv/app', folder: true }],
-      [{ projectName: 'app', projectPath: '/srv/app' }],
-    ]);
+test('a project whose stored path is not absolute is refused with its repair, and another still launches', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [makeTestWorkflowWithSource({ name: 'archon-ship' })],
+    listCodebaseClaims: () =>
+      Promise.resolve([
+        { ...makeCodebase('broken'), default_cwd: 'code/broken' },
+        makeCodebase('good'),
+      ]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
   });
+  const launch = (project: string) =>
+    tool.handler({ workflow: 'archon-ship', project, prompt: 'x' });
+  const refused = await launch('broken');
+  expect(refused).toContain('archon project move --project broken');
+  expect(refused).toEndWith('Nothing was launched.');
+  expect(launches).toEqual([]);
+  expect(await launch('good')).toContain('Queued archon-ship on good');
+});
 
-  test('an unexpected registration failure reaches the provider failure channel', async () => {
-    const { tool } = build(() => Promise.reject(new Error('disk full')));
-    await expect(tool.handler({ name: 'app', path: '/srv/app' })).rejects.toThrow('disk full');
+test('an include-only block is refused and nothing is queued', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'review-cycle',
+        inputs: { implementor: { session: true } },
+      }),
+    ],
+    listCodebaseClaims: () => Promise.resolve([makeCodebase('my-app')]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
   });
+  const out = await tool.handler({ workflow: 'review-cycle', project: 'my-app', prompt: 'review' });
+  expect(out).toMatch(/session input 'implementor'.*must be included/);
+  expect(launches).toEqual([]);
+});
+
+test('the prompt fills the message input: only the given inputs are queued, and giving both is refused', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'fix',
+        inputs: { task: { required: true, from: 'message' }, style: {} },
+      }),
+    ],
+    listCodebaseClaims: () => Promise.resolve([makeCodebase('my-app')]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
+  });
+  const call = { workflow: 'fix', project: 'my-app', prompt: 'the bug' };
+  expect(await tool.handler({ ...call, inputs: '{"task":"other"}' })).toContain('gives both');
+  expect(launches).toEqual([]);
+  // The dispatch sends the prompt as the message beside these, so `task` must not be here.
+  await tool.handler({ ...call, inputs: '{"style":"terse"}' });
+  expect(launches[0]).toMatchObject({ prompt: 'the bug', inputs: { style: 'terse' } });
+  expect(launches[0]?.inputs).not.toHaveProperty('task');
 });

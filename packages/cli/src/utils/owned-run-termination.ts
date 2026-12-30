@@ -1,10 +1,9 @@
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { holdUnconfirmed } from '@archon/workflows/run-hold';
+import { describeHold } from '@archon/workflows/schemas/hold';
+import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { RunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { RunStopSignal } from '@archon/workflows/schemas/run-terminal-reason';
-import { isExecNodeRecord, readNodeRecordEvent } from '@archon/workflows/node-record-reader';
-import { COMPLETED_HOST_COMMAND_WARNING } from '@archon/workflows/host-command-cleanup';
-import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
-import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
+import { endNodeTreesWithProcess, recordNodeProcessTrees } from '@archon/workflows/subprocess';
 import { createLogger } from '@archon/paths';
 import { exitWithDrain } from './exit-with-drain';
 
@@ -13,20 +12,12 @@ import { exitWithDrain } from './exit-with-drain';
 type TerminationSignal = RunStopSignal;
 
 export interface OwnedRunTerminationInput {
-  store: Pick<
-    IWorkflowStore,
-    'failWorkflowRun' | 'getWorkflowRun' | 'listWorkflowEvents' | 'findChildRuns'
-  >;
+  store: Pick<IWorkflowStore, 'failWorkflowRun' | 'getWorkflowRun'> &
+    Parameters<typeof holdUnconfirmed>[0];
   /** The one run this process proved it executes. Never a conversation-wide lookup. */
   runId: string;
   /** The engine supplies this execution's claim; undefined until admission. */
   getExecutionClaim: () => string | null | undefined;
-  /**
-   * This process created the run row, so before admission the row is its own: a signal
-   * then fails it if it is still pending (a hand start waiting for its resource slot),
-   * instead of leaving a pending run with no owner.
-   */
-  ownsPendingRun?: boolean;
   /** A result settled by this process retains resource cleanup authority after the status write. */
   isExecutionSettled?: () => boolean;
   /** Logger module of the command that owns the run, so its lines name that command. */
@@ -42,7 +33,8 @@ export interface OwnedRunTerminationInput {
 }
 
 /**
- * Settle the owned run on SIGTERM/SIGINT, then exit (#1123). Returns the function that
+ * Settle the owned run on SIGTERM/SIGINT, then exit (#1123): end its node trees, hold it for
+ * any not confirmed gone, and only then record it `failed`. Returns the function that
  * removes the handlers; call it once the run's lifecycle is settled, so a late signal
  * never touches a settled run and repeated runs in one process do not stack handlers.
  *
@@ -53,40 +45,16 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
   const { runId, liveOwner } = input;
   const log = createLogger(input.logModule);
   const detached = input.detachedProcessOwner && process.platform !== 'win32';
+  // A detached Windows owner runs in its Job Object (`claimDetachedRunProcessOwner`).
+  if (input.detachedProcessOwner && !detached) endNodeTreesWithProcess();
   const detachedTrees = detached ? recordNodeProcessTrees({ mode: 'detached-posix' }) : undefined;
   const nodeTrees =
     detachedTrees ?? (input.detachedProcessOwner ? undefined : recordNodeProcessTrees());
+  // The node trees the owner still holds, those its runs kept for their end included, are
+  // stopped and listed for the controller to confirm gone (`prepareTermination`).
   const unregisterPreparation = detachedTrees
-    ? liveOwner.registerTerminationPreparation(() => {
-        const prepared = detachedTrees.prepareTermination();
-        return {
-          ...prepared,
-          ready: Promise.all([prepared.ready, priorHostCommands(runId)]).then(
-            ([warnings, hasPriorCommands]) =>
-              hasPriorCommands && !warnings.includes(COMPLETED_HOST_COMMAND_WARNING)
-                ? [...warnings, COMPLETED_HOST_COMMAND_WARNING]
-                : warnings
-          ),
-        };
-      })
+    ? liveOwner.registerTerminationPreparation(() => detachedTrees.prepareTermination())
     : undefined;
-  async function priorHostCommands(id: string): Promise<boolean> {
-    const run = await input.store.getWorkflowRun(id);
-    if (run && !isContainerRun(run)) {
-      const events = await input.store.listWorkflowEvents(id);
-      if (
-        events.some(event => {
-          const record = readNodeRecordEvent(event);
-          return record?.eventType === 'node_started' && isExecNodeRecord(record);
-        })
-      )
-        return true;
-    }
-    for (const child of await input.store.findChildRuns(id)) {
-      if (await priorHostCommands(child.id)) return true;
-    }
-    return false;
-  }
   let registered = true;
   let terminating = false;
   const cleanup = (signal: TerminationSignal): void => {
@@ -94,60 +62,28 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
     terminating = true;
     let cleanupAllowed = true;
     log.info({ runId, signal }, 'workflow.process_terminating');
-    (async (): Promise<void> => {
-      if (liveOwner.isStopRequested()) {
-        // The exact-run controller has proved ownership and is terminating this
-        // process tree. It records `cancelled` only after termination succeeds;
-        // do not race it by translating the operator's stop into generic failure.
-        log.info({ runId, signal }, 'workflow.operator_stop_leaves_lifecycle_to_controller');
-        return;
-      }
-      if (input.isExecutionSettled?.()) return;
-      const expectedExecutionClaim = input.getExecutionClaim();
-      if (expectedExecutionClaim === undefined) {
-        // pendingOnly writes nothing if the engine claimed the run meanwhile.
-        if (input.ownsPendingRun)
-          await input.store.failWorkflowRun(runId, `Process terminated (${signal}) before start`, {
-            exitReason: 'process_terminated',
-            signal,
-            pendingOnly: true,
-          });
-        return;
-      }
-      cleanupAllowed = false;
-      const { failed } = await input.store.failWorkflowRun(
-        runId,
-        `Process terminated (${signal})`,
-        {
-          exitReason: 'process_terminated',
-          signal,
-          expectedExecutionClaim,
-        }
-      );
-      cleanupAllowed = failed;
-    })()
+    settleOnSignal(input, signal, async () => {
+      // Its handlers were removed meanwhile: the run settled, or another execution has it.
+      return registered ? ((await nodeTrees?.end()) ?? []) : [];
+    })
+      .then(owned => {
+        cleanupAllowed = owned;
+      })
       .catch((err: unknown) => {
         const e = err as Error;
+        cleanupAllowed = false;
         log.error(
           { err: e, errorType: e.constructor.name, runId },
           'workflow.termination_cleanup_failed'
         );
       })
-      // After the failed status write: ending a tree first lets the executor fail the
-      // run through its own path and win the status write, losing stop_reason.
       .then(() => {
-        if (!registered) return;
-        if (cleanupAllowed) return nodeTrees?.end();
-        return console.error(
+        if (!registered || cleanupAllowed) return;
+        console.error(
           `\nWARNING: run ${runId} could not be confirmed as owned on ${signal}; ` +
             'cleanup was skipped, so subprocesses and any isolation container may still be running. ' +
             `Inspect ownership before stopping them: archon workflow get ${runId}. ` +
             'Inspect containers with: docker ps -a --filter label=diy.archon.managed=true'
-        );
-      })
-      .catch((error: unknown) => {
-        console.error(
-          `\nWARNING: ${(error as Error).message} on ${signal}. Stop them before resuming this run.`
         );
       })
       .then(() => (registered && cleanupAllowed ? input.teardown?.(signal) : undefined))
@@ -181,6 +117,48 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
     unregisterPreparation?.();
     nodeTrees?.release();
   };
+}
+
+/**
+ * Record what `signal` did to the owned run, and end the process's node trees (`endTrees`).
+ * Resolves to whether this process still owned the run, and so may clean up after it.
+ *
+ * The trees end before `failed` is written: that write admits the next start, so what survived
+ * must hold the run by then. The executor cannot see its nodes die first and win the write,
+ * losing the stop reason: an ended owner lets no node settle and no run end (`NodeProcesses`).
+ */
+async function settleOnSignal(
+  input: OwnedRunTerminationInput,
+  signal: TerminationSignal,
+  endTrees: () => Promise<string[]>
+): Promise<boolean> {
+  const { runId, store } = input;
+  const log = createLogger(input.logModule);
+  if (input.liveOwner.isStopRequested()) {
+    // The exact-run controller has proved ownership and is terminating this process tree. It
+    // records `cancelled`, or holds the run, only after termination; do not race it by
+    // translating the operator's stop into generic failure.
+    log.info({ runId, signal }, 'workflow.operator_stop_leaves_lifecycle_to_controller');
+    await endTrees();
+    return true;
+  }
+  const expectedExecutionClaim = input.getExecutionClaim();
+  // Settled by this process, or not yet admitted: there is no run to fail.
+  if (input.isExecutionSettled?.() || expectedExecutionClaim === undefined) {
+    await endTrees();
+    return true;
+  }
+  const run = await store.getWorkflowRun(runId);
+  if (run?.status !== 'running' || executionClaim(run.metadata) !== expectedExecutionClaim)
+    return false;
+  const hold = await holdUnconfirmed(store, run, await endTrees());
+  if (hold) console.error(`\nWARNING: on ${signal}, set ${describeHold(hold)}`);
+  const { failed } = await store.failWorkflowRun(runId, `Process terminated (${signal})`, {
+    exitReason: 'process_terminated',
+    signal,
+    expectedExecutionClaim,
+  });
+  return failed;
 }
 
 /**

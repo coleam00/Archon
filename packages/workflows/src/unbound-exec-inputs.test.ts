@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import { providerRegistry } from '@archon/providers';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,8 +43,7 @@ nodes:
       printf '%s' "\${INPUTS_BASH_BRACED}"
       printf '%s' "\${INPUTS_BASH_DEFAULTED:-fallback}"
 `,
-      'supported-forms.yaml',
-      providerRegistry
+      'supported-forms.yaml'
     );
 
     expect(result.workflow).toBeNull();
@@ -100,8 +98,7 @@ nodes:
       literal: true
       directive: { from: $produce.output.value, if_skipped: fallback }
 `,
-      'provided-values.yaml',
-      providerRegistry
+      'provided-values.yaml'
     );
 
     expect(result.workflow).not.toBeNull();
@@ -124,8 +121,7 @@ nodes:
     with:
       pr-number: 7
 `,
-        'script-api-input.yaml',
-        providerRegistry
+        'script-api-input.yaml'
       );
 
     expect(script("input('declared')").workflow).not.toBeNull();
@@ -148,8 +144,7 @@ nodes:
   - id: verify
     bash: printf '%s' "$INPUTS_READY"
 `,
-      'bash-declared.yaml',
-      providerRegistry
+      'bash-declared.yaml'
     );
     expect(declared.workflow).not.toBeNull();
 
@@ -162,8 +157,7 @@ nodes:
   - id: verify
     bash: printf '%s' "$INPUTS_LOCAL"
 `,
-      'bash-ignored.yaml',
-      providerRegistry
+      'bash-ignored.yaml'
     );
     expect(ignored.workflow).toBeNull();
     expect(ignored.error?.error).toContain('INPUTS_LOCAL');
@@ -185,8 +179,7 @@ nodes:
 ${body}
 `,
       'configured-input-prefix.yaml',
-      providerRegistry,
-      new Set(['INPUTS_PROJECT_SETTING'])
+      { configuredEnvNames: new Set(['INPUTS_PROJECT_SETTING']) }
     );
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
@@ -210,8 +203,7 @@ nodes:
       zeta: true
       alpha: false
 `,
-      'advisory-read.yaml',
-      providerRegistry
+      'advisory-read.yaml'
     );
 
     expect(result.workflow).not.toBeNull();
@@ -221,6 +213,30 @@ nodes:
     expect(warnings[0]).toContain('script line 2');
     expect(warnings[0]).toContain("Available bindings/inputs: 'alpha', 'middle', 'zeta'.");
     expect(warnings[0]).toContain('might come from');
+  });
+
+  test.each([
+    ['bun', (name: string) => `console.log(process.env.${name})`],
+    ['uv', (name: string) => `import os; print(os.environ["${name}"])`],
+  ])('knows the engine command and not an invented engine name in a %s script', (runtime, read) => {
+    const warningsFor = (name: string): readonly string[] => {
+      const result = parseWorkflow(
+        `name: engine-name
+description: Read one name from the environment
+nodes:
+  - id: verify
+    script: |
+      ${read(name)}
+    runtime: ${runtime}
+`,
+        'engine-name.yaml'
+      );
+      expect(result.workflow).not.toBeNull();
+      return result.warnings ?? [];
+    };
+
+    expect(warningsFor('ARCHON_CLI_COMMAND')).toEqual([]);
+    expect(warningsFor('ARCHON_RUN_ID')).toEqual([expect.stringContaining("'ARCHON_RUN_ID'")]);
   });
 
   test('does not claim dynamic, aliased, or unsupported accessors', () => {
@@ -247,8 +263,7 @@ nodes:
   - id: shell
     bash: printf '%s' "$HOME"
 `,
-      'unsupported-forms.yaml',
-      providerRegistry
+      'unsupported-forms.yaml'
     );
 
     expect(result.workflow).not.toBeNull();
@@ -271,8 +286,7 @@ nodes:
           script: console.log(process.env.INPUTS_MISSING)
           runtime: bun
 `,
-      'nested-body.yaml',
-      providerRegistry
+      'nested-body.yaml'
     );
 
     expect(result.workflow).toBeNull();
@@ -310,7 +324,6 @@ print(fix, repetitions)
       );
 
       const result = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
 
@@ -352,7 +365,6 @@ nodes:
       );
 
       const result = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
 
@@ -389,7 +401,6 @@ nodes:
       );
 
       const result = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
         envVarNames: ['NAME', 'INPUTS_PROJECT_SETTING'],
       });
@@ -429,7 +440,6 @@ nodes:
       );
 
       const result = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
 
@@ -470,7 +480,6 @@ nodes:
       );
 
       const result = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
 
@@ -499,8 +508,7 @@ nodes:
       print(os.environ["INPUTS_MISSING"])
     runtime: uv
 `,
-      'inline-unbound.yaml',
-      providerRegistry
+      'inline-unbound.yaml'
     );
 
     expect(result.workflow).toBeNull();
@@ -534,7 +542,6 @@ nodes:
       );
 
       const unbound = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
       expect(unbound.workflows).toEqual([]);
@@ -557,7 +564,6 @@ nodes:
 `
       );
       const bound = await discoverWorkflows(root, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
       expect(bound.errors).toEqual([]);

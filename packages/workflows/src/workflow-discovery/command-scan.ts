@@ -1,4 +1,4 @@
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
+import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import type { NodeLoadProblem } from '../schemas/workflow';
 import { isValidCommandName } from '../command-validation';
 import { collectFileBackedCommandNames, commandFileUses } from '../command-file';
@@ -67,7 +67,7 @@ export function includeCommandContent(
  * this one.
  */
 export function emptyCommandProblems(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   contents: ReadonlyMap<string, IncludeCommandContent>
 ): NodeLoadProblem[] {
   return commandFileUses(nodes).flatMap(({ nodeId, field, name }) => {
@@ -106,7 +106,7 @@ export async function resolveCatalogCommandContents(
 export async function resolveWorkflowCommandContents(
   roots: WorkflowSourceRoots,
   workflows: readonly {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly AuthoredNode[];
   }[],
   verifiedFiles: ReadonlySet<string> | undefined
 ): Promise<Map<string, IncludeCommandContent>> {

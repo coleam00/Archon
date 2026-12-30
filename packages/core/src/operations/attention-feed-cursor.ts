@@ -16,6 +16,7 @@ import {
   type AttentionList,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { z } from 'zod';
 import { getEncryptionKey } from '../utils/token-crypto';
 
@@ -142,20 +143,26 @@ export function feedBatch(
   return { differs: cursor === undefined || changed.length > 0 || closed, changed, open, next };
 }
 
-/** How long a wait lasts and how often it reads; `now` and `sleep` are a test's to replace. */
+/**
+ * How long a wait lasts and what wakes it; `now` and `sleep` are a test's to replace. `sleep`
+ * resolves early when `wake` aborts. A store with an attention signal wakes the wait on it
+ * alone; one with none (`everyMs`) is read again on that interval.
+ */
 export interface FeedWaitTiming {
   deadlineAt: number;
-  intervalMs: number;
+  wake: { signal: AttentionSignal } | { everyMs: number };
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number, wake: AbortSignal) => Promise<void>;
 }
 
 /**
  * Read until the list differs from `cursor`, then return that read and its batch, as
- * `changed`; or as `timeout` once a read at the deadline still shows nothing new. Reads run one after
- * another, `intervalMs` apart from the end of one to the start of the next, and the last one
- * runs at the deadline. No event wakes it early: several kinds open with no event, so
- * reading again is what finds them.
+ * `changed`; or as `timeout` once a read at the deadline still shows nothing new. After a read
+ * that shows nothing new, the next one runs when the signal wakes the wait or at the deadline,
+ * whichever comes first; a wake during a read runs the next read at once. A wait that may
+ * block subscribes before its first read, so a change committed after that read wakes it.
+ * The signal carries every kind: a write, a deadline that opens an item with no write, and
+ * what the host's observer finds (`services/attention-observer.ts`).
  */
 export async function waitForAttentionChange(
   read: () => Promise<AttentionList>,
@@ -163,13 +170,37 @@ export async function waitForAttentionChange(
   timing: FeedWaitTiming
 ): Promise<{ kind: 'changed' | 'timeout'; list: AttentionList; batch: FeedBatch }> {
   const now = timing.now ?? Date.now;
-  const sleep = timing.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  for (;;) {
-    const list = await read();
-    const batch = feedBatch(list, cursor);
-    if (batch.differs) return { kind: 'changed', list, batch };
-    const left = timing.deadlineAt - now();
-    if (left <= 0) return { kind: 'timeout', list, batch };
-    await sleep(Math.min(timing.intervalMs, left));
+  const sleep = timing.sleep ?? sleepUnlessWoken;
+  let wake = new AbortController();
+  const unsubscribe =
+    timing.deadlineAt > now() && 'signal' in timing.wake
+      ? await timing.wake.signal(() => wake.abort())
+      : undefined;
+  const everyMs = 'everyMs' in timing.wake ? timing.wake.everyMs : Number.POSITIVE_INFINITY;
+  try {
+    for (;;) {
+      wake = new AbortController();
+      const list = await read();
+      const batch = feedBatch(list, cursor);
+      if (batch.differs) return { kind: 'changed', list, batch };
+      const left = timing.deadlineAt - now();
+      if (left <= 0) return { kind: 'timeout', list, batch };
+      await sleep(Math.min(everyMs, left), wake.signal);
+    }
+  } finally {
+    await unsubscribe?.();
   }
+}
+
+function sleepUnlessWoken(ms: number, wake: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const done = (): void => {
+      clearTimeout(timer);
+      wake.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (wake.aborted) done();
+    else wake.addEventListener('abort', done, { once: true });
+  });
 }

@@ -132,7 +132,7 @@ test('unusable receipts warn without blocking a healthy provider', async () => {
       ]);
       expect(warning.mock.calls).toContainEqual([
         { receipt: file, reason: expect.stringContaining(reason) },
-        'Plugin unavailable. Run archon plugin update owner/broken or archon plugin remove owner/broken',
+        expect.stringContaining('archon plugin update owner/broken'),
       ]);
       expect(JSON.stringify(warning.mock.calls)).not.toContain('SECRET_TOKEN_AND_MESSAGE');
       expect(await readFile(file, 'utf8')).toBe(contents);

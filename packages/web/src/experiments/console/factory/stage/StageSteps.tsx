@@ -9,7 +9,7 @@ import type { StageRead } from '../lib/map-live';
 import type { FactoryStage } from '../lib/stage-steps';
 import { stepLabel } from '../lib/step-label';
 import type { MapStructure } from '../map-structure';
-import { ReadFailure } from '../ReadFailure';
+import { ReadFailure } from '../../components/ReadFailure';
 import { ItemLink } from './StageItems';
 
 /**

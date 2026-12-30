@@ -16,7 +16,7 @@ import type { IDatabase } from './adapters/types';
  * Read operations also throw on error — callers own the degradation policy.
  */
 import { pool, getDialect } from './connection';
-import type { QueryResult } from './adapters/types';
+import type { QueryResult, SqlDialect } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
 import {
@@ -29,6 +29,7 @@ import {
 } from '@archon/workflows/schemas/provider-event';
 import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
+import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import {
   PROVIDER_EVENT_ROW_TYPES,
@@ -97,6 +98,16 @@ export type { WorkflowEventInput } from '@archon/workflows/store';
 type EventInsertQuery = (sql: string, params?: unknown[]) => Promise<QueryResult<unknown>>;
 
 /**
+ * An event's `created_at`, taken at insert time, to the millisecond, on the app clock that
+ * rulings and ask closes use, so an item's answer timeline orders them within one second.
+ * SQLite's column default keeps only seconds, and PostgreSQL's NOW() is the transaction's
+ * start. Order within a run is still `event_order`.
+ */
+function eventCreatedAt(dialect: SqlDialect): string {
+  return dialect.timestamp(new Date());
+}
+
+/**
  * Insert one workflow-event row via `query` and THROW on failure. This is the
  * single source of truth for the event columns and dialect UUID; the autocommit
  * writers below queue it in run order, while callers that
@@ -111,8 +122,8 @@ export async function insertWorkflowEvent(
   const dialect = getDialect();
   const id = dialect.generateUuid();
   await query(
-    `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+    `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [
       id,
       data.workflow_run_id,
@@ -120,6 +131,7 @@ export async function insertWorkflowEvent(
       data.step_index ?? null,
       data.step_name ?? null,
       JSON.stringify(data.data ?? {}),
+      eventCreatedAt(dialect),
     ]
   );
 }
@@ -193,8 +205,8 @@ export async function persistWorkflowEventIfRunning(
     options?.allowPaused === true ? "status IN ('running', 'paused')" : "status = 'running'";
   const result = await inRunOrder(data.workflow_run_id, () =>
     pool.query(
-      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data)
-     SELECT $1, $2, $3, $4, $5, $6
+      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
+     SELECT $1, $2, $3, $4, $5, $6, $7
      FROM remote_agent_workflow_runs
      WHERE id = $2 AND ${statusPredicate}${getDialect().rowLock()}`,
       [
@@ -204,6 +216,7 @@ export async function persistWorkflowEventIfRunning(
         data.step_index ?? null,
         data.step_name ?? null,
         JSON.stringify(data.data ?? {}),
+        eventCreatedAt(getDialect()),
       ]
     )
   );
@@ -251,7 +264,8 @@ export { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
  *
  * Rows written before the engine recorded envelopes translate with a null `attemptId`
  * and a `seq` counting that node's legacy rows from 0 in store order, and their
- * `observedAt` is the row's `created_at` (1-second precision on SQLite).
+ * `observedAt` is the row's `created_at`: whole seconds on SQLite, as those rows predate
+ * event times stamped in code (`eventCreatedAt`), which keep milliseconds.
  */
 export async function listProviderEvents(
   workflowRunId: string,
@@ -366,6 +380,26 @@ function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
 }
 
 /**
+ * Through `query`, which may be a transaction's: the rows of `runIds` with one of
+ * `eventTypes`, each run's in durable order (`runEventsSql`), parsed as
+ * `listEventsForRuns` parses them.
+ */
+export async function readEventRowsIn(
+  query: TransactionQuery,
+  runIds: readonly string[],
+  eventTypes: readonly WorkflowEventType[],
+  options: Parameters<IWorkflowStore['listEventsForRuns']>[2] = {}
+): Promise<WorkflowEventRow[]> {
+  if (runIds.length === 0 || eventTypes.length === 0) return [];
+  const params: unknown[] = [];
+  const result = await query<WorkflowEventRow>(
+    runEventsSql('*', params, runIds, eventTypes),
+    params
+  );
+  return result.rows.map(row => (options.strict ? parseEventDataStrict(row) : parseEventRow(row)));
+}
+
+/**
  * Rows of the given event types, data included, for several runs in one query: each
  * run's rows in durable event order, and an entry (possibly empty) for every requested run.
  * Legacy rows without a sequence precede sequenced rows, ordered by timestamp then id. A
@@ -382,15 +416,13 @@ export async function listEventsForRuns(
   if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
 
   try {
-    const params: unknown[] = [];
-    const result = await pool.query<WorkflowEventRow>(
-      runEventsSql('*', params, workflowRunIds, eventTypes),
-      params
-    );
-    for (const row of result.rows) {
-      const parsed = options.strict ? parseEventDataStrict(row) : parseEventRow(row);
-      byRun.get(row.workflow_run_id)?.push(parsed);
-    }
+    for (const row of await readEventRowsIn(
+      pool.query.bind(pool),
+      workflowRunIds,
+      eventTypes,
+      options
+    ))
+      byRun.get(row.workflow_run_id)?.push(row);
     return byRun;
   } catch (error) {
     // Already logged by id, and its message names no event text: pass it up as it is.

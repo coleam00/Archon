@@ -41,7 +41,8 @@ export function AttentionAnswerPanel({
     invalidate('runs');
     invalidate(K.run(run.id));
   };
-  return <AttentionAnswerForm fields={attention} submit={submit} />;
+  // Keyed: a draft, choice or error belongs to one question and must not show on the next.
+  return <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} />;
 }
 
 /**

@@ -35,7 +35,8 @@ export const scriptToolsSchema = z
 export const betasSchema = z.array(z.string().min(1)).nonempty("'betas' must be a non-empty array");
 
 /**
- * Claude Agent SDK SandboxSettings — OS-level filesystem/network restrictions.
+ * Claude Agent SDK SandboxSettings, forwarded to Claude Code as is; Claude decides what
+ * it confines.
  * Listed fields are type-checked. Any other key, at the top level or inside
  * `network`, `filesystem` or `ripgrep`, is passed to the Claude SDK unchanged:
  * the SDK's sandbox vocabulary grows faster than Archon lists it, and dropping

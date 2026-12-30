@@ -11,12 +11,12 @@
 import { loadStoreSelection } from '../config/store-selection';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { existsSync } from 'node:fs';
-import { relative } from 'node:path';
 import {
   PackSettingsError,
-  projectPackSettingsPath,
+  packSettingsFile,
   readProjectPackSettings,
   validateProjectPackSettings,
+  type PackSettingsSource,
 } from '@archon/workflows/pack-settings';
 import { loadPackMetricViews } from '@archon/workflows/metric-views';
 import {
@@ -30,17 +30,24 @@ import {
   graphLink,
   nearestPackBindings,
   packCopies,
+  packStages,
   packWorkflowIdentities,
   packWorkflows,
   type InstalledArrow,
   type PackGraph,
 } from '@archon/workflows/pack-graph';
-import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
+import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
+import type {
+  ResolvedWorkflow,
+  WorkflowLoadResult,
+  WorkflowWithSource,
+} from '@archon/workflows/schemas/workflow';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
 import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
+import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
 import {
   bindingProjectKey,
   readOnBindings,
@@ -155,61 +162,95 @@ async function installedArrows(
     if (launches !== project) continue;
     // The binding check: a binding with a problem refuses its own starts. An asks arrow
     // starts on answers, so the role of what it starts is never read.
-    const reading =
+    const { problems, startsStep } =
       'runEnded' in file
         ? await runEndedBindingCheck(file, deps)
-        : { problems: await asksSettledBindingCheck(file, deps), startsStep: true };
-    installed.push({ ...entry, ...reading });
+        : { ...(await asksSettledBindingCheck(file, deps)), startsStep: true };
+    installed.push({ ...entry, startsStep, problems });
   }
   return { arrows: installed, unread };
 }
 
 /**
- * The values the project sets, or none when its settings file does not read; that error is
+ * The values the project sets, or null when its settings file does not read; that error is
  * among the settings file's problems. A setting naming a missing file still shows its value.
  */
 async function projectValues(
-  cwd: string,
+  settings: PackSettingsSource,
   pack: Parameters<typeof readProjectPackSettings>[1]
-): Promise<Record<string, string>> {
+): Promise<Record<string, string> | null> {
   try {
-    return await readProjectPackSettings(cwd, pack);
+    return await readProjectPackSettings(settings, pack);
   } catch (error) {
-    if (error instanceof PackSettingsError) return {};
+    if (error instanceof PackSettingsError) return null;
     throw error;
   }
 }
 
-/** The pack's declared settings with the project's values, and its settings file. */
-async function packSettings(
-  cwd: string,
-  packKey: string,
-  workflows: ReturnType<typeof packWorkflows>
-): Promise<Pick<PackGraph, 'settings' | 'settingsFile'>> {
-  // Every workflow of a pack carries its declaration, and the nearest scope's wins.
-  const own = workflows.filter(entry => entry.workflow.pack?.key === packKey);
-  const pack = own[0]?.workflow.pack;
-  // A missing `file` setting is checked through the inputs of each workflow that reads it.
-  const problems = [
-    ...new Set(
-      (await Promise.all(own.map(entry => validateProjectPackSettings(cwd, entry.workflow)))).flat()
-    ),
-  ];
-  const values = pack === undefined ? {} : await projectValues(cwd, pack);
+/** A pack's settings as declared by `pack`, with the project's `values` when known, and their file. */
+function settingsView(
+  pack: { key: string } & Partial<WorkflowPack>,
+  values: Readonly<Record<string, string>> | null,
+  problems: string[]
+): Pick<PackGraph, 'settings' | 'settingsFile'> {
   return {
-    settings: Object.entries(pack?.settings ?? {}).map(([name, spec]) => ({
+    settings: Object.entries(pack.settings ?? {}).map(([name, spec]) => ({
       name,
       description: spec.description ?? null,
       type: spec.type,
       default: spec.default ?? null,
-      value: values[name] ?? null,
+      value: values?.[name] ?? null,
     })),
-    settingsFile: {
-      // With no workflow of the pack loaded, its published identity is unknown: name the key.
-      path: relative(cwd, projectPackSettingsPath(cwd, pack ?? { key: packKey })),
-      problems,
-    },
+    settingsFile: { path: packSettingsFile(pack), read: values !== null, problems },
   };
+}
+
+/** The settings of `stages`, one pack's workflows, as `settings` and `files` hold them. */
+async function settingsOf(
+  stages: readonly ResolvedWorkflow[],
+  packKey: string,
+  { settings, files }: Pick<RunPackSettingsView, 'settings' | 'files'>
+): Promise<Pick<PackGraph, 'settings' | 'settingsFile'>> {
+  // Every workflow of a pack carries its declaration, and the nearest scope's wins. With no
+  // workflow of the pack loaded, its published identity is unknown: name the key.
+  const pack = stages[0]?.pack;
+  // A missing `file` setting is checked through the inputs of each workflow that reads it.
+  const problems = await Promise.all(
+    stages.map(stage => validateProjectPackSettings(settings, files, stage))
+  );
+  const values = pack === undefined ? {} : await projectValues(settings, pack);
+  return settingsView(pack ?? { key: packKey }, values, [...new Set(problems.flat())]);
+}
+
+/**
+ * The pack's declared settings with the values its next run would use, and its settings
+ * file. A stage that runs in place reads the checkout; the others read the base branch with
+ * the checkout's uncommitted files on top (`withRunPackSettings`). When that base cannot be
+ * read, or has no such pack yet, no value is shown and the file's problems say why.
+ */
+async function packSettings(
+  cwd: string,
+  packKey: string,
+  workflows: ReturnType<typeof packWorkflows>,
+  source: string | undefined,
+  deps: GraphDeps
+): Promise<Pick<PackGraph, 'settings' | 'settingsFile'>> {
+  const inWorktree = (entries: readonly WorkflowWithSource[]): ResolvedWorkflow[] =>
+    packStages(entries, packKey)
+      .map(entry => entry.workflow)
+      .filter(stage => stage.worktree?.enabled !== false);
+  const stages = packStages(workflows, packKey).map(entry => entry.workflow);
+  const pack = stages[0]?.pack;
+  if (pack?.settings === undefined || inWorktree(workflows).length === 0)
+    return settingsOf(stages, packKey, { settings: { root: cwd }, files: { root: cwd } });
+  const read = await withRunPackSettings(cwd, source, deps, async view => {
+    const own = inWorktree(view.discovered.workflows);
+    if (own.length > 0) return settingsOf(own, packKey, view);
+    return settingsView(pack, null, [
+      `the base branch has no workflow of pack '${packKey}' that loads and runs in a worktree, so no run can start it there yet`,
+    ]);
+  });
+  return 'value' in read ? read.value : settingsView(pack, null, [read.refused]);
 }
 
 export async function readPackGraph(
@@ -220,7 +261,7 @@ export async function readPackGraph(
 ): Promise<PackGraph> {
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
-    discoverWorkflowsWithConfig(source, deps.loadConfig, deps.providers));
+    discoverWorkflowsWithConfig(source, deps.loadConfig));
   const workflows = packWorkflows(discovered, packKey, source);
   const stages = workflows.map(entry => entry.workflow);
   const declared = nearestPackBindings(workflows);
@@ -269,7 +310,7 @@ export async function readPackGraph(
           },
     metricViews: views === null ? null : { names: {}, cards: [], problem: null, ...views },
     groups: checked.groups,
-    ...(await packSettings(cwd, packKey, workflows)),
+    ...(await packSettings(cwd, packKey, workflows, options.workflowSource, deps)),
     capacity: packCapacity(installed),
     unreadTriggerFiles: unread,
   };

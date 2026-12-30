@@ -8,10 +8,10 @@ import {
   addSafeDirectory,
   execFileAsync,
   findWorktreeByBranch,
-  GitFailure,
   getCurrentBranchStrict,
   isAncestorOf,
   listWorktrees,
+  mergeBase,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -123,7 +123,7 @@ export async function refuseUnappliedStartPoint(
   const fromCommit = stdout.trim();
   if (await isAncestorOf(worktreePath, fromCommit)) return;
 
-  const base = await mergeBase(worktreePath, fromCommit);
+  const base = await mergeBase(worktreePath, 'HEAD', fromCommit);
   throw new IsolationFailure(
     'branch_exists',
     `Branch "${branch}" already has a worktree at ${worktreePath}, ` +
@@ -133,23 +133,6 @@ export async function refuseUnappliedStartPoint(
       'omit --from to continue in this worktree, or remove the worktree and delete the ' +
       `branch to start fresh from ${fromBranch}.`
   );
-}
-
-/** The commit where the worktree's HEAD and `commit` meet, or null when they share no history. */
-async function mergeBase(worktreePath: WorktreePath, commit: string): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', worktreePath, 'merge-base', 'HEAD', commit],
-      {
-        timeout: 10000,
-      }
-    );
-    return stdout.trim();
-  } catch (error) {
-    if (error instanceof GitFailure && error.code === 1) return null;
-    throw error;
-  }
 }
 
 export async function findRegisteredWorktree(

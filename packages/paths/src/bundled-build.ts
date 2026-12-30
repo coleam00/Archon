@@ -2,9 +2,8 @@
  * Build-time constants embedded into compiled binaries.
  *
  * In dev/test mode, the placeholders below are used and BUNDLED_IS_BINARY
- * is `false`. Compiled binaries get this file overwritten by
- * `scripts/build-binaries.sh` before `bun build --compile` is invoked,
- * and restored afterwards via an EXIT trap.
+ * is `false`. `scripts/compile-archon.ts` substitutes the real values for this
+ * module at compile time; the checkout is never rewritten.
  *
  * Lives in `@archon/paths` (the bottom of the dep graph) so any package
  * can import these constants without creating dependency cycles.
@@ -16,6 +15,6 @@
 export const BUNDLED_IS_BINARY = false;
 export const BUNDLED_VERSION = 'dev';
 export const BUNDLED_GIT_COMMIT = 'unknown';
-/** SHA-256 of archon-web.tar.gz, embedded at build time by scripts/build-binaries.sh */
+/** SHA-256 of archon-web.tar.gz, embedded at build time by scripts/compile-archon.ts */
 export const BUNDLED_WEB_DIST_SHA256 = '';
 export const BUNDLED_SERVER_SHA256 = '';

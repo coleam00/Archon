@@ -3,7 +3,14 @@ import { isTerminalRunStatus } from './schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from './schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY, type ChangeSize } from './schemas/change-size';
 import { runFailedMetadata } from './schemas/item-role';
-import type { RunExitReason, RunStopSignal } from './schemas/run-terminal-reason';
+import { RUN_STOP_REASON_METADATA_KEY } from './schemas/run-metadata';
+import {
+  BASE_CHANGED_METADATA_KEY,
+  runStopReasonSchema,
+  type RunExitReason,
+  type RunStopReason,
+  type RunStopSignal,
+} from './schemas/run-terminal-reason';
 import type { SourceReceiptAcceptance } from './schemas/resource-start';
 import type { NodeFailureKind } from './schemas/node-execution';
 import { DETACHED_LAUNCH_METADATA_KEY, claimedFailureStatuses, executionClaim } from './store';
@@ -13,6 +20,10 @@ export interface WorkflowRunFailureOptions {
   pendingOnly?: true;
   exitReason?: RunExitReason;
   signal?: RunStopSignal;
+  /** Run start refused the run in preflight (`RunPreflightRefusedError`). Recorded with `exitReason`. */
+  preflightRefusal?: boolean;
+  /** That refusal was for a base that changed while the start waited. Recorded on the run row. */
+  baseChanged?: boolean;
   /** Restrict failure to the matching detached launch while pending; mismatches do not write. */
   pendingLaunchToken?: string;
   /** Restrict failure to this running claim; null matches the initial execution. Mismatches do not write. */
@@ -43,6 +54,50 @@ export interface WorkflowRunFailure {
   failureKind?: NodeFailureKind;
   /** When this call failed the run: the `startReceipts` it wrote, not those that replayed. */
   startReceipts?: SourceReceiptAcceptance[];
+}
+
+/** The stop reason a failure records on the run row; undefined when it names no `exitReason`. */
+export function failureStopReason(options?: WorkflowRunFailureOptions): RunStopReason | undefined {
+  if (options?.exitReason === undefined) return undefined;
+  return {
+    reason: options.exitReason,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.preflightRefusal ? { preflight_refusal: true as const } : {}),
+  };
+}
+
+/** What a failure records on the run row about why it failed, in the write that fails the run. */
+export function failureReasonMetadata(options?: WorkflowRunFailureOptions): {
+  [RUN_STOP_REASON_METADATA_KEY]?: RunStopReason;
+  [BASE_CHANGED_METADATA_KEY]?: true;
+} {
+  const stopReason = failureStopReason(options);
+  return {
+    ...(stopReason !== undefined ? { [RUN_STOP_REASON_METADATA_KEY]: stopReason } : {}),
+    ...(options?.baseChanged ? { [BASE_CHANGED_METADATA_KEY]: true as const } : {}),
+  };
+}
+
+/** The data of a failure's `workflow_failed` event. `eventStopReason` reads it back. */
+export function failureEventData(
+  error: string,
+  options?: WorkflowRunFailureOptions
+): Record<string, unknown> {
+  const stop = failureStopReason(options);
+  return {
+    error,
+    ...(stop !== undefined ? { exit_reason: stop.reason } : {}),
+    ...(stop?.preflight_refusal ? { preflight_refusal: true } : {}),
+  };
+}
+
+/** The stop reason a `workflow_failed` event recorded, without the signal, which only the row holds. */
+export function eventStopReason(data: Record<string, unknown>): RunStopReason | undefined {
+  const parsed = runStopReasonSchema.safeParse({
+    reason: data.exit_reason,
+    preflight_refusal: data.preflight_refusal,
+  });
+  return parsed.success ? parsed.data : undefined;
 }
 
 export function prepareWorkflowRunFailure(
@@ -78,11 +133,6 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
-  Object.assign(run.metadata, runFailedMetadata(run));
-  if (options?.exitReason)
-    run.metadata.stop_reason = {
-      reason: options.exitReason,
-      ...(options.signal ? { signal: options.signal } : {}),
-    };
+  Object.assign(run.metadata, runFailedMetadata(run), failureReasonMetadata(options));
   return run;
 }

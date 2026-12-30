@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import { releaseAsset } from '../packages/paths/src/release-asset';
 import { serverReleaseAsset } from '../packages/paths/src/server-launch';
 import {
+  chatManifestSchema,
+  forgeManifestSchema,
   pluginCompanionAsset,
   pluginReleaseAsset,
   providerManifestSchema,
@@ -30,6 +32,20 @@ const providerManifests = MAINTAINED_PROVIDER_IDS.map(id =>
 function providerPluginAssets(target: string): string[] {
   return providerManifests.map(manifest => pluginReleaseAsset(manifest.executable, target));
 }
+
+// build-binaries.sh also builds the first-party forge and chat plugins.
+const otherPluginExecutables = [
+  forgeManifestSchema.parse(
+    JSON.parse(
+      readFileSync(resolve(import.meta.dir, '../plugins/forge-github/archon-plugin.json'), 'utf8')
+    )
+  ).executable,
+  chatManifestSchema.parse(
+    JSON.parse(
+      readFileSync(resolve(import.meta.dir, '../plugins/chat-slack/archon-plugin.json'), 'utf8')
+    )
+  ).executable,
+];
 
 /** One asset per companion file, whatever the target. */
 const providerCompanionAssets = providerManifests.flatMap(manifest =>
@@ -78,7 +94,7 @@ test('release checksums include each release artifact once', () => {
   );
 });
 
-test('build job uploads the server and provider plugin assets for every release target', () => {
+test('build job uploads the server and plugin assets for every release target', () => {
   const buildJob = workflow.match(/^  build:\n([\s\S]*?)(?=^  \S)/m)?.[1];
   if (buildJob === undefined) throw new Error('Missing release build job');
   const targets = [...buildJob.matchAll(/^ +target: (\S+)$/gm)].map(match => match[1]);
@@ -97,6 +113,7 @@ test('build job uploads the server and provider plugin assets for every release 
       serverReleaseAsset(target),
       ...providerPluginAssets(target),
       ...providerCompanionAssets,
+      ...otherPluginExecutables.map(executable => pluginReleaseAsset(executable, target)),
     ]) {
       expect(paths.some(pattern => pattern.match(`dist/${asset}`))).toBe(true);
     }

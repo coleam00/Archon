@@ -7,6 +7,7 @@ import {
   type CancelledByNodeMetadata,
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
+import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -17,6 +18,11 @@ import {
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowRunStatus } from '../schemas/run-status';
+import {
+  STOP_REQUEST_METADATA_KEY,
+  readRunStopRequest,
+  type RunStopRequest,
+} from '../schemas/run-stop-request';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
   SOURCE_RELEASE_METADATA_KEY,
@@ -40,11 +46,14 @@ export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codeb
  * Why an old run keeps its files: the guards `deleteOldWorkflowRuns` applies, named. A
  * store without items never keeps a run for `open_asks_or_waits`.
  */
-export type RunFilesKeptReason =
-  | 'not_ended'
-  | 'open_asks_or_waits'
-  | 'live_sub_run'
-  | 'live_continuation';
+export const RUN_FILES_KEPT_REASONS = [
+  'not_ended',
+  'run_hold',
+  'open_asks_or_waits',
+  'live_sub_run',
+  'live_continuation',
+] as const;
+export type RunFilesKeptReason = (typeof RUN_FILES_KEPT_REASONS)[number];
 
 /**
  * The runs past a retention window whose files were never retired: those whose files may
@@ -179,21 +188,25 @@ export function sourceReleaseMetadata(
   };
   return {
     [SOURCE_RELEASE_METADATA_KEY]: record,
-    continuation_retry_at: release.retryAt,
+    [CONTINUATION_RETRY_METADATA_KEY]: release.retryAt,
     [PAUSE_CAUSE_METADATA_KEY]: 'source_release' satisfies PauseCause,
   };
 }
 
 /**
- * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or nothing
- * for every other cancel. A store merges it only into a run that had not failed, so a run
- * another writer failed first ends as a plain cancel that names no node.
+ * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or the
+ * reason a start was refused (as `error`, the field every reader of a run that did not succeed
+ * reads), or nothing for every other cancel. A store merges it in the cancelling update and only
+ * into a run that had not failed, so a run another writer failed first keeps its own `error`
+ * and names no node.
  */
-export function cancelledByNodeMetadata(
+export function cancellationMetadata(
   event: WorkflowCancellationEventDetails | undefined
-): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | undefined {
-  if (event?.cancel_reason !== 'halt_node') return undefined;
-  return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
+): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | { error: string } | undefined {
+  if (event?.cancel_reason === 'halt_node')
+    return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
+  if (event?.cancel_reason === 'precondition_failed') return { error: event.reason };
+  return undefined;
 }
 
 /** The row every store's source release commits with its write. */
@@ -238,6 +251,22 @@ export function operatorPauseRequestWrite(
     request: { requested, alreadyRequested: false },
     metadata: { [OPERATOR_PAUSE_METADATA_KEY]: record },
   };
+}
+
+/**
+ * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when no
+ * executor can be running its nodes, nothing but report the pending request when one is,
+ * otherwise write `requested` as the run's request. A paused run counts: a gate pauses the row
+ * while the nodes beside it still run, and the caller asked the run's process, not its row.
+ */
+export function runStopRequestWrite(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  requested: RunStopRequest
+): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
+  if (run.status !== 'running' && run.status !== 'paused') return undefined;
+  const pending = readRunStopRequest(run.metadata);
+  if (pending !== undefined) return { request: pending };
+  return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }
 
 /**
@@ -322,7 +351,10 @@ export const FAN_OUT_CANCEL_REASONS = [
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
 
-/** A cancellation's event details; a `cancel:` node always names itself and gives its reason. */
+/**
+ * A cancellation's event details; a `cancel:` node always names itself and gives its reason,
+ * and a refused start always gives its reason.
+ */
 export type WorkflowCancellationEventDetails = {
   warnings?: string[];
   /** A start refused because this run held its item (`holdsItem`), so item reads can name it. */
@@ -332,9 +364,10 @@ export type WorkflowCancellationEventDetails = {
       step_name?: string;
       reason?: string;
       /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
-      cancel_reason?: Exclude<RunCancelReason, 'halt_node'>;
+      cancel_reason?: Exclude<RunCancelReason, 'halt_node' | 'precondition_failed'>;
     }
   | { step_name: string; reason: string; cancel_reason: 'halt_node' }
+  | { step_name?: string; reason: string; cancel_reason: 'precondition_failed' }
 );
 
 /** How a cancellation writes, besides its event details. */

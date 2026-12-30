@@ -24,6 +24,7 @@ import {
   spyOnNodeExec,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -137,6 +138,38 @@ describe('executeDagWorkflow -- bash nodes', () => {
     );
     expect(result).toBe('complete');
   }, 20_000);
+
+  it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
+    const deps = createMockDeps();
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('env-limit', {
+          metadata: { inputs: { edge, big: valueAtEnvLimit('INPUTS_BIG', 1) } },
+        }),
+        workflow: {
+          name: 'env-limit',
+          nodes: [
+            { id: 'edge', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_EDGE}' },
+            { id: 'big', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_BIG}' },
+          ],
+        },
+      })
+    );
+    const events = persistedEvents(deps.store);
+    const completed = events.find(
+      event => event.event_type === 'node_completed' && event.step_name === 'edge'
+    );
+    expect(completed?.data?.node_output).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'big'
+    );
+    expect(String(failed?.data?.error)).toContain(
+      "Node 'big' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment"
+    );
+  });
 
   it('bash node stdout is available for downstream $nodeId.output substitution', async () => {
     const mockDeps = createMockDeps();
@@ -275,7 +308,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
       const error = persistedEvents(mockDeps.store).find(
         event => event.event_type === 'node_failed' && event.step_name === node.id
       )?.data?.error;
-      expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: `);
+      expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]`);
       expect(error).toContain(String(outputLimitBytes));
       expect(error).not.toContain('qqqq');
     }
@@ -493,6 +526,39 @@ describe('executeDagWorkflow -- bash nodes', () => {
       }
     }
   );
+
+  it('names the Bash it ran when a host bash node exits without output', async () => {
+    const deps = createMockDeps();
+    const bashPath = git.resolveBashPath();
+    const execSpy = spyOnNodeExec().mockRejectedValue(
+      Object.assign(new Error('Command failed'), {
+        code: 66,
+        stdout: '',
+        stderr: '',
+        commandFailed: true,
+      })
+    );
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd: testDir,
+          workflow: {
+            name: 'host-bash-silent-exit',
+            nodes: [{ id: 'shell', kind: 'exec', runtime: 'sh', script: 'set -e; echo hi' }],
+          },
+          workflowRun: makeWorkflowRun('host-bash-silent-exit-run'),
+        })
+      );
+      const failed = persistedEvents(deps.store).find(
+        event => event.event_type === 'node_failed' && event.step_name === 'shell'
+      );
+      expect(failed?.data?.error).toContain('[exit 66]');
+      expect(failed?.data?.error).toContain(`'${bashPath}'`);
+    } finally {
+      execSpy.mockRestore();
+    }
+  });
 
   it('bash node output with shell metacharacters does not inject into downstream bash script', async () => {
     const mockDeps = createMockDeps();
@@ -855,12 +921,20 @@ describe('executeDagWorkflow -- env var injection', () => {
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
       ARCHON_HOME: resolve('/project-home'),
+      ARCHON_DOCKER: 'true',
+      ARTIFACTS_DIR: '/project/artifacts',
     };
+    // Not the checkout and not the fixture default, so a wrong source cannot pass.
+    const runArtifactsDir = (): string => join(testDir, 'run-artifacts');
 
     async function runIdentityEnv(
       node: TestWorkflowDefinition['nodes'][number],
       envVars: Record<string, string>
-    ): Promise<{ env: Record<string, string>; execution: Record<string, unknown> }> {
+    ): Promise<{
+      env: Record<string, string>;
+      execution: Record<string, unknown>;
+      prompt: string;
+    }> {
       const store = createMockStore();
       await executeDagWorkflow(
         dagOptions({
@@ -869,16 +943,26 @@ describe('executeDagWorkflow -- env var injection', () => {
           cwd: testDir,
           workflow: { name: 'dag-identity', nodes: [node] },
           workflowRun: makeWorkflowRun('identity-run'),
+          artifactsDir: runArtifactsDir(),
           config: { ...minimalConfig, envVars },
         })
       );
-      const env = (mockSendQueryDag.mock.calls[0]?.[3] as { env: Record<string, string> }).env;
-      return { env, execution: JSON.parse(env.ARCHON_NODE_EXECUTION ?? '') };
+      const [prompt, , , options] = mockSendQueryDag.mock.calls[0] ?? [];
+      const env = (options as { env: Record<string, string> }).env;
+      return {
+        env,
+        execution: JSON.parse(env.ARCHON_NODE_EXECUTION ?? ''),
+        prompt: String(prompt),
+      };
     }
 
-    it("a prompt: node's environment carries its run, node and the CLI command", async () => {
-      const { env, execution } = await runIdentityEnv(
-        { id: 'notes', kind: 'agent', source: { kind: 'inline', prompt: 'Keep notes.' } },
+    it("a prompt: node's environment carries its run, node, artifacts and the CLI command", async () => {
+      const { env, execution, prompt } = await runIdentityEnv(
+        {
+          id: 'notes',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Keep notes in $ARTIFACTS_DIR.' },
+        },
         {}
       );
       // The search path also arrives (under the inherited key's spelling); the CLI
@@ -890,14 +974,19 @@ describe('executeDagWorkflow -- env var injection', () => {
       ).toEqual([
         'ARCHON_AGENT_SHELL',
         'ARCHON_CLI_COMMAND',
+        'ARCHON_DOCKER',
         'ARCHON_HOME',
         'ARCHON_INSTALL_HOME',
         'ARCHON_NODE_EXECUTION',
+        'ARTIFACTS_DIR',
         'WORKFLOW_ID',
       ]);
       expect(env.WORKFLOW_ID).toBe('identity-run');
       // `archon forge` in the agent's shell bounds its rate-limit wait by this mark.
       expect(env.ARCHON_AGENT_SHELL).toBe('1');
+      // The provider gets the directory the prompt names.
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
+      expect(prompt).toContain(`Keep notes in ${runArtifactsDir()}.`);
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
@@ -911,10 +1000,12 @@ describe('executeDagWorkflow -- env var injection', () => {
       );
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(env.ARCHON_HOME).toBe('');
       // Project env cannot move the install either: the carrier is the engine's own home.
       expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
+      expect(env.ARCHON_DOCKER).toBe('false');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 
@@ -932,6 +1023,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       );
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(env.ARCHON_HOME).toBe('');
       expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());

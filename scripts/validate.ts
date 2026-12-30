@@ -1,5 +1,6 @@
 import { formatDuration } from '@archon/paths/duration';
 import { resolve } from 'node:path';
+import { withScratchArchonHome } from './scratch-home';
 
 type Command = readonly [string, ...string[]];
 export type CheckCommands = readonly [Command, ...Command[]];
@@ -31,10 +32,10 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     commands: [
       ['bun', 'run', 'check:pi-vendor-map'],
       ['bun', 'run', 'check:capability-matrix'],
+      ['bun', 'run', 'check:docs-tables'],
       ['bun', 'run', 'check:provider-contract-schema'],
       ['bun', 'run', 'check:chat-contract-schema'],
       ['bun', 'run', 'check:api-types'],
-      ['bun', 'run', 'check:workflow-output-types'],
       ['bun', 'run', 'check:script-api-types'],
     ],
   },
@@ -66,6 +67,15 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     skipOnWindows: 'scripts/install.sh is POSIX-only and refuses to run under MINGW/MSYS',
   },
   {
+    // auth-service is not a workspace: it has its own lockfile and runs on Node in its image.
+    id: 'auth-service-tests',
+    label: 'Form login sidecar (auth-service) tests',
+    commands: [
+      ['bun', 'install', '--frozen-lockfile', '--cwd', 'auth-service'],
+      ['bun', 'run', '--cwd', 'auth-service', 'test'],
+    ],
+  },
+  {
     id: 'package-tests',
     label:
       'Workspace package tests except @archon/cli and @archon/core, per-package isolation preserved',
@@ -87,12 +97,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     commands: [['bun', 'run', 'test', '--plan', 'scripts']],
   },
   {
-    id: 'pack-tests',
-    label: 'Pack script tests under .archon/scripts/',
-    commands: [['bun', 'run', 'test', '--plan', 'pack']],
-    explicitOnly: true,
-  },
-  {
     id: 'windows-tests',
     label:
       'Test files marked // @archon-test-windows, the set CI runs on Windows for a push to dev',
@@ -110,7 +114,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
-    explicitOnly: true,
   },
 ];
 
@@ -158,11 +161,16 @@ interface CheckResult {
   skipped: boolean;
 }
 
-export async function runCheckCommands(commands: CheckCommands, cwd: string): Promise<number> {
+export async function runCheckCommands(
+  commands: CheckCommands,
+  cwd: string,
+  env: NodeJS.ProcessEnv
+): Promise<number> {
   for (const command of commands) {
     console.log(`$ ${command.join(' ')}\n`);
     const child = Bun.spawn([...command], {
       cwd,
+      env,
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
@@ -176,8 +184,10 @@ export async function runCheckCommands(commands: CheckCommands, cwd: string): Pr
   return 0;
 }
 
-async function main(): Promise<number> {
-  const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+async function runChecks(
+  checks: readonly ValidateCheck[],
+  env: NodeJS.ProcessEnv
+): Promise<number> {
   const onWindows = process.platform === 'win32';
   const results: CheckResult[] = [];
   const startedAt = Date.now();
@@ -191,7 +201,7 @@ async function main(): Promise<number> {
 
     console.log(`\n=== ${check.id} — ${check.label} ===`);
     const checkStartedAt = Date.now();
-    const exitCode = await runCheckCommands(check.commands, REPO_ROOT);
+    const exitCode = await runCheckCommands(check.commands, REPO_ROOT, env);
     const milliseconds = Date.now() - checkStartedAt;
 
     if (exitCode !== 0) {
@@ -218,7 +228,8 @@ async function main(): Promise<number> {
 
 if (import.meta.main) {
   try {
-    process.exit(await main());
+    const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+    process.exit(await withScratchArchonHome(env => runChecks(checks, env)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

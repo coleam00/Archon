@@ -42,7 +42,7 @@ function mergeRead(row: MergeRow): ItemMerge | ItemMergeDegraded {
   return { type: 'degraded', reason: 'merge_unreadable', itemId: row.item_id };
 }
 
-async function readMerge(
+export async function readMerge(
   query: TransactionQuery,
   itemId: string
 ): Promise<ItemMerge | ItemMergeDegraded | null> {

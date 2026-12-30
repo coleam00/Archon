@@ -155,7 +155,7 @@ export async function putAttachment(
   const { root, path } = location(request.repo);
   const api = `${root}/repos/${path}`;
   const repository = await readRepository(fetchImpl, token, request.repo);
-  if (repository.permissions?.push === false) {
+  if (repository.pushes === false) {
     return refused(request, {
       kind: 'authorization',
       message: `the token cannot push to ${request.repo.path}; an attachment is stored in the repository the change is proposed to`,

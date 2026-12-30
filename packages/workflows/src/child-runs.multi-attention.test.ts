@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { makeDeps, makePlatform } from './child-runs/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,9 +12,6 @@ import { discoverWorkflows } from './workflow-discovery';
 import { createFileWorkflowStore } from './file-store';
 import { heldRunOf, isHeldByRun, listAttentionQueue } from './attention-queue';
 import { runAttention } from './schemas/workflow-run';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const originalHome = process.env.ARCHON_HOME;
@@ -84,7 +80,6 @@ nodes:
   );
   const discover = async (name: string) => {
     const found = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = found.workflows.find(w => w.workflow.name === name);
@@ -126,7 +121,7 @@ test('all questions open together and apply independently, second first, across 
   };
   const items = (await queue())
     .filter(isHeldByRun)
-    .filter(item => item.kind === 'attention')
+    .filter(item => item.kind === 'ask')
     .sort((a, b) => a.run.fanOut!.index - b.run.fanOut!.index);
   expect(items).toHaveLength(2);
   const [first, second] = items;

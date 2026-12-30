@@ -3,7 +3,6 @@
  * A `--branch` start that would reuse a worktree an ended run's open ask has promised to
  * the stage its answer starts. Real git and SQLite; every command runs in this process.
  */
-import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +17,7 @@ import {
   settledRuns,
 } from '../test-support/checkout-handoff-fixture';
 import { route } from '../test-support/cli-route';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -58,13 +58,7 @@ function bindBuildToBranch(fixture: Fixture): string {
 /** Fill the `build` slot from this process; the returned function frees it. */
 function fillBuildSlot(fixture: Fixture): () => void {
   const write = (sql: string, ...params: (string | number)[]) => {
-    const database = new Database(join(fixture.home, 'archon.db'));
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
-      database.run(sql, params);
-    } finally {
-      database.close();
-    }
+    writeArchonDb(fixture.home, database => database.run(sql, params));
   };
   write("INSERT INTO remote_agent_resource_slots (resource_key, capacity) VALUES ('build', 1)");
   const { host, pid, instance } = currentProcessOwner;
@@ -90,20 +84,18 @@ describe('a --branch start on a promised worktree', () => {
         fixture.git('add', '.');
         fixture.git('commit', '-qm', 'fails');
         fixture.git('push', '-q', 'origin', 'main');
-        await fixture.cli(route.run, ['workflow', 'run', 'fails', '--branch', 'promised']);
+        await fixture.run('fails', '--branch', 'promised');
+        await fixture.settle();
         expect(runs(fixture).map(run => run.status)).toEqual(['failed']);
       }
-      const asked = await fixture.cli(route.run, [
-        ...['workflow', 'run', 'ask-build', '--item', 'issue-1', '--branch', 'promised'],
-      ]);
+      const asked = await fixture.run('ask-build', '--item', 'issue-1', '--branch', 'promised');
       if (asked.exitCode !== 0) throw new Error(asked.stderr || asked.stdout);
       const asking = (await settledRuns(fixture, failedFirst ? 2 : 1)).at(-1);
       expect(metadata(asking).asks_checkout).toMatchObject({ worktree: asking?.working_path });
       const before = runs(fixture).length;
 
-      const reuse = await fixture.cli(route.run, [
-        ...['workflow', 'run', 'build', '--branch', 'promised'],
-      ]);
+      const reuse = await fixture.run('build', '--branch', 'promised');
+      await fixture.settle();
       expect(reuse.exitCode).not.toBe(0);
       // The refusal names the run whose asks hold the worktree.
       expect(reuse.stderr + reuse.stdout).toContain(`run ${asking?.id.slice(0, 8)}`);
@@ -125,9 +117,7 @@ describe('a --branch start on a promised worktree', () => {
   test('a trigger start naming the promised branch refuses before it records a run, and the answer still hands the worktree on', async () => {
     const fixture = await makeFixture(track, 'trigger-promised', `printf '{"outcome": "pass"}'`);
     fixture.bindAsks('carry-on-after-asks', 'ask-build', 'carry-on');
-    const asked = await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-build', '--item', 'issue-1', '--branch', 'promised'],
-    ]);
+    const asked = await fixture.run('ask-build', '--item', 'issue-1', '--branch', 'promised');
     if (asked.exitCode !== 0) throw new Error(asked.stderr || asked.stdout);
     const [asking] = await settledRuns(fixture, 1);
     const bindingFile = bindBuildToBranch(fixture);
@@ -154,12 +144,12 @@ describe('a --branch start on a promised worktree', () => {
     ]);
     const requests = () =>
       fixture
-        .rows<{ status: string }>('SELECT status FROM remote_agent_resource_start_requests')
+        .rows<{ status: string }>(
+          "SELECT status FROM remote_agent_resource_start_requests WHERE resource_key = 'build'"
+        )
         .map(request => request.status);
     expect(requests()).toEqual(['queued']);
-    const asked = await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-build', '--item', 'issue-1', '--branch', 'promised'],
-    ]);
+    const asked = await fixture.run('ask-build', '--item', 'issue-1', '--branch', 'promised');
     if (asked.exitCode !== 0) throw new Error(asked.stderr || asked.stdout);
     const [asking] = await settledRuns(fixture, 1);
 
@@ -185,6 +175,28 @@ describe('a --branch start on a promised worktree', () => {
           refusedBecause: expect.stringMatching(advice),
         },
       ],
+    });
+    // So does the id the start was queued under, though its request reads `withdrawn`.
+    const [queuedAs] = fixture.rows<{ id: string }>(
+      "SELECT id FROM remote_agent_resource_start_requests WHERE resource_key = 'build'"
+    );
+    const oldId = queuedAs?.id ?? '';
+    const got = await fixture.cli(route.get, ['workflow', 'get', oldId, '--json']);
+    expect(got.exitCode).toBe(1);
+    const answer = JSON.parse(got.stdout) as { message: string };
+    expect(answer).toMatchObject({
+      error: 'not_found',
+      start: { status: 'refused', receiptId: receipt?.receipt_id },
+    });
+    expect(answer.message).toStartWith('The start was refused: ');
+    expect(answer.message).toContain(`run ${asking?.id.slice(0, 8)}`);
+    const request = await fixture.cli(route.trigger, ['trigger', 'inspect', oldId]);
+    expect(JSON.parse(request.stdout)).toMatchObject({
+      status: 'withdrawn',
+      receiptId: receipt?.receipt_id,
+      bindingId: 'build-on-promised',
+      sentBack: true,
+      start: { status: 'refused', refused: { refusal: { checkoutHeld } } },
     });
     const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--json']);
     expect(JSON.parse(attention.stdout).items).toContainEqual(

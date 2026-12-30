@@ -15,6 +15,7 @@ export function itemOn(
 ): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
+    project: null,
     standing: {
       runId: `run-${key}`,
       state,
@@ -45,6 +46,7 @@ export function itemOn(
     ],
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],
@@ -82,7 +84,7 @@ export const MOVING_ITEMS: ItemRead[] = [
 /** One open attention ask on `read`, as the attention list returns it. */
 export function askOn(read: ItemRead, ref = `ask:${read.item.key}`): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: read.item.id, projectKey: read.item.projectKey, key: read.item.key },

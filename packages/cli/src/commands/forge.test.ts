@@ -19,6 +19,7 @@ import {
   type ForgeRequest,
   type ForgeResponse,
 } from '@archon/forge/operations';
+import { cliForgeResponseSchema, type CliForgeResponse } from '@archon/forge';
 
 /** What a dispatch of `request` returns when the plugin answered `response`. */
 function dispatched(
@@ -112,8 +113,8 @@ test("a body the forge stored differently is said on the envelope and in the run
   const observed: unknown[] = [];
   const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
   const code = await forgeCommand(
-    'pr.edit-body',
-    { data: JSON.stringify({ ref, body: 'text  ' }) },
+    'pr.edit',
+    { data: JSON.stringify({ ref, headRevision: 'headsha', body: 'text  ' }) },
     {
       readConfig: async () => ({}),
       env: { WORKFLOW_ID: 'run-7' },
@@ -122,7 +123,7 @@ test("a body the forge stored differently is said on the envelope and in the run
           operationId: request.operationId,
           ok: true,
           result: {
-            op: 'pr.edit-body',
+            op: 'pr.edit',
             value: {
               target: ref,
               outcome: 'applied',
@@ -136,10 +137,11 @@ test("a body the forge stored differently is said on the envelope and in the run
                 is_draft: false,
                 state: 'open',
                 head_repo: ref.repo,
-                head_revision: null,
+                head_revision: 'headsha',
                 base_revision: null,
                 maintainer_can_modify: null,
               },
+              titleDigest: contentDigest('the stored title'),
               bodyDigest: contentDigest('the stored body'),
             },
           },
@@ -157,8 +159,62 @@ test("a body the forge stored differently is said on the envelope and in the run
   expect(code).toBe(0);
   expect(observed).toMatchObject([
     { bodyStored: 'differently' },
-    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit-body' } },
+    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit' } },
   ]);
+});
+
+test.each([
+  { answer: 'applied', ok: true },
+  { answer: 'failed', ok: false },
+])('a write whose text was masked says so on the $answer answer', async ({ ok }) => {
+  const output: unknown[] = [];
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const comment = {
+    ref,
+    id: '1',
+    url: 'https://forge.example/c/1',
+    bodyDigest: contentDigest('x'),
+  };
+  await forgeCommand(
+    'pr.thread.reply',
+    { data: JSON.stringify({ ref, thread: 't', body: 'text' }) },
+    {
+      readConfig: async () => ({}),
+      env: {},
+      dispatch: async request => {
+        const { operationId } = request;
+        const target = ref;
+        const result = dispatched(
+          request,
+          ok
+            ? {
+                operationId,
+                ok,
+                result: {
+                  op: 'pr.thread.reply',
+                  value: { target, outcome: 'applied', changed: true, thread: 't', comment },
+                },
+              }
+            : {
+                operationId,
+                ok,
+                error: { kind: 'forge_error', message: 'read back differently' },
+                mutation: {
+                  op: 'pr.thread.reply',
+                  target,
+                  outcome: 'verification_failed',
+                  leaveBehind: 'a reply',
+                },
+              }
+        );
+        return { ...result, audit: { ...result.audit, textMasked: true } };
+      },
+      write: async value => {
+        output.push(value);
+      },
+    }
+  );
+  expect(output).toMatchObject([{ ok, textMasked: true }]);
 });
 
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
@@ -247,11 +303,11 @@ test('reads an authored request from a file so no body reaches argv', async () =
   const path = join(directory, 'request.json');
   const body = 'A pull request body\nwith authored prose';
   const repo = { host: 'forge.example', path: 'a/b' };
-  writeFileSync(path, JSON.stringify({ ref: { repo, number: 4 }, body }));
+  writeFileSync(path, JSON.stringify({ ref: { repo, number: 4 }, headRevision: 'headsha', body }));
   let received: ForgeRequest | undefined;
   const output: unknown[] = [];
   const code = await forgeCommand(
-    'pr.edit-body',
+    'pr.edit',
     { dataFile: path },
     {
       readConfig: async () => ({}),
@@ -261,7 +317,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
           operationId: request.operationId,
           ok: true,
           result: {
-            op: 'pr.edit-body',
+            op: 'pr.edit',
             value: {
               target: { repo, number: 4 },
               outcome: 'applied',
@@ -280,6 +336,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
                 base_revision: 'basesha',
                 maintainer_can_modify: null,
               },
+              titleDigest: contentDigest('the stored title'),
               bodyDigest: contentDigest('the stored body'),
             },
           },
@@ -292,8 +349,8 @@ test('reads an authored request from a file so no body reaches argv', async () =
     }
   );
   expect(code).toBe(0);
-  expect(received).toMatchObject({ op: 'pr.edit-body', body });
-  expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit-body' } });
+  expect(received).toMatchObject({ op: 'pr.edit', body });
+  expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit' } });
 });
 
 /** A help template with only its target filled: every other value is a bare placeholder. */
@@ -484,7 +541,9 @@ describe('a merge the forge refused as rate limited', () => {
    * `archon forge pr.merge` against a plugin that refuses the first merge as rate limited.
    * Without `audit`, the real persistAudit writes through a spied persistWorkflowEvent, so
    * what the run stores is what is checked; the wait records what was stored before it. With
-   * `signalled`, the real wait runs and the process receives SIGTERM once the wait is announced.
+   * `signalAt`, the real wait runs and the process receives SIGTERM at that point: while the
+   * refused attempt is being stored, or once the wait is announced. `process.emit` stands for
+   * the signal, so a call that does not listen sleeps on instead of ending the test process.
    */
   async function merge(
     env: NodeJS.ProcessEnv,
@@ -495,7 +554,7 @@ describe('a merge the forge refused as rate limited', () => {
     }) => Promise<void> = async input => {
       notices.push(input);
     },
-    signalled = false
+    signalAt?: 'recording' | 'announced'
   ) {
     const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
     const calls = join(directory, 'calls');
@@ -507,6 +566,7 @@ describe('a merge the forge refused as rate limited', () => {
     const persist = spyOn(workflowEvents, 'persistWorkflowEvent').mockImplementation(
       async event => {
         stored.push(event as { data?: Record<string, unknown> });
+        if (signalAt === 'recording' && stored.length === 1) process.emit('SIGTERM');
       }
     );
     const close = spyOn(connection, 'closeDatabase').mockImplementation(async () => {});
@@ -514,7 +574,8 @@ describe('a merge the forge refused as rate limited', () => {
     const errors = spyOn(process.stderr, 'write').mockImplementation(chunk => {
       stderr.push(String(chunk));
       // A real wait has begun once its announcement is written: stop it as a shell tool would.
-      if (signalled && stderr.length === 1) setTimeout(() => process.emit('SIGTERM'), 0);
+      if (signalAt === 'announced' && stderr.length === 1)
+        setTimeout(() => process.emit('SIGTERM'), 0);
       return true;
     });
     try {
@@ -541,7 +602,7 @@ describe('a merge the forge refused as rate limited', () => {
             dispatchForge(request, {
               ...options,
               now: () => Date.parse(retryAt) - 30 * 60_000,
-              ...(signalled || !options?.waitForLimit
+              ...(signalAt || !options?.waitForLimit
                 ? {}
                 : {
                     waitForLimit: async (ms: number) => {
@@ -583,6 +644,8 @@ describe('a merge the forge refused as rate limited', () => {
   });
   const callLines = (file: string): number =>
     readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
+  const signalListeners = (): number[] =>
+    ['SIGTERM', 'SIGINT', 'SIGHUP'].map(signal => process.listenerCount(signal));
 
   test("a node's call is waited out and lands on the resend, with the wait stored first", async () => {
     const { code, output, audits, waits, storedBeforeWait, noticedBeforeWait, stderr, calls } =
@@ -617,30 +680,38 @@ describe('a merge the forge refused as rate limited', () => {
     expect(stderr).toEqual([`${String(notices[0]?.text)}\n`]);
   });
 
-  test('a signal during the wait answers the refusal, records it and tells the run', async () => {
-    const { code, output, audits, calls } = await merge(
-      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
-      undefined,
-      true
-    );
-    expect(code).toBe(1);
-    expect(output[0]).toMatchObject({
-      ok: false,
-      error: { kind: 'rate_limited', retryAt },
-      mutation: { outcome: 'refused' },
-    });
-    expect(calls).toBe(1);
-    // The refused attempt the wait announced, then the same refusal as the call's answer.
-    expect(audits).toHaveLength(2);
-    expect(audits[0].limitWait).toEqual({ until: '2099-01-01T00:00:02.000Z' });
-    expect(audits[1]).toMatchObject({ result: { ok: false, error: { kind: 'rate_limited' } } });
-    expect(audits[1].limitWait).toBeUndefined();
-    expect(audits[1].operationId).toBe(audits[0].operationId);
-    expect(notices.map(notice => notice.text)).toEqual([
-      'Waiting on a forge rate limit (pr.merge); archon forge sends it again at 2099-01-01T00:00:02.000Z.',
-      'The wait on a forge rate limit (pr.merge) ended before the resend; archon forge did not send it again.',
-    ]);
-  });
+  test.each([
+    ['while the wait is being recorded', 'recording'],
+    ['during the wait', 'announced'],
+  ] as const)(
+    'a signal %s answers the refusal, records it and tells the run',
+    async (_label, signalAt) => {
+      const listeners = signalListeners();
+      const { code, output, audits, calls } = await merge(
+        { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
+        undefined,
+        signalAt
+      );
+      expect(code).toBe(1);
+      expect(signalListeners()).toEqual(listeners);
+      expect(output[0]).toMatchObject({
+        ok: false,
+        error: { kind: 'rate_limited', retryAt },
+        mutation: { outcome: 'refused' },
+      });
+      expect(calls).toBe(1);
+      // The refused attempt the wait announced, then the same refusal as the call's answer.
+      expect(audits).toHaveLength(2);
+      expect(audits[0].limitWait).toEqual({ until: '2099-01-01T00:00:02.000Z' });
+      expect(audits[1]).toMatchObject({ result: { ok: false, error: { kind: 'rate_limited' } } });
+      expect(audits[1].limitWait).toBeUndefined();
+      expect(audits[1].operationId).toBe(audits[0].operationId);
+      expect(notices.map(notice => notice.text)).toEqual([
+        'Waiting on a forge rate limit (pr.merge); archon forge sends it again at 2099-01-01T00:00:02.000Z.',
+        'The wait on a forge rate limit (pr.merge) ended before the resend; archon forge did not send it again.',
+      ]);
+    }
+  );
 
   test('a signalled wait the run cannot be told has ended still answers the refusal', async () => {
     let told = 0;
@@ -650,7 +721,7 @@ describe('a merge the forge refused as rate limited', () => {
         told += 1;
         if (told > 1) throw new Error('Run limited-run has emitted 50 notices');
       },
-      true
+      'announced'
     );
     expect(code).toBe(1);
     expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
@@ -659,6 +730,7 @@ describe('a merge the forge refused as rate limited', () => {
   });
 
   test('a wait the run cannot be told of is not taken', async () => {
+    const listeners = signalListeners();
     const { code, output, waits, calls } = await merge(
       { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
       async () => {
@@ -669,6 +741,7 @@ describe('a merge the forge refused as rate limited', () => {
     expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
     expect(calls).toBe(1);
     expect(waits).toEqual([]);
+    expect(signalListeners()).toEqual(listeners);
   });
 
   test.each([
@@ -1084,26 +1157,89 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-test('forge check carries the GitHub plugin remedy for a missing credential', async () => {
+test('forge check and a refused operation carry the same GitHub remedy for a missing credential', async () => {
   const home = homeWithUnusableInstalledGithubPlugin();
+  const repo = { host: 'github.com', path: 'o/r' };
+  const output: CliForgeResponse[] = [];
+  const env = { HOME: home, ARCHON_HOME: home, PATH: '', GH_TOKEN: '' };
+  const call = (op: string, data: object, runEnv: NodeJS.ProcessEnv = env): Promise<number> =>
+    forgeCommand(
+      op,
+      { data: JSON.stringify(data) },
+      {
+        env: runEnv,
+        readConfig: async () => ({ scanPath: false }),
+        audit: async () => {
+          throw new Error('the run store refused the write');
+        },
+        write: async value => {
+          output.push(cliForgeResponseSchema.parse(value));
+        },
+      }
+    );
+  const view = { selector: { kind: 'number', ref: { repo, number: 7 } } };
+  expect(await call('check', { repo, operations: ['pr.view'] })).toBe(1);
+  expect(await call('pr.view', view)).toBe(1);
+  // An answer whose audit could not be stored is still the whole answer.
+  expect(await call('pr.view', view, { ...env, WORKFLOW_ID: 'run' })).toBe(2);
+  const [check] = output;
+  if (!check || check.ok) throw new Error('Expected a refusal');
+  expect(check.remedy).toContain('archon auth github');
+  expect(output).toHaveLength(3);
+  for (const response of output) {
+    expect(response).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: check.remedy,
+    });
+  }
+});
+
+/** `forge check` for an operation the GitHub plugin does not list, as one JSON response. */
+async function checkUnlistedGithubOperation(
+  home: string,
+  dependencies: Parameters<typeof forgeCommand>[2] = {}
+): Promise<{ error?: { kind: string }; remedy?: string }> {
   const output: unknown[] = [];
   await forgeCommand(
     'check',
-    { data: JSON.stringify({ remote: 'git@github.com:o/r.git', operations: ['pr.view'] }) },
+    { data: JSON.stringify({ host: 'github.com', operations: ['workitem.pin'] }) },
     {
-      env: { HOME: home, ARCHON_HOME: home, PATH: '', GH_TOKEN: '' },
+      env: { HOME: home, ARCHON_HOME: home, PATH: '' },
       readConfig: async () => ({ scanPath: false }),
       write: async value => {
         output.push(value);
       },
+      ...dependencies,
     }
   );
-  expect(output[0]).toMatchObject({
-    ok: false,
-    error: { kind: 'no_credential' },
-    remedy: expect.stringContaining('archon auth github'),
-  });
+  return output[0] as { error?: { kind: string }; remedy?: string };
+}
+
+test('on a source checkout, a refused GitHub operation says to update Archon, not the released plugin', async () => {
+  const response = await checkUnlistedGithubOperation(homeWithUnusableInstalledGithubPlugin());
+  expect(response.error?.kind).toBe('unsupported_op');
+  expect(response.remedy).toContain('Update Archon');
+  expect(response.remedy).not.toContain('archon plugin update');
 });
+
+test.skipIf(process.platform === 'win32')(
+  'on a release binary, a refused GitHub operation says to update the installed plugin',
+  async () => {
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-release-')));
+    const plugins = getPluginsPath(home);
+    mkdirSync(plugins, { recursive: true });
+    // An installed GitHub plugin: a script under the name discovery scans, running the source plugin.
+    const [github] = sourceForgePlugins(false);
+    const executable = join(plugins, 'archon-forge-github');
+    const command = [github.command, ...github.args].map(part => `"${part}"`).join(' ');
+    writeFileSync(executable, `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
+    const response = await checkUnlistedGithubOperation(home, { sourcePlugins: [] });
+    expect(response.error?.kind).toBe('unsupported_op');
+    expect(response.remedy).toContain(executable);
+    expect(response.remedy).toContain('`archon plugin update <id>`');
+  }
+);
 
 // A `pr.merge` the forge applied for a run.
 const mergeRef = { repo: { host: 'forge.example', path: 'acme/web' }, number: 7 };

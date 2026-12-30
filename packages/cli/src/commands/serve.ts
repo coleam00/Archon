@@ -1,5 +1,5 @@
 import { dirname, join } from 'path';
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'fs';
 import {
   createLogger,
   getWebDistDir,
@@ -14,14 +14,16 @@ import {
 } from '@archon/paths';
 
 import { bunTarget } from '@archon/paths/release-asset';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
   type ServerLaunchOptions,
   serverLaunchArgv,
   serverReleaseAsset,
 } from '@archon/paths/server-launch';
-import { checksumFor } from '../utils/github-release';
+import { checksumFor } from '@archon/plugin-manifest/release';
 
 import { extractWebArchive } from './serve-web-archive';
+import { childExit, type CliExit } from '../utils/exit-codes';
 
 const log = createLogger('cli.serve');
 
@@ -57,7 +59,7 @@ type SpawnServer = (
 export async function serveCommand(
   opts: ServeOptions,
   spawn: SpawnServer = (argv, options) => Bun.spawn(argv, { ...options, windowsHide: true })
-): Promise<number> {
+): Promise<CliExit> {
   if (
     opts.port !== undefined &&
     (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535)
@@ -119,12 +121,12 @@ async function launchServer(
   command: string[],
   launch: Omit<ServerLaunchOptions, 'cliVersion'>,
   spawn: SpawnServer
-): Promise<number> {
+): Promise<CliExit> {
   const ignoreInterrupt = (): void => undefined;
   let forwardTerminate: (() => void) | undefined;
   try {
-    // Ctrl+C reaches the foreground process group. Forwarding it would interrupt
-    // the server twice and cut its graceful shutdown short.
+    // Ctrl+C reaches the foreground process group, so the server gets it without us.
+    // Ignore it here so the CLI stays until the server has shut down.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
       [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
@@ -140,7 +142,7 @@ async function launchServer(
     };
     process.once('SIGTERM', forwardTerminate);
     log.info({ serverPid: child.pid }, 'server.spawned');
-    return await child.exited;
+    return childExit(await child.exited);
   } catch (err) {
     log.error(
       { err: toError(err), webDistDir: launch.webDistPath, port: launch.port },
@@ -163,16 +165,8 @@ export async function downloadServer(
   log.info({ version, serverPath, asset }, 'server_dist.download_started');
   const bytes = await fetchVerifiedAsset(version, asset, embeddedChecksum, 'server_dist');
   mkdirSync(dirname(serverPath), { recursive: true });
-  const staged = `${serverPath}.${process.pid}.tmp`;
-  try {
-    await Bun.write(staged, bytes);
-    log.info({ staged, bytes: bytes.byteLength }, 'server_dist.staged');
-    chmodSync(staged, 0o755);
-    renameSync(staged, serverPath);
-    log.info({ serverPath }, 'server_dist.installed');
-  } finally {
-    rmSync(staged, { force: true });
-  }
+  await replaceFileAsync(serverPath, new Uint8Array(bytes), { permissions: 'executable' });
+  log.info({ serverPath, bytes: bytes.byteLength }, 'server_dist.installed');
 }
 
 async function fetchVerifiedAsset(
@@ -278,7 +272,7 @@ function cleanupAndThrow(tmpDir: string, message: string): never {
   throw new Error(message);
 }
 
-function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<number> | number {
+function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<CliExit> | CliExit {
   const webDistDir = getSourceWebDistDir();
 
   if (opts.downloadOnly) {

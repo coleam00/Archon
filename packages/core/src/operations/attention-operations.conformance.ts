@@ -11,6 +11,7 @@ import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metada
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRefusal } from './attention-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import { RunActionForbiddenError } from './run-authorization';
 import { StalePauseAnswerError } from './workflow-operations';
 
@@ -45,9 +46,9 @@ export function attentionConformance(host: ConformanceHost): void {
     }
 
     /** The ref of the one ask a completed run left. */
-    async function openAsk(): Promise<string> {
+    async function openAsk(asked: ItemAsk = ASK): Promise<string> {
       const runId = await runningRun('plan');
-      await host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, { asks: [ASK] });
+      await host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, { asks: [asked] });
       const ask = (await host.store.listOpenItemAsks()).find(
         entry => !isAttentionDegraded(entry) && entry.runId === runId
       );
@@ -142,7 +143,6 @@ export function attentionConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return `refused:${receiptId}:build`;
@@ -161,7 +161,7 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: {
-          item: expect.objectContaining({ ref, kind: 'attention', message: ASK.question }),
+          item: expect.objectContaining({ ref, kind: 'ask', message: ASK.question }),
         },
       });
       expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual({
@@ -210,6 +210,25 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
     });
 
+    test('an ask whose workflow closed `other` neither offers nor takes it, and can be withdrawn', async () => {
+      const ref = await openAsk({ ...ASK, other: false });
+      const read = await call('attentionGet', { ref });
+      if (!read.ok) throw new Error('the ask did not read');
+      const { item } = read.result as { item: { options: { id: string }[] } };
+      expect(item.options.map(option => option.id)).toEqual(['keep', 'drop']);
+      expect(item).not.toHaveProperty('other');
+      const answer = await call('attentionAnswer', { ref, choose: ['other'], text: 'Split it' });
+      expect(answer).toEqual(refused('answer_invalid'));
+      // The refusal names what may be chosen instead.
+      expect(answer).toMatchObject({
+        refusal: { message: expect.stringMatching(/Declared options: keep, drop\./) },
+      });
+      expect(await call('attentionWithdraw', { ref })).toMatchObject({
+        ok: true,
+        result: { unchanged: false, settled: true },
+      });
+    });
+
     test('a withdrawn ask is closed to an answer, and a second withdrawal changes nothing', async () => {
       const ref = await openAsk();
       expect(await call('attentionWithdraw', { ref })).toEqual({
@@ -241,7 +260,7 @@ export function attentionConformance(host: ConformanceHost): void {
       const ref = await pauseAtWait(runId, 'first');
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
-        result: { item: expect.objectContaining({ ref, kind: 'attention' }) },
+        result: { item: expect.objectContaining({ ref, kind: 'ask' }) },
       });
       expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('answer_invalid')
@@ -259,9 +278,9 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: true,
+          continuation: { kind: 'scheduled' },
         },
       });
       expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
@@ -280,10 +299,12 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: false,
-          resumeCommand: `archon workflow resume --run ${runId}`,
+          continuation: {
+            kind: 'not_continuable',
+            resumeCommand: `archon workflow resume --run ${runId}`,
+          },
         },
       });
       // The wait records the answer in its form, for the next node to read.
@@ -373,6 +394,37 @@ export function attentionConformance(host: ConformanceHost): void {
           );
         }
       );
+    });
+
+    test('a question whose run was cancelled takes no answer, and the refusal names what works', async () => {
+      const runId = await runningRun('ship');
+      const ref = await pauseAtAttentionWait(runId, 'first');
+      const request = { at: '2026-12-07T04:00:00.000Z', by: null };
+      const answer = async (command: string, kind: 'stopping' | 'owner_lost') =>
+        expect(await call('attentionAnswer', { ref, choose: ['apply'] })).toEqual(
+          refused('takes_no_answer', {
+            message: expect.stringContaining(command),
+            item: expect.objectContaining({ kind, ref: runId, stopRequested: request }),
+          })
+        );
+      const owner = await startRunLiveOwner(runId);
+      try {
+        // The cancel lands between the read by ref and the write.
+        await withWaitMovedDuringAnswer(
+          async () => {
+            await host.store.requestRunStop(runId, request);
+          },
+          () => answer(`archon workflow wait ${runId}`, 'stopping')
+        );
+        await answer(`archon workflow wait ${runId}`, 'stopping');
+      } finally {
+        await owner.close();
+      }
+      await answer(`archon workflow abandon --run ${runId}`, 'owner_lost');
+      expect(await host.store.getWorkflowRun(runId)).toMatchObject({
+        status: 'paused',
+        metadata: { stop_requested: request },
+      });
     });
 
     test('every ref on a run an older version paused at a removed gate reads its item, with the reason, and changes nothing', async () => {

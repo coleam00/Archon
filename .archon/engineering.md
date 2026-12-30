@@ -53,7 +53,7 @@ What raises the stakes of a change, and therefore the depth of its review:
 - Provider and adapter boundaries: native config preservation, capability scoping.
 - Concurrency and shared estate: worktrees, sessions, leases.
 
-A change in these areas gets adversarial review depth: an explicit attempt to refute, input-set variation, and a stated answer to "what would make this merge wrong." A docs or prose change gets the minimum. This section is the authority for Archon's own review depth. The bundled SDLC pack states a generic version of this list inside its own prompts, because a reusable pack cannot read a path only this repository has; that copy is a deliberate fork, not a synced mirror, and editing one does not change the other.
+A change in these areas gets adversarial review depth: an explicit attempt to refute, input-set variation, and a stated answer to "what would make this merge wrong." A docs or prose change gets the minimum. This section is the authority for Archon's own review depth.
 
 ## Review posture
 

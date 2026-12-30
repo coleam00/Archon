@@ -9,6 +9,7 @@ import {
   type SettledChecksResult,
 } from './events';
 import { gitObjectIdSchema, prRefSchema, repoRefSchema } from './identity';
+import { parseRemoteUrl } from './remote-url';
 import {
   BASE64_PATTERN,
   actorSelfRequestSchema,
@@ -58,9 +59,11 @@ import {
   repoOverviewRequestSchema,
   repoOverviewSchema,
 } from './repo-overview';
+import { repoIdentityRequestSchema, repoIdentitySchema } from './repo-identity';
 
 export * from './lifecycle';
 export * from './repo-overview';
+export * from './repo-identity';
 export * from './checks';
 import {
   checkLogSchema,
@@ -74,8 +77,7 @@ export { checksStateSchema, type ChecksState } from './events';
 /**
  * How a concluded check's result gates. `action_required` waits on a maintainer's
  * approval, so it is gated rather than red; `stale` and `startup_failure` are
- * terminal and never green. Plugins and the deliver pack's gh reader both
- * classify through this table so the sources agree.
+ * terminal and never green. Plugins classify through this table so they agree.
  */
 export const concludedCheckStates = {
   success: 'green',
@@ -148,8 +150,8 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
 /**
- * Checks on one commit. `revision` is the commit read: the one asked for, or the head of
- * the branch named by `at`. `branch` names that branch (the default branch or the named
+ * Checks on one commit. `revision` is the commit read: the one asked for, the head of the
+ * branch named by `at`, or with `sinceCommit` the commit of that branch that decides. `branch` names that branch (the default branch or the named
  * one), and is null when a revision was asked for.
  */
 export const commitChecksObservationSchema = checkSetSchema.safeExtend({
@@ -166,13 +168,20 @@ export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   approvalPending: z.boolean().nullable().optional(),
   /** As on `checksObservationSchema`. */
   runsPending: z.boolean().nullable().optional(),
+  /**
+   * Present only when a named branch was read: whether the newest run of some workflow on the
+   * commit was cancelled, by hand or by a newer push. Such a run says nothing about the
+   * branch, neither red nor green, so its checks are left out of `units` and this says that
+   * they are missing. A pull request has no such fact: there a cancelled check is red.
+   */
+  runsCancelled: z.boolean().nullable().optional(),
 });
 export type CommitChecksObservation = z.infer<typeof commitChecksObservationSchema>;
 export type PrReviewsObservation = z.infer<typeof prReviewsSchema>;
 export type WorkItemList = z.infer<typeof workItemListSchema>;
 export type WorkItemLabelAdded = z.infer<typeof workItemLabelAddedSchema>;
 export type WorkItemOpened = z.infer<typeof workItemOpenedSchema>;
-/** The `forge check` refusals a plugin can state its own remedy for. */
+/** The refusals a plugin can state its own remedy for. */
 const pluginRemedyKinds = ['unsupported_op', 'no_credential'] as const;
 type PluginRemedyKind = (typeof pluginRemedyKinds)[number];
 /**
@@ -196,15 +205,35 @@ export const pluginIdentitySchema = z.object({
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
 export const PLUGIN_ICON_MAX_CHARS = 16 * 1024;
+/**
+ * A declared remote alias key: the plain `host[:port]` authority dispatch looks up. A URL,
+ * a path or userinfo is never an extracted authority, so a plugin that declared one would
+ * handshake successfully and then resolve nothing, with nothing naming the bad declaration.
+ * `parseRemoteUrl` owns what an authority can be, so a key must be one it extracts unchanged:
+ * a port it canonicalizes, such as a declared `:0443` the lookup would ask for as `:443`, and
+ * an authority it rejects are both keys no remote can ever match.
+ */
+const remoteAliasKeySchema = z
+  .string()
+  .min(1)
+  .refine(key => {
+    if (/[\s/?#@\\]/.test(key)) return false;
+    try {
+      return parseRemoteUrl(`https://${key}`).host === key.toLowerCase();
+    } catch {
+      return false;
+    }
+  }, 'remote alias key must be a plain host[:port]');
 export const pluginMetadataSchema = pluginIdentitySchema.extend({
   mutationConditions: z.object({ 'pr.merge': z.array(mergeConditionSchema).optional() }).optional(),
   protocol: z.literal(1),
   forge: z.string().min(1),
   hosts: z.array(z.string().min(1)),
+  remoteAliases: z.record(remoteAliasKeySchema, z.string().min(1)).optional(),
   capabilities: z.array(z.string().min(1)),
   token_env: z.array(z.string().min(1)).default([]),
-  // The operator's next step when `forge check` refuses for this plugin; forge supplies
-  // generic text for a plugin that states none.
+  // The operator's next step when `forge check` refuses for this plugin, or an operation is
+  // refused as `no_credential`; forge supplies generic text for a plugin that states none.
   remedies: z
     .object({
       unsupported_op: z.string().min(1),
@@ -278,11 +307,35 @@ export const checksCommitRequestSchema = z.object({
      * started on the same commit, such as a hand dispatch, a schedule or a push to another
      * branch at the same commit, is not the branch's state and is left out, as is that run's
      * pending state. A check nothing says the trigger of (another app's check, a commit
-     * status) counts.
+     * status) counts. A cancelled run's checks are left out too, and `runsCancelled` says so.
      */
-    z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
+    z
+      .object({
+        kind: z.literal('branch'),
+        name: z.string().min(1),
+        /**
+         * Answer for the newest pushed commit whose checks decide the branch, from this commit
+         * (a full id) to the head, instead of for the head; for the head when none decides.
+         * A commit decides when its checks have settled or one of them is red, so a pending or
+         * cancelled commit leaves the answer to the one before it. A plugin must declare it
+         * supports this with `CHECKS_COMMIT_SINCE`.
+         */
+        sinceCommit: gitObjectIdSchema.optional(),
+        /** With `sinceCommit`: only the checks of these names say whether a commit decides. */
+        checks: z.array(z.string().min(1)).min(1).optional(),
+      })
+      .refine(at => at.checks === undefined || at.sinceCommit !== undefined, {
+        message: 'checks needs sinceCommit: it chooses among the commits since that one',
+        path: ['checks'],
+      }),
   ]),
 });
+/**
+ * The capability a plugin advertises when it answers `checks.commit` at a branch with
+ * `sinceCommit`. An older plugin would ignore the field and answer for the head, so the host
+ * refuses the request without it.
+ */
+export const CHECKS_COMMIT_SINCE = 'checks.commit:since';
 export const forgeRequestSchema = z.discriminatedUnion('op', [
   resolveRequestSchema,
   checksRequestSchema,
@@ -290,6 +343,7 @@ export const forgeRequestSchema = z.discriminatedUnion('op', [
   checksLogsRequestSchema,
   ...lifecycleReadRequestSchemas,
   repoOverviewRequestSchema,
+  repoIdentityRequestSchema,
   ...mutationRequestSchemas,
 ]);
 export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
@@ -335,6 +389,7 @@ export const forgeResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: checksLogsRequestSchema.shape.op, value: checksLogsSchema }),
       ...lifecycleReadResultSchemas,
       z.object({ op: repoOverviewRequestSchema.shape.op, value: repoOverviewSchema }),
+      z.object({ op: repoIdentityRequestSchema.shape.op, value: repoIdentitySchema }),
       ...mutationResultSchemas,
     ]),
   }),
@@ -407,6 +462,7 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
       }),
       z.object({ op: workItemOpenedRequestSchema.shape.op, value: workItemOpenedSchema }),
       z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
+      z.object({ op: repoIdentityRequestSchema.shape.op, value: repoIdentitySchema }),
       z.object({
         op: repoOverviewRequestSchema.shape.op,
         value: repoOverviewSchema.omit({ description: true }).extend({
@@ -610,11 +666,13 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
 }
 /**
  * The host's verdict on a body write that was applied: whether the body the forge stored, by
- * the receipt's `bodyDigest`, is the requested one, or the forge stored it differently (it
+ * the receipt's `bodyDigest`, is the requested one (with its secrets masked), or the forge stored it differently (it
  * rewrote the Markdown, or the item was edited since a recovered create).
  */
 export const bodyStoredSchema = z.enum(['as_requested', 'differently']);
 export type BodyStored = z.infer<typeof bodyStoredSchema>;
+/** Says that a write's text held a secret, never which one; absent when it held none. */
+export const textMaskedSchema = z.literal(true);
 export const forgeOperationAuditSchema = z.object({
   operationId: z.string().min(1),
   operation: z.enum(forgeRequestSchema.options.map(schema => schema.shape.op.value)),
@@ -626,6 +684,8 @@ export const forgeOperationAuditSchema = z.object({
   durationMs: z.number().nonnegative(),
   // Set for an applied body write only; a digest comparison, never the body.
   bodyStored: bodyStoredSchema.optional(),
+  // Set when a secret in a write's text was replaced before the plugin got the request.
+  textMasked: textMaskedSchema.optional(),
   // Set on a refused attempt the host waits out; it resends the same operation at `until`
   // unless a signal ends the wait first, when the refusal is the call's answer.
   limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
@@ -646,7 +706,8 @@ export function summarizeChecks(
  * What a pull request's or a branch head's checks came to, or null while they have not
  * settled: while a check is pending, a check the base or branch requires has not reported
  * (a pending unit in `required`), or a CI run has not finished or waits for approval to run
- * (it may have reported no check yet). A plugin that did not establish the required set (`required` null or absent) or
+ * (it may have reported no check yet), or was cancelled on a branch (`runsCancelled`), where its
+ * checks are missing and the next finished run decides. A plugin that did not establish the required set (`required` null or absent) or
  * whether runs are pending gives no evidence of settling, so nothing settles. The pending
  * count decides, not the state: the state is red as soon as one check fails, while others
  * still run. No checks at all is not settled either: right after a push none may be
@@ -657,10 +718,20 @@ export function settledChecks(set: {
   summary: z.infer<typeof checksSummarySchema>;
   required?: { summary: z.infer<typeof checksSummarySchema> } | null;
   runsPending?: boolean | null;
+  runsCancelled?: boolean | null;
 }): SettledChecksResult | null {
   const { state, counts } = set.summary;
+  if (set.runsCancelled === true) return null;
   if (counts.pending > 0 || set.runsPending !== false) return null;
   if (!set.required || set.required.summary.counts.pending > 0) return null;
   if (state === 'none' || state === 'pending') return null;
   return state;
+}
+
+/**
+ * Whether the checks on one commit of a branch say what the branch is: they have settled, or
+ * one is red, which the checks still to come cannot change.
+ */
+export function decidesBranch(set: Parameters<typeof settledChecks>[0]): boolean {
+  return set.summary.counts.red > 0 || settledChecks(set) !== null;
 }

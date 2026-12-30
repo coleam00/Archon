@@ -1,8 +1,8 @@
 /**
  * Typed errors for the GitHub App auth module.
  *
- * AppNotInstalledError carries owner/repo so adapter code can surface a clean
- * user message via classifyAndFormatError. AppPrivateKeyError messages never
+ * AppNotInstalledError's message is shown as is: it names the owner, the repository
+ * and the install link. AppPrivateKeyError messages never
  * repeat configured values, which may be key material.
  */
 

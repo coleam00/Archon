@@ -68,7 +68,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDeviceStartResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -126,7 +126,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDevicePollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -178,7 +178,7 @@ export interface paths {
             'application/json': components['schemas']['GithubConnectionStatus'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -210,7 +210,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDisconnectResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -233,7 +233,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the current web user’s connected AI-provider keys */
+    /** The install's AI credential catalog and each agent's credential state */
     get: {
       parameters: {
         query?: never;
@@ -243,22 +243,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
+        /** @description The connectable vendors, and the agent credential matrix for the install's chosen credentials. The credentials and defaults themselves are `GET /api/credential/list`. */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
             'application/json': components['schemas']['ProviderKeyListResponse'];
-          };
-        };
-        /** @description Web auth required (X-Archon-User header missing) */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -271,7 +262,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/auth/providers/{provider}': {
+  '/api/auth/providers/{provider}/{name}': {
     parameters: {
       query?: never;
       header?: never;
@@ -279,13 +270,14 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Connect (upsert) an API key for a provider for the current web user */
+    /** Store an API key as a named credential of the install */
     put: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
@@ -295,7 +287,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Key stored (encrypted); response carries no secret value */
+        /** @description Key stored (encrypted); the response carries no secret value */
         200: {
           headers: {
             [name: string]: unknown;
@@ -304,7 +296,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeySetResponse'];
           };
         };
-        /** @description Unknown provider or empty key */
+        /** @description Unknown provider, invalid name or empty key */
         400: {
           headers: {
             [name: string]: unknown;
@@ -313,8 +305,26 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -325,19 +335,20 @@ export interface paths {
       };
     };
     post?: never;
-    /** Disconnect the current web user’s key for a provider */
+    /** Remove a named credential of the install */
     delete: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
       requestBody?: never;
       responses: {
-        /** @description Disconnected (idempotent) */
+        /** @description Whether a credential was removed. A default that names it stays, so the runs it covers refuse. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -346,8 +357,26 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeyDeleteResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -371,7 +400,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Begin a subscription (OAuth) login for the current web user */
+    /** Begin a subscription (OAuth) login, stored under a name when it completes */
     post: {
       parameters: {
         query?: never;
@@ -381,7 +410,11 @@ export interface paths {
         };
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['ProviderOAuthStartBody'];
+        };
+      };
       responses: {
         /** @description Login session started (mode + URL/user-code) */
         200: {
@@ -392,7 +425,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthStartResponse'];
           };
         };
-        /** @description Provider does not support subscription login */
+        /** @description Provider does not support subscription login, or the name is not valid */
         400: {
           headers: {
             [name: string]: unknown;
@@ -401,8 +434,26 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -452,8 +503,26 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthPollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -807,13 +876,21 @@ export interface paths {
             'application/json': components['schemas']['CreateConversationResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or no provider is installed or set as the default (`refusal.code`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'no_default_provider' | 'no_provider_installed';
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -1328,7 +1405,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List codebases with the newest representative of each resolved repository remote */
+    /** List codebases with the project that owns each resolved repository remote */
     get: {
       parameters: {
         query?: never;
@@ -1359,67 +1436,7 @@ export interface paths {
       };
     };
     put?: never;
-    /** Register a codebase (clone from URL or register local path) */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['AddCodebaseBody'];
-        };
-      };
-      responses: {
-        /** @description Codebase already existed */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Codebase created */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The path is in no git repository and the request did not set "folder": true */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1479,72 +1496,7 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /**
-     * Rename a codebase
-     * @description Changes the display name. Refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
-     */
-    patch: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['RenameCodebaseBody'];
-        };
-      };
-      responses: {
-        /** @description Renamed codebase */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Codebase not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Name already used, or the rename would move project storage */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    patch?: never;
     trace?: never;
   };
   '/api/codebases/base-branch': {
@@ -1669,8 +1621,35 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change project variables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Codebase not found */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -1719,8 +1698,35 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change project variables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Codebase not found */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -1792,106 +1798,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/{name}/run': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
-     */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['WorkflowRunLaunchJson'];
-          'multipart/form-data': components['schemas']['WorkflowRunLaunchMultipart'];
-        };
-      };
-      responses: {
-        /** @description Started, continued, or queued behind another turn */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchResponse'];
-          };
-        };
-        /** @description Bad request, or a start the dispatch refused */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Authentication required */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description A start that conflicts with runs the conversation holds */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Server error, or a start that failed before its run existed */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Identity backend unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/attention': {
     parameters: {
       query?: never;
@@ -1926,13 +1832,42 @@ export interface paths {
               | components['schemas']['AttentionQueueCountsResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a project name several projects share (`refusal.candidates`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description No project matches `project` */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              error: string;
+              refusal: {
+                /** @enum {string} */
+                code: 'unknown_project';
+                message: string;
+              };
+            };
           };
         };
         /** @description Server error */
@@ -1992,7 +1927,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionGetResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2001,7 +1936,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2010,7 +1945,10 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2070,7 +2008,10 @@ export interface paths {
             'application/json': components['schemas']['AttentionAnswerResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /**
+         * @description - `answer_invalid`: The answer does not fit the item, so nothing was recorded. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2079,7 +2020,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2088,7 +2029,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2097,7 +2038,14 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         *     - `already_answered`: The item was already answered differently, and that answer stands.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2130,7 +2078,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2173,7 +2121,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionWithdrawResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2182,7 +2130,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2191,7 +2139,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2200,7 +2148,14 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         *     - `not_withdrawable`: The item is a question a run is paused at, which cannot be withdrawn. Only an ask, or the open waits, that a completed run left can be.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2233,7 +2188,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2276,7 +2231,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionLabelResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2285,7 +2240,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2294,7 +2249,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2303,7 +2258,13 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `not_labelable`: The item is an ask a completed run left. Only a question a run is paused at carries labels.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2336,7 +2297,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2356,7 +2317,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor */
+    /** Wait until the attention items differ from a cursor or the timeout passes: on a change, return what changed, every open ref and the next cursor; on a timeout, only the next cursor */
     post: {
       parameters: {
         query?: never;
@@ -2379,7 +2340,11 @@ export interface paths {
             'application/json': components['schemas']['AttentionFeedResult'];
           };
         };
-        /** @description The cursor is not one this install signed, or the request does not fit */
+        /**
+         * @description - `cursor_invalid`: The cursor is not one this install handed out. Leave out after to get the current set and a new cursor.
+         *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2388,7 +2353,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionFeedRefusalError'];
           };
         };
-        /** @description No project matches the spec */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2413,6 +2378,224 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/claim': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Claim an attention item by its ref, or renew the claim the caller holds */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionClaimInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionClaimResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description - `unknown_ref`: Nothing has this ref. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release the claim the caller holds on an attention item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionReleaseResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description - `unknown_ref`: Nothing has this ref. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2455,7 +2638,10 @@ export interface paths {
             'application/json': components['schemas']['WaitSignalResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /**
+         * @description - `not_event_wait`: The ref names an item that is not an event wait, so it takes no signal.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2464,7 +2650,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2473,7 +2659,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2482,7 +2668,11 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /**
+         * @description - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2515,7 +2705,385 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectListResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/add': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Register a project: clone a repository URL, or register a local directory */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectAddInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectAddResult'];
+          };
+        };
+        /**
+         * @description - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
+         *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `kind_detection_failed`: Git could not say whether the path is a repository, so nothing was changed. The message gives Git's error.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/rename': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectRenameInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRenameResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `follow_refused`: The project cannot follow the repository given. Nothing was changed; the message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /**
+         * @description - `name_taken`: Another project already has this name.
+         *     - `remote_held`: Another project already holds the repository given, so nothing was changed.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/move': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Move a registered project to another checkout path */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectMoveInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectMoveResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `path_missing`: The path to move the project to does not exist.
+         *     - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /**
+         * @description - `path_held`: Another project already holds the checkout at this path, so the project was not moved.
+         *     - `storage_would_move`: The new path would change where the project's worktrees or storage are, so the project was not moved.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `kind_detection_failed`: Git could not say whether the path is a repository, so nothing was changed. The message gives Git's error.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2558,7 +3126,12 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `base_branch_invalid`: The base branch cannot be set on this project, for example because it is a folder project or the name is not valid. The message says why.
+         *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2567,7 +3140,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2576,7 +3149,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2609,7 +3182,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2652,7 +3225,10 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2661,7 +3237,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2670,7 +3246,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2679,7 +3255,14 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /**
+         * @description - `checkouts_held`: A run, a waiting start, or an open ask or wait holds one of the project's checkouts, or a run of the project has not ended. Nothing was removed. Wait for that work or release it, or use force.
+         *     - `clone_holds_other_checkouts`: The project's managed clone holds another project's checkout. Nothing was removed. Remove that one first, or use force to remove the clone with it.
+         *     - `clone_path_unreadable`: A path could not be read, so whether it lies inside the project's managed clone is not known. Nothing was removed. Make the path readable, or remove its registration.
+         *     - `active_containers`: Container environments of the project remain, so the project is kept. Clean them up, then remove the project again. Worktrees already removed stay removed.
+         *     - `active_worktrees`: A worktree of the project was still active when its registration was to be deleted, so the project is kept. Remove it again. Worktrees already removed stay removed.
+         *     - `registration_changed`: The registration of a worktree changed, or another process is removing it, so the project is kept. Remove it again once that has settled. Worktrees already removed stay removed.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2697,7 +3280,12 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        /**
+         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.
+         *     - `workspace_retained`: The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -2714,7 +3302,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2757,7 +3345,10 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryResult'];
           };
         };
-        /** @description The request does not name one refused start or one stopped item */
+        /**
+         * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2766,7 +3357,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description Only the operator side or an admin may retry a refused start */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2775,7 +3366,10 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description No receipt has this id, or the ref names no stopped item */
+        /**
+         * @description - `unknown_receipt`: No receipt has this id.
+         *     - `unknown_ref`: The ref is not the ref of a stopped item, or no run has the id in it.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2784,7 +3378,17 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description The binding was not refused, cannot be retried, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet */
+        /**
+         * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
+         *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
+         *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
+         *     - `end_unreadable`: The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2817,11 +3421,285 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawResult'];
+          };
+        };
+        /**
+         * @description - `binding_required`: The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.
+         *     - `no_message_fault`: sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description - `unknown_start`: No start receipt and no start request has this id, or the receipt has no such binding. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
+         *     - `stops_item`: The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/recover-preparation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Put a binding whose preparation owner has stopped back to pending, so its host's next drain prepares it, while that owner is still the one recorded */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerRecoverPreparationInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description - `owner_changed`: The binding is not being prepared under the owner named, so nothing was reset. Read the receipt again for who prepares it now. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/event/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its fire-only bindings with the command that starts each; and the watchers that run them */
+    get: {
+      parameters: {
+        query?: {
+          project?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
           };
         };
       };
     };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2837,7 +3715,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Cancel a pending or running run, by run id or by item */
+    /** Cancel a run that has not ended, by run id or by item */
     post: {
       parameters: {
         query?: never;
@@ -2860,7 +3738,10 @@ export interface paths {
             'application/json': components['schemas']['RunCancelResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2869,7 +3750,7 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description The caller may not cancel the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2878,7 +3759,11 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2887,7 +3772,16 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description A run is not pending or running, is starting, has no owner that answered or could be stopped, or the item names no one run to cancel */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run has already ended, so there is nothing to cancel. Abandon a failed run to discard it.
+         *     - `starting`: The run has not started its work, but a process is starting it, or it started during the cancel. Cancel it again once it runs.
+         *     - `no_owner_answered`: No process on this host answered for the run, so it was not changed. Once its process is known to be gone, abandon the run.
+         *     - `not_stopped`: A process of the run or of a sub-run, or the run's container, could not be confirmed stopped, so the run is not recorded cancelled. Its process may already have been stopped. The message says what to do; next is abandon when that is the step once its process is gone.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2920,7 +3814,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2963,7 +3857,10 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2972,7 +3869,7 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description The caller may not abandon the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2981,7 +3878,11 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2990,7 +3891,14 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is completed, or cancelled with no worktree left to release, or its status changed during the abandon. Read its current status.
+         *     - `not_stopped`: A process may still execute the run or a sub-run and could not be stopped from here, so the run was not abandoned. The message says what to do first.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3023,7 +3931,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3043,7 +3951,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Request a pause of a running run at its next node boundary, by run id or by item */
+    /** Request a pause of a running run before its next node, loop round or list item, by run id or by item */
     post: {
       parameters: {
         query?: never;
@@ -3066,7 +3974,10 @@ export interface paths {
             'application/json': components['schemas']['RunPauseResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3075,7 +3986,7 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description The caller may not pause the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3084,7 +3995,11 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3093,7 +4008,16 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: Only a running run can be paused, and this one is not running. The message says where it stands.
+         *     - `sub_run`: The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.
+         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.
+         *     - `owner_unreachable`: The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3126,7 +4050,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3169,7 +4093,10 @@ export interface paths {
             'application/json': components['schemas']['RunResumeResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3178,7 +4105,7 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description The caller may not resume the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3187,7 +4114,11 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3196,7 +4127,27 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_resumable`: The run's status or record does not allow a resume. restartCommand, when present, starts the run again from its record.
+         *     - `awaiting_answer`: The run is paused at a question that needs an answer. Answer it instead of resuming the run.
+         *     - `live_owner`: A process on this host still holds the run: it executes it, is pausing or ending it, or is another resume of it. Resume again once that process lets the run go.
+         *     - `owner_unreachable`: The run's process is on another host, runs as another user or could not be reached, so it may still be running. The message says what to do.
+         *     - `already_continuing`: Another process claimed the run first and is continuing it.
+         *     - `resource_busy`: The run's resource is full, or a queued start has priority on it. holderRunId names the run that holds it, when one does. state says what the run stays as: waiting keeps its place and continues by itself once there is room.
+         *     - `item_held`: Another run of the same workflow, which holderRunId names, holds the run's item. Resume again once that run lets it go.
+         *     - `checkout_held`: Another run, which holderRunId names, took the run's checkout after it failed. Resume again once that run ends.
+         *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
+         *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
+         *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
+         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
+         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3229,7 +4180,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3272,7 +4223,10 @@ export interface paths {
             'application/json': components['schemas']['RunRestartResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3281,7 +4235,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The caller may not restart the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3290,7 +4244,11 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3299,7 +4257,21 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
+         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
+         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.
+         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
+         *     - `source_missing`: The path the run read its workflow from is no longer a directory.
+         *     - `project_missing`: The run's project no longer exists.
+         *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3332,7 +4304,813 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/start': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a workflow run in a project: recorded as a start the host admits, queues or refuses; answers with the run once admitted */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunStartInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `missing_inputs`: The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_workflow`: The start found no workflow of this name, or its definition does not load. The message says where the start looked.
+         *     - `unknown_run`: configFromRun names no run in the project, or several. Give the run's full id.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /**
+         * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/end-turn': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a request to end a running run's stalled turns, discarding their unfinished work, without cancelling the run; by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunEndTurnInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is not running, or it stopped before the request was recorded, so it has no turn to end.
+         *     - `nothing_stalled`: The run has no stalled tool call or background work to end.
+         *     - `unreadable_attention`: The run's record of its stalls cannot be read, so no request was recorded. Inspect the run.
+         *     - `stalls_changed`: The run's stalls are no longer the ones the request named, so no request was recorded. Read them again, then confirm them.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/release-container': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry the removal of an ended run's managed container that its own teardown left behind */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunReleaseContainerInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_ended`: The run has not ended. Its owner removes the container when it ends.
+         *     - `no_container`: The run ran in no managed container, or its container is already removed.
+         *     - `not_leaked`: The container is kept on purpose: no removal of it has failed.
+         *     - `not_released`: The removal failed again, and attention keeps listing the container. The message gives the cause.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/list-ended': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunListEndedInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/delete-old': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete ended runs older than a number of days, with their files, and prune state revisions older than that; lists them without yes */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunDeleteOldInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunDeleteOldRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/remove-orphan-files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove the files of runs the store has no row for; lists them without yes, and refuses to remove while another store history shares the home */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunRemoveOrphanFilesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description - `other_store_history`: This Archon home also holds another store's history, which others names, and its runs' files would read as orphans. Nothing was removed. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunRemoveOrphanFilesRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/retire-files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove the files and streamed provider events of runs that ended more than retention.days ago, keeping their rows; lists them without yes */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunRetireFilesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description - `retention_off`: Run-file retention is off in the install config (retention.days is false), so no files were checked or removed. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunRetireFilesRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/node-session/reset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete a workflow's persisted per-node provider sessions in one scope, or in every scope */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['NodeSessionResetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description - `unknown_scope`: No conversation the caller can reach has this id. While conversations are private, only the operator can reset an item scope. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3375,7 +5153,11 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetResult'];
           };
         };
-        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        /**
+         * @description - `config_invalid`: The config file cannot be used as a run config. Nothing was written; the message says why.
+         *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3384,7 +5166,7 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change the config items run on */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3393,7 +5175,10 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
-        /** @description No project, or no item in it, matches the target */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3426,7 +5211,123 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/order': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemOrderInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderResult'];
+          };
+        };
+        /**
+         * @description - `url_unresolved`: The URL could not be read as an issue or a pull request. The message gives the reason.
+         *     - `wrong_subject`: The repository's binding takes orders for issues or for pull requests, and the URL names the other kind.
+         *     - `undeclared_input`: inputs names an input the binding does not accept. accepts lists those it does.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description - `unknown_repository`: The URL's repository, or the checkout its binding starts in, is not a registered project. Register it first. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /**
+         * @description - `no_order_binding`: No registered binding takes orders for the repository. The message says how to register one.
+         *     - `several_order_bindings`: Several registered bindings take orders for the repository, so which one is meant is not known. Keep only one.
+         *     - `item_open`: The item is already in work. standing says where it stands, and receiptId names a start on it that still waits to be prepared. The message says what frees the item.
+         *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3469,7 +5370,10 @@ export interface paths {
             'application/json': components['schemas']['ItemTitleSetResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not valid */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3478,7 +5382,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may write an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3487,7 +5391,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3520,7 +5424,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3563,7 +5467,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPrioritySetResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not valid */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3572,7 +5479,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may write an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3581,7 +5488,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3614,7 +5521,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3657,7 +5564,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not an item target */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3666,7 +5576,7 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw an item priority */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3675,7 +5585,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
-        /** @description No project, or no item in it, matches the target */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3708,7 +5621,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3751,7 +5664,10 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item and a change of 1 to 2048 characters */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3760,7 +5676,7 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record an item's change */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3769,7 +5685,7 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3802,7 +5718,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3845,7 +5761,10 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3854,7 +5773,7 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record an item's merge */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3863,7 +5782,10 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordRefusalError'];
           };
         };
-        /** @description No project matches the target, or the project has no item under the key */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3896,7 +5818,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3916,7 +5838,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned */
     post: {
       parameters: {
         query?: never;
@@ -3939,7 +5861,10 @@ export interface paths {
             'application/json': components['schemas']['ItemEndResult'];
           };
         };
-        /** @description Nobody is named, the project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3948,7 +5873,7 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may end an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3957,7 +5882,10 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description No project matches the target, or the project has no item under the key */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3966,7 +5894,7 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description Something on the item is active or waiting */
+        /** @description - `item_active`: A run, a queued start, an ask or a wait on the item is still open. blocker names it; settle it first. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3995,6 +5923,85 @@ export interface paths {
         };
         /** @description The caller could not be looked up */
         503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List a project's items, run or not, by where they stand now, most recently active first; without state, every item not done or resting */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemListInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
           headers: {
             [name: string]: unknown;
           };
@@ -4042,7 +6049,10 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item and non-blank text */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4051,7 +6061,7 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a ruling */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4060,7 +6070,7 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4093,7 +6103,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4136,7 +6146,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawResult'];
           };
         };
-        /** @description The input is not a ruling id */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4145,7 +6155,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw a ruling */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4154,7 +6164,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description No ruling has the id */
+        /** @description - `unknown_ruling`: No ruling has this id. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4163,7 +6173,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description The ruling was already withdrawn */
+        /** @description - `already_withdrawn`: The ruling was already withdrawn. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4196,7 +6206,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4239,7 +6249,11 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         *     - `unknown_start_point`: The start point given as from names no commit in the project. Nothing was created or recorded.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4248,7 +6262,7 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a landing branch */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4257,7 +6271,7 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4275,7 +6289,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
+        /**
+         * @description - `create_failed`: The branch could not be created on the project's remote, so nothing was recorded. The message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -4292,7 +6310,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4335,7 +6353,11 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, the link is from an item to itself, or the input is not a project, two item keys and a link kind */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `self_link`: Both keys name the same item. A link joins two different items.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4344,7 +6366,7 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a link */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4353,7 +6375,7 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4386,7 +6408,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4429,7 +6451,10 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a link id */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4438,7 +6463,7 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw a link */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4447,7 +6472,11 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description No project matches the target, or no link has the id in it */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_link`: No link has this id.
+         *     - `outside_project`: The link is from an item outside the named project, so it was not ended.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4456,7 +6485,7 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description The link was already ended */
+        /** @description - `already_ended`: The link was already ended. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4489,7 +6518,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4507,7 +6536,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders and its queue */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue */
     get: {
       parameters: {
         query?: {
@@ -4528,7 +6557,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityListResult'];
           };
         };
-        /** @description The input does not fit: a resource name and a positive whole number */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4537,7 +6566,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description The install config does not read, or cannot take the change; nothing was written */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4597,7 +6626,7 @@ export interface paths {
             'application/json': components['schemas']['CapacitySetResult'];
           };
         };
-        /** @description The input does not fit: a resource name and a positive whole number */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4606,7 +6635,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change capacity */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4615,7 +6644,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description The install config does not read, or cannot take the change; nothing was written */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4648,7 +6677,213 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/capacity/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release a provider attempt's capacity held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CapacityReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description - `unknown_attempt`: No provider attempt with this id holds capacity. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description - `owner_running`: The attempt's process on this host may still be running, so its capacity was not released. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/tracker/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Let go of a tracked project's pass held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TrackerReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description - `untracked_project`: The itemTracker config does not list this project. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description - `owner_running`: The process on this host that holds the project's pass may still be running, so the pass was not released. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4685,7 +6920,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationListResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4745,7 +6980,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4754,7 +6989,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4787,7 +7022,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4830,7 +7065,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4839,7 +7074,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4872,7 +7107,123 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/complete': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a branch's worktree and local branch, keeping its remote branch */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['IsolationCompleteInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationCompleteResult'];
+          };
+        };
+        /**
+         * @description - `not_a_worktree`: The branch's environment is not a worktree but, for example, a container. Nothing was removed.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description - `unknown_branch`: No active environment has this branch. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /**
+         * @description - `branch_ambiguous`: Several active environments have this branch, so which one is meant is not known. Nothing was removed.
+         *     - `completion_blocked`: The completion checks, or something that holds the checkout, keep the branch. blockers lists each reason; force overrides them all.
+         *     - `not_removable`: The worktree is not this install's to remove, with or without force: its ownership cannot be proved, or a platform that is not registered here created it. The message says which.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /**
+         * @description - `removal_incomplete`: The removal stopped part way. The message says what was removed and what stays; once that is cleared, completing the branch again finishes it.
+         *
+         *     Without a refusal: a server error.
+         */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['IsolationRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4915,7 +7266,10 @@ export interface paths {
             'application/json': components['schemas']['BackupCreateResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /**
+         * @description - `destination_inside_home`: The destination is inside the Archon home, where deleting the home would delete the backup too, or inside something the backup copies. Choose a directory outside the home; insideHome allows only the first.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4924,7 +7278,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4933,7 +7287,10 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /**
+         * @description - `store_not_copyable`: The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.
+         *     - `store_absent`: The install has no database yet, so there is nothing to back up or compact.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4951,7 +7308,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        /**
+         * @description - `copy_failed`: The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -4968,7 +7329,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5007,7 +7368,7 @@ export interface paths {
             'application/json': components['schemas']['BackupListResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5016,7 +7377,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5025,7 +7386,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The directory to list, or the backup to restore, does not exist */
+        /** @description - `destination_missing`: The directory to list does not exist. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5049,7 +7410,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5094,7 +7455,10 @@ export interface paths {
             'application/json': components['schemas']['BackupRestoreResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /**
+         * @description - `backup_unreadable`: The directory is not a backup, or its manifest cannot be read. reason says which.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5103,7 +7467,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5112,7 +7476,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The directory to list, or the backup to restore, does not exist */
+        /** @description - `backup_missing`: There is no directory at the backup path. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5121,7 +7485,16 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /**
+         * @description - `store_not_copyable`: The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.
+         *     - `backup_incomplete`: Parts of the backup are missing or differ from its manifest, so nothing was restored. missing lists them.
+         *     - `server_running`: The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.
+         *     - `waker_may_run`: A waker may still open the store. record says what shows it, and the message says how to rule it out.
+         *     - `install_held`: The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.
+         *     - `runs_live`: The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.
+         *     - `store_in_use`: A process that no record names has the store open. Stop every Archon process that uses this home, then try again.
+         *     - `store_unreadable`: The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5139,7 +7512,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        /**
+         * @description - `copy_failed`: The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -5156,7 +7533,205 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/backup/compact': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Compact the SQLite store (refused while a server holds the store) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['BackupCompactInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupCompactResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /**
+         * @description - `store_not_compactable`: The install's store is PostgreSQL or the file store, which Archon does not compact. store says which.
+         *     - `store_absent`: The install has no database yet, so there is nothing to back up or compact.
+         *     - `disk_insufficient`: The home's volume has less free space (freeBytes) than the rewrite needs (neededBytes). Free some space, then try again.
+         *     - `server_running`: The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.
+         *     - `waker_may_run`: A waker may still open the store. record says what shows it, and the message says how to rule it out.
+         *     - `install_held`: The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.
+         *     - `runs_live`: The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.
+         *     - `store_in_use`: A process that no record names has the store open. Stop every Archon process that uses this home, then try again.
+         *     - `store_unreadable`: The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/database/recreate-tables': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Recreate the engine tables the PostgreSQL database has lost, empty */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['DatabaseRecreateTablesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description - `store_not_postgresql`: The install does not use PostgreSQL, the only store this operation repairs. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5176,7 +7751,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on the install, a project or an item */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and with untilPullRequest once that pull request has merged; attention asks (unmet_hold) when that can no longer happen, or the pull request cannot be read. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
     post: {
       parameters: {
         query?: never;
@@ -5199,7 +7774,10 @@ export interface paths {
             'application/json': components['schemas']['HoldSetResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5208,7 +7786,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5217,7 +7795,10 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5226,7 +7807,10 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /**
+         * @description - `allowed`: The project or item is allowed through a broader hold. Withdraw that allow before setting a hold on it.
+         *     - `waits_on_itself`: Items would wait on each other, so none could start. The message names each of them. Nothing was set.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5259,7 +7843,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5279,7 +7863,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Allow a project or an item through every broader hold that keeps it */
+    /** Allow a project or an item through every broader hold that keeps it, but for a hold set with untilItem or untilPullRequest, which refuses the allow, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -5302,7 +7886,10 @@ export interface paths {
             'application/json': components['schemas']['HoldAllowResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5311,7 +7898,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5320,7 +7907,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5329,7 +7916,11 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /**
+         * @description - `held`: The project or item is held itself, which an allow does not lift. Withdraw its own hold instead.
+         *     - `not_held`: No broader hold keeps the project or item, so there is nothing to allow it through.
+         *     - `conditional`: A hold set with untilItem or untilPullRequest keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5362,7 +7953,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5382,7 +7973,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on the install, a project or an item */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold, the only way to withdraw one set with untilItem or untilPullRequest; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -5405,7 +7996,10 @@ export interface paths {
             'application/json': components['schemas']['HoldWithdrawResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5414,7 +8008,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5423,7 +8017,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5432,7 +8026,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /** @description - `nothing_to_withdraw`: The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem or untilPullRequest is left in place, and the message names it. Nothing was withdrawn. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5465,7 +8059,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5483,7 +8077,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every hold on the install, a project or an item, and every allow through one */
+    /** Every hold on the install, a project or an item, every allow through one, and every hold the engine set on an ended run whose host commands were not confirmed stopped */
     get: {
       parameters: {
         query?: never;
@@ -5502,7 +8096,7 @@ export interface paths {
             'application/json': components['schemas']['HoldListResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5524,6 +8118,632 @@ export interface paths {
     };
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/credential/use': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or clear the credential the install or a project spends for a vendor */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CredentialUseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialUseResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_vendor`: No AI vendor has this id. The message lists the known ones.
+         *     - `unknown_credential`: No credential is stored under this name for the vendor.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/credential/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The stored AI credentials, never a value, with the install's and each project's defaults */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialListResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator/whoami': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Who the caller acts as: the name or user id every write it makes records, and its role, which decides the operations it may use */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorWhoamiResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorWhoamiRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/create': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create a named operator token; the token is shown only in this answer */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OperatorTokenCreateInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenCreateResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the live operator tokens by id and name, never the tokens themselves */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenListResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Revoke an operator token; its next request is refused */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OperatorTokenRevokeInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRevokeResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description - `unknown_token`: No live operator token has this id. It may already be revoked. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/oauth-grant/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the OAuth grants hosted MCP clients hold: who, which client, scopes and times, never a token */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantListResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/oauth-grant/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Revoke an OAuth grant; its access and refresh tokens are refused on their next use */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OauthGrantRevokeInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRevokeResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRefusalError'];
+          };
+        };
+        /** @description - `unknown_grant`: The client holds no OAuth grant for the user. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -5746,8 +8966,46 @@ export interface paths {
             'text/event-stream': components['schemas']['AttentionStreamLine'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a project name several projects share (`refusal.candidates`) */
         400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description No project matches `project` */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              error: string;
+              refusal: {
+                /** @enum {string} */
+                code: 'unknown_project';
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Server error */
+        500: {
           headers: {
             [name: string]: unknown;
           };
@@ -5862,196 +9120,6 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/end-turn': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Record a request to end stalled tool turns without cancelling the run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': {
-            stalls: {
-              streamId: string;
-              toolCallId: string;
-              /** Format: date-time */
-              raisedAt: string;
-            }[];
-          };
-        };
-      };
-      responses: {
-        /** @description End-turn request recorded */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Run has no stalled tools or background work to end */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The run stopped, its stalls changed, or its attention became unreadable */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/{name}/node-sessions': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Reset persisted per-node provider sessions for a workflow. Optional scope and node filters narrow the deletion. */
-    delete: {
-      parameters: {
-        query?: {
-          scope?: string;
-          node?: string;
-          confirm?: 'all-scopes';
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Sessions deleted (deleted count may be 0) */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResetWorkflowNodeSessionsResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Authentication required */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description All-scopes reset is unavailable while conversations are private */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Identity backend unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     options?: never;
     head?: never;
     patch?: never;
@@ -6449,7 +9517,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The sources this install observes and the last pass its wake watcher recorded */
+    /** The last pass the installed wake watcher recorded */
     get: {
       parameters: {
         query?: never;
@@ -6496,7 +9564,7 @@ export interface paths {
     };
     /**
      * What the project's forge says of some issues and delivered changes
-     * @description Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
+     * @description Each issue's title, state and URL (null, with a `reason`, for an issue the forge could not read), and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
      */
     get: {
       parameters: {
@@ -6627,6 +9695,102 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/plugins': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The installed plugins, and what an update would install */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Also ask GitHub, or the folder a pack was installed from, what an update would install for each plugin */
+          updates?: 'true' | 'false';
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstalledPlugins'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/plugins/marketplace': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The plugins archon.diy lists, each judged for this Archon */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Only plugins with every one of these words, as `archon plugin search` finds them */
+          search?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PluginMarketplace'];
+          };
+        };
+        /** @description The catalog on archon.diy could not be read */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -6938,8 +10102,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -6966,7 +10157,7 @@ export interface paths {
     head?: never;
     /**
      * Update model-tier presets (small/medium/large)
-     * @description Writes the `tiers:` config to ~/.archon/config.yaml. Ungated (works on solo installs). Per-tier merge; a `null` tier value unsets it.
+     * @description Writes the `tiers:` config to ~/.archon/config.yaml. Per-tier merge; a `null` tier value unsets it.
      */
     patch: {
       parameters: {
@@ -6999,8 +10190,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -7027,7 +10245,7 @@ export interface paths {
     head?: never;
     /**
      * Update @custom model aliases
-     * @description Writes the `aliases:` config to ~/.archon/config.yaml. Ungated (works on solo installs). Per-alias merge; a `null` alias value unsets it.
+     * @description Writes the `aliases:` config to ~/.archon/config.yaml. Per-alias merge; a `null` alias value unsets it.
      */
     patch: {
       parameters: {
@@ -7060,8 +10278,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -7118,12 +10363,13 @@ export interface paths {
     };
     /**
      * List the models a provider connection offers
-     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the calling user's connected credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. The answer is kept for a few minutes and shared with run start; `fresh=true` asks the provider again. A lookup that fails answers `failed` with a reason, never an empty list. For a provider with reasoning control, each model carries `effortLevels`: the levels it may be saved with.
      */
     get: {
       parameters: {
         query: {
           scope: components['schemas']['ModelCatalogScope'];
+          fresh?: 'true' | 'false';
         };
         header?: never;
         path: {
@@ -7142,26 +10388,8 @@ export interface paths {
             'application/json': components['schemas']['ProviderModelCatalog'];
           };
         };
-        /** @description Web authentication required for the user scope */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
         /** @description No registered provider has this id */
         404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The web identity could not be resolved */
-        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -7785,6 +11013,18 @@ export interface components {
         };
         binding: {
           provider?: string;
+          credential?:
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'archon';
+                name: string;
+              }
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'native';
+              };
           model?: {
             requested?: string;
             resolved:
@@ -7966,6 +11206,18 @@ export interface components {
                 evidence: string;
               };
               failureProvider?: string;
+              failureCredential?:
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'archon';
+                    name: string;
+                  }
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'native';
+                  };
               exitCode?: number;
             }
           | {
@@ -8028,8 +11280,16 @@ export interface components {
               /** @enum {string} */
               status: 'suspended';
               point:
-                | ('approval' | 'interactive_loop' | 'writeback' | 'child_workflow' | 'fan_out')
+                | (
+                    | 'approval'
+                    | 'interactive_loop'
+                    | 'writeback'
+                    | 'child_workflow'
+                    | 'fan_out'
+                    | 'iteration'
+                  )
                 | 'wait';
+              itemsLeft?: number[];
             };
       };
       timestamp: number;
@@ -8155,6 +11415,8 @@ export interface components {
       | 'run_budget_refused'
       | 'workflow_parse_warnings'
       | 'credential_check_inconclusive'
+      | 'model_effort_check_inconclusive'
+      | 'run_credential_sources'
       | 'workflow_cleanup_warning'
       | 'workflow_deprecation_notice'
       | 'workflow_notice'
@@ -8224,6 +11486,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadline?: string;
         }
       | {
           /** @enum {string} */
@@ -8296,6 +11560,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'operator_start';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'timer';
+          receiptId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'receipt';
           receiptId: string;
           sourceInstanceId: string;
@@ -8333,17 +11607,9 @@ export interface components {
       success: boolean;
     };
     ProviderKeyListResponse: {
-      enabled: boolean;
-      connections: components['schemas']['ProviderKeyConnection'][];
       available: string[];
       subscriptionAvailable: string[];
       agents: components['schemas']['AgentCredentials'][];
-    };
-    ProviderKeyConnection: {
-      provider: string;
-      /** @enum {string} */
-      kind: 'api_key' | 'oauth';
-      label: string | null;
     };
     AgentCredentials:
       | {
@@ -8376,14 +11642,13 @@ export interface components {
     };
     ProviderKeySetResponse: {
       success: boolean;
-      provider: string;
+      vendor: string;
+      name: string;
       /** @enum {string} */
-      kind: 'api_key';
-      label: string | null;
+      kind: 'api_key' | 'oauth';
     };
     ProviderKeySetBody: {
       apiKey: string;
-      label?: string;
     };
     ProviderKeyDeleteResponse: {
       success: boolean;
@@ -8396,6 +11661,9 @@ export interface components {
       userCode?: string;
       verificationUri?: string;
       expiresIn: number;
+    };
+    ProviderOAuthStartBody: {
+      name: string;
     };
     ProviderOAuthPollResponse: {
       /** @enum {string} */
@@ -8580,12 +11848,6 @@ export interface components {
       ai_assistant_type: string | null;
       /** @enum {string} */
       kind: 'repo' | 'folder';
-      commands: {
-        [key: string]: {
-          path: string;
-          description: string;
-        };
-      };
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -8614,19 +11876,6 @@ export interface components {
       | {
           path: string;
         };
-    AddCodebaseBody:
-      | {
-          url: string;
-          base_branch?: string | null;
-        }
-      | {
-          path: string;
-          base_branch?: string | null;
-          folder?: boolean;
-        };
-    RenameCodebaseBody: {
-      name: string;
-    };
     CodebaseEnvVarsResponse: {
       keys: string[];
     };
@@ -8717,9 +11966,12 @@ export interface components {
       requires?: 'github'[];
       inputs?: {
         [key: string]: {
+          session?: boolean;
           required?: boolean;
           default?: unknown;
           description?: string;
+          /** @enum {string} */
+          from?: 'message';
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
@@ -8799,8 +12051,11 @@ export interface components {
           cost: string;
           label?: string;
         }[];
+        names?: true | string[];
+        other?: boolean;
         waits?: string;
         ends?: string[];
+        stops?: string[];
         summary?: string;
       };
     };
@@ -8844,126 +12099,6 @@ export interface components {
        * @enum {string}
        */
       code?: 'CWD_REQUIRED' | 'INVALID_CWD';
-    };
-    WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
-      runId?: string;
-    };
-    WorkflowRunLaunchError: {
-      error: string;
-      detail?: string;
-      refusal?: components['schemas']['StartRefusal'];
-    };
-    StartRefusal:
-      | {
-          /** @enum {string} */
-          kind: 'missing_inputs';
-          inputs: string[];
-        }
-      | {
-          /** @enum {string} */
-          kind:
-            | 'no_project'
-            | 'workflow_unavailable'
-            | 'gate_refused'
-            | 'continuation_refused'
-            | 'resume_offered'
-            | 'access_refused'
-            | 'source_unavailable'
-            | 'start_failed';
-        };
-    /** @description Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive. */
-    WorkflowRunLaunchJson: {
-      conversationId: string;
-      message: string;
-      inputs?: {
-        [key: string]: string;
-      } | null;
-      tiers?: {
-        small?: string;
-        medium?: string;
-        large?: string;
-      } | null;
-      aliases?: {
-        [key: string]: string;
-      } | null;
-      config?: components['schemas']['WorkflowRunLaunchConfig'];
-      adopt_run_id?: string;
-      supersedes_run_id?: string;
-      /**
-       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
-       * @enum {string}
-       */
-      configPath?: never;
-    };
-    /** @description Sparse raw run configuration. Use assistant or defaultAssistant, never both. Provider names, model presets and assistants settings are validated against the live provider registry. */
-    WorkflowRunLaunchConfig: {
-      assistant?: string;
-      assistants?: {
-        [key: string]: {
-          [key: string]: unknown;
-        };
-      };
-      aliases?: {
-        [key: string]: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-      };
-      tiers?: {
-        small?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-        medium?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-        large?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-      };
-      workflows?: {
-        toolCallAttentionMs?: number;
-        autoResumeOnQuotaReset?: boolean;
-      };
-      defaultAssistant?: string;
-      docs?: {
-        path?: string;
-      };
-      env?: {
-        [key: string]: string;
-      };
-    };
-    /** @description Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive. */
-    WorkflowRunLaunchMultipart: {
-      conversationId: string;
-      message: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.inputs. */
-      inputs?: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.tiers. */
-      tiers?: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.aliases. */
-      aliases?: string;
-      /** @description JSON encoding of WorkflowRunLaunchConfig. */
-      config?: string;
-      adopt_run_id?: string;
-      supersedes_run_id?: string;
-      /**
-       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
-       * @enum {string}
-       */
-      configPath?: never;
-      /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
-      files?: string[];
     };
     RunsNeedingAttentionResponse: {
       runs: components['schemas']['DashboardWorkflowRun'][];
@@ -9072,12 +12207,12 @@ export interface components {
         node_id: string;
         provider: string;
       }[];
-      /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
       };
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -9087,12 +12222,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -9101,16 +12243,35 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
       progress: components['schemas']['RunProgress'];
     };
     WorkflowRunMetadata: {
+      /** @description The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them. */
+      inputs?: {
+        [key: string]: string;
+      };
+      /** @description The run's logical input values, when any is non-string. A list response omits them; the run detail returns them. */
+      inputs_values?: {
+        [key: string]: unknown;
+      };
       tool_call_attention?: {
         streamId: string;
         nodeId: string;
@@ -9128,6 +12289,12 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
@@ -9189,6 +12356,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -9204,11 +12373,18 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string}
+           */
+          answeredByProof?: 'token' | 'declared';
           /** Format: date-time */
           answeredAt?: string;
           labels?: {
@@ -9400,6 +12576,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -9415,11 +12593,18 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string}
+           */
+          answeredByProof?: 'token' | 'declared';
           /** Format: date-time */
           answeredAt?: string;
           labels?: {
@@ -9448,6 +12633,8 @@ export interface components {
         | 'checkout_off_branch';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
+      /** @enum {boolean} */
+      preflight_refusal?: true;
     };
     CancelledByNodeMetadata: {
       node_id: string;
@@ -9492,26 +12679,34 @@ export interface components {
       base_branch: string | null;
     } | null;
     AttentionQueueItem:
-      | components['schemas']['AttentionQueueAttentionItem']
+      | components['schemas']['AttentionQueueAskItem']
       | components['schemas']['AttentionQueueUsageLimitItem']
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
       | components['schemas']['AttentionQueueRunFailedItem']
       | components['schemas']['AttentionQueueRefusedStartItem']
       | components['schemas']['AttentionQueuePreparationLostItem']
       | components['schemas']['AttentionQueueUnreadableStartItem']
+      | components['schemas']['AttentionQueueUndrainedStartItem']
+      | components['schemas']['AttentionQueueUnmetHoldItem']
+      | components['schemas']['AttentionQueueDrainFailedItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
-      | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
-    AttentionQueueAttentionItem: {
+      | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+      | components['schemas']['AttentionQueueOverdueClockItem']
+      | components['schemas']['AttentionQueueEventSourcesItem']
+      | components['schemas']['AttentionQueueContainerLeakedItem'];
+    /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
+    AttentionQueueAskItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
        */
-      kind: 'attention';
+      kind: 'ask';
       ref: string;
       project: {
         key: string;
@@ -9550,6 +12745,7 @@ export interface components {
         occurrence: string;
       };
       message: string;
+      name?: string;
       /** @enum {string} */
       form: 'message' | 'approval' | 'select' | 'multi_select';
       options: {
@@ -9568,6 +12764,8 @@ export interface components {
         confidence?: 'low' | 'medium' | 'high';
       };
       noRecommendation?: string;
+      /** Format: date-time */
+      deadline?: string;
       context?: string;
       artifacts?: {
         /** @enum {string} */
@@ -9579,7 +12777,28 @@ export interface components {
         runId: string;
         workflow: string;
       };
+      claim?: components['schemas']['AttentionClaim'];
     };
+    AttentionClaim: {
+      by:
+        | {
+            /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+            declared: string;
+          }
+        | {
+            /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+            userId: string;
+          }
+        | unknown;
+      /**
+       * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+       * @enum {string|null}
+       */
+      byProof: 'token' | 'declared' | null;
+      /** Format: date-time */
+      leaseEnds: string;
+    };
+    /** @description A run paused on a provider's usage limit, or on a rate limit that outlasted its retries. It tries again by itself at `resetAt`. */
     AttentionQueueUsageLimitItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9625,7 +12844,25 @@ export interface components {
       /** Format: date-time */
       resetAt: string;
       provider?: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
     };
+    /** @description A running run whose open tool calls or background work made no progress past the configured threshold. The work goes on and nothing ends it by itself: someone ends the turn (`runEndTurn`), stops the named call, or keeps waiting. */
     AttentionQueueStalledItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9681,6 +12918,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
+    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. */
     AttentionQueueUnreadableItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9734,6 +12972,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9781,7 +13020,61 @@ export interface components {
         requestId: string;
         hostId: string;
       };
+      stopRequested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
     };
+    /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    AttentionQueueStoppingItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stopping';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      stopRequested: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
+    };
+    /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
     AttentionQueueOverdueWaitItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9813,7 +13106,7 @@ export interface components {
       };
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -9824,6 +13117,7 @@ export interface components {
       /** Format: date-time */
       deadline: string;
     };
+    /** @description An item one of whose steps (not a run that observes the item) failed after launch, or whose newest step completed starting no step and ending nothing, or was cancelled while it was live. The item's end or its merge closes it. A newer step closes one that is no failure as it starts; a failure stays until a later step on the item completes or the run is abandoned (`runAbandon`), and is not listed while a restart or resume of it waits or runs. For a failed run whose outcome is unknown, only its resume (`runResume`) or abandon closes it. */
     AttentionQueueStoppedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9868,34 +13162,56 @@ export interface components {
         receiptId: string;
         bindingId: string;
         workflow: string;
-        /** @enum {string} */
-        reason:
-          | 'checkout_refused'
-          | 'inputs_unmapped'
-          | 'link_refused'
-          | 'no_default_provider'
-          | 'file_setting_missing'
-          | 'run_as_user_failed'
-          | 'run_configuration_failed'
-          | 'launch_preparation_failed';
+        reason: string;
         refusedAt: string;
         fileSetting?: {
           setting: string;
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        problem?: string;
         binding?: {
           file: string;
           reason: string;
           fix: string;
         };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        retryable?: boolean;
       }[];
       handOffIncomplete?: {
         file: string;
         reason: string;
         fix: string;
       }[];
+      refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
         error: string | null;
@@ -9905,8 +13221,106 @@ export interface components {
       };
       /** @enum {boolean} */
       cancelled?: true;
-      checkout: string | null;
+      /** @enum {boolean} */
+      restartable?: true;
     };
+    AttentionQueueRefusedStart: {
+      receiptId: string;
+      bindingId: string;
+      hostId: string | null;
+      workflow: string | null;
+      itemKey: string | null;
+      reason: string;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+        receiptId?: string;
+      };
+      fileSetting?: {
+        setting: string;
+        path: string;
+        /** @enum {string} */
+        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        settingsFile?: string;
+      };
+      checkoutHeld?: {
+        runId: string;
+        /** @enum {string} */
+        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+        itemKey?: string;
+        requestId?: string;
+      };
+      binding?: {
+        file: string;
+        reason: string;
+        fix: string;
+      };
+      route?:
+        | {
+            /** @enum {string} */
+            kind: 'redeliver';
+            deliveryId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'resend';
+            messageId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'readd_label';
+            label: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+          };
+      fault?:
+        | {
+            /** @enum {string} */
+            kind: 'input';
+            input: string;
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'item';
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'checkout';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unnamed';
+          };
+      problem?: string;
+      inputs?: string[];
+      reasonText: string;
+      causedBy?: {
+        runId: string;
+        workflow: string;
+      };
+      restartOf?: string;
+      retryable: boolean;
+    };
+    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
     AttentionQueueRunFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9942,11 +13356,18 @@ export interface components {
         /** @enum {boolean} */
         resumeAfterFix?: true;
       };
-      checkout: string | null;
+      timer?: {
+        sourceInstanceId: string;
+        bindingId: string;
+        count: number;
+        firstFailedAt: string;
+        lastFailedAt: string;
+      };
       /** @enum {string} */
       restart: 'record' | 'binding';
       resumable: boolean;
     };
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -9972,66 +13393,17 @@ export interface components {
       };
       /** Format: date-time */
       pausedAt: string | null;
-      start: {
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        itemKey: string;
-        reason: string;
-        limit?: {
-          name: string;
-          starts: number;
-          granted: number;
-          used: number;
-          bindingId: string;
-          workflow: string;
-          receiptId?: string;
-        };
-        fileSetting?: {
-          setting: string;
-          path: string;
-          /** @enum {string} */
-          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-        };
-        checkoutHeld?: {
-          runId: string;
-          /** @enum {string} */
-          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-          itemKey?: string;
-          requestId?: string;
-        };
-        binding?: {
-          file: string;
-          reason: string;
-          fix: string;
-        };
-        route?:
-          | {
-              /** @enum {string} */
-              kind: 'redeliver';
-              deliveryId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'resend';
-              messageId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'readd_label';
-              label: string;
-            };
-        problem?: string;
-        reasonText: string;
-        causedBy?: {
-          runId: string;
-          workflow: string;
-        };
-        restartOf?: string;
-        retryable: boolean;
+      start: components['schemas']['AttentionQueueRefusedStart'];
+      messages?: {
+        source: string;
+        count: number;
+        /** Format: date-time */
+        firstReceivedAt: string;
+        /** Format: date-time */
+        lastReceivedAt: string;
       };
     };
+    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -10064,8 +13436,10 @@ export interface components {
         workflow: string | null;
         itemKey: string | null;
         ownerId: string;
+        unread?: string;
       };
     };
+    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
     AttentionQueueUnreadableStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -10097,7 +13471,215 @@ export interface components {
         hostId: string;
         behind: number;
       };
+      drainFailed?: {
+        cause: string;
+        /** Format: date-time */
+        failedAt: string;
+      };
     };
+    /** @description A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`). */
+    AttentionQueueUndrainedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'undrained_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        blockerRunId: string | null;
+      };
+    };
+    /** @description A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `cause` says which, and `why` says it in words. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed. */
+    AttentionQueueUnmetHoldItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unmet_hold';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      hold: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        setId: string | null;
+      };
+      until:
+        | {
+            /** @enum {string} */
+            kind: 'item_landed';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_merged';
+            pullRequest: string;
+          };
+      cause:
+        | {
+            /** @enum {string} */
+            kind: 'item_ended';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_closed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_unreadable';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'waits_on_each_other';
+          };
+      why: string;
+    };
+    /** @description A host that could not start work waiting on it, shown in every scope: its last drain failed, which `cause` names, or a fault stopped the preparation of a start there, which the start names as its `reason`. The starts still wait, and the next drain of the host tries them again; once the cause is fixed, the operator drains it (on the CLI: `archon trigger drain --host`). The failed drain of a host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail and gets past each reason, or nothing waits there. */
+    AttentionQueueDrainFailedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'drain_failed';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      host: {
+        hostId: string;
+        cause: string | null;
+        /** Format: date-time */
+        failedAt: string | null;
+      };
+      starts: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            reason: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            requestId: string;
+            resource: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'damaged_receipt';
+            document: string;
+          }
+      )[];
+      drainWith: string;
+    };
+    /** @description A queued start a provider's usage limit holds. The first drain after `resetAt` decides it again. */
     AttentionQueueUsageLimitedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -10130,10 +13712,28 @@ export interface components {
         workflow: string;
       };
       provider: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
       /** Format: date-time */
       resetAt: string;
       heldBy: string;
     };
+    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -10168,9 +13768,36 @@ export interface components {
           name: string;
         } | null;
       }[];
+      rules: {
+        sourceInstanceId: string;
+        bindingId: string;
+        file: string;
+      }[];
+      starts: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            reason: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            requestId: string;
+            resource: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'damaged_receipt';
+            document: string;
+          }
+      )[];
       lastPass: string | null;
       wakeWith: string[];
     };
+    /** @description Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
     AttentionQueueUnreadTriggerFilesItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -10201,6 +13828,112 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+    };
+    /** @description Clock times that passed without a start. A running watcher starts the last one of each rule, late; the item closes once each has a start, or its file is changed or removed. */
+    AttentionQueueOverdueClockItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'overdue_clock';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      rules: {
+        bindingId: string;
+        sourceInstanceId: string;
+        file: string;
+        workflow: string;
+        hostId: string;
+        scheduledFor: string;
+        timeZone: string;
+      }[];
+      watched: boolean;
+      startWith: string[];
+    };
+    /** @description Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved. */
+    AttentionQueueEventSourcesItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'event_sources';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      files: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+    };
+    /** @description A managed container an ended run left because its removal failed. `runReleaseContainer` retries the removal; it closes once the container is removed. */
+    AttentionQueueContainerLeakedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'container_leaked';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      leakedBy: {
+        runId: string;
+        workflow: string;
+      } | null;
+      container: {
+        envId: string;
+        name: string | null;
+      };
+      error: string;
     };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -10289,15 +14022,22 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
             | components['schemas']['AttentionQueueRunFailedItem']
             | components['schemas']['AttentionQueueRefusedStartItem']
             | components['schemas']['AttentionQueuePreparationLostItem']
             | components['schemas']['AttentionQueueUnreadableStartItem']
+            | components['schemas']['AttentionQueueUndrainedStartItem']
+            | components['schemas']['AttentionQueueUnmetHoldItem']
+            | components['schemas']['AttentionQueueDrainFailedItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
-            | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
+            | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+            | components['schemas']['AttentionQueueOverdueClockItem']
+            | components['schemas']['AttentionQueueEventSourcesItem']
+            | components['schemas']['AttentionQueueContainerLeakedItem'];
         }
       | {
           /** @enum {string} */
@@ -10318,6 +14058,12 @@ export interface components {
           /** @enum {string} */
           code: 'already_answered';
           message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'claim_held';
+          message: string;
+          claim: components['schemas']['AttentionClaim'];
         }
       | {
           /** @enum {string} */
@@ -10349,6 +14095,90 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              refusal: {
+                reason: string;
+                limit?: {
+                  name: string;
+                  starts: number;
+                  granted: number;
+                  used: number;
+                  bindingId: string;
+                  workflow: string;
+                  receiptId?: string;
+                };
+                fileSetting?: {
+                  setting: string;
+                  path: string;
+                  /** @enum {string} */
+                  origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
+                };
+                checkoutHeld?: {
+                  runId: string;
+                  /** @enum {string} */
+                  waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                  itemKey?: string;
+                  requestId?: string;
+                };
+                binding?: {
+                  file: string;
+                  reason: string;
+                  fix: string;
+                };
+                route?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'redeliver';
+                      deliveryId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'resend';
+                      messageId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'readd_label';
+                      label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                    };
+                fault?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'input';
+                      input: string;
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'item';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'checkout';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unnamed';
+                    };
+                problem?: string;
+                inputs?: string[];
+              } | null;
               disposition:
                 | {
                     /** @enum {string} */
@@ -10397,6 +14227,7 @@ export interface components {
                         };
                   }
                 | unknown;
+              withdrawn: boolean;
             }[];
             unread?: string;
           }[];
@@ -10404,7 +14235,7 @@ export interface components {
           answered: 'ask';
           /** @enum {string} */
           action: 'answer';
-          item: components['schemas']['AttentionQueueAttentionItem'];
+          item: components['schemas']['AttentionQueueAskItem'];
         }
       | {
           ref: string;
@@ -10412,17 +14243,68 @@ export interface components {
           answered: 'run';
           /** @enum {string} */
           action: 'answer';
-          item: components['schemas']['AttentionQueueAttentionItem'];
+          item: components['schemas']['AttentionQueueAskItem'];
           runId: string;
-          continues: boolean;
-          resumeCommand?: string;
+          continuation:
+            | {
+                /** @enum {string} */
+                kind: 'scheduled';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_scheduled';
+                wakeWith: string[];
+                resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'waker_unknown';
+                wakeWith: string[];
+                resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_continuable';
+                resumeCommand: string;
+              };
+        };
+    UserLookupFailure: {
+      error: string;
+      outcomes?: components['schemas']['UserLookupBatchOutcome'][];
+    };
+    UserLookupBatchOutcome:
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'applied';
+          result: {
+            runId: string;
+          } & {
+            [key: string]: unknown;
+          };
+        }
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'refused';
+          refusal: {
+            code: string;
+            message: string;
+          } & {
+            [key: string]: unknown;
+          };
+        }
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'not_attempted';
         };
     AttentionAnswerInput: {
       ref: string;
       /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
       choose?: string[];
       /**
-       * @description Accept the option the wait or ask recommends, instead of choose
+       * @description Accept the option the item recommends, instead of choose
        * @enum {boolean}
        */
       recommended?: true;
@@ -10447,6 +14329,90 @@ export interface components {
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
           retryable: boolean;
+          refusal: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+          } | null;
           disposition:
             | {
                 /** @enum {string} */
@@ -10495,6 +14461,7 @@ export interface components {
                     };
               }
             | unknown;
+          withdrawn: boolean;
         }[];
         unread?: string;
       }[];
@@ -10516,15 +14483,25 @@ export interface components {
         [key: string]: string;
       };
     };
-    AttentionLabelInput: {
-      ref: string;
-      /** @description The labels to set, each replacing any value its key had */
-      set?: {
-        [key: string]: string;
-      };
-      /** @description The label keys to remove */
-      unset?: string[];
-    };
+    AttentionLabelInput:
+      | {
+          ref: string;
+          /** @description The labels to set, each replacing any value its key had */
+          set: {
+            [key: string]: string;
+          };
+          /** @description The label keys to remove */
+          unset?: string[];
+        }
+      | {
+          ref: string;
+          /** @description The label keys to remove */
+          unset: string[];
+          /** @description The labels to set, each replacing any value its key had */
+          set?: {
+            [key: string]: string;
+          };
+        };
     AttentionFeedResult:
       | {
           /** @enum {string} */
@@ -10590,6 +14567,27 @@ export interface components {
       label?: {
         [key: string]: string;
       };
+    };
+    AttentionClaimResult: {
+      ref: string;
+      /** @enum {string} */
+      action: 'claim';
+      claim: components['schemas']['AttentionClaim'];
+      renewed: boolean;
+    };
+    AttentionClaimInput: {
+      ref: string;
+      /** @description How many minutes the claim holds, at most 120 (default 15) */
+      minutes?: number;
+    };
+    AttentionReleaseResult: {
+      ref: string;
+      /** @enum {string} */
+      action: 'release';
+      unchanged: boolean;
+    };
+    AttentionReleaseInput: {
+      ref: string;
     };
     WaitSignalResult: {
       ref: string;
@@ -10715,14 +14713,29 @@ export interface components {
             error: string;
           }
         | {
-            runId: string;
             /** @enum {string} */
             kind: 'scheduled';
+            runId: string;
           }
         | {
-            runId: string;
             /** @enum {string} */
             kind: 'not_scheduled';
+            wakeWith: string[];
+            resumeCommand: string;
+            runId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'waker_unknown';
+            wakeWith: string[];
+            resumeCommand: string;
+            runId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_continuable';
+            resumeCommand: string;
+            runId: string;
           };
     };
     WaitSignalInput: {
@@ -10731,12 +14744,21 @@ export interface components {
       /** @description The event data the wait's node reads as its payload */
       data?: unknown;
     };
-    ProjectSetResult: {
-      project: {
+    ProjectListResult: {
+      projects: {
         id: string;
         name: string;
-      };
-      baseBranch: string | null;
+        /** @enum {string} */
+        kind: 'repo' | 'folder';
+        key: string | null;
+        path: string;
+        baseBranch: string | null;
+        problem?: {
+          /** @enum {string} */
+          kind: 'relative_path' | 'missing_checkout';
+          message: string;
+        };
+      }[];
     };
     ProjectRefusalError: {
       error: string;
@@ -10761,6 +14783,51 @@ export interface components {
             id: string;
             name: string;
           }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_a_repository';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'path_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'path_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'registration_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'kind_detection_failed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'name_taken';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'remote_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'follow_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'storage_would_move';
+          message: string;
         }
       | {
           /** @enum {string} */
@@ -10790,12 +14857,73 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    ProjectSetInput: {
-      project: string;
-      baseBranch?: string;
-      /** @enum {boolean} */
-      clearBaseBranch?: true;
+    ProjectAddResult: {
+      project: {
+        id: string;
+        name: string;
+        /** @enum {string} */
+        kind: 'repo' | 'folder';
+        key: string;
+        path: string;
+        baseBranch: string | null;
+      };
+      registered: boolean;
     };
+    ProjectAddInput:
+      | {
+          url: string;
+          baseBranch?: string;
+        }
+      | {
+          path: string;
+          /** @enum {boolean} */
+          folder?: true;
+          baseBranch?: string;
+          name?: string;
+        };
+    ProjectRenameResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      repository?: string;
+      remotes?: string[];
+    };
+    ProjectRenameInput: {
+      project: string;
+      name: string;
+      repository?: string;
+    };
+    ProjectMoveResult: {
+      project: {
+        id: string;
+        name: string;
+        path: string;
+      };
+      previousPath: string;
+      moved: boolean;
+    };
+    ProjectMoveInput: {
+      project: string;
+      path: string;
+    };
+    ProjectSetResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
+    ProjectSetInput:
+      | {
+          project: string;
+          baseBranch: string;
+        }
+      | {
+          project: string;
+          /** @enum {boolean} */
+          clearBaseBranch: true;
+        };
     ProjectRemoveResult: {
       removed: {
         id: string;
@@ -10813,6 +14941,7 @@ export interface components {
           retries: string;
           bindingId: string;
           replay: boolean;
+          granted: boolean;
           bindingRevision: string | null;
           snapshot: boolean;
           start: {
@@ -10828,6 +14957,90 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              refusal: {
+                reason: string;
+                limit?: {
+                  name: string;
+                  starts: number;
+                  granted: number;
+                  used: number;
+                  bindingId: string;
+                  workflow: string;
+                  receiptId?: string;
+                };
+                fileSetting?: {
+                  setting: string;
+                  path: string;
+                  /** @enum {string} */
+                  origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
+                };
+                checkoutHeld?: {
+                  runId: string;
+                  /** @enum {string} */
+                  waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                  itemKey?: string;
+                  requestId?: string;
+                };
+                binding?: {
+                  file: string;
+                  reason: string;
+                  fix: string;
+                };
+                route?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'redeliver';
+                      deliveryId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'resend';
+                      messageId: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'readd_label';
+                      label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                    };
+                fault?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'input';
+                      input: string;
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'item';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'checkout';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unnamed';
+                    };
+                problem?: string;
+                inputs?: string[];
+              } | null;
               disposition:
                 | {
                     /** @enum {string} */
@@ -10876,6 +15089,7 @@ export interface components {
                         };
                   }
                 | unknown;
+              withdrawn: boolean;
             }[];
             unread?: string;
           };
@@ -10907,6 +15121,90 @@ export interface components {
                       | 'complete';
                     error: string | null;
                     retryable: boolean;
+                    refusal: {
+                      reason: string;
+                      limit?: {
+                        name: string;
+                        starts: number;
+                        granted: number;
+                        used: number;
+                        bindingId: string;
+                        workflow: string;
+                        receiptId?: string;
+                      };
+                      fileSetting?: {
+                        setting: string;
+                        path: string;
+                        /** @enum {string} */
+                        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                        settingsFile?: string;
+                      };
+                      checkoutHeld?: {
+                        runId: string;
+                        /** @enum {string} */
+                        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                        itemKey?: string;
+                        requestId?: string;
+                      };
+                      binding?: {
+                        file: string;
+                        reason: string;
+                        fix: string;
+                      };
+                      route?:
+                        | {
+                            /** @enum {string} */
+                            kind: 'redeliver';
+                            deliveryId: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'resend';
+                            messageId: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'readd_label';
+                            label: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'wake';
+                          };
+                      fault?:
+                        | {
+                            /** @enum {string} */
+                            kind: 'input';
+                            input: string;
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'item';
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'wake';
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'checkout';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'unnamed';
+                          };
+                      problem?: string;
+                      inputs?: string[];
+                    } | null;
                     disposition:
                       | {
                           /** @enum {string} */
@@ -10955,6 +15253,7 @@ export interface components {
                               };
                         }
                       | unknown;
+                    withdrawn: boolean;
                   }[];
                   unread?: string;
                 }[];
@@ -11027,6 +15326,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -11055,11 +15355,71 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
+            inputs?: string[];
           };
           bindingRevision: string | null;
           snapshot: boolean;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_grantable';
+          message: string;
         }
       | {
           /** @enum {string} */
@@ -11110,10 +15470,290 @@ export interface components {
           /** @description The refused receipt, as the attention queue or the trigger list names it */
           receipt: string;
           binding?: string;
+          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
+          grant?: boolean;
         }
       | {
           /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
           ref: string;
+        };
+    TriggerWithdrawResult:
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'released';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'unreadable_launch';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'left';
+          problem: string;
+        }
+      | {
+          receiptId: string;
+          bindingId: string;
+          /** @enum {string} */
+          source: 'not_captured';
+          /** @enum {string} */
+          from: 'unprepared' | 'refused';
+          messages?: number;
+        };
+    TriggerWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerWithdrawRefusal'];
+    };
+    TriggerWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_start';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_queued';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stops_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'preparing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_message_fault';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          bindings: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerWithdrawInput: {
+      /** @description The start to withdraw: the receipt a start returns, or the queued request `trigger inspect` names */
+      request: string;
+      /** @description The binding whose start to withdraw; needed only when a receipt has several that can be */
+      binding?: string;
+      /**
+       * @description Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry
+       * @enum {boolean}
+       */
+      sameFault?: true;
+    };
+    TriggerRecoverPreparationResult: {
+      receiptId: string;
+      bindingId: string;
+    };
+    TriggerRecoverPreparationRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerRecoverPreparationRefusal'];
+    };
+    TriggerRecoverPreparationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'owner_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerRecoverPreparationInput: {
+      /** @description The receipt whose binding is stuck in preparation */
+      receipt: string;
+      /** @description The binding stuck in preparation */
+      binding: string;
+      /** @description The preparation owner the receipt records */
+      owner: string;
+      /**
+       * @description Confirm the recorded owner process has stopped
+       * @enum {boolean}
+       */
+      yes: true;
+    };
+    EventListResult: {
+      directory: string;
+      sources: {
+        sourceInstanceId: string;
+        file: string;
+        module: string;
+        everySeconds: number | null;
+        loaded: boolean;
+      }[];
+      projects: {
+        project: {
+          id: string;
+          name: string;
+        } | null;
+        events: {
+          sourceInstanceId: string;
+          bindingId: string;
+          file: string;
+          described: boolean;
+          event: string | null;
+          repo: {
+            host: string;
+            path: string;
+          } | null;
+          workflow: string | null;
+          cwd: string | null;
+          labels: {
+            label: string;
+            labellers: string[] | null;
+          }[];
+          settings: {
+            label?: string;
+            labellers?: string[];
+          };
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+            digest?: string;
+            applied?: boolean;
+            byHand?: boolean;
+          } | null;
+          observed: boolean | null;
+          everySeconds: number | null;
+          delivered: boolean | null;
+          keptBy: string[];
+          reason: string | null;
+          lastRead: string | null;
+          lastFailure: {
+            at: string;
+            error: string;
+          } | null;
+          fault: {
+            file: string;
+            reason: string;
+            fix: string;
+          } | null;
+        }[];
+        clocks: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+            digest?: string;
+            applied?: boolean;
+            byHand?: boolean;
+          } | null;
+          timeZone: string;
+          next: string;
+          last: {
+            scheduledFor: string;
+            /** @enum {string} */
+            standing: 'recorded' | 'before_rule' | 'owed';
+            recordedAt: string | null;
+            receiptId: string | null;
+          };
+        }[];
+        fires: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+            digest?: string;
+            applied?: boolean;
+            byHand?: boolean;
+          } | null;
+          command: string;
+        }[];
+      }[];
+      watchers: {
+        name: string;
+        kind: string;
+        /** @enum {string} */
+        standing: 'running' | 'ended' | 'unconfirmed';
+        at: string;
+        record: string;
+        differences: string[];
+      }[];
+      faults: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      oldSources: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      olderWakers: {
+        pid: number;
+        at: string;
+      }[];
+      unknownKeys: {
+        file: string;
+        keys: string[];
+      }[];
+    };
+    EventListRefusalError: {
+      error: string;
+      refusal: components['schemas']['EventListRefusal'];
+    };
+    EventListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
         };
     RunCancelResult: {
       runs: (
@@ -11129,7 +15769,8 @@ export interface components {
             workflowName: string;
             cleanupWarnings: string[];
             /** @enum {string} */
-            stop: 'cooperative';
+            stop: 'stopping';
+            cascadeFailures?: number;
           }
         | {
             runId: string;
@@ -11248,7 +15889,8 @@ export interface components {
                 workflowName: string;
                 cleanupWarnings: string[];
                 /** @enum {string} */
-                stop: 'cooperative';
+                stop: 'stopping';
+                cascadeFailures?: number;
               }
             | {
                 runId: string;
@@ -11349,6 +15991,13 @@ export interface components {
         cleanupWarnings: string[];
         cascadeFailures?: number;
         blockedParentRunId?: string;
+        openRestart?: {
+          /** @enum {string} */
+          status: 'admitted' | 'queued' | 'pending';
+          runId: string | null;
+          receiptId: string;
+          withdrawCommand?: string;
+        };
         restartCommand?: string;
       }[];
     };
@@ -11459,6 +16108,13 @@ export interface components {
             cleanupWarnings: string[];
             cascadeFailures?: number;
             blockedParentRunId?: string;
+            openRestart?: {
+              /** @enum {string} */
+              status: 'admitted' | 'queued' | 'pending';
+              runId: string | null;
+              receiptId: string;
+              withdrawCommand?: string;
+            };
             restartCommand?: string;
           }[];
           refused: {
@@ -11725,7 +16381,10 @@ export interface components {
           /** @enum {string} */
           code: 'not_resumable';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           restartCommand?: string;
         }
@@ -11733,35 +16392,50 @@ export interface components {
           /** @enum {string} */
           code: 'awaiting_answer';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
         }
       | {
           /** @enum {string} */
           code: 'live_owner';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'owner_unreachable';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'already_continuing';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'resource_busy';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId?: string;
           /** @enum {string} */
@@ -11771,7 +16445,10 @@ export interface components {
           /** @enum {string} */
           code: 'item_held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId: string;
         }
@@ -11779,7 +16456,10 @@ export interface components {
           /** @enum {string} */
           code: 'checkout_held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId: string;
         }
@@ -11787,14 +16467,20 @@ export interface components {
           /** @enum {string} */
           code: 'run_limit_full';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holds: {
             id: string;
@@ -11807,6 +16493,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -11817,24 +16507,80 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           }[];
         }
       | {
           /** @enum {string} */
           code: 'run_files_retired';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
         }
       | {
           /** @enum {string} */
           code: 'checkout_released';
           message: string;
+          /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
           final: boolean;
           gone: boolean;
           restartCommand: string;
@@ -11843,23 +16589,33 @@ export interface components {
           /** @enum {string} */
           code: 'checkout_missing';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           path: string;
           restartCommand: string;
         }
       | {
           /** @enum {string} */
-          code: 'outcome_unknown';
+          code: 'source_unavailable';
           message: string;
-          /** @enum {boolean} */
-          final: false;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+          restartCommand?: string;
         }
       | {
           /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           reason: string;
         }
@@ -11885,7 +16641,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'not_resumable';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   restartCommand?: string;
                 }
@@ -11893,35 +16652,50 @@ export interface components {
                   /** @enum {string} */
                   code: 'awaiting_answer';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                 }
               | {
                   /** @enum {string} */
                   code: 'live_owner';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'owner_unreachable';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'already_continuing';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'resource_busy';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId?: string;
                   /** @enum {string} */
@@ -11931,7 +16705,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'item_held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId: string;
                 }
@@ -11939,7 +16716,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'checkout_held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId: string;
                 }
@@ -11947,14 +16727,20 @@ export interface components {
                   /** @enum {string} */
                   code: 'run_limit_full';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holds: {
                     id: string;
@@ -11967,6 +16753,10 @@ export interface components {
                           /** @enum {string} */
                           scope: 'project';
                           projectKey: string;
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
                         }
                       | {
                           /** @enum {string} */
@@ -11977,24 +16767,80 @@ export interface components {
                             key: string;
                             title?: string | null;
                           };
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'run';
+                          runId: string;
                         };
                     setBy: string;
                     /** Format: date-time */
                     setAt: string;
                     reason: string | null;
+                    setId: string | null;
+                    until:
+                      | {
+                          /** @enum {string} */
+                          kind: 'item_landed';
+                          item: {
+                            id: string;
+                            projectKey: string;
+                            key: string;
+                            title?: string | null;
+                          };
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pull_request_merged';
+                          pullRequest: string;
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'unreadable';
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | unknown;
                   }[];
                 }
               | {
                   /** @enum {string} */
                   code: 'run_files_retired';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                 }
               | {
                   /** @enum {string} */
                   code: 'checkout_released';
                   message: string;
+                  /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
                   final: boolean;
                   gone: boolean;
                   restartCommand: string;
@@ -12003,23 +16849,33 @@ export interface components {
                   /** @enum {string} */
                   code: 'checkout_missing';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   path: string;
                   restartCommand: string;
                 }
               | {
                   /** @enum {string} */
-                  code: 'outcome_unknown';
+                  code: 'source_unavailable';
                   message: string;
-                  /** @enum {boolean} */
-                  final: false;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
                   code: 'not_continuable_here';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   reason: string;
                 };
@@ -12050,6 +16906,8 @@ export interface components {
         runId: string;
         workflowName: string;
         receiptId: string;
+        /** @enum {string} */
+        status: 'admitted' | 'queued' | 'pending';
         newRunId: string | null;
         start: {
           receiptId: string;
@@ -12064,6 +16922,90 @@ export interface components {
             status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
             error: string | null;
             retryable: boolean;
+            refusal: {
+              reason: string;
+              limit?: {
+                name: string;
+                starts: number;
+                granted: number;
+                used: number;
+                bindingId: string;
+                workflow: string;
+                receiptId?: string;
+              };
+              fileSetting?: {
+                setting: string;
+                path: string;
+                /** @enum {string} */
+                origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                settingsFile?: string;
+              };
+              checkoutHeld?: {
+                runId: string;
+                /** @enum {string} */
+                waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                itemKey?: string;
+                requestId?: string;
+              };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
+              };
+              route?:
+                | {
+                    /** @enum {string} */
+                    kind: 'redeliver';
+                    deliveryId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'resend';
+                    messageId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'readd_label';
+                    label: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'wake';
+                  };
+              fault?:
+                | {
+                    /** @enum {string} */
+                    kind: 'input';
+                    input: string;
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'item';
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'wake';
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'checkout';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unnamed';
+                  };
+              problem?: string;
+              inputs?: string[];
+            } | null;
             disposition:
               | {
                   /** @enum {string} */
@@ -12112,9 +17054,11 @@ export interface components {
                       };
                 }
               | unknown;
+            withdrawn: boolean;
           }[];
           unread?: string;
         };
+        alreadyRequested: boolean;
       }[];
     };
     RunRestartRefusalError: {
@@ -12236,6 +17180,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -12264,8 +17209,63 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
+            inputs?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
           };
         }
       | {
@@ -12282,6 +17282,1033 @@ export interface components {
           project: string;
           /** @description Instead of run: the item whose run to act on */
           item: string;
+        };
+    RunStartResult: {
+      receiptId: string;
+      workflowName: string;
+      /** @enum {string} */
+      status: 'admitted' | 'queued' | 'pending';
+      runId: string | null;
+      start: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+          refusal: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+          } | null;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
+          withdrawn: boolean;
+        }[];
+        unread?: string;
+      };
+    };
+    RunStartRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunStartRefusal'];
+    };
+    RunStartRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_workflow';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'missing_inputs';
+          message: string;
+          receiptId: string;
+          inputs: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'continuation_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunStartInput: {
+      workflow: string;
+      project: string;
+      item?: string;
+      message?: string;
+      inputs?: {
+        [key: string]: unknown;
+      };
+      config?: {
+        [key: string]: unknown;
+      };
+      configFromRun?: string;
+      model?: {
+        [key: string]: string;
+      };
+      branch?: string;
+      from?: string;
+      base?: string;
+      noWorktree?: boolean;
+      container?: boolean;
+      adopt?: string;
+      supersedes?: string;
+      conversation?: string;
+      pullRequest?: {
+        repo: {
+          host: string;
+          path: string;
+          /** @enum {boolean} */
+          hostClaim?: true;
+          claimHost?: string;
+        };
+        number: number;
+      };
+    };
+    RunEndTurnResult: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        nodes: string[];
+      }[];
+    };
+    RunEndTurnRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunEndTurnRefusal'];
+    };
+    RunEndTurnRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'nothing_stalled';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unreadable_attention';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stalls_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunEndTurnInput:
+      | {
+          run: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description Instead of run: the item whose run to act on */
+          item: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        };
+    RunReleaseContainerResult: {
+      runId: string;
+      envId: string;
+    };
+    RunReleaseContainerRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunReleaseContainerRefusal'];
+    };
+    RunReleaseContainerRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_ended';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_container';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_leaked';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_released';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunReleaseContainerInput: {
+      run: string;
+    };
+    RunListEndedResult: {
+      /** Format: date-time */
+      since: string;
+      ending:
+        | {
+            /** @enum {string} */
+            kind: 'failed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'named';
+            outcome: string;
+          };
+      runs: components['schemas']['EndedRun'][];
+      total: number;
+      namedOutcomes: {
+        outcome: string;
+        runs: number;
+      }[];
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+      note?: string;
+    };
+    EndedRun: {
+      id: string;
+      workflow: string;
+      pack: {
+        key: string;
+        workflow: string;
+      } | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: string | null;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      completedAt: string | null;
+      cancelledByNode: {
+        nodeId: string;
+        reason: string;
+      } | null;
+      project: string | null;
+      item: {
+        key: string;
+        title: string | null;
+      } | null;
+      parentRunId: string | null;
+      reason?: string[];
+    };
+    RunListEndedRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunListEndedRefusal'];
+    };
+    RunListEndedRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunListEndedInput:
+      | {
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          since: string;
+          /** @description One project, by id, name or key; without it, the whole install */
+          project?: string;
+          /**
+           * @description The whole install
+           * @enum {boolean}
+           */
+          all?: true;
+          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          limit?: number;
+          /**
+           * @description The runs that failed: status failed, or completed with the boolean outcome failed
+           * @enum {boolean}
+           */
+          failed: true;
+        }
+      | {
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          since: string;
+          /** @description One project, by id, name or key; without it, the whole install */
+          project?: string;
+          /**
+           * @description The whole install
+           * @enum {boolean}
+           */
+          all?: true;
+          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          limit?: number;
+          /** @description The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed */
+          outcome: string;
+        };
+    RunDeleteOldResult:
+      | {
+          days: number;
+          /** @enum {boolean} */
+          applied: false;
+          runs: {
+            id: string;
+            codebaseId: string | null;
+          }[];
+          stateRevisions: number;
+        }
+      | {
+          days: number;
+          /** @enum {boolean} */
+          applied: true;
+          runs: {
+            id: string;
+            codebaseId: string | null;
+          }[];
+          files: {
+            removedBytes: number;
+            removedSourceEntries: number;
+            failed: {
+              path: string;
+              error: string;
+            }[];
+            unlocated: string[];
+          };
+          stateRevisions: number;
+        };
+    RunDeleteOldRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunDeleteOldRefusal'];
+    };
+    RunDeleteOldRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            days: number;
+            runs: {
+              id: string;
+              codebaseId: string | null;
+            }[];
+            files: {
+              removedBytes: number;
+              removedSourceEntries: number;
+              failed: {
+                path: string;
+                error: string;
+              }[];
+              unlocated: string[];
+            };
+            stateRevisions?: number;
+          };
+        };
+    RunDeleteOldInput: {
+      /** @description Delete runs that ended more than this many days ago, and state revisions older than that (default: 7) */
+      days?: number;
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
+    RunRemoveOrphanFilesResult:
+      | {
+          /** @enum {string} */
+          openedStore: 'files' | 'sqlite' | 'postgresql';
+          scan: {
+            orphans: {
+              path: string;
+              bytes: number;
+              project: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              /** @enum {string} */
+              kind: 'run' | 'source-entry';
+            }[];
+            linked: {
+              path: string;
+              linksTo: string;
+            }[];
+            deferred: {
+              paths: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+              }[];
+              readyAt: string | null;
+            };
+            failed: {
+              path: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              error: string;
+            }[];
+          };
+          /** @enum {boolean} */
+          applied: false;
+        }
+      | {
+          /** @enum {string} */
+          openedStore: 'files' | 'sqlite' | 'postgresql';
+          scan: {
+            orphans: {
+              path: string;
+              bytes: number;
+              project: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              /** @enum {string} */
+              kind: 'run' | 'source-entry';
+            }[];
+            linked: {
+              path: string;
+              linksTo: string;
+            }[];
+            deferred: {
+              paths: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+              }[];
+              readyAt: string | null;
+            };
+            failed: {
+              path: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              error: string;
+            }[];
+          };
+          /** @enum {boolean} */
+          applied: true;
+          removed: {
+            removedBytes: number;
+            removedSourceEntries: number;
+            failed: {
+              path: string;
+              error: string;
+            }[];
+            unlocated: string[];
+          };
+        };
+    RunRemoveOrphanFilesRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRemoveOrphanFilesRefusal'];
+    };
+    RunRemoveOrphanFilesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'other_store_history';
+          message: string;
+          others: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            /** @enum {string} */
+            openedStore: 'files' | 'sqlite' | 'postgresql';
+            scan: {
+              orphans: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+                /** @enum {string} */
+                kind: 'run' | 'source-entry';
+              }[];
+              linked: {
+                path: string;
+                linksTo: string;
+              }[];
+              deferred: {
+                paths: {
+                  path: string;
+                  bytes: number;
+                  project: string;
+                  /** @enum {string} */
+                  file: 'artifacts' | 'logs' | 'source';
+                }[];
+                readyAt: string | null;
+              };
+              failed: {
+                path: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+                error: string;
+              }[];
+            };
+            removed: {
+              removedBytes: number;
+              removedSourceEntries: number;
+              failed: {
+                path: string;
+                error: string;
+              }[];
+              unlocated: string[];
+            };
+          };
+        };
+    RunRemoveOrphanFilesInput: {
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
+    RunRetireFilesResult: {
+      days: number;
+      applied: boolean;
+      projects: {
+        root: string;
+        runs: number;
+        bytes: number;
+        byKind: {
+          artifacts?: number;
+          logs?: number;
+          source?: number;
+        };
+        sourceEntries: string[];
+      }[];
+      kept: {
+        runId: string;
+        /** @enum {string} */
+        reason:
+          | 'not_ended'
+          | 'run_hold'
+          | 'open_asks_or_waits'
+          | 'live_sub_run'
+          | 'live_continuation'
+          | 'outside_workspace'
+          | 'shared_database';
+        detail?: string;
+      }[];
+      failed: {
+        runId?: string;
+        path: string;
+        error: string;
+      }[];
+      unlocated: {
+        runId: string;
+        /** @enum {string} */
+        reason: 'no_storage_root';
+      }[];
+      events:
+        | {
+            removed: number;
+          }
+        | {
+            /** @enum {string} */
+            kept: 'append_only_store';
+          };
+    };
+    RunRetireFilesRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRetireFilesRefusal'];
+    };
+    RunRetireFilesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'retention_off';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            days: number;
+            applied: boolean;
+            projects: {
+              root: string;
+              runs: number;
+              bytes: number;
+              byKind: {
+                artifacts?: number;
+                logs?: number;
+                source?: number;
+              };
+              sourceEntries: string[];
+            }[];
+            kept: {
+              runId: string;
+              /** @enum {string} */
+              reason:
+                | 'not_ended'
+                | 'run_hold'
+                | 'open_asks_or_waits'
+                | 'live_sub_run'
+                | 'live_continuation'
+                | 'outside_workspace'
+                | 'shared_database';
+              detail?: string;
+            }[];
+            failed: {
+              runId?: string;
+              path: string;
+              error: string;
+            }[];
+            unlocated: {
+              runId: string;
+              /** @enum {string} */
+              reason: 'no_storage_root';
+            }[];
+            events:
+              | {
+                  removed: number;
+                }
+              | {
+                  /** @enum {string} */
+                  kept: 'append_only_store';
+                };
+          };
+        };
+    RunRetireFilesInput: {
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
+    NodeSessionResetResult: {
+      workflow: string;
+      scope: string | null;
+      node: string | null;
+      deleted: number;
+    };
+    NodeSessionResetRefusalError: {
+      error: string;
+      refusal: components['schemas']['NodeSessionResetRefusal'];
+    };
+    NodeSessionResetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_scope';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    NodeSessionResetInput:
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /** @description The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node */
+          scope: string;
+        }
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /**
+           * @description Instead of scope: delete them in every scope
+           * @enum {boolean}
+           */
+          allScopes: true;
         };
     ItemConfigSetResult: {
       items: {
@@ -12301,12 +18328,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -12377,6 +18411,355 @@ export interface components {
       project: string;
       item?: string;
       config: string;
+    };
+    ItemOrderResult: {
+      receiptId: string;
+      project: {
+        id: string;
+        name: string;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      bindingId: string;
+      workflowName: string;
+      /** @enum {string} */
+      status: 'admitted' | 'queued' | 'pending';
+      runId: string | null;
+      start: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+          refusal: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+          } | null;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
+          withdrawn: boolean;
+        }[];
+        unread?: string;
+      };
+    };
+    ItemOrderRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemOrderRefusal'];
+    };
+    ItemOrderRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'url_unresolved';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'wrong_subject';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'undeclared_input';
+          message: string;
+          accepts: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_repository';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_order_binding';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_order_bindings';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_open';
+          message: string;
+          item: {
+            projectKey: string;
+            key: string;
+          };
+          standing: {
+            runId: string | null;
+            /** @enum {string} */
+            state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+            pack: string | null;
+          } | null;
+          receiptId?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_unusable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemOrderInput: {
+      url: string;
+      priority?: boolean;
+      inputs?: {
+        [key: string]: string;
+      };
     };
     ItemTitleSetResult: {
       item: {
@@ -12550,6 +18933,11 @@ export interface components {
         } | null;
       };
       recorded: boolean;
+      /**
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @enum {string}
+       */
+      outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
     };
     ItemMergeRecordRefusalError: {
       error: string;
@@ -12592,6 +18980,8 @@ export interface components {
       /** Format: date-time */
       at: string;
       commit?: string;
+      /** @description The base branch the change landed on; recorded as the item's landing when it has none, never replacing one */
+      branch?: string;
     };
     ItemEndResult: {
       end: {
@@ -12604,12 +18994,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -12658,11 +19055,6 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'unattributed';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
           code: 'item_active';
           message: string;
           blocker:
@@ -12699,6 +19091,270 @@ export interface components {
       item: string;
       reason: string;
     };
+    ItemListResult: {
+      states: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
+      items: components['schemas']['ItemListEntry'][];
+      totals: {
+        running: number;
+        waiting: number;
+        queued: number;
+        failed: number;
+        stopped: number;
+        done: number;
+        resting: number;
+      };
+    };
+    ItemListEntry: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      standing: {
+        runId: string | null;
+        /** @enum {string} */
+        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+        pack: string | null;
+      };
+      run: {
+        id: string;
+        workflow: string;
+        pack: {
+          key: string;
+          workflow: string;
+        } | null;
+        /** @enum {string} */
+        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+        outcome: string | null;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
+      } | null;
+      waitsOn: (
+        | {
+            /** @enum {string} */
+            on: 'attention';
+            /** @enum {string} */
+            kind:
+              | 'ask'
+              | 'usage_limit'
+              | 'stalled'
+              | 'unreadable'
+              | 'owner_lost'
+              | 'stopping'
+              | 'overdue_wait'
+              | 'stopped'
+              | 'run_failed'
+              | 'refused_start'
+              | 'preparation_lost'
+              | 'unreadable_start'
+              | 'undrained_start'
+              | 'unmet_hold'
+              | 'drain_failed'
+              | 'usage_limited_start'
+              | 'no_waker'
+              | 'unread_trigger_files'
+              | 'overdue_clock'
+              | 'event_sources'
+              | 'container_leaked';
+            ref: string;
+            text: string;
+          }
+        | {
+            event: string;
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
+            about:
+              | string
+              | {
+                  /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+                  branch: string;
+                };
+            subject: {
+              /**
+               * @description 'pr' for a pull request, 'issue' for an issue.
+               * @enum {string}
+               */
+              kind: 'pr' | 'issue';
+              /** @description The number of the pull request or issue on the forge. */
+              number: number;
+            } | null;
+            /** Format: date-time */
+            deadline: string;
+            overdue: boolean;
+            /** @enum {string} */
+            on: 'event';
+          }
+        | {
+            /** @enum {string} */
+            on: 'item';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            on: 'start';
+            /** @enum {string} */
+            state: 'held' | 'preparing' | 'queued' | 'admitted';
+            id: string;
+            workflow: string | null;
+            ahead?: number;
+            /** @enum {string} */
+            waitsFor?: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+          }
+        | {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
+            /** @enum {string} */
+            on: 'hold';
+          }
+        | {
+            /** @enum {string} */
+            on: 'time';
+            runId: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'signal';
+            runId: string;
+            event: string;
+            ref: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'sub_runs';
+            runId: string;
+            count: number;
+          }
+        | {
+            /** @enum {string} */
+            on: 'resume';
+            runId: string;
+          }
+      )[];
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+    };
+    ItemListRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemListRefusal'];
+    };
+    ItemListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemListInput: {
+      project: string;
+      state?: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
+    };
     RulingRecordResult: {
       ruling: {
         /** @enum {string} */
@@ -12710,12 +19366,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -12726,12 +19389,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -12805,12 +19475,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -12821,12 +19498,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -12979,12 +19663,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -12995,12 +19686,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -13072,12 +19770,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -13088,12 +19793,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -13159,6 +19871,11 @@ export interface components {
           runId: string;
           workflowName: string | null;
         }[];
+        waiters: {
+          runId: string;
+          workflowName: string | null;
+          since: string;
+        }[];
         queued: {
           requestId: string;
           hostId: string;
@@ -13191,6 +19908,99 @@ export interface components {
       limit: number;
       previous: number | null;
       drainedHosts: string[];
+      refusedStarts: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+          receiptId?: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        fault?:
+          | {
+              /** @enum {string} */
+              kind: 'input';
+              input: string;
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'item';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'checkout';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unnamed';
+            };
+        problem?: string;
+        inputs?: string[];
+        reasonText: string;
+        restartOf?: string;
+        retryable: boolean;
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         error: string;
@@ -13204,6 +20014,11 @@ export interface components {
           runId: string;
           workflowName: string | null;
         }[];
+        waiters: {
+          runId: string;
+          workflowName: string | null;
+          since: string;
+        }[];
         queued: {
           requestId: string;
           hostId: string;
@@ -13216,11 +20031,80 @@ export interface components {
       resource: string;
       limit: number;
     };
+    CapacityReleaseResult: {
+      attempt: string;
+    };
+    CapacityReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['CapacityReleaseRefusal'];
+    };
+    CapacityReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_attempt';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CapacityReleaseInput: {
+      attempt: string;
+    };
+    TrackerReleaseResult: {
+      project: string;
+      /** @enum {string} */
+      outcome: 'released' | 'not_held';
+    };
+    TrackerReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['TrackerReleaseRefusal'];
+    };
+    TrackerReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'untracked_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TrackerReleaseInput: {
+      project: string;
+    };
     IsolationListResult: {
       projects: {
         codebaseId: string;
         repositoryUrl: string | null;
         path: string;
+        problem?: {
+          /** @enum {string} */
+          kind: 'relative_path' | 'missing_checkout';
+          message: string;
+        };
         environments: {
           id: string;
           branchName: string;
@@ -13258,6 +20142,54 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_branch';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'branch_ambiguous';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_a_worktree';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'completion_blocked';
+          message: string;
+          blockers: {
+            /** @enum {string} */
+            reason:
+              | 'uncommitted_work'
+              | 'uncommitted_unverified'
+              | 'held'
+              | 'holder_unverified'
+              | 'remote_ambiguous'
+              | 'remote_unverified'
+              | 'open_pull_request'
+              | 'pull_request_unverified'
+              | 'remote_branch_missing'
+              | 'remote_branch_unverified'
+              | 'unpushed_commits'
+              | 'unique_commits'
+              | 'commits_unverified';
+            message: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_removable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
           message: string;
         };
     IsolationCleanupStaleResult: {
@@ -13365,6 +20297,10 @@ export interface components {
                 branchName: string;
                 message: string;
               }[];
+              notes: {
+                branchName: string;
+                message: string;
+              }[];
               skipped: {
                 branchName: string;
                 reason: string;
@@ -13449,6 +20385,23 @@ export interface components {
     IsolationCleanupMergedInput: {
       includeClosed?: boolean;
       releaseGone?: boolean;
+    };
+    IsolationCompleteResult: {
+      branch: string;
+      codebaseId: string;
+      workingPath: string;
+      branchDeleted: boolean | null;
+      warnings: string[];
+      notes: string[];
+    };
+    IsolationCompleteInput: {
+      /** @description The branch whose worktree and local branch to remove */
+      branch: string;
+      /**
+       * @description Remove even when the completion checks or a holder refuse it
+       * @enum {boolean}
+       */
+      force?: true;
     };
     BackupCreateResult: {
       path: string;
@@ -13570,6 +20523,20 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'store_not_compactable';
+          message: string;
+          /** @enum {string} */
+          store: 'postgresql' | 'files';
+        }
+      | {
+          /** @enum {string} */
+          code: 'disk_insufficient';
+          message: string;
+          freeBytes: number;
+          neededBytes: number;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -13652,6 +20619,43 @@ export interface components {
       /** @description The absolute path of a backup directory, as the backup list names it */
       backup: string;
     };
+    BackupCompactResult: {
+      database: string;
+      before: {
+        bytes: number;
+      };
+      after: {
+        bytes: number;
+      };
+      /** @enum {string} */
+      quickCheck: 'ok';
+    };
+    BackupCompactInput: Record<string, never>;
+    DatabaseRecreateTablesResult: {
+      recreated: string[];
+      message: string;
+    };
+    DatabaseRecreateTablesRefusalError: {
+      error: string;
+      refusal: components['schemas']['DatabaseRecreateTablesRefusal'];
+    };
+    DatabaseRecreateTablesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_not_postgresql';
+          message: string;
+        };
+    DatabaseRecreateTablesInput: Record<string, never>;
     HoldSetResult: {
       hold: {
         id: string;
@@ -13664,6 +20668,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -13674,11 +20682,63 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       };
       alreadySet: boolean;
     };
@@ -13723,6 +20783,21 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'conditional';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waits_on_itself';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'nothing_to_withdraw';
           message: string;
         }
@@ -13731,12 +20806,37 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    HoldSetInput: {
-      project?: string;
-      /** @description With project: the item in it, and the items part_of it */
-      item?: string;
-      reason?: string;
-    };
+    HoldSetInput:
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item?: string;
+          reason?: string;
+        }
+      | {
+          /**
+           * @description The whole install, every new run on it, instead of project
+           * @enum {boolean}
+           */
+          install: true;
+          reason?: string;
+        }
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item: string;
+          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title */
+          untilItem: string;
+          reason?: string;
+        }
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item: string;
+          /** @description Hold the item only until the pull request at this URL has merged, whoever merges it. It need not belong to an item */
+          untilPullRequest: string;
+          reason?: string;
+        };
     HoldAllowResult: {
       allows: {
         target:
@@ -13744,6 +20844,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -13754,6 +20858,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -13770,6 +20878,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -13780,11 +20892,63 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'pull_request_merged';
+                pullRequest: string;
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
       alreadySet: boolean;
@@ -13803,6 +20967,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -13813,11 +20981,63 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             receiptId: string;
             bindingId: string;
@@ -13841,6 +21061,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -13851,11 +21075,63 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             requestId: string;
             hostId: string;
@@ -13866,6 +21142,99 @@ export interface components {
       )[];
       waitingHosts: string[];
       drainedHosts: string[];
+      refusedStarts: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+          receiptId?: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        fault?:
+          | {
+              /** @enum {string} */
+              kind: 'input';
+              input: string;
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'item';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'checkout';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unnamed';
+            };
+        problem?: string;
+        inputs?: string[];
+        reasonText: string;
+        restartOf?: string;
+        retryable: boolean;
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         error: string;
@@ -13893,6 +21262,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -13903,18 +21276,75 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           };
+          setByOther: boolean;
           allows: {
             target:
               | {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -13925,6 +21355,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -13941,6 +21375,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -13951,11 +21389,63 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -13973,6 +21463,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -13983,11 +21477,63 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -14011,6 +21557,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -14021,11 +21571,63 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -14036,6 +21638,99 @@ export interface components {
           )[];
           waitingHosts: string[];
           drainedHosts: string[];
+          refusedStarts: {
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            itemKey: string | null;
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+            reasonText: string;
+            restartOf?: string;
+            retryable: boolean;
+            lines: string[];
+          }[];
           failures: {
             hostId?: string;
             error: string;
@@ -14051,6 +21746,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -14061,6 +21760,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -14077,6 +21780,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -14087,11 +21794,63 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -14109,6 +21868,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -14119,11 +21882,63 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -14147,6 +21962,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -14157,11 +21976,63 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -14172,17 +22043,128 @@ export interface components {
           )[];
           waitingHosts: string[];
           drainedHosts: string[];
+          refusedStarts: {
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            itemKey: string | null;
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
+            problem?: string;
+            inputs?: string[];
+            reasonText: string;
+            restartOf?: string;
+            retryable: boolean;
+            lines: string[];
+          }[];
           failures: {
             hostId?: string;
             error: string;
           }[];
           undrainedHosts: string[];
         };
-    HoldWithdrawInput: {
-      project?: string;
-      /** @description With project: the item in it, and the items part_of it */
-      item?: string;
-    };
+    HoldWithdrawInput:
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item?: string;
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          setId?: string;
+        }
+      | {
+          /**
+           * @description The whole install, every new run on it, instead of project
+           * @enum {boolean}
+           */
+          install: true;
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          setId?: string;
+        }
+      | {
+          /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
+          run: string;
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          setId?: string;
+        };
     HoldListResult: {
       holds: {
         id: string;
@@ -14195,6 +22177,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -14205,11 +22191,63 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       allows: {
         target:
@@ -14217,6 +22255,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -14227,6 +22269,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -14243,6 +22289,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -14253,13 +22303,267 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'pull_request_merged';
+                pullRequest: string;
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
+    };
+    CredentialUseResult: {
+      vendor: string;
+      projectKey: string | null;
+      default: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+      } | null;
+      previous: string | null;
+    };
+    CredentialRefusalError: {
+      error: string;
+      refusal: components['schemas']['CredentialRefusal'];
+    };
+    CredentialRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_vendor';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_credential';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CredentialUseInput:
+      | {
+          vendor: string;
+          project?: string;
+          name: string;
+          clear?: boolean;
+        }
+      | {
+          vendor: string;
+          project?: string;
+          clear: boolean;
+        };
+    CredentialListResult: {
+      credentials: {
+        vendor: string;
+        name: string;
+        /** @enum {string} */
+        kind: 'api_key' | 'oauth';
+      }[];
+      defaults: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+        projectName: string | null;
+        missing: boolean;
+      }[];
+    };
+    OperatorWhoamiResult: {
+      by:
+        | {
+            /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+            declared: string;
+          }
+        | {
+            /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+            userId: string;
+          }
+        | unknown;
+      /**
+       * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+       * @enum {string|null}
+       */
+      byProof: 'token' | 'declared' | null;
+      /** @enum {string|null} */
+      role: 'operator' | 'admin' | 'member' | null;
+      mayAdmin: boolean;
+      person?: {
+        name: string | null;
+        email: string | null;
+      };
+    };
+    OperatorWhoamiRefusalError: {
+      error: string;
+      refusal: components['schemas']['OperatorWhoamiRefusal'];
+    };
+    OperatorWhoamiRefusal: {
+      /** @enum {string} */
+      code: 'input_invalid';
+      message: string;
+    };
+    OperatorTokenCreateResult: {
+      token: {
+        id: string;
+        name: string;
+        createdAt: string;
+        token: string;
+      };
+    };
+    OperatorTokenRefusalError: {
+      error: string;
+      refusal: components['schemas']['OperatorTokenRefusal'];
+    };
+    OperatorTokenRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'surface_unsupported';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_token';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    OperatorTokenCreateInput: {
+      name: string;
+    };
+    OperatorTokenListResult: {
+      tokens: {
+        id: string;
+        name: string;
+        createdAt: string;
+      }[];
+    };
+    OperatorTokenRevokeResult: {
+      id: string;
+    };
+    OperatorTokenRevokeInput: {
+      /** Format: uuid */
+      id: string;
+    };
+    OauthGrantListResult: {
+      grants: {
+        userId: string;
+        userName: string;
+        clientId: string;
+        clientName: string | null;
+        scopes: string[];
+        createdAt: string;
+        lastIssuedAt: string | null;
+      }[];
+    };
+    OauthGrantRefusalError: {
+      error: string;
+      refusal: components['schemas']['OauthGrantRefusal'];
+    };
+    OauthGrantRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_grant';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    OauthGrantRevokeResult: {
+      clientId: string;
+      userId: string;
+    };
+    OauthGrantRevokeInput: {
+      clientId: string;
+      userId: string;
     };
     ItemRead: {
       item: {
@@ -14268,6 +22572,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -14324,6 +22632,16 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'receipt';
               receiptId: string;
               sourceInstanceId: string;
@@ -14361,6 +22679,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -14393,6 +22712,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -14425,6 +22745,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -14452,6 +22773,117 @@ export interface components {
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+        capacityWait?: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
+          }[];
+        } | null;
         operatorPause: {
           /** @enum {string} */
           state: 'requested' | 'paused';
@@ -14461,12 +22893,19 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -14491,6 +22930,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -14502,6 +22942,65 @@ export interface components {
           reason: string;
           fix: string;
         }[];
+        stopRecord?: {
+          limit?: {
+            name: string;
+            starts: number;
+            granted: number;
+            used: number;
+            bindingId: string;
+            workflow: string;
+            receiptId?: string;
+          };
+          refused?: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string;
+            reason: string;
+            refusedAt: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            problem?: string;
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            retryable?: boolean;
+          }[];
+        };
       }[];
       queued: {
         requestId: string;
@@ -14538,6 +23037,12 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
+      withdrawn: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
       holds: {
         id: string;
         target:
@@ -14549,6 +23054,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -14559,11 +23068,63 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;
@@ -14605,7 +23166,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -14621,6 +23182,7 @@ export interface components {
           /** @description The number of the pull request or issue on the forge. */
           number: number;
         } | null;
+        sinceCommit: string | null;
         workflow: string;
         runId: string;
         /** Format: date-time */
@@ -14641,6 +23203,7 @@ export interface components {
             via: string | null;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -14648,18 +23211,24 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -14686,12 +23255,19 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -14702,12 +23278,19 @@ export interface components {
               via: string;
               by:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              byProof: 'token' | 'declared' | null;
               fromRun: {
                 runId: string;
                 nodePath: string;
@@ -14724,8 +23307,10 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -14733,7 +23318,6 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
@@ -14744,12 +23328,19 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -14784,12 +23375,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -14800,12 +23398,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -14855,12 +23460,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -14885,12 +23497,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15034,6 +23653,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -15066,6 +23686,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -15098,6 +23719,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -15144,6 +23766,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -15200,6 +23826,16 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'receipt';
               receiptId: string;
               sourceInstanceId: string;
@@ -15230,6 +23866,117 @@ export interface components {
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+        capacityWait?: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
+          }[];
+        } | null;
         operatorPause: {
           /** @enum {string} */
           state: 'requested' | 'paused';
@@ -15239,12 +23986,19 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -15269,6 +24023,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -15280,6 +24035,65 @@ export interface components {
           reason: string;
           fix: string;
         }[];
+        stopRecord?: {
+          limit?: {
+            name: string;
+            starts: number;
+            granted: number;
+            used: number;
+            bindingId: string;
+            workflow: string;
+            receiptId?: string;
+          };
+          refused?: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string;
+            reason: string;
+            refusedAt: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            problem?: string;
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            retryable?: boolean;
+          }[];
+        };
       }[];
       queued: {
         requestId: string;
@@ -15316,6 +24130,12 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
+      withdrawn: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
       holds: {
         id: string;
         target:
@@ -15327,6 +24147,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -15337,11 +24161,63 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;
@@ -15383,7 +24259,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -15399,6 +24275,7 @@ export interface components {
           /** @description The number of the pull request or issue on the forge. */
           number: number;
         } | null;
+        sinceCommit: string | null;
         workflow: string;
         runId: string;
         /** Format: date-time */
@@ -15419,6 +24296,7 @@ export interface components {
             via: string | null;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -15426,18 +24304,24 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -15464,12 +24348,19 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -15480,12 +24371,19 @@ export interface components {
               via: string;
               by:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              byProof: 'token' | 'declared' | null;
               fromRun: {
                 runId: string;
                 nodePath: string;
@@ -15502,8 +24400,10 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -15511,7 +24411,6 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
@@ -15522,12 +24421,19 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -15562,12 +24468,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15578,12 +24491,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -15633,12 +24553,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15663,12 +24590,19 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15828,12 +24762,19 @@ export interface components {
               answeredVia: string | null;
               answeredBy:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              answeredByProof: 'token' | 'declared' | null;
               answeredFromRun: {
                 runId: string;
                 nodePath: string;
@@ -16036,44 +24977,45 @@ export interface components {
         paused: number;
       };
     };
-    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRunSummary'] & {
       start_origin: components['schemas']['RunStartOrigin'];
+    };
+    WorkflowRunMetadataSummary: {
+      tool_call_attention?: {
+        streamId: string;
+        nodeId: string;
+        provider: string;
+        toolCallId: string;
+        name: string;
+        title?: string;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        lastProgressAt: string;
+        /** Format: date-time */
+        raisedAt: string;
+        thresholdMs: number;
+      }[];
+      wait?: components['schemas']['WorkflowWaitContext'];
+      stop_reason?: components['schemas']['RunStopReason'];
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
+      cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
+      total_cost_usd?: number;
+    } & {
+      [key: string]: unknown;
     };
     RunStartOrigin: {
       bindingId: string;
       cause: components['schemas']['StartCause'] | (never | null);
       text: string;
     } | null;
-    /** @enum {string} */
-    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-    ConversationProcessingResponse: {
-      active: number;
-      maxConcurrent: number;
-      queuedTotal: number;
-      activeConversations: {
-        conversationId: string;
-        acquiredAt: string;
-        ageMs: number;
-      }[];
-      queuedConversations: {
-        conversationId: string;
-        queuedMessages: number;
-        oldestEnqueuedAt: string;
-        oldestAgeMs: number;
-      }[];
-    };
-    WorkflowRunActionResponse: {
-      success: boolean;
-      message: string;
-    };
-    ResetWorkflowNodeSessionsResponse: {
-      success: boolean;
-      deleted: number;
-    };
-    WorkflowRunListResponse: {
-      runs: components['schemas']['WorkflowRun'][];
-    };
-    WorkflowRun: {
+    DashboardWorkflowRunSummary: {
       origin: {
         conversationId?: string;
         parentConversationId?: string;
@@ -16086,10 +25028,11 @@ export interface components {
       codebase_id: string | null;
       /** @enum {string} */
       status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-      outcome: components['schemas']['WorkflowRunOutcome'];
+      /** @enum {string|null} */
+      outcome: 'succeeded' | 'failed' | null;
       completed_outcome: string | null;
       user_message: string;
-      metadata: components['schemas']['WorkflowRunMetadata'];
+      metadata: components['schemas']['WorkflowRunMetadataSummary'];
       started_at: string;
       active_phase_started_at: string | null;
       completed_at: string | null;
@@ -16151,12 +25094,19 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
-      /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
-      supplied_inputs: {
-        [key: string]: string;
-      };
+      codebase_name: string | null;
+      item_key: string | null;
+      item_title: string | null;
+      platform_type: string | null;
+      worker_platform_id: string | null;
+      parent_platform_id: string | null;
+      active_nodes: string[];
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -16166,12 +25116,19 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -16180,8 +25137,170 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @enum {string|null}
+       */
+      owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
+      progress: components['schemas']['RunProgress'];
+    };
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+    ConversationProcessingResponse: {
+      active: number;
+      maxConcurrent: number;
+      queuedTotal: number;
+      activeConversations: {
+        conversationId: string;
+        acquiredAt: string;
+        ageMs: number;
+      }[];
+      queuedConversations: {
+        conversationId: string;
+        queuedMessages: number;
+        oldestEnqueuedAt: string;
+        oldestAgeMs: number;
+      }[];
+    };
+    WorkflowRunListResponse: {
+      runs: components['schemas']['WorkflowRunSummary'][];
+    };
+    WorkflowRunSummary: {
+      origin: {
+        conversationId?: string;
+        parentConversationId?: string;
+        userId?: string;
+      } | null;
+      id: string;
+      workflow_name: string;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      codebase_id: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: components['schemas']['WorkflowRunOutcome'];
+      completed_outcome: string | null;
+      user_message: string;
+      metadata: components['schemas']['WorkflowRunMetadataSummary'];
+      started_at: string;
+      active_phase_started_at: string | null;
+      completed_at: string | null;
+      last_activity_at: string | null;
+      working_path: string | null;
+      user_id: string | null;
+      parent_run_id: string | null;
+      adopted_from_run_id: string | null;
+      output_root: string | null;
+      checkout_baseline:
+        | {
+            /** @enum {string} */
+            kind: 'git';
+            /** Format: date-time */
+            sampledAt: string;
+            commit: string | null;
+            tree: string | null;
+            worktree:
+              | {
+                  /** @enum {string} */
+                  status: 'clean';
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'dirty';
+                  /** @enum {string} */
+                  content: 'complete' | 'incomplete';
+                  staged: number;
+                  unstaged: number;
+                  untracked: number;
+                  manifest: {
+                    pointer: {
+                      /** @enum {string} */
+                      type: 'archon_artifact';
+                      run_id: string;
+                      path: string;
+                    };
+                    sha256: string;
+                    entries: number;
+                  };
+                };
+            cutFromCommit?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_git';
+            /** Format: date-time */
+            sampledAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unavailable';
+            /** Format: date-time */
+            sampledAt: string;
+            /** @enum {string} */
+            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+          }
+        | unknown;
+      item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
+      attention: components['schemas']['RunAttention'] | (never | null);
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      operator_pause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
@@ -16348,6 +25467,7 @@ export interface components {
                     | 'precondition_failed'
                     | 'conversation_reset'
                     | 'fan_out';
+                  error?: string;
                 }
             )[];
           };
@@ -16374,7 +25494,7 @@ export interface components {
         parent_platform_id?: string;
         conversation_platform_id: string | null;
         /**
-         * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+         * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -16508,6 +25628,7 @@ export interface components {
                       | 'precondition_failed'
                       | 'conversation_reset'
                       | 'fan_out';
+                    error?: string;
                   }
               )[];
             };
@@ -16614,6 +25735,14 @@ export interface components {
         /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
         adopted_by: string[];
         current_item: components['schemas']['RunCurrentItem'];
+        /** @description The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open. */
+        open_restart?: {
+          /** @enum {string} */
+          status: 'admitted' | 'queued' | 'pending';
+          runId: string | null;
+          receiptId: string;
+          withdrawCommand?: string;
+        };
         usage: {
           totals: {
             usd: number | null;
@@ -16636,6 +25765,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -16668,6 +25798,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -16700,6 +25831,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -16841,6 +25973,7 @@ export interface components {
                     | 'precondition_failed'
                     | 'conversation_reset'
                     | 'fan_out';
+                  error?: string;
                 }
             )[];
           };
@@ -16972,6 +26105,7 @@ export interface components {
                       | 'precondition_failed'
                       | 'conversation_reset'
                       | 'fan_out';
+                    error?: string;
                   }
               )[];
             };
@@ -16999,7 +26133,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -17012,6 +26146,134 @@ export interface components {
         overdue: boolean;
       }[];
     } | null;
+    WorkflowRun: {
+      origin: {
+        conversationId?: string;
+        parentConversationId?: string;
+        userId?: string;
+      } | null;
+      id: string;
+      workflow_name: string;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      codebase_id: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: components['schemas']['WorkflowRunOutcome'];
+      completed_outcome: string | null;
+      user_message: string;
+      metadata: components['schemas']['WorkflowRunMetadata'];
+      started_at: string;
+      active_phase_started_at: string | null;
+      completed_at: string | null;
+      last_activity_at: string | null;
+      working_path: string | null;
+      user_id: string | null;
+      parent_run_id: string | null;
+      adopted_from_run_id: string | null;
+      output_root: string | null;
+      checkout_baseline:
+        | {
+            /** @enum {string} */
+            kind: 'git';
+            /** Format: date-time */
+            sampledAt: string;
+            commit: string | null;
+            tree: string | null;
+            worktree:
+              | {
+                  /** @enum {string} */
+                  status: 'clean';
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'dirty';
+                  /** @enum {string} */
+                  content: 'complete' | 'incomplete';
+                  staged: number;
+                  unstaged: number;
+                  untracked: number;
+                  manifest: {
+                    pointer: {
+                      /** @enum {string} */
+                      type: 'archon_artifact';
+                      run_id: string;
+                      path: string;
+                    };
+                    sha256: string;
+                    entries: number;
+                  };
+                };
+            cutFromCommit?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_git';
+            /** Format: date-time */
+            sampledAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unavailable';
+            /** Format: date-time */
+            sampledAt: string;
+            /** @enum {string} */
+            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+          }
+        | unknown;
+      item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
+      supplied_inputs: {
+        [key: string]: string;
+      };
+      attention: components['schemas']['RunAttention'] | (never | null);
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      operator_pause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+    };
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;
@@ -17509,23 +26771,6 @@ export interface components {
       }[];
     };
     Observing: {
-      sources: {
-        source: string;
-        everySeconds: number;
-        labels: {
-          bindingId: string;
-          repo: {
-            host: string;
-            path: string;
-          };
-          label: string;
-          labellers?: string[];
-        }[];
-        unserved: {
-          bindingId: string;
-          reason: string;
-        }[];
-      }[];
       lastPass: {
         at: string;
         pid: number;
@@ -17592,6 +26837,7 @@ export interface components {
         state: 'open' | 'closed' | null;
         url: string | null;
         pending: boolean;
+        reason?: string;
       }[];
       changes: {
         run: string;
@@ -17801,6 +27047,7 @@ export interface components {
       }[];
       settingsFile: {
         path: string;
+        read: boolean;
         problems: string[];
       };
       arrows: (
@@ -17900,6 +27147,86 @@ export interface components {
         file: string;
         reason: string;
         fix: string;
+      }[];
+    };
+    InstalledPlugins: {
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        tag: string | null;
+        commit: string | null;
+        folder?: {
+          path: string;
+          digest: string;
+        };
+        archon: string | null;
+        update?:
+          | {
+              /** @enum {string} */
+              state: 'current';
+            }
+          | {
+              /** @enum {string} */
+              state: 'available';
+              tag?: string;
+              commit?: string;
+              folder?: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'blocked';
+              reason: string;
+              tag?: string;
+              commit?: string;
+              folder?: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'pinned';
+            }
+          | {
+              /** @enum {string} */
+              state: 'follows-archon';
+            }
+          | {
+              /** @enum {string} */
+              state: 'runs-from-source';
+            }
+          | {
+              /** @enum {string} */
+              state: 'unknown';
+              reason: string;
+            };
+      }[];
+      broken: {
+        id: string;
+        /** @enum {string} */
+        state: 'unavailable' | 'unreadable';
+        message: string;
+      }[];
+      configured: {
+        /** @enum {string} */
+        kind: 'forge' | 'chat';
+        plugin?: string;
+        source?: string;
+        problem?: string;
+      }[];
+    };
+    PluginMarketplace: {
+      generatedAt: string;
+      notice: string;
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        description: string;
+        official: boolean;
+        archived: boolean;
+        archon: string | null;
+        pushedAt: string;
+        compatible: boolean;
+        installCommand: string;
       }[];
     };
     ListArtifactsResponse: {
@@ -18062,6 +27389,16 @@ export interface components {
       id: string;
       label: string;
       reasoningLevels?: string[];
+      effortLevels?: (
+        | 'minimal'
+        | 'low'
+        | 'medium'
+        | 'high'
+        | 'xhigh'
+        | 'max'
+        | 'ultra'
+        | 'persistent'
+      )[];
     };
     /** @enum {string} */
     ModelCatalogScope: 'install' | 'user';
@@ -18166,6 +27503,7 @@ export interface components {
                     path: string;
                     /** @enum {boolean} */
                     hostClaim?: true;
+                    claimHost?: string;
                   };
                   /** Format: date-time */
                   since: string;
@@ -18238,6 +27576,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };
@@ -18267,6 +27606,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };

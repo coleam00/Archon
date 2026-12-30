@@ -13,6 +13,7 @@ import {
   createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
+import { cliHostWriters } from '../utils/cli-host-writers';
 
 const track = trackTempRoots();
 const project = { kind: 'project', key: 'owner/repo' } as const;
@@ -25,7 +26,7 @@ async function fixture() {
   process.env.ARCHON_HOME = join(root, 'home');
   const records = createInMemoryWorkflowHostStore();
   const store = await createScratchWorkflowStore(track, records);
-  const host = {
+  const workflowHost = {
     records,
     deps: {
       store,
@@ -36,6 +37,7 @@ async function fixture() {
       },
     },
   };
+  const host = { ...workflowHost, writers: cliHostWriters(workflowHost) };
   const output: unknown[] = [];
   const run = await store.createWorkflowRun({ workflow_name: 'state', user_message: '' });
   await store.updateWorkflowRun(run.id, {
@@ -228,6 +230,37 @@ test('get on a deleted document returns the revision a recreating put must name'
   const { revision } = output.at(-1) as { revision: number };
   expect(await invoke('put', '{"a":2}', { ifRevision: String(revision) })).toBe(0);
   expect(output.at(-1)).toMatchObject({ revision: 3, value: { a: 2 } });
+});
+test('get reports one moment when another run creates the document while it reads', async () => {
+  const { invoke, output, store } = await fixture();
+  // Whichever read comes first, the document is created right after it.
+  const create = async (): Promise<void> => {
+    if ((await original.listStateRevisions(project, 'review/123')).length > 0) return;
+    await original.putStateDocument({
+      scope: project,
+      name: 'review/123',
+      value: ['theirs'],
+      ifRevision: 0,
+      writer: { kind: 'surface', via: 'cli' },
+    });
+  };
+  const original = { ...store };
+  store.getStateDocument = async (scope, name) => {
+    const row = await original.getStateDocument(scope, name);
+    await create();
+    return row;
+  };
+  store.listStateRevisions = async (scope, name, options) => {
+    const rows = await original.listStateRevisions(scope, name, options);
+    await create();
+    return rows;
+  };
+  expect(await invoke('get')).toBe(0);
+  const read = output.at(-1) as { revision: number };
+  expect(read).toMatchObject({ revision: 0, value: null });
+  expect(read).not.toHaveProperty('deleted');
+  // So a creating write from what was read is refused instead of replacing theirs.
+  expect(await invoke('put', '["mine"]', { ifRevision: String(read.revision) })).toBe(3);
 });
 test('mismatched store, absent project and invalid identity refuse without writes', async () => {
   const { invoke, output, store, env } = await fixture();
@@ -435,6 +468,27 @@ test('install scope is separate from the run project and keeps run attribution',
   expect(output.at(-1)).toMatchObject({ error: expect.stringContaining('outside a run') });
 });
 
+test('--project addresses a renamed project by its new name, ID or key, and refuses ambiguous text', async () => {
+  const { invoke, output, store, host, root } = await fixture();
+  const { codebases } = host.records;
+  const add = (name: string) =>
+    codebases.createCodebase({ name, default_cwd: join(root, name.replace('/', '-')) });
+  await add('acme/old');
+  await add('acme/api');
+  const [first, second] = await codebases.listCodebaseClaims();
+  if (!first || !second) throw new Error('The projects are missing');
+  const key = { kind: 'project', key: 'acme/old' } as const;
+  first.name = 'acme/new';
+  for (const spec of ['acme/new', first.id, 'acme/old']) {
+    expect(await invoke('get', '', { project: spec }, {})).toBe(0);
+    expect(output.at(-1)).toMatchObject({ scope: key });
+  }
+  second.name = 'acme/old';
+  expect(await invoke('put', '{}', { project: 'acme/old', ifRevision: '0' }, {})).toBe(1);
+  const refusal = JSON.stringify(output.at(-1));
+  for (const { id } of [first, second]) expect(refusal).toContain(id);
+  expect(await store.getStateDocument(key, 'review/123')).toBeNull();
+});
 test('outside a run, --project and --install address scopes without the cwd', async () => {
   const { host, root, output, store } = await fixture();
   const call = (
@@ -488,7 +542,10 @@ test('outside a run, --project and --install address scopes without the cwd', as
   expect(await call('list', { install: true })).toBe(0);
   expect(output.at(-1)).toEqual({ scope: { kind: 'install' }, documents: [] });
   // A one-segment key is the install scope's storage key, never a project.
-  expect(await call('get', { project: '_install' })).toBe(1);
+  for (const project of ['_install', 'nosuch', 'My typo']) {
+    expect(await call('get', { project })).toBe(1);
+    expect(JSON.stringify(output.at(-1))).toContain(`No project matches '${project}'.`);
+  }
   expect(await call('get', { project: 'x', install: true })).toBe(1);
 });
 

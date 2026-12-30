@@ -1,19 +1,20 @@
 import { z } from 'zod';
 import {
+  EXPIRED_ATTENTION_DECISION,
   attentionFormSchema,
   attentionRecommendationSchema,
   type AttentionLabels,
 } from '../schemas/wait-node';
-import type { RecordSurface } from '../schemas/record-surface';
+import { ENGINE_RECORD_SURFACE, type RecordSurface } from '../schemas/record-surface';
 import {
-  attentionAnswererSchema,
   attentionAnsweringRunSchema,
-  attentionAnswerSchema,
   attentionForm,
   attentionLabels,
   attentionOptions,
   attentionRevision,
   pausedAttentionWait,
+  storedAttentionAnswererSchema,
+  storedAttentionAnswerSchema,
   workflowWaitStepName,
   type AttentionAnsweringRun,
   type WorkflowAttentionWaitContext,
@@ -62,13 +63,15 @@ export function attentionAskRecord(
 }
 
 /**
- * What a `wait_answered` row records: the surface, the occurrence, the answer, who, and
- * the run the answer was given from when it came from inside one.
+ * What a `wait_answered` row records, as the counts read it: the occurrence, the answer, who,
+ * the run the answer was given from when it came from inside one, and the surface. The row
+ * also carries how the answerer's name was established (`waitAnsweredEvent`).
  */
 export const attentionAnswerRecordSchema = z.object({
   occurrence: z.string(),
-  answer: attentionAnswerSchema,
-  by: attentionAnswererSchema.optional(),
+  via: z.string().optional(),
+  answer: storedAttentionAnswerSchema,
+  by: storedAttentionAnswererSchema.optional(),
   /** Reported from the run's environment and not verified; attribution, never proof. */
   fromRun: attentionAnsweringRunSchema.optional(),
 });
@@ -91,6 +94,7 @@ export function waitAnsweredEvent(
       occurrence: wait.pauseId,
       answer: wait.answer,
       ...(wait.answeredBy === undefined ? {} : { by: wait.answeredBy }),
+      ...(wait.answeredByProof === undefined ? {} : { byProof: wait.answeredByProof }),
       ...(fromRun === undefined ? {} : { fromRun }),
     },
   };
@@ -100,7 +104,9 @@ export function waitAnsweredEvent(
 export type AttentionAnswerWrite = Required<
   Pick<WorkflowAttentionWaitContext, 'pauseId' | 'answer' | 'answeredVia' | 'answeredAt'>
 > &
-  Pick<WorkflowAttentionWaitContext, 'answeredBy'> & { fromRun?: AttentionAnsweringRun };
+  Pick<WorkflowAttentionWaitContext, 'answeredBy' | 'answeredByProof'> & {
+    fromRun?: AttentionAnsweringRun;
+  };
 
 /**
  * The wait `run` sits at once `write` lands: the stored wait, labels and revision
@@ -117,6 +123,27 @@ export function answeredAttentionWait(
   // `fromRun` goes on the event alone (`attentionAnsweringRunSchema`).
   const { fromRun: _fromRun, ...answer } = write;
   return { ...wait, ...answer };
+}
+
+/**
+ * The wait `run` sits at once its question expires: `answeredAttentionWait` with the
+ * engine's `expired`, so an answer and an expiry are decided by one rule and the first
+ * stands. Undefined unless the run is paused at that unanswered occurrence and its deadline
+ * has passed.
+ */
+export function expiredAttentionWait(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  pauseId: string,
+  now: Date
+): WorkflowAttentionWaitContext | undefined {
+  const deadlineAt = pausedAttentionWait(run)?.deadlineAt;
+  if (deadlineAt === undefined || Date.parse(deadlineAt) > now.getTime()) return undefined;
+  return answeredAttentionWait(run, {
+    pauseId,
+    answer: { decision: EXPIRED_ATTENTION_DECISION, text: '' },
+    answeredVia: ENGINE_RECORD_SURFACE,
+    answeredAt: now.toISOString(),
+  });
 }
 
 /** One label write on an open attention wait, checked against the occurrence it names. */

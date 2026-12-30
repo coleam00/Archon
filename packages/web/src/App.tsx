@@ -3,6 +3,7 @@ import type { ReactNode, ErrorInfo } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { LegacyRedirect, PUSH_RUN_PATH } from '@/routes/LegacyRedirect';
 import { LoginPage } from '@/routes/LoginPage';
+import { OAuthConsentPage } from '@/routes/OAuthConsentPage';
 import { ConsoleApp } from '@/experiments/console/ConsoleApp';
 import { SessionGate } from '@/components/auth/SessionGate';
 import { BASE_PATH } from '@/lib/base-path';
@@ -61,6 +62,14 @@ export function App(): React.ReactElement {
       <BrowserRouter basename={BASE_PATH || undefined}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/oauth/consent"
+            element={
+              <SessionGate>
+                <OAuthConsentPage />
+              </SessionGate>
+            }
+          />
           <Route path="/" element={<Navigate to="/console" replace />} />
           <Route
             path="/console/*"

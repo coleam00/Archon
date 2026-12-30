@@ -39,6 +39,16 @@ export function retainsWorkspace(platformId: string | null): boolean {
   return getPlatformPolicy(platformId)?.workspaceRetention === 'retain';
 }
 
+/**
+ * Whether conversations on `platformId` accept terminal `workflow_result` cards.
+ * Hosted chat platforms (and unregistered/removed hosted platforms) default to `true`;
+ * headless surfaces declare `resultCards: false` in their platform policy.
+ */
+export function acceptsResultCards(platformId: string | null | undefined): boolean {
+  if (!platformId) return false;
+  return getPlatformPolicy(platformId)?.resultCards !== false;
+}
+
 /** Test reset: returns the registry to its unconfigured state. */
 export function clearPlatformPolicies(): void {
   configured = undefined;

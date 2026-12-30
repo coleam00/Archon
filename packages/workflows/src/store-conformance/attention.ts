@@ -24,6 +24,7 @@ import {
 import { selectAttentionQueue } from '../attention-query';
 import { type ProjectRef } from '../project-ref';
 import { watchAttentionQueue, type AttentionStreamLine } from '../attention-watch';
+import { itemAnswer } from '../item-answers';
 import {
   emitWorkflowNotice,
   listWorkflowNotices,
@@ -37,6 +38,7 @@ import {
   wait,
   attentionWait,
   attentionAnswer,
+  questionDue,
   eight,
   running,
   rejection,
@@ -158,6 +160,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         const fromRun = { runId: 'answering-run', nodePath: 'triage.decide' };
         await store.answerAttentionWait(run.id, {
           ...attentionAnswer('use-main', 'ask-1', { declared: 'triage-agent' }),
+          answeredByProof: 'token',
           fromRun,
         });
         expect(await next('resolved')).toMatchObject({
@@ -166,15 +169,24 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
           reason: 'answered',
           answeredVia: 'cli',
           answeredBy: { declared: 'triage-agent' },
+          answeredByProof: 'token',
           answeredFromRun: fromRun,
         });
         const answered = (await store.listWorkflowEvents(run.id)).find(
           event => event.event_type === 'wait_answered'
         );
-        expect(answered?.data).toMatchObject({ by: { declared: 'triage-agent' }, fromRun });
-        // The answering run is on the event alone: the stored wait is strict, and a
-        // binary from before the field must still read the row.
-        expect((await store.getWorkflowRun(run.id))?.metadata.wait).not.toHaveProperty('fromRun');
+        expect(answered?.data).toMatchObject({
+          by: { declared: 'triage-agent' },
+          byProof: 'token',
+          fromRun,
+        });
+        if (answered) expect(itemAnswer(answered)).toMatchObject({ byProof: 'token' });
+        // The answering run is on the event alone, and the proof sits beside the answerer:
+        // a binary from before them reads the wait's nested answerer strictly.
+        const wait = (await store.getWorkflowRun(run.id))?.metadata.wait;
+        expect(wait).not.toHaveProperty('fromRun');
+        expect(wait).toMatchObject({ answeredByProof: 'token' });
+        expect(wait).toHaveProperty('answeredBy', { declared: 'triage-agent' });
         await store.resumeWorkflowRun(run.id);
         await store.completeWorkflowRun(run.id, { duration_ms: 1 });
         expect(await next('terminal')).toMatchObject({ runId: run.id, status: 'completed' });
@@ -262,6 +274,54 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       expect(await store.answerAttentionWait(run.id, attentionAnswer('use-dev'))).toEqual({
         answered: false,
       });
+    });
+    test('an answer and an expiry in the same moment leave one result', async () => {
+      const run = await running(store);
+      await pauseAtAttention(store, run.id, questionDue());
+      const landed = await eight(async index => {
+        if (index % 2 === 0)
+          return (await store.answerAttentionWait(run.id, attentionAnswer('use-dev'))).answered
+            ? 'use-dev'
+            : undefined;
+        return (await store.expireAttentionWait(run.id, 'ask-1', new Date())).expired
+          ? 'expired'
+          : undefined;
+      });
+      const [winner, ...others] = landed.filter(decision => decision !== undefined);
+      expect(others).toEqual([]);
+      const stored = pausedAttentionWait((await store.getWorkflowRun(run.id)) ?? run);
+      expect(stored?.answer).toEqual({ decision: winner ?? '', text: '' });
+      const rows = (await store.listWorkflowEvents(run.id)).filter(
+        event => event.event_type === 'wait_answered'
+      );
+      expect(rows.map(row => row.data)).toEqual([
+        {
+          via: winner === 'expired' ? 'engine' : 'cli',
+          occurrence: 'ask-1',
+          answer: { decision: winner, text: '' },
+        },
+      ]);
+    });
+    test('a question expires only past its deadline, at its occurrence and unanswered; until then an answer counts', async () => {
+      const deadlineAt = '2026-01-02T00:00:00.000Z';
+      const before = new Date(Date.parse(deadlineAt) - 1);
+      const at = new Date(deadlineAt);
+      const run = await running(store);
+      await pauseAtAttention(store, run.id, questionDue(deadlineAt));
+      for (const [pauseId, now] of [
+        ['ask-1', before],
+        ['stale', at],
+      ] as const)
+        expect(await store.expireAttentionWait(run.id, pauseId, now)).toEqual({ expired: false });
+      // The deadline has passed and no expiry is recorded, so the answer counts.
+      expect(await store.answerAttentionWait(run.id, attentionAnswer('use-main'))).toEqual({
+        answered: true,
+      });
+      expect(await store.expireAttentionWait(run.id, 'ask-1', at)).toEqual({ expired: false });
+
+      const open = await running(store);
+      await pauseAtAttention(store, open.id);
+      expect(await store.expireAttentionWait(open.id, 'ask-1', at)).toEqual({ expired: false });
     });
     test('a label write merges, bumps the revision with its audit row, and refuses another pause', async () => {
       const run = await running(store);
@@ -428,7 +488,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
 
       const byId = new Map(items.map(item => [item.run.id, item]));
       expect(byId.get(a.id)).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: `${a.id}:ask-${a.id}`,
         project: registered,
         revision: 1,
@@ -459,7 +519,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         index: 2,
       });
       expect(byId.get(unlabeled.id)).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: `${unlabeled.id}:ask-${unlabeled.id}`,
         run: { node: 'ask', occurrence: `ask-${unlabeled.id}` },
         pausedAt: '2026-01-01T00:06:00.000Z',
@@ -516,13 +576,15 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const pause = async (
         labels: Record<string, string>,
         input: Partial<Parameters<IWorkflowStore['createWorkflowRun']>[0]> = {},
-        recommended?: string
+        recommended?: string,
+        deadlineAt?: string
       ): Promise<Extract<WorkflowWaitContext, { kind: 'attention' }> & { runId: string }> => {
         const run = await running(store, input);
         const context = {
           ...attentionWait,
           pauseId: `ask-${run.id}`,
           labels,
+          ...(deadlineAt === undefined ? {} : { deadlineAt }),
           ...(recommended === undefined
             ? {}
             : {
@@ -559,7 +621,11 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       expect((await store.getWorkflowRun(answered.runId))?.metadata.wait).toBeUndefined();
       const declined = await pause({ class: 'ci' }, {}, 'use-main');
       await store.answerAttentionWait(declined.runId, attentionAnswer('use-dev', declined.pauseId));
-      await pause({ class: 'ci' }, {}, 'use-dev');
+      // The engine's expiry is no answer: the count below stays at two of three.
+      const expired = await pause({ class: 'ci' }, {}, 'use-dev', '2026-01-02T00:00:00.000Z');
+      expect(
+        await store.expireAttentionWait(expired.runId, expired.pauseId ?? '', new Date())
+      ).toEqual({ expired: true });
       await pause({ class: 'review' });
       // A wait started before labels and the ask were recorded, and a wait that is not an
       // attention wait.

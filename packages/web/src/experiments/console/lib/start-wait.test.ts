@@ -54,14 +54,33 @@ test('a pending run says only what the item read knows', () => {
     },
     {
       id: 'h2',
-      target: { scope: 'project' as const, projectKey: 'acme/web' },
+      target: {
+        scope: 'project' as const,
+        projectKey: 'acme/web',
+        project: { id: 'cb-1', name: 'acme/renamed' },
+      },
       setBy: 'lead',
       setAt: '2026-12-07T00:00:00.000Z',
       reason: null,
     },
   ];
   expect(runStartWait(read({ runs: [pending()], holds }), 'r1')?.text).toBe(
-    'Waits for the install hold (set by ops) and the hold on project acme/web (set by lead) to be withdrawn'
+    'Waits for the install hold (set by ops) and the hold on project acme/renamed (set by lead) to be withdrawn'
+  );
+  const itemHold = {
+    id: 'h3',
+    target: {
+      scope: 'item' as const,
+      item: { id: 'item-1', projectKey: 'acme/web', key: 'WO-1', title: null },
+      project: null,
+    },
+    setBy: 'owner',
+    setAt: '2026-12-07T00:00:00.000Z',
+    reason: null,
+    setId: null,
+  };
+  expect(runStartWait(read({ runs: [pending()], holds: [itemHold] }), 'r1')?.text).toBe(
+    'Waits for the hold on item WO-1 in project acme/web (set by owner) to be withdrawn'
   );
   // A slot or a held checkout leaves nothing to read: the label alone says it waits.
   expect(runStartWait(read({ runs: [pending()] }), 'r1')).toBeNull();
@@ -90,7 +109,7 @@ test('a queued start says what keeps it, most specific first', () => {
     "Waits for a slot on resource 'build' or for its checkout"
   );
   expect(itemStartWait(read({ queued: [queued({ blockedBy: 'q0' })] }))?.text).toContain(
-    'archon trigger withdraw q0'
+    'archon trigger withdraw --request q0'
   );
 });
 

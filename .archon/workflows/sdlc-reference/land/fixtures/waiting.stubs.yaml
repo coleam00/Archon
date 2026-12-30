@@ -1,0 +1,18 @@
+# The checks still run. No agent is asked, nothing merges, and the run ends `waiting`.
+# `finish` has no stub, so `exec-code` runs the real script.
+gate:
+  state: waiting
+  problems: []
+  operator_approved: false
+  accepted: []
+  proved_by: []
+  required_unknown_reason: ''
+  pull_request: https://forge.example/acme/widgets/pull/7
+  ref: { repo: { host: forge.example, path: acme/widgets }, number: 7 }
+  head: '1111111111111111111111111111111111111111'
+exec-code: true
+fixture:
+  inputs: { issue: '3' }
+  expect: completed
+  authored: waiting
+  reached: [gate, finish]

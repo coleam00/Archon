@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
+  EXPIRED_ATTENTION_DECISION,
   OTHER_ATTENTION_OPTION,
   attentionFormSchema,
   attentionLabelsSchema,
@@ -15,7 +16,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
-import { recordSurfaceSchema } from './record-surface';
+import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
 
@@ -51,40 +52,93 @@ const workflowWaitQuotaFields = {
   waitingSince: z.string().datetime(),
   resumeAt: z.string().datetime(),
 } as const;
+const textAnswerFields = { text: z.string() };
+const decisionAnswerFields = { decision: z.string().min(1), text: z.string() };
+const decisionsAnswerFields = { decisions: z.array(z.string().min(1)).min(1), text: z.string() };
+
 /**
  * The answer an attention wait received, as the next node reads it. Its shape is the
- * wait's form's output contract (`ATTENTION_OUTPUT_FORMATS`).
+ * wait's form's output contract (`ATTENTION_OUTPUT_FORMATS`). Strict: what this binary
+ * writes must stay readable by a binary whose reader is strict.
  */
 export const attentionAnswerSchema = z.union([
-  z.strictObject({ text: z.string() }),
-  z.strictObject({ decision: z.string().min(1), text: z.string() }),
-  z.strictObject({ decisions: z.array(z.string().min(1)).min(1), text: z.string() }),
+  z.strictObject(textAnswerFields),
+  z.strictObject(decisionAnswerFields),
+  z.strictObject(decisionsAnswerFields),
 ]);
 export type AttentionAnswer = z.infer<typeof attentionAnswerSchema>;
 
-/** A name an answerer declares for itself. */
+/**
+ * A stored answer as a reader reads it: keys a newer binary added are dropped and the known
+ * ones kept. Most specific first, since a stripping variant matches any superset of its
+ * keys: `{decision, text, extra}` would otherwise read as `{text}` and lose its decision.
+ */
+export const storedAttentionAnswerSchema = z.union([
+  z.object(decisionsAnswerFields),
+  z.object(decisionAnswerFields),
+  z.object(textAnswerFields),
+]);
+
+/** The rule an operator's name is held to, whether it comes from `--as` or an operator token's name. */
 export const declaredAnswererNameSchema = z
   .string()
   .regex(/^\S(?:[^\r\n]{0,62}\S)?$/u, 'must be 1 to 64 characters on one line');
 
+const declaredAnswererFields = {
+  declared: declaredAnswererNameSchema.describe(
+    "The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
+  ),
+};
+const userAnswererFields = {
+  userId: z
+    .string()
+    .min(1)
+    .describe(
+      'The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender.'
+    ),
+};
+
 /**
- * Who answered an attention wait, as far as the engine knows. `declared` is a name the
- * answerer gave for itself: a claim nothing checks and nothing authorizes on. `userId` is
- * the Archon user a chat platform resolved its sender to.
+ * Who answered, claimed or acted, as far as the engine knows. The field descriptions are the
+ * one definition of what each variant means; every other description points here. Strict
+ * for what this binary writes; readers of a stored answerer use
+ * `storedAttentionAnswererSchema`.
  */
 export const attentionAnswererSchema = z.union([
-  z.strictObject({ declared: declaredAnswererNameSchema }),
-  z.strictObject({ userId: z.string().min(1) }),
+  z.strictObject(declaredAnswererFields),
+  z.strictObject(userAnswererFields),
 ]);
 export type AttentionAnswerer = z.infer<typeof attentionAnswererSchema>;
+
+/**
+ * A stored answerer as a reader reads it: keys a newer binary added are dropped. A row
+ * carrying both names reads as declared.
+ */
+export const storedAttentionAnswererSchema = z.union([
+  z.object(declaredAnswererFields),
+  z.object(userAnswererFields),
+]);
+
+/**
+ * How an operator answerer's name was established. It is recorded beside the answerer,
+ * never inside it: a binary from before it reads the answerer with a strict union.
+ */
+export const attentionAnswererProofSchema = z
+  .enum(['token', 'declared'])
+  .describe(
+    "`token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
+  );
+export type AttentionAnswererProof = z.infer<typeof attentionAnswererProofSchema>;
 
 /**
  * The run and node an answer was given from, as reported by the run's environment and
  * NOT verified. No flag or request field sets it: the surface reads the identity the
  * engine put in the node's environment, which a node process can rewrite or clear. It is
  * attribution, never proof: no approval or permission rule may treat it as one. It is
- * recorded on the `wait_answered` event only: the stored wait and `attentionAnswererSchema` are strict, so a binary from
- * before this field could not read a row that carried it there.
+ * recorded on the `wait_answered` event only. A binary from before it reads the stored
+ * wait's top-level keys tolerantly (`readWorkflowWaitContext` drops the ones it does not
+ * know) but every object nested in the wait strictly, so a new field goes at the top level
+ * of the wait or beside the answerer, never inside a nested object.
  */
 export const attentionAnsweringRunSchema = z.object({
   runId: z.string().min(1),
@@ -98,10 +152,13 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * `runAttention` reports it for the operator to abandon. A newer
  * wait carries its occurrence, its form, resolved options and recommendation, and once
  * answered, the answer with the surface it came through, when, and who answered when
- * that is known (`attentionAnswererSchema`). `labels` holds the
+ * that is known (`attentionAnswererSchema`) and how its name was established
+ * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`.
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * question with a deadline expires. It is a key of its own because a binary from before it
+ * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
 const workflowWaitAttentionFields = {
   kind: z.literal('attention'),
@@ -112,9 +169,11 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),
   answeredBy: attentionAnswererSchema.optional(),
+  answeredByProof: attentionAnswererProofSchema.optional(),
   answeredAt: z.string().datetime().optional(),
   labels: attentionLabelsSchema.optional(),
   revision: z.number().int().positive().optional(),
@@ -164,6 +223,11 @@ export const sessionCursorSchema = z.object({
   resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
+/** What a named-resume turn records about its session beyond the session itself. */
+export const namedSessionRecordSchema = sessionCursorSchema
+  .pick({ lineage: true, resolves: true })
+  .required({ lineage: true });
+export type NamedSessionRecord = z.infer<typeof namedSessionRecordSchema>;
 export const bodySessionCursorsSchema = z.record(z.string().min(1), sessionCursorSchema);
 
 export const bodySessionCursorAncestrySchema = z.record(
@@ -183,21 +247,27 @@ const workflowWaitLoopOwnerFields = {
   bodySessionCursorAncestry: bodySessionCursorAncestrySchema.optional(),
 } as const;
 
+/** The wait variants, with the attention wait's fields given, so readers and writers share one key set. */
+function workflowWaitUnion<const Attention extends z.ZodRawShape>(attention: Attention) {
+  return z.union([
+    z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitTimeFields }),
+    z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitEventFields }),
+    z.strictObject({ ...workflowWaitNodeOwnerFields, ...attention }),
+    z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitQuotaFields }),
+    z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitChildrenFields }),
+    z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitTimeFields }),
+    z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitEventFields }),
+    z.strictObject({ ...workflowWaitLoopOwnerFields, ...attention }),
+  ]);
+}
+
 /**
  * Persisted reason a run is waiting outside its current execution.
  * Loop-owned cursors carry their complete owner path in the initial pause write;
- * there is no externally visible body-owned intermediate state.
+ * there is no externally visible body-owned intermediate state. Strict, nested objects
+ * included: a binary from before a nested key reads it strictly, so this one never writes one.
  */
-export const workflowWaitContextSchema = z.union([
-  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitTimeFields }),
-  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitEventFields }),
-  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitAttentionFields }),
-  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitQuotaFields }),
-  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitChildrenFields }),
-  z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitTimeFields }),
-  z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitEventFields }),
-  z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitAttentionFields }),
-]);
+export const workflowWaitContextSchema = workflowWaitUnion(workflowWaitAttentionFields);
 export type WorkflowWaitContext = z.infer<typeof workflowWaitContextSchema>;
 export type WorkflowAttentionWaitContext = Extract<WorkflowWaitContext, { kind: 'attention' }>;
 export type WorkflowEventWaitContext = Extract<WorkflowWaitContext, { kind: 'event' }>;
@@ -214,6 +284,21 @@ const workflowWaitContextKeys = new Set(
   workflowWaitContextSchema.options.flatMap(branch => Object.keys(branch.shape))
 );
 
+/**
+ * The wait as a reader reads it: the objects nested in an attention wait drop keys a newer
+ * binary added and keep the known ones. Top-level keys stay strict here, filtered by
+ * `readWorkflowWaitContext`, so a known key on the wrong kind or owner still fails.
+ */
+const storedWorkflowWaitContextSchema = workflowWaitUnion({
+  ...workflowWaitAttentionFields,
+  options: z.array(z.object(attentionOptionSchema.shape)).optional(),
+  recommendation: z.object(attentionRecommendationSchema.shape).optional(),
+  answer: storedAttentionAnswerSchema.optional(),
+  answeredBy: storedAttentionAnswererSchema.optional(),
+  // A proof a newer binary names reads as not said rather than failing the whole wait.
+  answeredByProof: attentionAnswererProofSchema.optional().catch(undefined),
+});
+
 /** Read known wait fields without relaxing the strict contract used by writers. */
 export function readWorkflowWaitContext(value: unknown): WorkflowWaitContext | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
@@ -221,7 +306,7 @@ export function readWorkflowWaitContext(value: unknown): WorkflowWaitContext | u
   const known = Object.fromEntries(
     Object.entries(value).filter(([key]) => workflowWaitContextKeys.has(key))
   );
-  const parsed = workflowWaitContextSchema.safeParse(known);
+  const parsed = storedWorkflowWaitContextSchema.safeParse(known);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -345,6 +430,24 @@ export function attentionAnswerProblem(
   );
 }
 
+/**
+ * Whether an answer is the engine's expiry of a question whose deadline passed, not an
+ * operator's. Both fields decide: a question without a deadline may offer an option of its
+ * own named `expired`.
+ */
+export function isAttentionExpiry(record: {
+  answer?: AttentionAnswer | null;
+  answeredVia?: string | null;
+}): boolean {
+  const { answer, answeredVia } = record;
+  return (
+    answeredVia === ENGINE_RECORD_SURFACE &&
+    answer != null &&
+    'decision' in answer &&
+    answer.decision === EXPIRED_ATTENTION_DECISION
+  );
+}
+
 /** An attention wait's current labels. */
 export function attentionLabels(wait: WorkflowAttentionWaitContext): AttentionLabels {
   return wait.labels ?? {};
@@ -421,9 +524,14 @@ export function pendingWorkflowWaitDeadline(
 /**
  * Whether a deadline-bearing wait is ready to continue: its deadline passed, or its event
  * was signaled (a signal leaves `resumeAt` in the future). The SQL continuation listing
- * restates this; the store conformance suite pins the two together.
+ * restates this for time and event waits and passes every usage-limit wait to its typed
+ * filter, which applies this and the release rule (`releasedUsageLimitRuns`); the store
+ * conformance suite pins the two together.
  */
-export function workflowWaitDue(wait: WorkflowDeadlineWaitContext, now: number): boolean {
+export function workflowWaitDue(
+  wait: Pick<WorkflowDeadlineWaitContext, 'kind' | 'resumeAt'> & { signaledAt?: string },
+  now: number
+): boolean {
   return (
     Date.parse(wait.resumeAt) <= now || (wait.kind === 'event' && wait.signaledAt !== undefined)
   );

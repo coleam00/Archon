@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { getCurrentBranch, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Codebase, CommandResult, Conversation } from '../../types';
+import type { Codebase, CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { sqlState } from '../../db/sql-state';
 import * as sessionDb from '../../db/sessions';
@@ -111,7 +111,7 @@ async function formatRepoContext(
 export async function handleStatusCommand(
   conversation: Conversation,
   surface: WorkflowCommandSurface
-): Promise<CommandResult> {
+): Promise<CommandReply> {
   let msg = `## Orchestrator Status\n\n**Platform**: ${conversation.platform_type}\n**AI Assistant**: ${conversation.ai_assistant_type}`;
   msg += await registeredProjectsSection();
 
@@ -145,7 +145,7 @@ function repositoryIdentity(remote: string): string {
 }
 
 async function registeredProjectsSection(): Promise<string> {
-  const allCodebases = await codebaseDb.listCodebases();
+  const allCodebases = await codebaseDb.listCodebaseClaims();
   if (allCodebases.length === 0)
     return '\n\n## Registered Projects\nNone — ask the orchestrator to add a project.';
   let msg = `\n\n## Registered Projects (${String(allCodebases.length)})\n`;

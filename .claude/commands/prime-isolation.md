@@ -6,8 +6,9 @@ description: Prime agent with Archon isolation system and git operations context
 
 ## Objective
 
-Orient on the isolation system (`packages/isolation/`) and low-level git operations
-(`packages/git/`) before working on worktree lifecycle, branch management, or error handling.
+Orient on where a run gets its checkout (`packages/core/src/workflows/`), the isolation system
+(`packages/isolation/`) and low-level git operations (`packages/git/`) before working on
+worktree lifecycle, branch management, or error handling.
 
 ## Process
 
@@ -18,88 +19,102 @@ Orient on the isolation system (`packages/isolation/`) and low-level git operati
 
 ### 2. Understand Branded Git Types
 
-Read `packages/git/src/types.ts` in full — branded types (`RepoPath`, `BranchName`,
-`WorktreePath`) that prevent mix-ups between plain strings and typed git paths.
+Read `packages/git/src/types.ts`: branded types (`RepoPath`, `BranchName`, `WorktreePath`)
+and their constructors `toRepoPath`, `toBranchName` and `toWorktreePath`, which prevent
+mix-ups between plain strings and typed git paths.
 
 ### 3. Understand Low-Level Git Operations
 
-Read `packages/git/src/worktree.ts` first 60 lines — `createWorktree`, `removeWorktree`,
-`listWorktrees`, `worktreeExists`, `toWorktreePath` (hashing strategy for unique paths).
+Skim the exports of `packages/git/src/worktree.ts`: `listWorktrees`, `worktreeExists`,
+`findWorktreeByBranch`, `worktreeRemovalBlocker` and `removeWorktree`.
 
-Read `packages/git/src/exec.ts` — `execFileAsync` and `mkdirAsync` wrappers. Note:
-always use `execFileAsync` (not `exec`) for git commands to avoid shell injection.
+Skim the exports of `packages/git/src/branch.ts`: `getDefaultBranch`, `isBranchMerged` and
+`hasUncommittedChanges`.
 
-Read `packages/git/src/branch.ts` first 40 lines — `checkout`, `getDefaultBranch`,
-`isBranchMerged`, `findWorktreeByBranch`.
+Read `packages/git/src/exec.ts` for `execFileAsync`. Always use it (not `exec`) for git
+commands, to avoid shell injection.
 
-### 4. Understand the Isolation Resolver
+### 4. Understand Where a Run Gets Its Checkout
 
-Read `packages/isolation/src/resolver.ts` first 130 lines — `IsolationResolver` class with
-the resolution order:
-1. Existing environment reference (from conversation)
-2. No codebase → skip isolation
-2b. Folder project → in-place folder path, no worktree
-3. Workflow reuse (same codebase + workflow identity)
-4. Linked issue sharing (cross-conversation)
-5. PR branch adoption (skill symbiosis)
-6. Create new worktree
+Read the header of `packages/core/src/workflows/resource-start-lanes.ts`. A start works in one
+lane: in place, in a container (a folder project), in a worktree of its own (cut fresh, an
+explicit branch's reusable checkout, or a pull request's head: `pr_head`), or in the checkout
+another run handed it (`checkout_handoff`). Preparation picks the lane and admission keys it;
+this file lays it out when the run starts. Then read:
+- `bindingIsolation`: a binding start's checkout. A conversation's bound worktree is reused
+  through `conversationWorktree`.
+- `handoffIsolation`: the lane of a start on another run's checkout.
+- `assertLaneStartable`: the checks a lane must pass before it takes a slot.
 
-### 5. Understand Error Classification
+Read `packages/workflows/src/checkout-rule.ts` for `holdsCheckout` and `decideCheckout`: a run
+holds its checkout from admission until it ends (the "Checkout rule" flow in
+`.archon/architecture.md`).
 
-Read `packages/isolation/src/errors.ts` in full — failures carry a typed kind set where they
-are thrown, and `classifyIsolationError()` maps that kind (permission denied, no space, timeout,
-not a git repo, Docker unreachable, ...) to a user-friendly message. `isKnownIsolationError`
-blocks typed kinds; unclassified failures crash with their evidence. `IsolationBlockedError`
-stops message handling when isolation is required but cannot be provided.
+### 5. Understand Creating a Worktree
 
-### 6. Understand the Worktree Provider
+Read `packages/core/src/workflows/registered-worktree.ts`. `createRegisteredWorktree` is the
+one recipe every launch path uses: the provider's `create`, then `registerWorktree` (from
+`packages/isolation/src/store.ts`), with a provider failure rethrown as a classified message.
 
-Read `packages/isolation/src/providers/worktree.ts` first 60 lines — `WorktreeProvider`
-implements `IIsolationProvider`: `createEnvironment`, `removeEnvironment`, `environmentExists`.
+Skim `packages/core/src/workflows/child-isolation-resolver.ts`: `createCodebaseChildResolver`
+builds the `ChildIsolationResolver` that gives each `workflow:` child with
+`isolation: 'worktree'` its own worktree through `createRegisteredWorktree`.
 
-### 7. Understand the Factory
+### 6. Understand Error Classification
 
-Read `packages/isolation/src/factory.ts` — `getIsolationProvider()` and `configureIsolation()`
-entry points used by the command handler and orchestrator.
+Read `packages/isolation/src/errors.ts` in full. Failures carry a typed kind set where they
+are thrown (`failureKind` follows the `cause` chain), and `classifyIsolationError()` maps that
+kind (permission denied, no space, timeout, not a git repo, Docker unreachable, ...) to a
+user-friendly message. Every failure gets one: a typed kind its own message, anything else the
+generic one. `createRegisteredWorktree` rethrows it with the original error on `cause`.
 
-### 8. Understand the Store Interface
+### 7. Understand the Worktree Provider
 
-Read `packages/isolation/src/store.ts` — `IIsolationStore` interface (database abstraction
-for isolation_environments table).
+Read the `IIsolationProvider` interface in `packages/isolation/src/types.ts`, then
+`packages/isolation/src/providers/worktree.ts`: `WorktreeProvider` implements it (`create`,
+`destroy` and `healthCheck`), with its steps in
+`packages/isolation/src/providers/worktree/`.
+
+### 8. Understand the Factory and the Store
+
+Read `packages/isolation/src/factory.ts`: `configureIsolation()`, `getIsolationProvider()` and
+`checkWorktreeStartable()`, called from `packages/core/src/workflows/` (starts) and
+`packages/core/src/services/cleanup/` (removal).
+
+Read `packages/isolation/src/store.ts`: the `IIsolationStore` interface (database abstraction
+for the isolation_environments table) and `registerWorktree`.
 
 ### 9. Check Recent Isolation/Git Activity
 
-!`git log -8 --oneline -- packages/isolation/ packages/git/`
+!`git log -8 --oneline -- packages/isolation/ packages/git/ packages/core/src/workflows/resource-start-lanes.ts`
 
 ## Output
 
 Summarize (under 250 words):
 
-### Resolution Order
-- The 7 steps in `IsolationResolver.resolve()` and what each returns
-- `IsolationResolution` discriminated union statuses: `resolved`, `none`, `stale_cleaned`
+### Lanes
+- The lanes in `resource-start-lanes.ts`, and that preparation picks the lane and admission keys it
+- How a conversation's bound worktree is reused (`bindingIsolation`)
+- The checkout rule: `holdsCheckout` and `decideCheckout`
 
 ### Worktree Lifecycle
-- Creation: `toWorktreePath` (hash-based unique path) → `createWorktree` → DB record
-- Reuse: matched by `(codebase_id, workflow_type, workflow_id)`
-- Removal: `removeWorktree` respects uncommitted changes (trusts git's natural guardrail)
-- NEVER run `git clean -fd` — use `git checkout .` instead
+- Creation: `createRegisteredWorktree` → provider `create` → `registerWorktree`
+- Removal: through the checkout lease in `packages/isolation/src/checkout-lease.ts`, so a held
+  checkout is kept; `worktreeRemovalBlocker` respects uncommitted changes
+- NEVER run `git clean -fd`
 
 ### Error Handling Pattern
 ```typescript
 try {
-  // isolation creation
-} catch (error) {
-  const userMessage = classifyIsolationError(error as Error);
-  await platform.sendMessage(conversationId, userMessage);
+  env = await provider.create(request, setupExecutor);
+} catch (err) {
+  const error = err instanceof Error ? err : new Error(String(err));
+  throw new Error(classifyIsolationError(error), { cause: error });
 }
 ```
 
 ### Branded Types Usage
-- Always use `toRepoPath()`, `toBranchName()`, `toWorktreePath()` — never cast plain strings
+- Always use `toRepoPath()`, `toBranchName()`, `toWorktreePath()`: never cast plain strings
 - Prevents mixing repo paths and worktree paths at compile time
-
-### Key Defaults
-- Default stale threshold: 14 days
 
 ### Recent Changes

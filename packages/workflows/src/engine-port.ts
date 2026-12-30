@@ -41,6 +41,7 @@ export const RESUME_FORBIDDEN_OPTIONS = [
   'item',
   'continuationMode',
   'cutFromCommit',
+  'creationWarnings',
 ] as const satisfies readonly (keyof ExecuteWorkflowOptions)[];
 
 type WithoutOptions<Key extends keyof ExecuteWorkflowOptions> = Omit<ExecuteWorkflowOptions, Key> &
@@ -116,9 +117,12 @@ export interface WorkflowRunSubscription {
 
 /**
  * A host's early wake for new events in the feed, whatever run they belong to. Resolves
- * to an unsubscribe, or null when the host has no notifications; polling still runs.
+ * to an unsubscribe, or null when the host has no notifications; polling still runs. A
+ * subscription closes only once its unsubscribe has resolved.
  */
-export type WorkflowEventDoorbell = (onEvent: () => void) => Promise<(() => void) | null>;
+export type WorkflowEventDoorbell = (
+  onEvent: () => void
+) => Promise<(() => void | Promise<void>) | null>;
 
 export interface AttentionWatchOptions {
   /** Replay from this cursor, after the snapshot, instead of starting at the head. */

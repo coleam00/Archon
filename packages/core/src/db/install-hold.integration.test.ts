@@ -126,15 +126,16 @@ afterEach(async () => {
 describe('install hold', () => {
   test('is kept as first set until withdrawn, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet, setId } = await store.setHold({
+    const { hold, alreadySet } = await store.setHold({
       target: { scope: 'install' },
       setBy: 'first',
       reason: null,
     });
     expect(alreadySet).toBe(false);
+    expect(hold.setId).toEqual(expect.any(String));
     expect(
       await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
-    ).toEqual({ hold, alreadySet: true, setId });
+    ).toEqual({ hold, alreadySet: true });
 
     await closeDatabase();
     resetDatabase();
@@ -153,6 +154,14 @@ describe('install hold', () => {
     const store = createWorkflowStore();
     const receiptId = await accept(store, binding('/tmp/test'));
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+    // A fault stopped an earlier try.
+    await store.claimStartBindingPreparation(identity);
+    await store.resetStartBindingPreparation({ ...identity, problem: 'EBUSY' });
+    expect(await store.listStartsNotPrepared()).toMatchObject([{ receiptId, reason: 'EBUSY' }]);
+    // Under a hold, the hold is why it waits.
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+    expect(await store.listStartsNotPrepared()).toEqual([]);
+    await store.withdrawHold({ scope: 'install' });
     expect(await store.claimStartBindingPreparation(identity)).toBe(true);
     const { hold } = await store.setHold({
       target: { scope: 'install' },
@@ -166,6 +175,8 @@ describe('install hold', () => {
       holds: [hold],
     });
     expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
+    // This try got past the fault, so its reason is gone.
+    expect((await store.getStartReceipt(receiptId))?.bindings[0]?.error).toBeNull();
     expect(await store.getResourceStartRequest(held.run.id)).toBeNull();
     expect(await store.getWorkflowRun(held.run.id)).toBeNull();
     expect(await store.listHeldStarts()).toMatchObject([
@@ -464,9 +475,12 @@ describe('install hold', () => {
             return null;
           },
         });
+      // A held pass does not fail: it clears the host's failed drain, and the hold explains the wait.
+      await store.recordHostDrain({ hostId: 'host', failure: { cause: 'earlier' } });
       await pass();
       expect(started).toEqual([]);
       expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
+      expect(await store.listFailedHostDrains()).toEqual([]);
       const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
       await getDatabase().withTransaction(query => ensureItem(query, codebase?.id, 'issue-1'));
       const item = async () => {
@@ -477,7 +491,10 @@ describe('install hold', () => {
           )
         ).rows[0]?.project_key;
         return readItem(
-          attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+          attentionQueueSource(store, {
+            findLatestByCodebaseAndWorkingPath: async () => null,
+            listActive: async () => [],
+          }),
           String(projectKey),
           'issue-1'
         );

@@ -1,6 +1,12 @@
 import { describe, test, expect, mock } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
+import {
+  NO_PROVIDER_INSTALLED_MESSAGE,
+  NoDefaultProviderError,
+  type ProviderRegistry,
+} from '@archon/provider-contract';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { mockAllWorkflowModules } from '../test/workflow-mock-factories';
@@ -48,9 +54,9 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  generateTitleForUser: mockGenerateAndSetTitle,
+  generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -69,35 +75,38 @@ mock.module('@archon/core', () => ({
 
 mockAllWorkflowModules();
 
+const mockGetOrCreateConversation = mock(async () => ({
+  id: 'internal-uuid-123',
+  platform_conversation_id: 'web-test-abc',
+  title: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  platform_type: 'web',
+  deleted_at: null,
+  codebase_id: null as string | null,
+}));
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   softDeleteConversation: mockSoftDeleteConversation,
   updateConversationTitle: mockUpdateConversationTitle,
   listConversations: mock(async () => []),
-  getOrCreateConversation: mock(async () => ({
-    id: 'internal-uuid-123',
-    platform_conversation_id: 'web-test-abc',
-    title: null,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-    platform_type: 'web',
-    deleted_at: null,
-    codebase_id: null,
-  })),
+  getOrCreateConversation: mockGetOrCreateConversation,
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -110,7 +119,7 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mockAddMessage,
 }));
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => [{ default_cwd: '/tmp/project' }]),
+  listCodebaseClaims: mock(async () => [{ default_cwd: '/tmp/project' }]),
   getCodebase: mock(async () => null),
 }));
 
@@ -251,6 +260,44 @@ describe('POST /api/conversations', () => {
     }
   );
 
+  test('answers 400 with the missing-provider guidance when no default provider is configured', async () => {
+    mockGetOrCreateConversation.mockRejectedValueOnce(
+      new NoDefaultProviderError('/home/config.yaml')
+    );
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining('/home/config.yaml'),
+      refusal: { code: 'no_default_provider' },
+    });
+  });
+
+  test('answers 400 with the install guidance when no provider is installed at all', async () => {
+    const none: ProviderRegistry = { get: () => undefined, list: () => [] };
+    mockGetOrCreateConversation.mockRejectedValueOnce(
+      new NoDefaultProviderError('/home/config.yaml', none)
+    );
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: NO_PROVIDER_INSTALLED_MESSAGE,
+      refusal: { code: 'no_provider_installed' },
+    });
+  });
+
+  test('an unrelated creation failure still answers a generic 500', async () => {
+    mockGetOrCreateConversation.mockRejectedValueOnce(new Error('database unavailable'));
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to create conversation' });
+  });
+
   describe('with a message (atomic create+send)', () => {
     const lock = {
       acquireLock: mock(async (_convId: string, fn: () => Promise<void>) => {
@@ -290,6 +337,16 @@ describe('POST /api/conversations', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       const lastCall = mockGenerateAndSetTitle.mock.calls.at(-1);
       expect(lastCall?.[2]).toEqual({ provider: 'codex', options: titleOptions });
+    });
+
+    test("title generation spends the conversation's project credential", async () => {
+      const conversation = await mockGetOrCreateConversation();
+      mockGetOrCreateConversation.mockResolvedValueOnce({ ...conversation, codebase_id: 'cb-1' });
+      mockResolveTitleRequest.mockResolvedValueOnce({ provider: 'claude', options: {} });
+      await send('summarize this repo');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // generateTitle(conversationId, message, request, cwd, codebaseId)
+      expect(mockGenerateAndSetTitle.mock.calls.at(-1)?.[4]).toBe('cb-1');
     });
 
     test('skips title generation for slash commands', async () => {

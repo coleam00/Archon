@@ -8,7 +8,11 @@
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
  * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
  * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
- * install is refused before anything is read, with what to run instead.
+ * install is refused without opening it, with what to run instead.
+ *
+ * Before anything changes it names the upgrading page of every release it crosses
+ * (`crossedPages`): in the dry run's report and the Docker refusal, and in a real run on stderr
+ * before the move's preparation and the hold.
  *
  * Preflight and a dry run change nothing the install runs: they read, and on Homebrew refresh
  * brew's formula data with `brew update`. The install is opened for writes (`openForWrites`) only
@@ -22,8 +26,17 @@
 import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/home-backup';
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
-import type { Release } from '../utils/github-release';
-import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
+import type { Release } from '@archon/core/plugins/github-release';
+import {
+  WAKE_SCHEDULE_STATUS_ARGS,
+  wakeScheduleInstallArgs,
+} from '@archon/workflows/wake-schedule-commands';
+import {
+  describeWakeJobHealth,
+  wakeJobPassesOn,
+  wakeJobRepair,
+  type WakeJob,
+} from './wake-schedule';
 import { CheckoutMove } from './update-checkout';
 import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
@@ -35,9 +48,11 @@ import {
   type Check,
   type Move,
 } from './update-move';
+import { crossedPages, type ReleaseLookup } from './update-pages';
 import { ReleaseMove } from './update-release';
 import {
   refusal,
+  upgradingLines,
   type Command,
   type HomebrewReport,
   type InstallHold,
@@ -95,7 +110,10 @@ export interface InstallWrites {
   >;
   /** Withdraw the install hold only while it is the set `setHold` named `setId`; true when withdrawn. */
   withdrawIfSet(setId: string): Promise<boolean>;
-  /** Start what the withdrawn hold kept; returns what to run for each drain that failed. */
+  /**
+   * What the withdrawal's drain of the starts the hold kept left: what to run for each drain
+   * that failed. `withdrawIfSet` runs that drain; this starts nothing itself.
+   */
   startHeld(): Promise<string[]>;
 }
 
@@ -104,7 +122,7 @@ export interface InstallWrites {
  * The reads go through the store opened read-only; `openForWrites` reopens it for writes.
  * There is no operation that cancels, abandons or deletes a run.
  */
-export interface UpdateDeps {
+export interface UpdateDeps extends ReleaseLookup {
   /** Run a command, with `env` added to this process's; never throws for a nonzero exit. */
   exec(argv: string[], cwd: string, env?: Record<string, string>): Promise<CommandResult>;
   /**
@@ -135,14 +153,14 @@ export interface UpdateDeps {
    * checked database copy and the operator-owned files of the home.
    */
   backupHome(dir: string): Promise<OperationOutcome<BackupHomeResult, BackupRefusal>>;
-  /** Quick-installer: the tag of the latest Archon release. */
-  latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */
   release(tag: string): Release;
   /** A release binary (quick installer or Homebrew): the installed plugins, whose versions follow the binary's. */
   installedPlugins(): Promise<ReceiptScan>;
   /** Where `archon` on PATH resolves, or null when it is not on PATH. */
   archonOnPath(): string | null;
+  /** Tell the operator something while the update runs; stdout stays the one report. */
+  announce(text: string): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): Date;
 }
@@ -168,7 +186,7 @@ export type UpdateEntry =
       connect(): Promise<UpdateDeps>;
     }
   | (HomebrewInstall & { installKind: 'homebrew'; connect(): Promise<UpdateDeps> })
-  | { installKind: RefusedKind };
+  | { installKind: RefusedKind; version: string; lookup: ReleaseLookup };
 
 function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'checkout'> {
   return {
@@ -177,6 +195,7 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     from: '',
     target: null,
     targetRef: flags.ref ?? null,
+    upgrading: null,
     hold: { before: null, setByThisUpdate: null, withdrawnByThisUpdate: false },
     steps: [],
     recovery: null,
@@ -184,9 +203,6 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     message: '',
   };
 }
-
-/** The command whose `passesHere` says whether the wake job's own watch passes on this archon. */
-const WAKE_STATUS = ['workflow', 'wake', 'schedule', 'status'];
 
 /**
  * One update: the sequence every install kind shares, with the kind's `Move` changing the
@@ -218,6 +234,8 @@ class Update {
         this.plan();
         return this.finish('Dry run: nothing was changed.');
       }
+      const pages = upgradingLines(this.report.upgrading);
+      if (pages.length > 0) await this.deps.announce(pages.join('\n'));
       await this.move.prepare();
       await this.hold();
       await this.waitForQuiet();
@@ -258,7 +276,9 @@ class Update {
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
     // Every command below runs where the update ran: the CLI reads its project's settings,
     // `DATABASE_URL` included, from there, so a `hold withdraw` pasted elsewhere could withdraw another hold.
-    const withdraw = this.move.command(['hold', 'withdraw'], this.cwd);
+    // It is printed only when this update set the hold, so it names that set and removes nothing else.
+    const setId = this.setId === undefined ? [] : ['--set-id', this.setId];
+    const withdraw = this.move.command(['hold', 'withdraw', '--install', ...setId], this.cwd);
     let next = kept;
     if (this.codeChanged()) next = this.afterChange(mine, kept, withdraw);
     else if (mine)
@@ -286,7 +306,7 @@ class Update {
     report.recovery = { retry, back: null };
     report.message = [
       `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
-      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw'], cwd)])}`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw', '--install'], cwd)])}`,
     ].join('');
     return report;
   }
@@ -338,6 +358,8 @@ class Update {
     const { flags, report, deps, move } = this;
     await move.inspect();
     await move.resolve();
+    // Before every later refusal, so one that hands over the installer command names them too.
+    report.upgrading = await crossedPages(() => move.versions(), deps.upgradingPages);
     if (report.from === report.target) {
       this.steps.record('preflight', 'done', move.describe().join('; '));
       if (move.unfinishedAtTarget) report.hold.before = await deps.currentHold();
@@ -349,17 +371,21 @@ class Update {
         'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
       );
     this.wake = await deps.wakeJob();
-    if (this.wake.installed && !this.wake.registered)
-      this.steps.fail(
-        'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: remove it, or load it with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+    // A job the scheduler cannot run would never restart on the new code: refuse it here,
+    // with the repair `wake schedule status` gives, rather than hold and wait it out.
+    const unhealthy =
+      this.wake.installed &&
+      describeWakeJobHealth(
+        this.wake,
+        steps => `\n\n${showOperation(steps.map(args => move.command(args, this.cwd)))}\n\n`
       );
+    if (unhealthy) this.steps.fail('preflight', `${unhealthy}then run the update again`);
     // The job belongs to the home, so another copy of archon sharing it can own it; its
     // restart would not run the code this update installs.
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove'], this.cwd), move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation(wakeJobRepair(this.wake).map(args => move.command(args, this.cwd)))}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -564,7 +590,7 @@ class Update {
         .map(check => move.command(check.args, check.cwd)),
       ...(upgrade && !steps.passed('wake-definition') ? [move.command(upgrade, cwd)] : []),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [move.command(WAKE_STATUS, cwd)]
+        ? [move.command([...WAKE_SCHEDULE_STATUS_ARGS], cwd)]
         : []),
     ];
   }
@@ -572,13 +598,13 @@ class Update {
   /**
    * The new code's `wake schedule install`, when the installed definition has no launch key:
    * an earlier version installed it, its watch can never write the job's record, and only the
-   * new code knows how to add the key. Its own interval, so the schedule does not change.
+   * new code knows how to add the key. Its own interval, so the schedule does not change, or
+   * none when it is unreadable, so the new code's default applies.
    */
   private wakeDefinitionArgs(): string[] | undefined {
     const { wake } = this;
     if (!wake.installed || wake.key !== undefined) return undefined;
-    const interval = wake.intervalSeconds ?? defaultWakeIntervalSeconds();
-    return ['workflow', 'wake', 'schedule', 'install', '--interval', String(interval)];
+    return wakeScheduleInstallArgs(wake.intervalSeconds);
   }
 
   /**
@@ -629,7 +655,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command(WAKE_STATUS, this.cwd)])}`
+          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command([...WAKE_SCHEDULE_STATUS_ARGS], this.cwd)])}`
         );
         return;
       }
@@ -639,8 +665,8 @@ class Update {
 
   /**
    * The withdrawal is the update's last write and its commit point: once the hold is gone the
-   * report says so, and a start the drain could not begin is reported after it, with what to
-   * run, without calling the update failed before the withdrawal.
+   * report says so, and a start the withdrawal's drain could not begin is reported after it,
+   * with what to run, without calling the update failed before the withdrawal.
    */
   private async withdraw(updated: string): Promise<UpdateReport> {
     const { hold } = this.report;
@@ -664,7 +690,7 @@ class Update {
       failures = await writes.startHeld();
     } catch (error) {
       failures = [
-        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host this install's trigger files name.`,
+        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.`,
       ];
     }
     if (failures.length === 0) {
@@ -719,9 +745,16 @@ function startUpdate(
   return { report, move: (deps, steps) => new ReleaseMove(entry, flags, deps, steps, report) };
 }
 
-/** Refuse Docker before anything is read, then update a source, release or Homebrew install. */
+/** Refuse Docker without opening it, naming the pages up to the latest release, or update a source, release or Homebrew install. */
 export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
-  if (!('connect' in entry)) return refusal(entry.installKind);
+  if (!('connect' in entry)) {
+    const { installKind, version, lookup } = entry;
+    const versions = async () => ({
+      from: version,
+      to: (await lookup.latestRelease()).replace(/^v/, ''),
+    });
+    return refusal(installKind, await crossedPages(versions, lookup.upgradingPages));
+  }
   const { report, move } = startUpdate(flags, entry);
   const refused = (summary: string): UpdateReport => {
     // Nothing was changed: the install was not opened, or opened only to read.

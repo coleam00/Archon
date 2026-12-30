@@ -13,6 +13,8 @@ import {
 import { resolveBashPath } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
+import { archonHomeEnv } from '@archon/paths/archon-paths';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import {
   collectCredentialValues,
   redactCredentialValues,
@@ -138,7 +140,7 @@ async function runSetupCommand(
       cwd: input.workingPath,
       timeout: input.timeout,
       ownProcessGroup: true,
-      env: environment.envVars ?? {},
+      env: { ...environment.envVars, ...archonHomeEnv() },
       protectedEnvKeys: environment.protectedEnvKeys,
       protectedCredentialValues: environment.protectedCredentialValues,
       retention:
@@ -282,7 +284,7 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
   const log = createLogger('isolation.worktree-setup');
   await createSetupExecutor(
     await standaloneSetupGitEnvironment({
-      envVars: { ...config.envVars, ...managed },
+      envVars: withoutTelemetryChoice({ ...config.envVars, ...managed }),
       protectedCredentialValues: Object.values(managed),
     }),
     async event => {
@@ -295,6 +297,15 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
 
 export function configureWorktreeIsolation(): void {
   configureIsolation(loadWorktreeConfig, executeStandaloneWorktreeSetup);
+}
+
+let isolationConfigured = false;
+
+/** Configure worktree isolation once per process; configuring again resets the provider. */
+export function ensureIsolationConfigured(): void {
+  if (isolationConfigured) return;
+  configureWorktreeIsolation();
+  isolationConfigured = true;
 }
 
 /**

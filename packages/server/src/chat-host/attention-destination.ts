@@ -12,7 +12,7 @@ import {
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { pauseAnswer } from '@archon/workflows/pause-answer';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -25,7 +25,7 @@ import { chatRunOutcome, runTotalCostUsd } from './run-events';
 /**
  * A chat control sends an option with no text, and the reserved `other` option of a wait
  * declared with `other: true` is refused without text. So it is never offered as a
- * control: `answerLines` says how to answer it in words.
+ * control: `cliAnswer` says how to answer it in words.
  */
 function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
@@ -39,7 +39,7 @@ function waitNotice(run: WorkflowRun): ChatAttentionNotice {
     pauseId: attention.occurrence,
     ref: attention.ref,
     message: attention.message,
-    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
+    cliAnswer: pauseAnswer(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
     options: (attention.other === true

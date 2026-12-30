@@ -1,10 +1,9 @@
 /**
  * Bundled pack records for source builds, read from the indexed pack tree at import.
  *
- * `scripts/build-binaries.sh` overwrites this file with embedded literals from
- * `scripts/generate-bundled-defaults.ts` before `bun build --compile` and restores it
- * afterwards, as it does for `@archon/paths` `bundled-build.ts`. Never commit the
- * literal form: a committed copy of pack content makes every pack change conflict.
+ * A compiled binary gets embedded literals instead: `scripts/compile-archon.ts` substitutes
+ * the source `scripts/generate-bundled-defaults.ts` renders for this module at compile time,
+ * as it does for `@archon/paths` `bundled-build.ts`, and never writes it to the checkout.
  */
 import { fileURLToPath } from 'node:url';
 import { collectInstalledBundleSources, readBundleRecords } from './bundle-inventory';

@@ -3,6 +3,8 @@ import type { IWorkflowStore } from '../store';
 import { RunFilesRetiredError, type WorkflowRun } from '../schemas/workflow-run';
 import { workflowNodeSessionSchema } from '../schemas/workflow-node-session';
 import { workflowRunNodeSessionSchema } from '../schemas/workflow-run-node-session';
+import type { EndedRunsQuery } from '../run-ended-list';
+import type { RunCompletedOutcome } from '../schemas/run-status';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -16,6 +18,17 @@ import {
 /** The ids a cleanup deleted, sorted so stores that delete in any order compare equal. */
 const deletedIds = async (deleted: ReturnType<IWorkflowStore['deleteOldWorkflowRuns']>) =>
   (await deleted).runs.map(run => run.id).sort();
+
+/**
+ * Delete the runs older than `days`, after checking that `listOldWorkflowRuns` lists exactly
+ * those runs first: the listing reads by the delete's own rule. Returns the deleted ids.
+ */
+async function listedThenDeleted(store: IWorkflowStore, days: number): Promise<string[]> {
+  const listed = await deletedIds(store.listOldWorkflowRuns(days));
+  const deleted = await deletedIds(store.deleteOldWorkflowRuns(days));
+  expect(listed).toEqual(deleted);
+  return deleted;
+}
 
 export function describeListingConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('listing and sessions', () => {
@@ -384,7 +397,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       await store.updateWorkflowRun(failed.id, { output_root: outputRoot });
       await store.failWorkflowRun(failed.id, 'failed');
       const old = new Date(Date.now() - 4 * 86_400_000);
-      await harness.backdate(failed.id, { started_at: old });
+      await harness.backdate(failed.id, { started_at: old, completed_at: old });
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
@@ -413,8 +426,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(await store.deleteOldWorkflowRuns(2)).toEqual({ runs: [] });
       expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
       await store.cancelWorkflowRun(first.id);
+      await harness.backdate(first.id, { completed_at: old });
       await store.cancelWorkflowRun(second.id);
-      // The backdated adopter is now old and terminal too; the recent one stays.
+      // The backdated adopter has now ended long ago too; the recent one stays.
       const { runs: deleted } = await store.deleteOldWorkflowRuns(2);
       expect(deleted.find(run => run.id === failed.id)).toEqual({
         id: failed.id,
@@ -433,6 +447,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+      expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
     });
     test('open work with a null limit returns every candidate beyond the numeric default', async () => {
       const expected: string[] = [];
@@ -453,6 +468,90 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
       ).toHaveLength(3);
     });
+    test('ended runs are listed by when and how they ended, and counted past the limit', async () => {
+      const boundary = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
+      const at = (seconds: number) => new Date(boundary.getTime() + seconds * 1000);
+      const complete = (id: string, outcome?: RunCompletedOutcome) =>
+        store.completeWorkflowRun(id, { duration_ms: 1 }, undefined, { outcome });
+      const fail = (id: string) => store.failWorkflowRun(id, 'broke');
+      const ended = async (
+        end: (id: string) => Promise<unknown>,
+        dates: Parameters<WorkflowStoreHarness['backdate']>[1],
+        input: Parameters<typeof running>[1] = {}
+      ): Promise<string> => {
+        const run = await running(store, input);
+        await end(run.id);
+        // Every run started long before the window: only its end counts.
+        await harness.backdate(run.id, {
+          started_at: at(-900_000),
+          active_phase_started_at: at(-900_000),
+          ...dates,
+        });
+        return run.id;
+      };
+      const named = (value: string) => (id: string) => complete(id, { kind: 'enum', value });
+
+      await ended(fail, { completed_at: at(-1) });
+      const atBoundary = await ended(fail, { completed_at: at(0) });
+      const saidFailed = await ended(id => complete(id, { kind: 'boolean', value: 'failed' }), {
+        completed_at: at(10),
+      });
+      // An older writer's row with no end time is measured from its latest start.
+      const noEnd = await ended(fail, { completed_at: null, active_phase_started_at: at(20) });
+      const inProject = await ended(
+        fail,
+        { completed_at: at(30) },
+        { codebase_id: CONFORMANCE_CODEBASE_ID }
+      );
+      const approved = await ended(named('approve'), { completed_at: at(40) });
+      const namedFailed = await ended(named('failed'), { completed_at: at(50) });
+      await ended(named('approve'), { completed_at: at(-1) });
+      await ended(id => complete(id, { kind: 'boolean', value: 'succeeded' }), {
+        completed_at: at(60),
+      });
+      await ended(id => complete(id), { completed_at: at(70) });
+      await ended(id => store.cancelWorkflowRun(id), { completed_at: at(80) });
+
+      const list = async (query: Partial<EndedRunsQuery> = {}) => {
+        const read = await store.listEndedRuns({
+          since: boundary,
+          limit: 50,
+          ending: { kind: 'failed' },
+          ...query,
+        });
+        return { ...read, runs: read.runs.map(run => ('id' in run ? run.id : run)) };
+      };
+      const namedOutcomes = [
+        { outcome: 'approve', runs: 1 },
+        { outcome: 'failed', runs: 1 },
+      ];
+      const failures = [inProject, noEnd, saidFailed, atBoundary];
+      expect(await list()).toEqual({ runs: failures, total: 4, namedOutcomes });
+      expect(await list({ limit: 2 })).toEqual({
+        runs: failures.slice(0, 2),
+        total: 4,
+        namedOutcomes,
+      });
+      expect(await list({ since: at(1) })).toMatchObject({ total: 3 });
+      expect(await list({ codebaseId: CONFORMANCE_CODEBASE_ID })).toEqual({
+        runs: [inProject],
+        total: 1,
+        namedOutcomes: [],
+      });
+      expect(await list({ ending: { kind: 'named', outcome: 'approve' } })).toEqual({
+        runs: [approved],
+        total: 1,
+        namedOutcomes,
+      });
+      expect((await list({ ending: { kind: 'named', outcome: 'failed' } })).runs).toEqual([
+        namedFailed,
+      ]);
+      expect((await list({ ending: { kind: 'named', outcome: 'succeeded' } })).total).toBe(0);
+
+      // A resumed run has not ended.
+      await store.resumeWorkflowRun(atBoundary);
+      expect((await list()).runs).toEqual(failures.slice(0, 3));
+    });
     test('cleanup keeps an old tree while a run in it is live and removes it once it ends', async () => {
       const old = new Date(Date.now() - 10 * 86_400_000);
       const finish = (id: string) => store.completeWorkflowRun(id, { duration_ms: 1 });
@@ -463,14 +562,16 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const endedChild = await running(store, { parent_run_id: endedRoot.id });
       for (const run of [child, parent, endedChild, endedRoot]) await finish(run.id);
       for (const run of [parent, child, grandchild, endedRoot, endedChild])
-        await harness.backdate(run.id, { started_at: old, active_phase_started_at: old });
+        await harness.backdate(run.id, {
+          started_at: old,
+          active_phase_started_at: old,
+          ...(run === grandchild ? {} : { completed_at: old }),
+        });
       const kept = [parent, child];
       const before = await Promise.all(kept.map(run => store.listWorkflowEvents(run.id)));
       expect(before.every(events => events.length > 0)).toBe(true);
 
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-        [endedRoot.id, endedChild.id].sort()
-      );
+      expect(await listedThenDeleted(store, 7)).toEqual([endedRoot.id, endedChild.id].sort());
       for (const run of [endedRoot, endedChild])
         expect(await store.getWorkflowRun(run.id)).toBeNull();
       for (const [index, run] of kept.entries()) {
@@ -480,15 +581,15 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect((await store.getWorkflowRun(grandchild.id))?.parent_run_id).toBe(child.id);
 
       await finish(grandchild.id);
-      await harness.backdate(grandchild.id, { started_at: old, active_phase_started_at: old });
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
+      await harness.backdate(grandchild.id, { completed_at: old });
+      expect(await listedThenDeleted(store, 7)).toEqual(
         [parent.id, child.id, grandchild.id].sort()
       );
       for (const run of [parent, child, grandchild])
         expect(await store.getWorkflowRun(run.id)).toBeNull();
     });
     test.each(['completed', 'failed', 'cancelled'] as const)(
-      'cleanup ages %s runs by their latest active phase, including older writers',
+      'cleanup ages %s runs by when they ended, and older writers by their latest start',
       async status => {
         const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
         const finish = async (id: string) => {
@@ -498,6 +599,23 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         };
         // Each run its own workflow: a deleted run closes an earlier failure of its workflow
         // (`listRunFailures`), which is not what this test is about.
+        // A long run: started ten days ago, ended just now.
+        const endedNow = await running(store, { workflow_name: 'endedNow' });
+        await finish(endedNow.id);
+        await harness.backdate(endedNow.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+        });
+
+        const endedLongAgo = await running(store, { workflow_name: 'endedLongAgo' });
+        await finish(endedLongAgo.id);
+        await harness.backdate(endedLongAgo.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+          completed_at: daysAgo(8),
+        });
+
+        // Resumed inside the window and ended just now.
         const resumed = await running(store, { workflow_name: 'resumed' });
         await harness.backdate(resumed.id, { started_at: daysAgo(10) });
         await store.failWorkflowRun(resumed.id, 'retry');
@@ -505,32 +623,32 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         await harness.backdate(resumed.id, { active_phase_started_at: daysAgo(1) });
         await finish(resumed.id);
 
-        const oldPhase = await running(store, { workflow_name: 'oldPhase' });
-        await store.failWorkflowRun(oldPhase.id, 'retry');
-        await store.resumeWorkflowRun(oldPhase.id);
-        await harness.backdate(oldPhase.id, {
-          started_at: daysAgo(10),
-          active_phase_started_at: daysAgo(8),
-        });
-        await finish(oldPhase.id);
-
-        const olderWriter = await running(store, { workflow_name: 'olderWriter' });
-        await store.failWorkflowRun(olderWriter.id, 'retry');
-        await store.resumeWorkflowRun(olderWriter.id);
-        await harness.backdate(olderWriter.id, {
-          started_at: daysAgo(1),
-          active_phase_started_at: daysAgo(8),
-        });
-        await finish(olderWriter.id);
-
+        // An older writer ended runs without recording `completed_at`.
         const oldLegacy = await running(store, { workflow_name: 'oldLegacy' });
-        await harness.backdate(oldLegacy.id, { started_at: daysAgo(10) });
         await finish(oldLegacy.id);
+        await harness.backdate(oldLegacy.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+          completed_at: null,
+        });
         const recentLegacy = await running(store, { workflow_name: 'recentLegacy' });
-        await harness.backdate(recentLegacy.id, { started_at: daysAgo(1) });
         await finish(recentLegacy.id);
+        await harness.backdate(recentLegacy.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(1),
+          completed_at: null,
+        });
+        // An older writer's row whose recorded resume start is earlier than its start: its
+        // latest start is still inside the window.
+        const invertedLegacy = await running(store, { workflow_name: 'invertedLegacy' });
+        await finish(invertedLegacy.id);
+        await harness.backdate(invertedLegacy.id, {
+          started_at: daysAgo(1),
+          active_phase_started_at: daysAgo(10),
+          completed_at: null,
+        });
 
-        const retained = [resumed, recentLegacy, olderWriter];
+        const retained = [endedNow, resumed, recentLegacy, invertedLegacy];
         const before = await Promise.all(
           retained.map(async run => ({
             run: await store.getWorkflowRun(run.id),
@@ -538,14 +656,12 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           }))
         );
         expect(before.every(snapshot => snapshot.events.length > 0)).toBe(true);
-        expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-          [oldPhase.id, oldLegacy.id].sort()
-        );
+        expect(await listedThenDeleted(store, 7)).toEqual([endedLongAgo.id, oldLegacy.id].sort());
         for (const [index, run] of retained.entries()) {
           expect(await store.getWorkflowRun(run.id)).toEqual(before[index]?.run);
           expect(await store.listWorkflowEvents(run.id)).toEqual(before[index]?.events);
         }
-        for (const run of [oldPhase, oldLegacy]) {
+        for (const run of [endedLongAgo, oldLegacy]) {
           expect(await store.getWorkflowRun(run.id)).toBeNull();
           expect(await store.listWorkflowEvents(run.id)).toEqual([]);
         }

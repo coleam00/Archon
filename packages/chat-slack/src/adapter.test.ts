@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { App, SlashCommand } from '@slack/bolt';
+import { ErrorCode } from '@slack/web-api';
 import type { ChatContext } from '@archon/chat-contract';
 import { SlackAdapter, stripBotMention } from './adapter';
 import { SlackPlugin } from './plugin';
@@ -194,7 +195,7 @@ for (const missingTs of [true, false]) {
     expect(inbound).not.toHaveBeenCalled();
   });
 }
-test('markdown sends preserve threads and plain text fallback', async () => {
+test('markdown sends preserve threads', async () => {
   await start();
   await plugin.send({ conversationId: 'C1:1', text: 'hello' });
   expect(slack.posts[0]).toMatchObject({
@@ -202,11 +203,37 @@ test('markdown sends preserve threads and plain text fallback', async () => {
     thread_ts: '1',
     blocks: [{ type: 'markdown', text: 'hello' }],
   });
-  slack.failPost = new Error('unsupported blocks');
-  await plugin.send({ conversationId: 'C1', text: 'fallback' });
-  expect(slack.posts[1]).toMatchObject({ channel: 'C1', text: 'fallback' });
-  expect(slack.posts[1]).not.toHaveProperty('blocks');
 });
+// Shaped like the errors @slack/web-api throws: a code, plus that code's own fields.
+const slackError = (code: ErrorCode, fields: object): Error =>
+  Object.assign(new Error(code), { code, ...fields });
+test('a Slack rejection of the blocks is re-posted as plain text', async () => {
+  await start();
+  slack.failPost = slackError(ErrorCode.PlatformError, {
+    data: { ok: false, error: 'invalid_blocks' },
+  });
+  await plugin.send({ conversationId: 'C1', text: 'fallback' });
+  expect(slack.posts).toHaveLength(1);
+  expect(slack.posts[0]).toMatchObject({ channel: 'C1', text: 'fallback' });
+  expect(slack.posts[0]).not.toHaveProperty('blocks');
+});
+for (const [name, error] of [
+  ['request error', slackError(ErrorCode.RequestError, { original: new Error('socket hang up') })],
+  ['HTTP 502', slackError(ErrorCode.HTTPError, { statusCode: 502 })],
+  ['rate limit', slackError(ErrorCode.RateLimitedError, { retryAfter: 1 })],
+  [
+    'non-block platform error',
+    slackError(ErrorCode.PlatformError, { data: { ok: false, error: 'channel_not_found' } }),
+  ],
+] as const) {
+  test(`a ${name} fails the send without a re-post`, async () => {
+    await start();
+    slack.failPost = error;
+    await expect(plugin.send({ conversationId: 'C1', text: 'once' })).rejects.toBe(error);
+    expect(slack.postAttempts).toBe(1);
+    expect(slack.posts).toHaveLength(0);
+  });
+}
 test('long unbroken Unicode messages split within Slack limits without damaging content', async () => {
   const text = '🦊'.repeat(20000);
   await start();
@@ -289,7 +316,7 @@ test('workflow registration and slash text follow the descriptor prefix', async 
     await start();
     expect([...slack.commands.keys()]).toEqual(['/archon', '/test-workflow']);
     expect((await slash('', '/test-workflow'))[0]).toBe(
-      "Usage: `/test-workflow <subcommand>` — `list`, `reload`, `run <name> <args>` or `reset-sessions <workflow-name>`. Run control (status, get, cancel, resume, abandon) is `archon workflow <verb>` in the CLI, or the run's controls in the Web UI; a pause is answered with `archon workflow answer --ref <ref>`."
+      "Usage: `/test-workflow <subcommand>` — `list`, `reload` or `run <name> <args>`. Run control (status, get, cancel, resume, abandon) and resetting saved sessions are `archon workflow <verb>` in the CLI, or the run's controls in the Web UI; a pause is answered with `archon workflow answer --ref <ref>`."
     );
     expect(await slash('run assist', '/test-workflow')).toEqual([
       'Running `/test-workflow run assist` — see thread for output.',

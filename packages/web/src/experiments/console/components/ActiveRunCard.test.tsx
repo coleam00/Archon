@@ -213,11 +213,11 @@ describe('an expanded card', () => {
     expect(html).toContain('>Cancel<');
   });
 
-  test('a paused card offers the log but no cancel', () => {
+  test('a paused card offers the log and one Cancel', () => {
     const html = render({ ...titledRun, status: 'paused' }, true);
 
     expect(html).toContain('href="/console/r/0f3a9c1e-run"');
-    expect(html).not.toContain('Cancel');
+    expect(html.match(/>Cancel</g)).toHaveLength(1);
   });
 
   test('a run from a plugin platform shows the platform it was recorded with', () => {
@@ -445,7 +445,13 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
       render(run),
       renderToStaticMarkup(
         <MemoryRouter>
-          <ActiveRunRows runs={[run]} showProject={false} selectedRunId={null} expanded={false} />
+          <ActiveRunRows
+            runs={[run]}
+            showProject={false}
+            selectedRunId={null}
+            expanded={false}
+            keep={() => undefined}
+          />
         </MemoryRouter>
       ),
     ]) {

@@ -4,6 +4,7 @@ import {
   readForgeBlock,
 } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { discoverPlugins, type PluginDiscovery, type SourcePlugin } from '@archon/forge/discovery';
 import {
@@ -11,12 +12,7 @@ import {
   type HostForgeDiscovery,
   hostForgeDiscovery,
 } from '@archon/forge/host-plugins';
-import {
-  checkForgeAccess,
-  dispatchForge,
-  type ForgeOperationAudit,
-  type LimitWaitEnd,
-} from '@archon/forge/dispatch';
+import { checkForgeAccess, dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
   forgeRequestSchema,
   isMutationRequest,
@@ -33,17 +29,21 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
+import type { CliCommandHost } from '../utils/command-host';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 
 /** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await (await createCliWorkflowHost()).deps.store.persistWorkflowEvent({
+    await (await createCliCommandHost()).writers.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       data: { integration: 'forge', ...audit },
@@ -55,13 +55,12 @@ async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<
 
 /** A notice for the run, as `archon workflow notice` records it: through the store the install selects. */
 async function emitRunNotice(
-  input: Parameters<typeof import('@archon/workflows/workflow-notice').emitWorkflowNotice>[1]
+  input: Parameters<CliCommandHost['writers']['emitWorkflowNotice']>[0]
 ): Promise<void> {
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const { emitWorkflowNotice } = await import('@archon/workflows/workflow-notice');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await emitWorkflowNotice((await createCliWorkflowHost()).deps.store, input);
+    await (await createCliCommandHost()).writers.emitWorkflowNotice(input);
   } finally {
     await closeDatabase();
   }
@@ -128,26 +127,49 @@ const AGENT_SHELL_LIMIT_WAIT_CAP_MS = 60_000;
 const TERMINATION_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
 /**
- * Sleeps out a rate-limit wait unless a termination signal arrives first. The handlers
- * exist only for the sleep, so a signal at any other moment ends the process as it always
- * did; one during the sleep lets the command answer with the refusal instead of dying
- * with no answer. SIGKILL cannot be caught and still leaves only the refused attempt.
+ * Dispatch's two rate-limit wait callbacks for a node's call, which a termination signal can
+ * interrupt. The handlers exist from before the run is told of the wait until the wait ends or
+ * cannot be recorded, so a signal then lets the command answer with the refusal instead of
+ * dying with no answer. One that arrives while the wait is being recorded ends it as soon as
+ * the recording finishes. At any other moment a signal ends the process as usual. SIGKILL
+ * cannot be caught and still leaves only the refused attempt.
  */
-function waitUnlessSignalled(ms: number): Promise<LimitWaitEnd> {
-  return new Promise(resolve => {
-    const end = (how: LimitWaitEnd): void => {
-      clearTimeout(timer);
-      for (const signal of TERMINATION_SIGNALS) process.off(signal, interrupted);
-      resolve(how);
-    };
-    const interrupted = (): void => {
-      end('interrupted');
-    };
-    const timer = setTimeout(() => {
-      end('elapsed');
-    }, ms);
-    for (const signal of TERMINATION_SIGNALS) process.once(signal, interrupted);
-  });
+function interruptibleLimitWait(
+  runId: string,
+  context: ForgeCommandContext
+): Required<Pick<ForgeDispatchOptions, 'onLimitWait' | 'waitForLimit'>> {
+  const stop = new AbortController();
+  const interrupt = (): void => {
+    stop.abort();
+  };
+  const release = (): void => {
+    for (const signal of TERMINATION_SIGNALS) process.off(signal, interrupt);
+  };
+  return {
+    onLimitWait: async refused => {
+      // `on`, not `once`: a repeated signal must not end the process while this records.
+      for (const signal of TERMINATION_SIGNALS) process.on(signal, interrupt);
+      try {
+        await announceLimitWait(refused, runId, context);
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    waitForLimit: async ms => {
+      try {
+        // Rejects at once when the signal came while the wait was being recorded.
+        await sleep(ms, undefined, { signal: stop.signal });
+        return 'elapsed';
+      } catch (error) {
+        if (!stop.signal.aborted) throw error;
+        context.attempt.limitWaitInterrupted = true;
+        return 'interrupted';
+      } finally {
+        release();
+      }
+    },
+  };
 }
 
 interface ForgeCommandOptions {
@@ -187,6 +209,7 @@ interface ForgeCommandContext {
   attempt: ForgeAttempt;
 }
 
+type ForgeDispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
 type ForgeDispatchResult = Awaited<ReturnType<typeof dispatchForge>>;
 
 interface ForgeInput {
@@ -200,7 +223,7 @@ export async function forgeCommand(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   dependencies: ForgeCommandDependencies = {}
-): Promise<number> {
+): Promise<CommandExit<'forge'>> {
   const env = dependencies.env ?? process.env;
   const context: ForgeCommandContext = {
     operationId: randomUUID(),
@@ -217,9 +240,7 @@ export async function forgeCommand(
     if (input.op === 'metadata') return await answerMetadata(input, context);
     if (input.op === 'check') return await answerCheck(input, context);
     const result = await dispatchRequest(input, context);
-    response = result.response;
-    if (result.audit.bodyStored && response.ok)
-      response = { ...response, bodyStored: result.audit.bodyStored };
+    response = dispatchedResponse(result);
     const runId = env.WORKFLOW_ID;
     if (runId) {
       const recorded = await recordRunFacts(runId, result, context);
@@ -229,7 +250,7 @@ export async function forgeCommand(
         // Retain the actual operation outcome on stdout. A failure to record it is a
         // separate failure and never rewrites an observed result as a refusal.
         await writeResponse(response, context);
-        return 2;
+        return COMMAND_EXITS.forge.unrecorded.code;
       }
     }
   } catch (error) {
@@ -239,11 +260,16 @@ export async function forgeCommand(
   return response.ok ? 0 : 1;
 }
 
+/** A mistyped or missing word after `archon forge`; its message names the word. */
+class UnknownForgeSubcommandError extends Error {}
+
 async function readForgeInput(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
+  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+    throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {
     throw new Error('Supply the request through --data or --data-file, not both');
@@ -277,7 +303,7 @@ export async function discoverInstalledForgePlugins(
  * Host introspection reads the same trusted discovery metadata as dispatch;
  * it is not a plugin operation and never resolves a credential.
  */
-async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): Promise<number> {
+async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, write } = context;
   const { host } = cliForgeMetadataRequestSchema.parse({ ...supplied, op, operationId });
@@ -307,7 +333,7 @@ async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): 
  * whose plugin advertises `pr.view` one read with that credential. The read is not audited: a check runs before the run it
  * guards exists.
  */
-async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<number> {
+async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, env, write } = context;
   const request = cliForgeCheckRequestSchema.parse({ ...supplied, op, operationId });
@@ -361,25 +387,34 @@ async function dispatchRequest(
     credentialEnv: context.env,
     // A node's call refused by a rate limit is waited out and resent once; the run is told
     // first what it waits on. Any other call gets the refusal at once: whoever is at the
-    // terminal decides whether to wait. A signal during the wait (a shell tool's or a node's
-    // timeout) ends it, and the answer is the refusal, recorded and printed like any other.
+    // terminal decides whether to wait. A signal during the wait or while it is being recorded
+    // (a shell tool's or a node's timeout) ends it, and the answer is the refusal, recorded
+    // and printed like any other.
     ...(waitingRun
       ? {
           ...(context.env.ARCHON_AGENT_SHELL
             ? { limitWaitCapMs: AGENT_SHELL_LIMIT_WAIT_CAP_MS }
             : {}),
-          onLimitWait: (refused: ForgeOperationAudit) =>
-            announceLimitWait(refused, waitingRun, context),
-          waitForLimit: async (ms: number): Promise<LimitWaitEnd> => {
-            const end = await waitUnlessSignalled(ms);
-            if (end === 'interrupted') attempt.limitWaitInterrupted = true;
-            return end;
-          },
+          ...interruptibleLimitWait(waitingRun, context),
         }
       : {}),
   });
   attempt.credentialSource = result.credentialSource;
   return result;
+}
+
+/**
+ * The response with what dispatch reports beside it: whether its text was masked, how a body
+ * was stored, or a next step.
+ */
+function dispatchedResponse({ response, audit, remedy }: ForgeDispatchResult): CliForgeResponse {
+  const masked = audit.textMasked ? { textMasked: audit.textMasked } : {};
+  if (!response.ok) return { ...response, ...masked, ...(remedy ? { remedy } : {}) };
+  return {
+    ...response,
+    ...masked,
+    ...(audit.bodyStored ? { bodyStored: audit.bodyStored } : {}),
+  };
 }
 
 /** What a run-owned operation left on the run, and what the caller is told about it. */
@@ -535,6 +570,7 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
+  if (error instanceof UnknownForgeSubcommandError) return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
   if (
     error instanceof ForgeConfigError ||

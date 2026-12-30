@@ -143,6 +143,7 @@ describe('node record serializers', () => {
       failureKind: 'exec_failed',
       providerFailure: { class: 'rate_limited', evidence: 'slow down' },
       failureProvider: 'claude',
+      failureCredential: { vendor: 'anthropic', source: 'archon', name: 'work' },
     };
     // A field added to the failed variant but not populated above fails here, not in review.
     const failedShape = executionLifecycleSchema.options.find(
@@ -467,14 +468,26 @@ describe('node record serializers', () => {
     });
   });
 
-  it('writes the full session id to the durable row only, for completed and failed attempts', () => {
+  it('writes the full session id to the durable row only, for completed, failed and paused attempts', () => {
     const sessionId = '0123456789abcdef-full-session-id';
+    const cursor = { sessionId, provider: 'claude' };
+    const sessionRecord = { lineage: [{ key: 'draft', ...cursor }], resolves: [sessionId] };
+    const sessionExports = { inner__archon_resume__draft: { ...cursor, ...sessionRecord } };
     const finished = [
-      finishNodeExecution(record(), { status: 'completed' }, { sessionId }),
+      finishNodeExecution(
+        record(),
+        { status: 'completed' },
+        { sessionId, sessionRecord, sessionExports }
+      ),
       finishNodeExecution(
         record(),
         { status: 'failed', error: 'boom', failureKind: 'transient' },
         { sessionId }
+      ),
+      finishNodeExecution(
+        record(),
+        { status: 'suspended', point: 'iteration' },
+        { sessionId, loopCheckpoint: { nextIteration: 2, session: cursor } }
       ),
     ];
     for (const source of finished) {
@@ -486,6 +499,11 @@ describe('node record serializers', () => {
         data: JSON.parse(JSON.stringify(durable.data)),
       });
       expect(restored?.data.session_id).toBe(sessionId);
+      expect(restored?.data.session_record).toEqual(source.sessionRecord);
+      expect(restored?.data.session_exports).toEqual(source.sessionExports);
+      expect(restored?.data.loop_checkpoint).toEqual(source.loopCheckpoint);
+      // A binary from before those keys reads the row and drops them.
+      expect(oldSerializedNodeDataSchema.parse(durable.data).session_id).toBe(sessionId);
       expect(source.binding.sessionPreview).toBe('01234567');
       // Whole-output assertions, so a field added later cannot carry the id either.
       expect(JSON.stringify(serializeNodeTranscript(source))).not.toContain(sessionId);

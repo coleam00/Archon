@@ -3,8 +3,8 @@
  * and `bundle-inventory.ts`.
  *
  * The records come from `bundled-data.ts`. A source build reads them from the pack tree
- * on disk; a compiled binary embeds them as literals that `scripts/build-binaries.sh`
- * swaps in before compiling. This facade re-exports the records and owns the
+ * on disk; a compiled binary embeds them as literals that `scripts/compile-archon.ts`
+ * substitutes at compile time. This facade re-exports the records and owns the
  * binary-detection helper.
  */
 
@@ -24,8 +24,8 @@ export type { BundledScriptPack } from './bundled-script-pack';
  * Check if the current process is running as a compiled binary (not via Bun CLI).
  *
  * Reads the build-time constant `BUNDLED_IS_BINARY` from `@archon/paths`.
- * `scripts/build-binaries.sh` rewrites that file to set it to `true` before
- * `bun build --compile` and restores it afterwards. See GitHub issue #979.
+ * `scripts/compile-archon.ts` substitutes it as `true` at compile time. See GitHub
+ * issue #979.
  *
  * Kept as a function (rather than a direct re-export of `BUNDLED_IS_BINARY`)
  * so tests can use `spyOn(bundledDefaults, 'isBinaryBuild').mockReturnValue(...)`

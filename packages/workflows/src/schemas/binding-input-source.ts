@@ -20,10 +20,11 @@ const runInputSources = [runResultSourceSchema, runOwnInputSourceSchema] as cons
 /** The key of the ended run's item; a pack's run-ended binding reads it as the file does. */
 export const endedItemKeySourceSchema = z.object({ item: z.literal('key') }).strict();
 /**
- * Every decision on the item the stage starts on: its answered or withdrawn asks and its
- * standing rulings, oldest first, so no later stage asks again what was decided
- * (`itemAnswers` in core's workflows builds it). Read by asks-settled, wake and non-linked
- * run-ended bindings; a linked start is on a holder item, which is not the item whose run ended.
+ * Every decision on the item the stage starts on: the answers to waits in its runs, its
+ * answered or withdrawn asks and its standing rulings, oldest first, so no later stage asks
+ * again what was decided (`itemAnswers` in core's workflows projects the item read's list).
+ * Read by asks-settled, wake and non-linked run-ended bindings; a linked start is on a holder
+ * item, which is not the item whose run ended.
  */
 export const itemAnswersSourceSchema = z.object({ item: z.literal('answers') }).strict();
 /**

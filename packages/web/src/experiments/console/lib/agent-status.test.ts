@@ -1,13 +1,13 @@
 import { describe, test, expect } from 'bun:test';
 import {
   agentReadiness,
-  connectionLabel,
   filterCredentials,
   modelCountByBackend,
   modelRefBackend,
   providerOptionHint,
   splitPiCredentials,
   unconsumedConnectionNote,
+  vendorCredentials,
 } from './agent-status';
 import type { AgentCredentialStatus, AgentCredentials, ProviderModel } from '../skills';
 
@@ -200,7 +200,7 @@ describe('splitPiCredentials', () => {
         cred({ vendor: 'amazon-bedrock', kinds: ['ambient'] }),
       ],
     });
-    const groups = splitPiCredentials(pi);
+    const groups = splitPiCredentials(pi, new Set());
     expect(groups.active.map(c => c.vendor)).toEqual(['anthropic', 'openrouter']);
     expect(groups.addable.map(c => c.vendor)).toEqual(['groq']);
     expect(groups.ambient.map(c => c.vendor)).toEqual(['google-vertex', 'amazon-bedrock']);
@@ -210,15 +210,25 @@ describe('splitPiCredentials', () => {
     // A backend with no api_key kind can't be key-connected via the picker;
     // it only surfaces once a subscription connect makes it active.
     const sub = cred({ vendor: 'sub-only', kinds: ['subscription'] });
-    const before = splitPiCredentials(agent({ id: 'pi', credentials: [sub] }));
+    const before = splitPiCredentials(agent({ id: 'pi', credentials: [sub] }), new Set());
     expect(before.active).toEqual([]);
     expect(before.addable).toEqual([]);
     expect(before.ambient).toEqual([]);
 
     const after = splitPiCredentials(
-      agent({ id: 'pi', credentials: [{ ...sub, connected: 'oauth' }] })
+      agent({ id: 'pi', credentials: [{ ...sub, connected: 'oauth' }] }),
+      new Set()
     );
     expect(after.active.map(c => c.vendor)).toEqual(['sub-only']);
+  });
+
+  test('a backend with stored credentials and no default is active, so its refusal shows', () => {
+    const groups = splitPiCredentials(
+      agent({ id: 'pi', credentials: [cred({ vendor: 'groq' }), cred({ vendor: 'xai' })] }),
+      new Set(['groq'])
+    );
+    expect(groups.active.map(c => c.vendor)).toEqual(['groq']);
+    expect(groups.addable.map(c => c.vendor)).toEqual(['xai']);
   });
 });
 
@@ -252,15 +262,50 @@ describe('modelCountByBackend', () => {
   });
 });
 
-describe('connectionLabel', () => {
-  test('returns the stored label for a vendor, null otherwise', () => {
-    const connections = [
-      { provider: 'anthropic', kind: 'api_key' as const, label: 'work' },
-      { provider: 'groq', kind: 'api_key' as const, label: null },
-    ];
-    expect(connectionLabel(connections, 'anthropic')).toBe('work');
-    expect(connectionLabel(connections, 'groq')).toBeNull();
-    expect(connectionLabel(connections, 'openai')).toBeNull();
+describe('vendorCredentials', () => {
+  const stored = (vendor: string, name: string) => ({ vendor, name, kind: 'api_key' as const });
+  const byDefault = (vendor: string, name: string, projectKey: string | null, missing = false) => ({
+    vendor,
+    projectKey,
+    name,
+    setBy: 'operator',
+    setAt: '2026-12-01T00:00:00Z',
+    projectName: projectKey,
+    missing,
+  });
+
+  test('splits the install default from project defaults; runs do not refuse', () => {
+    const v = vendorCredentials(
+      {
+        credentials: [
+          stored('anthropic', 'work'),
+          stored('anthropic', 'home'),
+          stored('openai', 'x'),
+        ],
+        defaults: [byDefault('anthropic', 'work', null), byDefault('anthropic', 'home', 'p1')],
+      },
+      'anthropic'
+    );
+    expect(v.credentials.map(c => c.name)).toEqual(['work', 'home']);
+    expect(v.installDefault?.name).toBe('work');
+    expect(v.projectDefaults.map(d => d.projectKey)).toEqual(['p1']);
+    expect(v.refusal).toBeNull();
+  });
+
+  test('stored credentials with no install default refuse; a vendor with none does not', () => {
+    const list = { credentials: [stored('anthropic', 'work')], defaults: [] };
+    expect(vendorCredentials(list, 'anthropic').refusal).toBe(
+      'no install default: runs without a project default refuse'
+    );
+    expect(vendorCredentials(list, 'openai').refusal).toBeNull();
+  });
+
+  test('an install default naming a removed credential refuses', () => {
+    const v = vendorCredentials(
+      { credentials: [], defaults: [byDefault('anthropic', 'gone', null, true)] },
+      'anthropic'
+    );
+    expect(v.refusal).toBe("install default 'gone' was removed: runs refuse until it is set again");
   });
 });
 
@@ -276,7 +321,7 @@ describe('unconsumedConnectionNote', () => {
       })
     );
     expect(note).toBe(
-      'subscription used by another agent · to use Anthropic here, set its API key in the install or codebase env'
+      'install default is a subscription this agent cannot use · to use Anthropic here, set its API key in the install or codebase env'
     );
   });
 

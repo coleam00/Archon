@@ -16,6 +16,8 @@ describe('checkDatabase', () => {
       pool: { query: async () => undefined },
       getDatabaseType: () => 'sqlite',
       getSchemaVersion: async () => schemaVersion,
+      getMissingTables: async () => [],
+      describeMissingTables: tables => `lost: ${tables.join(', ')}`,
       ...over,
     };
   }
@@ -68,6 +70,31 @@ describe('checkDatabase', () => {
     expect(result.status).toBe('pass');
     expect(result.message).toContain('reachable (sqlite)');
     expect(result.message).toContain('schema vintage not recorded');
+  });
+
+  it('fails and names every missing engine table', async () => {
+    const result = await checkDatabase(async () =>
+      makeDeps({
+        getMissingTables: async () => ['remote_agent_messages', 'remote_agent_sessions'],
+      })
+    );
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain('lost: remote_agent_messages, remote_agent_sessions');
+    expect(result.message).toContain('last applied by 0.6.0');
+  });
+
+  it('stays "pass" without echoing the error when the table check throws', async () => {
+    const result = await checkDatabase(async () =>
+      makeDeps({
+        getMissingTables: async () => {
+          throw new Error('connect postgres://archon:secret@db/archon failed');
+        },
+      })
+    );
+    expect(result.status).toBe('pass');
+    expect(result.message).toContain('reachable (sqlite)');
+    expect(result.message).toContain('table check could not run');
+    expect(result.message).not.toContain('secret');
   });
 
   it('returns fail with "not reachable" when query throws', async () => {

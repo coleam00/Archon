@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,9 +8,18 @@ import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { OVERLAY_MODES } from '@archon/workflows/container-context';
 import * as containerModule from '../container';
 import { ContainerBackend } from '../container';
+import { readContainerTeardownFailure } from '../../container-metadata';
 import type { DockerRunner } from '../../container/docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../../errors';
-import { CONFIG, FOLDER, fakeDocker, fakeStore, seedContainerRow } from './container-fixtures';
+import {
+  CONFIG,
+  FOLDER,
+  fakeDocker,
+  fakeStore,
+  landProbe,
+  ownUid,
+  seedContainerRow,
+} from './container-fixtures';
 
 export function registerDestroyTests() {
   const trackTempRoot = trackTempRoots();
@@ -163,13 +172,23 @@ export function registerDestroyTests() {
         return { stdout: '', stderr: '' };
       });
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
-      const prepared = await backend.prepare({ codebase: FOLDER });
+      const prepared = await backend.prepare({ codebase: FOLDER, runId: 'run-1' });
       // Real failure → surfaced (not swallowed), and the row is NOT marked destroyed
       // so a later cleanup/resume can retry.
       await expect(backend.destroy(prepared.envId as string)).rejects.toThrow(
         /Failed to remove the isolation container/
       );
-      expect(store.rows.get(prepared.envId as string)?.status).toBe('active');
+      const row = store.rows.get(prepared.envId as string);
+      expect(row?.status).toBe('active');
+      // The failure stays on the row, naming the run, until a later destroy succeeds.
+      expect(row && readContainerTeardownFailure(row)).toMatchObject({
+        envId: prepared.envId,
+        runId: 'run-1',
+        containerName: store.created?.metadata?.containerName,
+        error: expect.stringContaining('Cannot connect to the Docker daemon'),
+      });
+      if (row) row.status = 'destroyed';
+      expect(row && readContainerTeardownFailure(row)).toBeUndefined();
     });
 
     // The SQLite-vs-Postgres metadata-shape mismatch (SQLite returns a JSON STRING,
@@ -197,17 +216,6 @@ export function registerDestroyTests() {
   });
 }
 
-/**
- * Stands in for the daemon on the apply's ownership probe: its file lands as this
- * process, in the host directory the probe mounts. Returns whether `args` was it.
- */
-function landProbe(args: string[]): boolean {
-  if (args.at(-1) !== '/probe/written') return false;
-  const mount = args[args.indexOf('-v') + 1] ?? '';
-  writeFileSync(join(mount.slice(0, mount.lastIndexOf(':')), 'written'), '');
-  return true;
-}
-
 export function registerSuspendTests() {
   describe('ContainerBackend.suspend', () => {
     test('refuses to prepare a stop for a different execution container', async () => {
@@ -226,13 +234,16 @@ export function registerSuspendTests() {
       async failing => {
         const store = fakeStore();
         seedContainerRow(store, { artifactsMount: '/artifacts' });
+        // A rootful daemon, so the probe and the chown both run.
+        const uid = (await ownUid()) + 1;
         const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
-          uid: 1000,
+          uid,
           gid: 1000,
         });
         const calls: { args: string[]; timeout: number | undefined }[] = [];
         const docker: DockerRunner = async (args, options) => {
           calls.push({ args, timeout: options?.timeout });
+          if (landProbe(args)) return { stdout: '', stderr: '' };
           if (args[0] === failing || args[0] === 'stop') throw new Error('Docker timed out');
           return { stdout: 'cid-orig\tarchon-res-1\trunning\n', stderr: '' };
         };
@@ -240,17 +251,17 @@ export function registerSuspendTests() {
           const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
           const stop = await backend.prepareSuspend('env-c', 'cid-orig', 2_000);
           await expect(stop()).rejects.toThrow('Failed to suspend');
-          expect(calls.map(call => call.args[0])).toEqual(['exec', 'stop', 'container']);
-          expect(calls.map(call => call.timeout)).toEqual([2_000, 2_000, 2_000]);
-          expect(calls[0]?.args).toEqual([
+          expect(calls.map(call => call.args[0])).toEqual(['run', 'exec', 'stop', 'container']);
+          expect(calls.map(call => call.timeout)).toEqual([2_000, 2_000, 2_000, 2_000]);
+          expect(calls[1]?.args).toEqual([
             'exec',
             'cid-orig',
             'chown',
             '-R',
-            '1000:1000',
+            `${String(uid)}:1000`,
             '/artifacts',
           ]);
-          expect(calls[1]?.args).toEqual(['stop', '--time', '1', 'cid-orig']);
+          expect(calls[2]?.args).toEqual(['stop', '--time', '1', 'cid-orig']);
           expect(calls.reduce((total, call) => total + (call.timeout ?? 60_000), 0)).toBeLessThan(
             10_000
           );
@@ -727,7 +738,6 @@ export function registerResumeTests() {
 }
 
 export function registerFinalizeTests() {
-  const trackTempRoot = trackTempRoots();
   describe('ContainerBackend.finalize / applyChanges / discardChanges', () => {
     test('finalize requires approval when the overlay lists a change or a skip', async () => {
       const store = fakeStore();
@@ -769,9 +779,7 @@ export function registerFinalizeTests() {
         return { stdout: applyStdout, stderr: '' };
       }) as DockerRunner & { calls: string[][] };
       docker.calls = calls;
-      const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'apply-owner-uid-')));
-      await writeFile(join(dir, 'f'), '');
-      return { docker, uid: statSync(join(dir, 'f')).uid };
+      return { docker, uid: await ownUid() };
     }
 
     test('applyChanges returns the written + deleted counts', async () => {

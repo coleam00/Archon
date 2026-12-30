@@ -436,6 +436,12 @@ const EVENT_MAPPERS = {
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
   credential_check_inconclusive: toCredentialWarning,
+  // A model listing at run start could not be read, so efforts went unchecked (#7550).
+  // Rendered as `text`: it explains a later vendor refusal of an effort.
+  model_effort_check_inconclusive: toModelListingWarning,
+  // Which credential each provider of the run spends (#7822). Rendered as `text`: it
+  // answers which account a run billed without opening the System toggle.
+  run_credential_sources: toCredentialSources,
   // Shown as stored, behind the System toggle.
   run_attention_changed: toFallback,
   workflow_unpaused: toFallback,
@@ -511,12 +517,34 @@ function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   };
 }
 
+/** One provider's credential, as `run_credential_sources` records it. */
+function credentialSourceText(entry: Record<string, unknown>): string {
+  const vendor = readString(entry, 'vendor');
+  const who = `${readString(entry, 'provider')}${vendor ? ` (${vendor})` : ''}`;
+  if (readString(entry, 'source') === 'native') return `${who} uses this host's login`;
+  const scope = readString(entry, 'scope') === 'project' ? 'project default' : 'install default';
+  return `${who} spends '${readString(entry, 'name')}' (${scope})`;
+}
+
+function toCredentialSources(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const entries = Array.isArray(raw.data.credentials) ? raw.data.credentials.filter(isRecord) : [];
+  return textEvent(base, `Credentials: ${entries.map(credentialSourceText).join('; ')}`);
+}
+
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   const vendor = readString(raw.data, 'vendor');
   const evidence = readString(raw.data, 'evidence');
   return textEvent(
     base,
     `⚠️ Could not verify the credential for provider '${readString(raw.data, 'provider')}'${vendor ? ` (vendor '${vendor}')` : ''}${evidence ? `: ${evidence}` : ''}. The run started; a bad credential fails its first AI node.`
+  );
+}
+
+function toModelListingWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const reason = readString(raw.data, 'reason');
+  return textEvent(
+    base,
+    `⚠️ Could not check which effort levels the models of provider '${readString(raw.data, 'provider')}' offer${reason ? `: ${reason}` : ''}. The run started.`
   );
 }
 

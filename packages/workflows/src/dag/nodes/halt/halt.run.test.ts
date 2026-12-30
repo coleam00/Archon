@@ -7,7 +7,6 @@
  */
 import { makeDeps, makePlatform } from '../../../child-runs/test-utils';
 import { InMemoryStore } from '../../../child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,7 +39,6 @@ async function runEnds(nodes: string, store: InMemoryStore, platform = makePlatf
     `name: ends\ndescription: a run that ends early\nnodes:\n${nodes}`
   );
   const { workflows, errors } = await discoverWorkflows(cwd, {
-    providers: providerRegistry,
     loadDefaults: false,
   });
   const ends = workflows.find(found => found.workflow.name === 'ends')?.workflow;

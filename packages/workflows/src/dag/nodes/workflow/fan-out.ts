@@ -2,7 +2,6 @@ import { isWorkflowExecutionInterruption } from '../../../execution-interruption
 import { reportedChildUsage, unreportedChildUsage } from '../../child-usage';
 import { randomUUID } from 'node:crypto';
 import { runOrStagePause, pauseWaitRespectingExternalTransition } from '../../pause';
-import { nodeInvocationKey } from '../../../node-record-reader';
 import { finishNodeExecution } from '../../../node-execution';
 import {
   serializeNodeStateRecord,
@@ -25,7 +24,6 @@ import type {
   FanOutConfig,
   WorkflowRun,
 } from '../../../schemas';
-import type { FanOutCancelReason } from '../../../store';
 import {
   TerminalStatusWriteError,
   requireTerminalStatusWrite,
@@ -39,14 +37,16 @@ import { type ChildWorkflowOutcome, type RunChildWorkflowFn } from '../../child-
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { type RunLayersContext } from '../../run-context';
 import {
+  readFanOutPass,
   resolveFanOutItems,
   resolveFanOutStaticInputs,
+  suspendedFanOut,
   unfinishedFanOutNotice,
 } from '../fan-out-shared';
 import {
   classifyExistingChildren,
   fanOutItemInput,
-  findAmbiguousChild,
+  fanOutLiveOrphanMessage,
   findFanOutChildRuns,
   hashFanOutItem,
   indexExistingChildren,
@@ -54,6 +54,7 @@ import {
   unclaimedIndices,
   type FanOutChildState,
 } from './fan-out-children';
+import { settleInterruptedChildren } from './interrupted-child';
 import { joinAllSuccess, joinFanOutOutcomes } from './fan-out-join';
 import { buildFanOutOutcome } from './fan-out-outcome';
 
@@ -65,7 +66,8 @@ import { buildFanOutOutcome } from './fan-out-outcome';
  * The window bounds UNFINISHED children, not only executing ones: a child that pauses
  * keeps its slot (#4044 D2), because it may hold half-done edits in a shared checkout,
  * and `max_parallel: 1` promises the children run one at a time. Items past a full
- * window get no run row until a held child finishes and the parent continues.
+ * window get no run row until a held child finishes and the parent continues. An operator's
+ * pause request closes the window: the running children finish and no further item starts.
  */
 async function driveChildWindow(
   itemCount: number,
@@ -73,19 +75,17 @@ async function driveChildWindow(
   state: FanOutChildState,
   spawn: (index: number) => Promise<ChildWorkflowOutcome>,
   findChildren: () => Promise<WorkflowRun[]>,
-  parentRunId: string
+  { workflowRun: { id: parentRunId }, operatorPause }: RunLayersContext
 ): Promise<{ lookupError: unknown } | undefined> {
   for (
     let waiting = unclaimedIndices(itemCount, state);
-    waiting.length > 0 && state.heldByIndex.size < maxParallel;
+    waiting.length > 0 && state.heldByIndex.size < maxParallel && !operatorPause?.reached;
     waiting = unclaimedIndices(itemCount, state)
   ) {
-    const settled = await mapWithHeldSlots(
-      waiting,
-      maxParallel - state.heldByIndex.size,
-      spawn,
-      outcome => outcome.status === 'paused'
-    );
+    const settled = await mapWithHeldSlots(waiting, maxParallel - state.heldByIndex.size, spawn, {
+      holdsSlot: outcome => outcome.status === 'paused',
+      stop: async () => operatorPause?.stopsHere(),
+    });
     const claimed = settled.flatMap((result, k) =>
       result === undefined ? [] : [{ index: waiting[k], result }]
     );
@@ -129,7 +129,8 @@ async function suspendOnHeldChildren(
   notify: (text: string) => Promise<void>
 ): Promise<NodeExecutionResult> {
   const held = [...state.heldByIndex.entries()].sort(([a], [b]) => a - b);
-  const unspawnedItems = unclaimedIndices(itemCount, state).length;
+  const itemsLeft = unclaimedIndices(itemCount, state);
+  const unspawnedItems = itemsLeft.length;
   const wait: WorkflowChildrenWaitContext = {
     owner: 'node',
     nodeId: stepName,
@@ -147,11 +148,7 @@ async function suspendOnHeldChildren(
     // A held sub-run may still be marked running; it is never ended on a guess.
     `One still running whose process stopped continues with \`${spellRunCommand(ctx.platform, 'resume', '<sub-run-id>')}\`. ` +
     'This run continues by itself when they finish.';
-  const suspended = finishNodeExecution(
-    execution,
-    { status: 'suspended', point: 'fan_out' },
-    { output: { text: '' }, diagnostics: { fanOut: true } }
-  );
+  const suspended = suspendedFanOut(execution, itemsLeft);
   return runOrStagePause(
     ctx,
     async () => {
@@ -183,17 +180,19 @@ async function suspendOnHeldChildren(
  *   - resolve `fan_out.items` → a JSON array (fail closed on non-array/malformed);
  *   - re-inspect existing children (findChildRuns by parent_node_id) by child_index, so
  *     re-entry skips completed instances. A recovery (resuming a failed node) re-drives
- *     failed and fan-out-cancelled children; a continuation (re-entry after this node
- *     paused on its children) threads every settled child as it is;
+ *     failed and fan-out-cancelled children; a continuation (`readFanOutPass`) threads
+ *     every settled child as it is, except one the suspended pass had still to run;
  *   - spawn/re-drive the unsettled indices through a `max_parallel` window in which a
  *     paused child keeps its slot (mapWithHeldSlots);
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
  *     child is unfinished, the parent pauses on a `children` wait listing them, and
- *     re-enters here when they finish. A `running`/`pending` child found on a recovery is
- *     ambiguous → the node fails WITHOUT auto-cancel (AGENTS.md "Do not guess lifecycle
- *     ownership"), surfacing a staleness-keyed wait/abandon action;
- *   - EVERY index is spawned and every child runs to its own terminal state — no child's
- *     outcome ends another's — and only then does the join reduce: `all_success` (any
+ *     re-enters here when they finish. On a recovery, a child whose process is gone or
+ *     that never started is re-driven like a failed one (`settleInterruptedChild`); one a
+ *     process may still run is held;
+ *   - an operator's pause request with items left suspends the node once the running
+ *     children end; the resume continues with the next item;
+ *   - otherwise EVERY index is spawned and every child runs to its own terminal state — no
+ *     child's outcome ends another's — and only then does the join reduce: `all_success` (any
  *     failed/cancelled child fails the node) / `all_done` (aggregate all terminal if a
  *     child run exists; failed/cancelled entries represented);
  *   - aggregate `$<id>.output` = JSON array in item order; cost/tokens = Σ children.
@@ -272,7 +271,7 @@ export async function executeFanOutWorkflowNode(
   };
 
   // Notify the platform immediately of a fan-out failure or pause (S3). Every early-failure
-  // branch uses this — items resolution, the child-lookup errors, the ambiguous-child
+  // branch uses this — items resolution, the child-lookup errors, the live-orphan
   // check and the join — so a fan-out failure never reaches the user through the
   // end-of-run digest alone.
   const notify = async (text: string): Promise<void> => {
@@ -291,20 +290,23 @@ export async function executeFanOutWorkflowNode(
     return failResult(msg, 'unknown');
   };
 
-  // Cancel a child the fan-out path OWNS, stamping WHY (C2/I4) so the cancel is
-  // attributable AND — unlike a user's out-of-band cancel — recoverable on resume.
-  let childCancellationFailure: TerminalStatusWriteError | undefined;
-  const cancelChild = async (childId: string, reason: FanOutCancelReason): Promise<void> => {
-    if (!childId) return;
-    try {
-      await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, reason), {
-        workflowRunId: childId,
-        site: 'dag.fan_out_cancel',
-      });
-    } catch (error) {
-      if (error instanceof TerminalStatusWriteError) childCancellationFailure = error;
-      throw error;
-    }
+  // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
+  // cancel is attributable AND, unlike a user's out-of-band cancel, recoverable on resume.
+  const endOrphan = async (childId: string): Promise<void> => {
+    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, 'fan_out_orphan'), {
+      workflowRunId: childId,
+      site: 'dag.fan_out_cancel',
+    });
+  };
+
+  // A child a process may still execute is not this node's to end: fail, naming it.
+  const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
+    await notify(
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+        `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
+        `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
+    );
+    return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
@@ -320,52 +322,39 @@ export async function executeFanOutWorkflowNode(
     return writeCompleted('[]', undefined, undefined, []);
   }
 
-  // 3. Re-entry: index this node's existing children by child_index.
-  let existingByIndex: Map<number, WorkflowRun>;
+  // 3. Re-entry: index this node's existing children by child_index. A RECOVERY, unlike a
+  //    CONTINUATION (`readFanOutPass`), records the children a crash interrupted as failed.
+  const pass = readFanOutPass(ctx, stepName);
+  let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
-    existingByIndex = await indexExistingChildren(
+    indexed = await indexExistingChildren(
       deps.store,
       parentRun.id,
       node,
       stepName,
       items,
-      childId => cancelChild(childId, 'fan_out_orphan')
+      endOrphan
     );
+    if (!pass.continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
     // store error was the single fan-out failure that reached the user only via the
     // end-of-run digest.
     return failChildLookup(err);
   }
+  const { existingByIndex, liveOrphan } = indexed;
+  if (liveOrphan !== undefined)
+    return failOnChild(liveOrphan, fanOutLiveOrphanMessage(node, liveOrphan));
 
-  // 4. Classify the existing children (#4044 D3). The node's own latest lifecycle record
-  //    tells a CONTINUATION — this node paused on its children, and one of them finished —
-  //    from a RECOVERY: an operator resuming a failed node, a crash, or a first run.
-  //    A continuation threads every settled child as it is, so a sibling that failed in
-  //    the first pass gets no free re-drive because another child paused. A recovery
-  //    re-drives failed and fan-out-cancelled children, as resume-through-parent always did.
-  //    A paused child is HELD in either mode: it keeps waiting for its own answer and keeps
-  //    its `max_parallel` slot. A `running`/`pending` child is held in a continuation (the
-  //    continuation host may be driving it after an answer), but is ambiguous in a
-  //    recovery — a crash-orphan or a live run in another process. Per AGENTS.md "Do not
-  //    guess lifecycle ownership" the node then fails WITHOUT cancelling it.
-  const prior = ctx.unfinishedInvocations?.get(
-    nodeInvocationKey(stepName, ctx.loopGroupPath)
-  )?.lifecycle;
-  const continuing = prior?.status === 'suspended' && prior.point === 'fan_out';
-  const ambiguous = continuing
-    ? undefined
-    : findAmbiguousChild(existingByIndex, parentRun.id, node);
-  if (ambiguous !== undefined) {
-    await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${ambiguous.message} ` +
-        `Abandon: \`${spellRunCommand(platform, 'abandon', ambiguous.child.id)}\``
-    );
-    return failResult(ambiguous.message, 'unknown', undefined, undefined, {
-      blockedOnChildRunId: ambiguous.child.id,
-    });
-  }
-  const state = classifyExistingChildren(existingByIndex, continuing);
+  // 4. Classify the existing children (#4044 D3). A continuation threads every child the
+  //    suspended pass settled as it is, so one that failed in it gets no free re-drive
+  //    because of a pause. A recovery re-drives failed and fan-out-cancelled children, as
+  //    resume-through-parent always did, the interrupted ones step 3 recorded as failed
+  //    included; a continuation goes on with those a paused recovery left. A paused child is
+  //    HELD in either mode: it keeps waiting for its own answer and keeps its `max_parallel`
+  //    slot. So does a `running`/`pending` child in a continuation, whose host may be driving
+  //    it after an answer, and in a recovery one whose process may still be alive.
+  const state = classifyExistingChildren(existingByIndex, pass);
 
   if (ctx.priorCompletedNodes !== undefined && existingByIndex.size === 0) {
     await notify(
@@ -386,6 +375,7 @@ export async function executeFanOutWorkflowNode(
   //    `max_parallel` bounds concurrency, not total spend — a wide fan-out whose first
   //    child fails still runs every remaining child. The workflow `budget:` does not cover
   //    fan-out yet; a budgeted workflow rejects it at load (#2815).
+  let childCancellationFailure: TerminalStatusWriteError | undefined;
   const spawn = async (i: number): Promise<ChildWorkflowOutcome> => {
     // A rolled-back cancellation has not released the child's checkout.
     // Let claimed siblings settle, but do not start another child against that lock.
@@ -436,11 +426,23 @@ export async function executeFanOutWorkflowNode(
     state,
     spawn,
     () => findFanOutChildRuns(deps.store, parentRun.id, stepName),
-    parentRun.id
+    ctx
   );
   if (windowFailure !== undefined) return failChildLookup(windowFailure.lookupError);
 
-  // 6. Some children are unfinished: pause the parent on them.
+  // 6. An operator paused the run with items left. Asked here too, because held children can
+  //    fill the window without anyone claiming. This comes before the children wait: under
+  //    that wait a child's answer would continue the parent and start the next item, which is
+  //    the operator's to do.
+  const itemsLeft = unclaimedIndices(items.length, state);
+  if (itemsLeft.length > 0 && (await ctx.operatorPause?.stopsHere())) {
+    return recordNodeState(
+      { store: deps.store, logDir: ctx.logDir },
+      suspendedFanOut(execution, itemsLeft)
+    );
+  }
+
+  // 7. Some children are unfinished: pause the parent on them.
   if (state.heldByIndex.size > 0) {
     return suspendOnHeldChildren(node, ctx, execution, stepName, state, items.length, notify);
   }

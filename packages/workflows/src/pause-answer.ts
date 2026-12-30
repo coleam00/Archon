@@ -3,13 +3,20 @@
  * for an attention wait (run detail, notices, the attention list, the chat
  * prompt, the item tracker, chat plugins). Every pause is answered by its ref,
  * `<runId>:<occurrence>` of the run that holds it (a sub-run's or fan-out child's own id),
- * with exactly the choices the pause accepts. A surface adds headings and markup; it never
- * builds an answer command or a choice list itself.
+ * with exactly the choices the pause accepts, and its full question and every choice are
+ * listed by `workflow attention <runId>` of that run. A question with a deadline also says when
+ * its run goes on without an answer. A surface adds headings and markup; it
+ * never builds an answer command, a choice list or that pointer itself.
  */
+import { oneLine } from './one-line';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { RunAttentionQueueItem } from './attention-queue';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
-import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
+import {
+  EXPIRED_ATTENTION_DECISION,
+  OTHER_ATTENTION_OPTION,
+  type AttentionOption,
+} from './schemas/wait-node';
 
 /**
  * A pause that takes an answer: an attention wait with its form and options. A
@@ -17,15 +24,23 @@ import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-nod
  */
 export type AnswerablePause = Pick<
   Extract<RunAttention, { kind: 'attention' }>,
-  'kind' | 'runId' | 'occurrence' | 'ref' | 'form' | 'options' | 'other' | 'recommendation'
+  | 'kind'
+  | 'runId'
+  | 'occurrence'
+  | 'ref'
+  | 'form'
+  | 'options'
+  | 'other'
+  | 'recommendation'
+  | 'deadline'
 >;
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>
 ): AnswerablePause {
   return {
-    kind: item.kind,
+    kind: 'attention',
     runId: item.run.id,
     occurrence: item.run.occurrence,
     ref: item.ref,
@@ -33,6 +48,7 @@ export function queueItemPause(
     options: item.options,
     ...(item.other === true ? { other: true } : {}),
     ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
+    ...(item.deadline !== undefined ? { deadline: item.deadline } : {}),
   };
 }
 
@@ -45,7 +61,6 @@ export interface PauseAnswerChoice {
 }
 
 /** Text on one line, so one choice stays one line. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 const optionName = (option: { id: string; label?: string }): string =>
   option.label === undefined ? option.id : `${option.label} (${option.id})`;
@@ -110,15 +125,41 @@ export function pauseAnswerCommands(
 }
 
 /**
+ * How to answer a pause from one surface: the answer command by its ref, the command that
+ * lists the full question and every choice, and each choice with its whole command. A
+ * surface that cannot show every choice shows `command` and `see` and summarises the rest.
+ */
+export interface PauseAnswer {
+  command: string;
+  see: string;
+  choices: PauseAnswerChoice[];
+}
+
+/** How to answer `pause`, every command spelled for `surface`. */
+export function pauseAnswer(surface: WorkflowCommandSurface, pause: AnswerablePause): PauseAnswer {
+  return {
+    command: spellWorkflowCommand(surface, `answer --ref ${pause.ref}`),
+    see: spellWorkflowCommand(surface, `attention ${pause.runId}`),
+    choices: pauseAnswerCommands(surface, pause),
+  };
+}
+
+/**
  * Every way to answer `pause` as text lines, commands spelled for `surface`: what a choice
  * does on a line of its own, then its command, indented under it. A description has no
- * length bound and a surface may cut a long line, so a command never shares one.
+ * length bound and a surface may cut a long line, so a command never shares one. A question
+ * with a deadline ends with when its run goes on by itself.
  */
 export function pauseAnswerLines(
   surface: WorkflowCommandSurface,
   pause: AnswerablePause
 ): string[] {
-  return pauseAnswerCommands(surface, pause).flatMap(({ label, does, command }) =>
+  const choices = pauseAnswerCommands(surface, pause).flatMap(({ label, does, command }) =>
     does === undefined ? [`${label}: \`${command}\``] : [`${label}: ${does}`, `  \`${command}\``]
   );
+  if (pause.deadline === undefined) return choices;
+  return [
+    ...choices,
+    `If nobody answers by ${pause.deadline}, the run goes on as \`${EXPIRED_ATTENTION_DECISION}\`.`,
+  ];
 }

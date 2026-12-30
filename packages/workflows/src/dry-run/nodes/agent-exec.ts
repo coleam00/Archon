@@ -82,37 +82,30 @@ async function resolveNodeText(
         )
       : node.source.prompt
     : node.script;
-  // Node-local `with:` bindings (#2637) resolve BEFORE the stub check, exactly as
-  // the executor resolves them before execution — a binding a real run would fail
-  // on (unknown producer, skipped without if_skipped) fails the simulated node
-  // with the executor's own error, via `simulateNode`'s catch. Command bindings merge
-  // over run inputs into the `$INPUTS` bag; script bindings ride the exec env.
-  // A composed command node carries its map in the engine-private payload, having
-  // been materialized into an inline prompt at expansion (#2964).
-  const nodeWith = isExecNode(node)
-    ? await boundWith(node, ctx)
-    : node.source.kind === 'command'
-      ? node.source.with
-      : readComposedBindings(node);
-  if (isExecNode(node) && ctx.execCode && !hasAuthoredStub(node, ctx)) {
-    assertExecutableInputs(node, sourceText, nodeWith, outputs, ctx);
+  // Input values (#2637) resolve BEFORE the stub check, exactly as the executor resolves
+  // them before execution, so a value a real run would fail on (unknown producer, skipped
+  // without if_skipped) fails the simulated node with the executor's own error, via
+  // `simulateNode`'s catch.
+  if (isExecNode(node)) {
+    const nodeWith = await boundWith(node, ctx);
+    if (ctx.execCode && !hasAuthoredStub(node, ctx)) {
+      assertExecutableInputs(node, sourceText, nodeWith, outputs, ctx);
+    }
+    // The executor's whole input environment: the node's own bindings and its block's inputs.
+    inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs), ctx.inputs);
+    return resolveText(sourceText, ctx, outputs, node.runtime === 'sh' ? 'shell' : 'script');
   }
+  // Command bindings merge over run inputs into the `$INPUTS` bag. A composed command node
+  // carries its map in the engine-private payload, having been materialized into an inline
+  // prompt at expansion (#2964).
+  const nodeWith = node.source.kind === 'command' ? node.source.with : readComposedBindings(node);
   const nodeBindings =
     nodeWith !== undefined
       ? resolveNodeBindings(node.id, nodeWith, bindingShellContext(ctx, outputs), ctx.inputs)
       : undefined;
   const commandInputs =
-    isAgentNode(node) && nodeBindings !== undefined
-      ? { ...(ctx.inputs ?? {}), ...nodeBindings }
-      : undefined;
-  return resolveText(
-    sourceText,
-    ctx,
-    outputs,
-    isExecNode(node) ? (node.runtime === 'sh' ? 'shell' : 'script') : 'prompt',
-    '',
-    commandInputs
-  );
+    nodeBindings !== undefined ? { ...(ctx.inputs ?? {}), ...nodeBindings } : undefined;
+  return resolveText(sourceText, ctx, outputs, 'prompt', '', commandInputs);
 }
 
 function assertExecutableInputs(
@@ -179,6 +172,11 @@ async function executeLocally(
     return;
   }
   outputs.set(node.id, { state: 'completed', ...executed });
+  // The value a real run records for the node. Not `??`: a structured `null` is a value.
+  ctx.computed.set(
+    node.id,
+    executed.structuredOutput !== undefined ? executed.structuredOutput : executed.output
+  );
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),

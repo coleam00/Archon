@@ -18,16 +18,23 @@ const pausedRun = {
   /** The ref the `answer` run action decides the pause by. */
   ref: id,
   /**
-   * How to answer the pause outside chat, one CLI command line each: its ref and every
-   * choice it accepts. Display only; a host before this field sends none.
+   * How to answer the pause from the CLI: the answer command by its ref, the command that
+   * lists the full question and every choice, and each choice it accepts with its whole
+   * command. Display only; a host before this field sends none.
    */
-  answerLines: z.array(z.string()).optional(),
+  cliAnswer: z
+    .object({
+      command: id,
+      see: id,
+      choices: z.array(z.object({ label: z.string(), does: z.string().optional(), command: id })),
+    })
+    .optional(),
 };
 
 /**
  * A run that needs attention, or the close of one a route was told about. `attention` is
  * answered with the `answer` run action by `ref`, with what its form accepts;
- * `answerLines` says how to answer it from the CLI. `stalled` is a
+ * `cliAnswer` says how to answer it from the CLI. `stalled` is a
  * run still running whose open tool calls report no progress. It takes no answer, gets no
  * follow-up, and is sent only to a plugin that declares `stallNotices`.
  */

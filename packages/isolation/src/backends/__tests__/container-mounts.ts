@@ -2,11 +2,20 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { join } from 'path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { getArchonHome, getRunScratchDir } from '@archon/paths';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
 import * as containerModule from '../container';
 import { ContainerBackend } from '../container';
+import { IsolationFailure } from '../../errors';
 import type { DockerExecResult } from '../../container/docker-exec';
-import { CONFIG, FOLDER, fakeDocker, fakeStore } from './container-fixtures';
+import {
+  CONFIG,
+  FOLDER,
+  fakeDocker,
+  fakeStore,
+  isOwnerProbe,
+  landProbe,
+  ownUid,
+} from './container-fixtures';
 
 export function registerSourceMountTests() {
   describe('ContainerBackend source mount', () => {
@@ -146,7 +155,6 @@ export function registerArtifactsMountTests() {
     const RUN_ROOT = join(getArchonHome(), 'workspaces', '_folder', 'ops-client');
     const ARTIFACTS_MOUNT = join(RUN_ROOT, 'artifacts', 'runs', 'run-1');
     const SOURCE_MOUNT = join(RUN_ROOT, 'workflow-source', 'runs', 'run-1');
-    const HOST = { uid: 1000, gid: 1000 };
     let identitySpy: ReturnType<typeof spyOn> | undefined;
     afterEach(() => {
       identitySpy?.mockRestore();
@@ -156,6 +164,12 @@ export function registerArtifactsMountTests() {
     function hostIs(identity: { uid: number; gid: number } | undefined): void {
       identitySpy = spyOn(containerModule, 'currentHostIdentity').mockReturnValue(identity);
     }
+    /** A rootful daemon: the probe's write lands as someone other than the host user. */
+    const rootful = async () => hostIs({ uid: (await ownUid()) + 1, gid: 1000 });
+    /** Desktop, rootless or a root-run Archon: the probe's write lands as the host user. */
+    const writesAsHost = async () => hostIs({ uid: await ownUid(), gid: 1000 });
+    const chowns = (docker: ReturnType<typeof fakeDocker>) =>
+      docker.calls.filter(c => c[0] === 'exec' && c.includes('chown'));
 
     function readyDocker(
       extra?: (args: string[]) => DockerExecResult | undefined
@@ -166,6 +180,7 @@ export function registerArtifactsMountTests() {
         if (args[0] === 'version') return { stdout: '28', stderr: '' };
         if (args[0] === 'image') return { stdout: '[]', stderr: '' };
         if (args[0] === 'volume') return { stdout: '', stderr: '' };
+        if (landProbe(args)) return { stdout: '', stderr: '' };
         if (args[0] === 'run') return { stdout: 'abc123containerid\n', stderr: '' };
         if (args[0] === 'exec') return { stdout: '', stderr: '' };
         return { stdout: '', stderr: '' };
@@ -241,13 +256,13 @@ export function registerArtifactsMountTests() {
       expect(docker.calls.some(c => c[0] === 'volume' && c[1] === 'create')).toBe(false);
     });
 
-    test('hands artifacts back to the host user before suspending', async () => {
+    test('on a rootful daemon, hands artifacts back to the host user before suspending', async () => {
       // In-container work runs as root. On a rootful Linux daemon that leaves root-owned
       // files under ~/.archon the operator cannot remove; the hand-back runs while the
       // container can still execute it, i.e. before `docker stop`.
       const store = fakeStore();
       const docker = readyDocker();
-      hostIs(HOST);
+      await rootful();
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const prepared = await backend.prepare({ codebase: FOLDER, artifactsMount: ARTIFACTS_MOUNT });
 
@@ -261,13 +276,13 @@ export function registerArtifactsMountTests() {
         expect.any(String),
         'chown',
         '-R',
-        '1000:1000',
+        `${String((await ownUid()) + 1)}:1000`,
         ARTIFACTS_MOUNT,
       ]);
       expect(chown).toBeLessThan(stop);
     });
 
-    test('hands artifacts back before destroying, without gating on container state', async () => {
+    test('on a rootful daemon, hands artifacts back before destroying, without gating on container state', async () => {
       // A pre-check that cannot read the state (`inspect` fails on a flaky daemon) must not
       // skip the hand-back silently; the helper reports a stopped container itself.
       const store = fakeStore();
@@ -275,7 +290,7 @@ export function registerArtifactsMountTests() {
         if (args[0] === 'inspect') throw new Error('Error response from daemon: timeout');
         return undefined;
       });
-      hostIs(HOST);
+      await rootful();
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const prepared = await backend.prepare({ codebase: FOLDER, artifactsMount: ARTIFACTS_MOUNT });
 
@@ -315,17 +330,63 @@ export function registerArtifactsMountTests() {
       }
     });
 
-    test('skips the hand-back when the host user is root', async () => {
+    // Docker Desktop, rootless (#7637) and a root-run Archon: container root's writes
+    // already land as the host user, and a chown would give them to a subordinate uid.
+    test.each(['suspend', 'destroy'] as const)(
+      'runs no chown on %s when the daemon writes as the host user',
+      async teardown => {
+        const store = fakeStore();
+        const docker = readyDocker();
+        await writesAsHost();
+        const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+        const prepared = await backend.prepare({
+          codebase: FOLDER,
+          artifactsMount: ARTIFACTS_MOUNT,
+        });
+
+        await backend[teardown](prepared.envId!);
+
+        expect(docker.calls.filter(isOwnerProbe)).toHaveLength(1);
+        expect(chowns(docker)).toEqual([]);
+      }
+    );
+
+    test('asks nothing and chowns nothing where the host has no uids', async () => {
       const store = fakeStore();
       const docker = readyDocker();
-      hostIs({ uid: 0, gid: 0 });
+      hostIs(undefined);
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const prepared = await backend.prepare({ codebase: FOLDER, artifactsMount: ARTIFACTS_MOUNT });
 
       await backend.suspend(prepared.envId!);
 
-      expect(docker.calls.some(c => c[0] === 'exec' && c.includes('chown'))).toBe(false);
+      expect(docker.calls.filter(isOwnerProbe)).toEqual([]);
+      expect(chowns(docker)).toEqual([]);
+    });
+
+    test('a failed ownership probe skips the hand-back rather than guessing', async () => {
+      const store = fakeStore();
+      const docker = readyDocker(args => {
+        if (isOwnerProbe(args)) {
+          throw new IsolationFailure('unclassified', 'docker run failed', new Error('boom'));
+        }
+        return undefined;
+      });
+      await rootful();
+      const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+      const prepared = await backend.prepare({ codebase: FOLDER, artifactsMount: ARTIFACTS_MOUNT });
+
+      const capture = captureLogLines();
+      try {
+        await expect(backend.suspend(prepared.envId!)).resolves.toBeUndefined();
+        expect(
+          capture.lines.some(l => l.msg === 'isolation.container_artifacts_owner_probe_failed')
+        ).toBe(true);
+      } finally {
+        capture.restore();
+      }
       expect(docker.calls.some(c => c[0] === 'stop')).toBe(true);
+      expect(chowns(docker)).toEqual([]);
     });
 
     test('recreating a container from a row without an artifacts mount keeps the source bind only', async () => {
@@ -368,7 +429,7 @@ export function registerArtifactsMountTests() {
         }
         return undefined;
       });
-      hostIs(HOST);
+      await rootful();
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const prepared = await backend.prepare({ codebase: FOLDER, artifactsMount: ARTIFACTS_MOUNT });
 

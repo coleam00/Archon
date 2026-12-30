@@ -5,6 +5,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
   resolveInstallKind,
@@ -13,7 +14,9 @@ import {
 import { stableExecutable } from '../utils/cli-program-arguments';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
+import { releaseLookup } from './update-pages';
 import { renderResult } from './update-report';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** The checkout this CLI runs from: the repository root above `packages/cli`. */
 export function runningCheckout(): string {
@@ -52,7 +55,7 @@ export async function updateCommand(
   json: boolean,
   flags: UpdateFlags,
   entry: UpdateEntry
-): Promise<number> {
+): Promise<PlainExit> {
   const result = await updateInstall(flags, entry);
   await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
   return result.ok ? 0 : 1;
@@ -77,7 +80,8 @@ export function updateEntry(
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): UpdateEntry {
   const installKind = resolveInstallKind(running);
-  if (installKind === 'docker') return { installKind };
+  if (installKind === 'docker')
+    return { installKind, version: running.version, lookup: releaseLookup };
   if (installKind === 'homebrew') {
     const executable = stableExecutable(running.execPath);
     // The brew of the prefix this keg sits under, so a launchd job and a shell find the same.
@@ -105,17 +109,17 @@ export function updateEntry(
     installKind,
     checkout,
     invokedFrom: running.cwd,
-    connect: () => connect([running.execPath, join(checkout, 'packages', 'cli', 'src', 'cli.ts')]),
+    connect: () => connect(archonCliInvocation()),
   };
 }
 
-/** `archon update` from its command line. Docker is refused before anything is read. */
+/** `archon update` from its command line. Docker is refused without opening the install. */
 export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,
   running: RunningArchon,
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
-): Promise<number> {
+): Promise<PlainExit> {
   const flags = parseUpdateFlags(values, archonHome);
   return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }

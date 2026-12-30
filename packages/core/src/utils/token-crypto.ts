@@ -115,7 +115,7 @@ export function readOrCreateLocalKey(keyPath: string): Buffer {
  *   2. ~/.archon/credential-key file (reads an existing local key)
  *   3. Auto-generate and persist to ~/.archon/credential-key (0600) on first use
  *
- * This makes the per-user credential vault available by default on every install
+ * This makes stored credentials available by default on every install
  * while keeping the explicit env var authoritative where operators set one.
  * Throws when TOKEN_ENCRYPTION_KEY is set but malformed, or when the local key
  * file exists but contains malformed content.

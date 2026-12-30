@@ -21,7 +21,7 @@ description: |
 
   Pass condition: run status `completed` and node `verify` printing three PASS lines.
 
-  Usage: archon workflow run e2e-contract-fanout ""
+  Usage: archon workflow run --workflow e2e-contract-fanout --project <project> --message ""
 mutates_checkout: false
 
 returns: plan

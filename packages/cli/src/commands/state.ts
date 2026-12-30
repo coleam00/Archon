@@ -5,9 +5,13 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { registerRepository } from '@archon/core/handlers/clone';
+import type { CliCommandHost } from '../utils/command-host';
+import { projectRefOf } from '@archon/core/operations/attention-queue';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
+import {
+  ambiguousProjectNameMessage,
+  unknownProjectMessage,
+} from '@archon/core/services/project-reference';
 import {
   stateDocumentNameSchema,
   stateNamePrefixSchema,
@@ -27,9 +31,12 @@ import {
   type StateScope,
   type StateWriter,
 } from '@archon/workflows/state-document-store';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export class StateProjectResolutionError extends Error {}
 export class StateStoreMismatchError extends Error {}
@@ -40,7 +47,7 @@ export interface StateCommandOptions {
   ifRevision?: string;
   limit?: string;
   prefix?: string;
-  /** Workspace-relative project key (`owner/repo`); outside a run only. */
+  /** A project's id, name or key (`owner/repo`); outside a run only. */
   project?: string;
   install?: boolean;
   raw?: boolean;
@@ -54,12 +61,17 @@ export interface StateCommandOptions {
 }
 
 // Scripts branch on these, never on message text.
-const EXIT = { usage: 1, noneClaimed: 2, conflict: 3, invalid: 4, storeMismatch: 5 } as const;
-const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as const;
+const EXIT = COMMAND_EXITS.state;
+const commands = OWN_DOCUMENT_SUBCOMMANDS.state;
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
 
-type StateHost = Pick<WorkflowHost, 'deps' | 'records'>;
+type StateHost = Pick<CliCommandHost, 'deps' | 'records' | 'writers'>;
+/** The state documents as `archon state` uses them: the store's reads and the named writes. */
+type StateDocuments = Omit<
+  IStateDocumentStore,
+  'pruneStateRevisions' | 'countPrunableStateRevisions'
+>;
 type StateCommand = (typeof commands)[number];
 type StateInput = z.infer<typeof stateWriteScopeSchema>;
 type StateWriteInput = StateInput & { lease?: StateLeaseChange | undefined };
@@ -103,7 +115,7 @@ function parseStateArguments(
   options: StateCommandOptions
 ) {
   const command = commands.find(candidate => candidate === subcommand);
-  if (!command) throw new Error(`Expected state ${commands.join('|')}`);
+  if (!command) throw new Error(wordRefusal(['state'], subcommand));
   const named = !unnamed.includes(command);
   if (args.length !== (named ? 1 : 0))
     throw new Error(
@@ -161,12 +173,33 @@ async function resolveOperatorProjectKey(
   const cwd = await canonicalPath(options.cwd);
   let { codebase, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
   if (repoRoot && !codebase) {
-    const registered = await registerRepository(host.records.codebases, repoRoot);
+    const registered = await host.writers.registerRepository(repoRoot);
     codebase = await host.records.codebases.getCodebase(registered.codebaseId);
     if (!codebase)
       throw new StateProjectResolutionError('Registered project is missing from the store');
   }
   return projectKeyForCodebase(codebase, repoRoot ?? cwd);
+}
+
+/**
+ * The project key `--project` addresses: the registered project it names, resolved as every
+ * other `--project` is, or the text itself as a key. A removed project's documents and an
+ * unregistered directory's (`@cwd/...`) have no registration to resolve.
+ */
+async function resolveNamedProjectKey(host: StateHost, spec: string): Promise<string> {
+  const lookup = await projectRefOf(host.records.codebases, spec);
+  switch (lookup.kind) {
+    case 'found':
+      return lookup.project.key;
+    case 'ambiguous':
+      throw new StateProjectResolutionError(ambiguousProjectNameMessage(spec, lookup.candidates));
+    case 'not_found': {
+      // Documents of a removed or never registered project stay reachable by its key.
+      const key = stateProjectKeySchema.safeParse(spec);
+      if (key.success) return key.data;
+      throw new StateProjectResolutionError(unknownProjectMessage(spec, { byKey: true }));
+    }
+  }
 }
 
 async function resolveStateContext(
@@ -187,7 +220,8 @@ async function resolveStateContext(
     ));
   } else {
     if (env.ARCHON_NODE_EXECUTION) throw new Error('ARCHON_NODE_EXECUTION requires WORKFLOW_ID');
-    if (options.project !== undefined) projectKey = stateProjectKeySchema.parse(options.project);
+    if (options.project !== undefined)
+      projectKey = await resolveNamedProjectKey(host, options.project);
     else if (!options.install) projectKey = await resolveOperatorProjectKey(host, options);
     writer = { kind: 'surface', via: 'cli' };
   }
@@ -197,18 +231,33 @@ async function resolveStateContext(
   return { scope, writer };
 }
 
-async function getStateDocument(store: IStateDocumentStore, scope: StateScope, name: string) {
-  const row = await store.getStateDocument(scope, name);
-  if (row) return { scope, name, revision: row.revision, value: row.value, lease: row.lease };
+function stateDocuments({ deps: { store }, writers }: StateHost): StateDocuments {
+  return {
+    getStateDocument: (scope, name) => store.getStateDocument(scope, name),
+    getStateDocuments: (scope, options) => store.getStateDocuments(scope, options),
+    listStateDocuments: (scope, options) => store.listStateDocuments(scope, options),
+    listStateRevisions: (scope, name, options) => store.listStateRevisions(scope, name, options),
+    putStateDocument: writers.putStateDocument,
+    patchStateDocument: writers.patchStateDocument,
+    deleteStateDocument: writers.deleteStateDocument,
+    claimStateDocument: writers.claimStateDocument,
+  };
+}
+
+async function getStateDocument(store: StateDocuments, scope: StateScope, name: string) {
+  // One read: between two, another run could create or delete the document, and the answer
+  // would pair one moment's value with another's revision.
+  const [latest] = await store.listStateRevisions(scope, name, { limit: 1 });
+  if (!latest) return { scope, name, revision: 0, value: null, lease: null };
+  const { revision, value, lease } = latest;
   // A deleted document's tombstone is the revision a recreating put must name.
-  const [tombstone] = await store.listStateRevisions(scope, name, { limit: 1 });
-  return tombstone
-    ? { scope, name, revision: tombstone.revision, value: null, lease: null, deleted: true }
-    : { scope, name, revision: 0, value: null, lease: null };
+  return value === null
+    ? { scope, name, revision, value, lease: null, deleted: true }
+    : { scope, name, revision, value, lease };
 }
 
 async function putStateDocument(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateWriteInput,
   ifRevision: number | undefined,
   raw: boolean | undefined,
@@ -223,7 +272,7 @@ async function putStateDocument(
 }
 
 async function patchStateDocument(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateWriteInput,
   ifRevision: number | undefined,
   readInput: () => Promise<string>
@@ -255,7 +304,7 @@ async function patchStateDocument(
 }
 
 async function claimStateDocuments(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   { scope, writer }: StateInput,
   readInput: () => Promise<string>
 ) {
@@ -270,7 +319,7 @@ async function claimStateDocuments(
 }
 
 async function executeStateCommand(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateInput,
   parsed: ReturnType<typeof parseStateArguments>,
   options: StateCommandOptions,
@@ -345,20 +394,20 @@ function refuseRunOnlyFlags(
 }
 
 /** Nothing claimable is an answer, not a failure; it has its own exit code. */
-function stateResultCode(result: object): number {
-  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed : 0;
+function stateResultCode(result: object): CommandExit<'state'> {
+  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed.code : 0;
 }
 
-function stateErrorCode(error: unknown): number {
-  if (stateRefusalReason(error) !== undefined) return EXIT.conflict;
+function stateErrorCode(error: unknown): CommandExit<'state'> {
+  if (stateRefusalReason(error) !== undefined) return EXIT.conflict.code;
   if (
     error instanceof StateDocumentTooLargeError ||
     error instanceof StatePatchError ||
     error instanceof StateValueNotTextError
   )
-    return EXIT.invalid;
-  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch;
-  return EXIT.usage;
+    return EXIT.invalid.code;
+  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch.code;
+  return 1;
 }
 
 function stateErrorMessage(error: unknown): string {
@@ -379,10 +428,10 @@ export async function stateCommand(
     writeRaw?: (text: string) => Promise<void>;
     storeKind?: string;
   } = {}
-): Promise<number> {
+): Promise<CommandExit<'state'>> {
   const env = dependencies.env ?? process.env;
   const write = dependencies.write ?? writeJsonLine;
-  const store = host.deps.store;
+  const store = stateDocuments(host);
   const readInput = dependencies.readInput ?? readStdin;
   const writeRaw =
     dependencies.writeRaw ??

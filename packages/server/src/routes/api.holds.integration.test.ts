@@ -15,7 +15,7 @@ import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { findOrCreateUserByPlatformIdentity, setUserRole } from '@archon/core/db/users';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
+import { asProxyUser } from '../test-support/proxy-identity';
 import { WebAdapter } from '../adapters/web';
 import { MessagePersistence } from '../adapters/web/persistence';
 import { SSETransport } from '../adapters/web/transport';
@@ -51,7 +51,7 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-function post(path: string, body: unknown, headers: Record<string, string> = {}) {
+async function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   return app.request(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
@@ -97,15 +97,15 @@ test('a body that is not JSON is refused before a scope is chosen, and writes no
   expect((await form('/api/hold/set')).status).toBe(415);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 
-  expect((await post('/api/hold/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', { install: true })).status).toBe(200);
   const installHeld = await holds();
   expect((await form('/api/hold/withdraw')).status).toBe(415);
   expect(await holds()).toEqual(installHeld);
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 });
 
 test('a JSON body is read as JSON whatever its content type spells, and its scope holds', async () => {
-  expect((await post('/api/hold/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', { install: true })).status).toBe(200);
   const install = await holds();
   const as = (contentType: string, path: string) =>
     app.request(path, {
@@ -122,45 +122,45 @@ test('a JSON body is read as JSON whatever its content type spells, and its scop
   expect(await withdrawn.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
   // The install hold was neither written over nor withdrawn.
   expect(await holds()).toEqual(install);
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 });
 
 test('a member reads the holds but may not set, allow or withdraw one', async () => {
   const member = await findOrCreateUserByPlatformIdentity('web', 'member-1', 'member-1');
   await setUserRole(member.id, 'member');
-  const asMember = { [DEFAULT_WEB_AUTH_HEADER]: 'member-1' };
   expect((await post('/api/hold/set', { project: PROJECT })).status).toBe(200);
   const before = await holds();
 
   for (const [path, body] of [
-    ['/api/hold/set', {}],
+    ['/api/hold/set', { install: true }],
     ['/api/hold/allow', { project: PROJECT, item: 'a' }],
     ['/api/hold/withdraw', { project: PROJECT }],
   ] as const) {
-    const response = await post(path, body, asMember);
+    const response = await asProxyUser('member-1', identity => post(path, body, identity));
     expect(response.status, path).toBe(403);
     expect(await response.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
   }
-  expect(await holds(asMember)).toEqual(before);
+  expect(await asProxyUser('member-1', holds)).toEqual(before);
   expect((await post('/api/hold/withdraw', { project: PROJECT })).status).toBe(200);
 });
 
 test('an admin sets and allows a hold, and withdraws one the operator set', async () => {
   const admin = await findOrCreateUserByPlatformIdentity('web', 'admin-1', 'admin-1');
   await setUserRole(admin.id, 'admin');
-  const asAdmin = { [DEFAULT_WEB_AUTH_HEADER]: 'admin-1' };
+  const postAsAdmin = (path: string, body: unknown) =>
+    asProxyUser('admin-1', identity => post(path, body, identity));
 
-  expect((await post('/api/hold/set', {}, asAdmin)).status).toBe(200);
+  expect((await postAsAdmin('/api/hold/set', { install: true })).status).toBe(200);
   expect(await holds()).toMatchObject({ holds: [{ id: 'install', setBy: admin.id }] });
-  expect((await post('/api/hold/allow', { project: PROJECT }, asAdmin)).status).toBe(200);
+  expect((await postAsAdmin('/api/hold/allow', { project: PROJECT })).status).toBe(200);
   expect(await holds()).toMatchObject({
     allows: [{ target: { scope: 'project' }, setBy: admin.id, excepts: { id: 'install' } }],
   });
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 
   // A hold has no starter: an admin withdraws the operator's as their own.
   expect((await post('/api/hold/set', { project: PROJECT })).status).toBe(200);
   expect(await holds()).toMatchObject({ holds: [{ target: { scope: 'project' }, setBy: 'api' }] });
-  expect((await post('/api/hold/withdraw', { project: PROJECT }, asAdmin)).status).toBe(200);
+  expect((await postAsAdmin('/api/hold/withdraw', { project: PROJECT })).status).toBe(200);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 });

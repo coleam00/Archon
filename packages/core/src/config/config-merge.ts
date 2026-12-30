@@ -7,6 +7,8 @@ import {
 } from '@archon/workflows/schemas/run-config';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
+import { DEFAULT_BOT_NAME } from '../utils/github-mention';
+import type { ConfigWarning } from './config-file';
 import { concurrencyConfigSchema } from './config-schema';
 import { InvalidConfigError } from './config-validation';
 import type {
@@ -115,7 +117,7 @@ export function getDefaults(): MergedConfig {
   }
 
   return {
-    botName: 'Archon',
+    botName: DEFAULT_BOT_NAME,
     assistant: providers.length === 1 ? providers[0].id : undefined,
     assistants: registeredAssistants,
     streaming,
@@ -130,7 +132,6 @@ export function getDefaults(): MergedConfig {
     },
     commands: {
       folder: undefined,
-      autoLoad: true,
     },
     defaults: {
       loadDefaultCommands: true,
@@ -187,6 +188,18 @@ export function applyEnvOverrides(
 }
 
 /**
+ * The install's own default assistant: `defaultAssistant` in ~/.archon/config.yaml, then
+ * DEFAULT_AI_ASSISTANT in `env`. It decides which of the two is in use, for the loader and for
+ * `archon setup`, and does not check that the provider is registered.
+ */
+export function installDefaultAssistant(
+  globalConfig: GlobalConfig | undefined,
+  env: NodeJS.ProcessEnv
+): string | undefined {
+  return globalConfig?.defaultAssistant || env.DEFAULT_AI_ASSISTANT || undefined;
+}
+
+/**
  * DEFAULT_AI_ASSISTANT is a fallback default: only applies when no config file
  * has explicitly set the assistant. An explicit save via the Web UI (or a repo
  * .archon/config.yaml) takes precedence over the env var.
@@ -197,9 +210,9 @@ function applyEnvAssistant(
   globalConfig?: GlobalConfig,
   repoConfig?: RepoConfig
 ): void {
-  const hasExplicitConfig =
-    Boolean(globalConfig?.defaultAssistant) || Boolean(repoConfig?.assistant);
-  if (!hasExplicitConfig) {
+  const envInUse =
+    !repoConfig?.assistant && installDefaultAssistant(globalConfig, process.env) === envAssistant;
+  if (envInUse) {
     if (isRegisteredProvider(envAssistant)) {
       config.assistant = envAssistant;
     } else {
@@ -215,6 +228,27 @@ function applyEnvAssistant(
       'config.env_assistant_unknown_ignored'
     );
   }
+}
+
+/**
+ * The platforms in `global.streaming` that declare no streaming setting. A platform that is
+ * not registered is left alone: its plugin may be added later, or run from `chat.plugins`,
+ * which only the server starts.
+ */
+function platformsWithoutStreaming(global: GlobalConfig): string[] {
+  const configured = global.streaming;
+  if (!configured) return [];
+  return getRegisteredPlatformPolicies()
+    .filter(policy => !policy.streaming && Object.hasOwn(configured, policy.id))
+    .map(policy => policy.id);
+}
+
+/** A warning for each `streaming` entry that `mergeGlobalConfig` leaves out. */
+export function unusedStreamingWarnings(global: GlobalConfig): ConfigWarning[] {
+  return platformsWithoutStreaming(global).map(id => ({
+    key: `streaming.${id}`,
+    kind: 'no-streaming',
+  }));
 }
 
 /**
@@ -251,6 +285,7 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
 
   if (global.streaming) {
     result.streaming = { ...result.streaming, ...global.streaming };
+    for (const id of platformsWithoutStreaming(global)) delete result.streaming[id];
   }
 
   if (global.attentionNotices) result.attentionNotices = global.attentionNotices;
@@ -321,14 +356,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
 
 /** Commands, default-loading and per-project env vars from repo config. */
 function mergeRepoProjectSettings(result: MergedConfig, repo: RepoConfig): void {
-  // Commands config
-  if (repo.commands) {
-    result.commands = {
-      ...result.commands,
-      folder: repo.commands.folder ?? result.commands.folder,
-      autoLoad: repo.commands.autoLoad ?? result.commands.autoLoad,
-    };
-  }
+  if (repo.commands?.folder !== undefined) result.commands = { folder: repo.commands.folder };
 
   // Defaults config
   if (repo.defaults) {

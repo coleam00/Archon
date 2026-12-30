@@ -1,11 +1,12 @@
 import { expect, setDefaultTimeout } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type CommandOutput, captureCommand } from './command';
-import { type CliRoute, route, routeContext, runRoute } from './cli-route';
+import { unservedCommand } from '../routes/context';
+import { type CliRoute, route, routeContext, runRoute, workflowRoute } from './cli-route';
 import { settle } from './in-process-executor';
+import { archonDbPath, readArchonDb } from './archon-db';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -22,11 +23,17 @@ setDefaultTimeout(60_000);
 
 export const HOST = 'factory-host';
 
+/** The name the fixture's project is registered under: its directory's. */
+export const PROJECT = 'project';
+
 export interface Fixture {
   root: string;
   projectRoot: string;
   archonHome: string;
-  /** Run a command in process; returns its stdout, and throws when it exits non-zero. */
+  /**
+   * Run a command in process; returns its stdout, and throws when it exits non-zero. A
+   * `workflow run` here only records its start (`--no-follow`): `settle` executes it.
+   */
   cli: (cliRoute: CliRoute, args: string[], env?: Record<string, string>) => Promise<string>;
   /** Run a command in process and return its exit code and output, whether or not it succeeded. */
   attempt: (
@@ -45,8 +52,15 @@ export interface Fixture {
    * plugin): `act` runs with the fixture's environment, and the database closes after it.
    */
   outside: (act: () => Promise<void>) => Promise<void>;
-  /** Run every start handed off so far, and the starts their ends hand off, each to exit 0. */
-  settle: () => Promise<void>;
+  /**
+   * Run every start handed off so far, and the starts their ends hand off, each to exit 0,
+   * with `env` added to the executors' environment.
+   */
+  settle: (env?: Record<string, string>) => Promise<void>;
+  /** `settle` for starts that may fail: each executor's exit code and output, unchecked. */
+  settleOutputs: (env?: Record<string, string>) => Promise<CommandOutput[]>;
+  /** Register the repository at `path` as a project, as `project add --path` does. */
+  register: (path: string) => Promise<void>;
   /** Spawn the real CLI, for a test whose subject is the process boundary. */
   spawnCli: (args: string[]) => Promise<CommandOutput>;
   rows: <T>(sql: string) => T[];
@@ -159,7 +173,7 @@ nodes:
     bash: touch held-started; while [ ! -f release ]; do sleep 0.1; done
 `;
 
-const QUICK = `name: quick
+export const QUICK = `name: quick
 description: Take a pool slot briefly.
 resource: pool
 mutates_checkout: false
@@ -199,8 +213,14 @@ export async function makeFixture(
     DEFAULT_AI_ASSISTANT: '',
     ARCHON_HOME: archonHome,
   };
+  // In process, nothing executes a start until `settle`, so following one would never end.
   const attempt = (cliRoute: CliRoute, args: string[], extra: Record<string, string> = {}) =>
-    runRoute({ ...env, ...extra }, projectRoot, cliRoute, args);
+    runRoute(
+      { ...env, ...extra },
+      projectRoot,
+      cliRoute,
+      cliRoute === route.run ? [...args, '--no-follow'] : args
+    );
   const cli = async (
     cliRoute: CliRoute,
     args: string[],
@@ -226,21 +246,19 @@ export async function makeFixture(
     ]);
     return { exitCode, stdout, stderr };
   };
-  const databasePath = join(archonHome, 'archon.db');
   const rows = <T>(sql: string): T[] => {
-    if (!existsSync(databasePath)) return [];
-    const database = new Database(databasePath, { readonly: true });
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
-      return database.query<T, []>(sql).all();
-    } finally {
-      database.close();
-    }
+    if (!existsSync(archonDbPath(archonHome))) return [];
+    return readArchonDb(archonHome, database => database.query<T, []>(sql).all());
   };
   // The first database command creates the scratch schema and the CLI's own user.
   const { runAsUserId: userId } = JSON.parse(await cli(route.trigger, ['trigger', 'whoami'])) as {
     runAsUserId: string;
   };
+  // A run starts only in a registered project. `project add` is an operation only.
+  const register = async (path: string): Promise<void> => {
+    await cli(workflowRoute(unservedCommand), ['project', 'add', '--path', path]);
+  };
+  await register(projectRoot);
   const binding = (
     bindingId: string,
     workflowName: string,
@@ -268,10 +286,12 @@ export async function makeFixture(
       const done = await captureCommand(env, act);
       expect(done.status, done.stderr).toBe(0);
     },
-    settle: async () => {
-      for (const ran of await settle(env, projectRoot))
+    settleOutputs: (extra = {}) => settle({ ...env, ...extra }, projectRoot),
+    settle: async (extra = {}) => {
+      for (const ran of await settle({ ...env, ...extra }, projectRoot))
         expect(ran.exitCode, ran.stderr || ran.stdout).toBe(0);
     },
+    register,
     spawnCli,
     rows,
     fireConfig: (name, workflowName, resource, capacity, hostId, installed = false) => {
@@ -343,10 +363,15 @@ export const RUN_ENDED = {
   },
 };
 
+/** A `workflow run` of `workflow` in the fixture's project, in place. */
+export const runOf = (workflow: string): string[] => [
+  ...['workflow', 'run', '--workflow', workflow, '--project', PROJECT, '--no-worktree'],
+];
+
 /** A workflow run on `item` with the inputs stage A and B declare. */
 export const runOn = (workflow: string, item: string, plan = 'p1', issue = 'i1'): string[] => [
-  ...['workflow', 'run', workflow, '--no-worktree', '--item', item],
-  ...['--input', `plan=${plan}`, '--input', `issue=${issue}`],
+  ...runOf(workflow),
+  ...['--item', item, '--input', `plan=${plan}`, '--input', `issue=${issue}`],
 ];
 
 // An AI stage whose only prompt is skipped, so it needs a provider to start and never calls one.
@@ -385,6 +410,7 @@ export async function noProviderFixture(track: (root: string) => string, label: 
   mkdirSync(claude.CLAUDE_CONFIG_DIR);
   const cli = (cliRoute: CliRoute, args: string[]) => fixture.cli(cliRoute, args, claude);
   const attempt = (cliRoute: CliRoute, args: string[]) => fixture.attempt(cliRoute, args, claude);
+  const settle = () => fixture.settle(claude);
   const attention = async () =>
     (
       JSON.parse(await cli(route.attention, ['workflow', 'attention', '--all', '--json'])) as {
@@ -397,5 +423,5 @@ export async function noProviderFixture(track: (root: string) => string, label: 
         }[];
       }
     ).items;
-  return { fixture, cli, attempt, attention };
+  return { fixture, cli, attempt, settle, attention };
 }

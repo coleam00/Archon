@@ -37,7 +37,6 @@ export function emptySnapshot(): DagResumeSnapshot {
     completedNodeOutputs: new Map(),
     fanOutSnapshots: new Map(),
     failedNodes: new Map(),
-    unresolvedNodeStarts: new Set<string>(),
     budget: { workUnits: 0, spendUsd: 0 },
     tokens: { input: 0, output: 0 },
     costUsd: 0,
@@ -108,7 +107,9 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       throw new Error('Unsupported state documents');
     },
     pruneStateRevisions: async () => ({ count: 0 }),
+    countPrunableStateRevisions: async () => ({ count: 0 }),
     findChildRuns: async () => [],
+    listHolds: async () => ({ holds: [], allows: [] }),
     getRunAncestry: async () => [],
     createWorkflowRun: async () => makeRun(),
     listCheckoutPaths: async () => [],

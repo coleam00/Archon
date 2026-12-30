@@ -2,9 +2,16 @@ import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { loadConfig } from '@archon/core';
 import { getAgentProvider } from '@archon/core/services/provider-admission';
 import { installEnv, listProviderModels } from '@archon/core/services/provider-models';
-import type { CredentialStatus } from '@archon/provider-contract';
-import { getProviderInfoList, getRegisteredProviders } from '@archon/providers';
-import { requireWebUser } from './api-request-auth';
+import {
+  EFFORT_LADDER,
+  offeredEffortLevels,
+  type CredentialStatus,
+} from '@archon/provider-contract';
+import {
+  getProviderCapabilities,
+  getProviderInfoList,
+  getRegisteredProviders,
+} from '@archon/providers';
 import {
   apiError,
   getLog,
@@ -12,6 +19,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { errorSchema } from './schemas/common.schemas';
 import {
   providerListResponseSchema,
@@ -37,6 +45,8 @@ const getProvidersRoute = createRoute({
 const checkCredentialRoute = createRoute({
   method: 'post',
   path: '/api/providers/{id}/credential-check',
+  // No rule of its own: it writes nothing, but can start the provider process.
+  ...whoMayUse('anyone'),
   tags: ['System'],
   summary: "Check an agent's own login on this machine",
   description:
@@ -63,18 +73,18 @@ const listModelsRoute = createRoute({
   summary: 'List the models a provider connection offers',
   description:
     "Asks the provider which models the selected scope's connection offers: `install` uses " +
-    "the provider's own login and the server env, `user` uses only the calling user's " +
-    'connected credentials. It can start the provider process. A lookup that fails answers ' +
-    '`failed` with a reason, never an empty list.',
+    "the provider's own login and the server env, `user` uses only the install's chosen " +
+    'stored credentials. It can start the provider process. The answer is kept for a few ' +
+    'minutes and shared with run start; `fresh=true` asks the provider again. A lookup that ' +
+    'fails answers `failed` with a reason, never an empty list. For a provider with reasoning ' +
+    'control, each model carries `effortLevels`: the levels it may be saved with.',
   request: { params: providerIdParamsSchema, query: providerModelsQuerySchema },
   responses: {
     200: {
       content: { 'application/json': { schema: providerModelCatalogResponseSchema } },
       description: "The provider's answer for the scope; never a credential value",
     },
-    401: jsonError('Web authentication required for the user scope'),
     404: jsonError('No registered provider has this id'),
-    503: jsonError('The web identity could not be resolved'),
   },
 });
 
@@ -92,16 +102,17 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
     if (!getRegisteredProviders().some(reg => reg.id === id)) {
       return apiError(c, 404, `Unknown provider: ${id}`);
     }
-    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
-    if (getValidatedQuery(c, providerModelsQuerySchema).scope === 'install') {
-      return c.json(await listProviderModels({ providerId: id, scope: 'install', signal }), 200);
+    const { scope, fresh } = getValidatedQuery(c, providerModelsQuerySchema);
+    const catalog = await listProviderModels({ providerId: id, scope, fresh: fresh === 'true' });
+    if (catalog.state !== 'models' || !getProviderCapabilities(id).effortControl) {
+      return c.json(catalog, 200);
     }
-    const web = await requireWebUser(c, 'Web authentication required to list your models');
-    if ('error' in web) return web.error;
-    return c.json(
-      await listProviderModels({ providerId: id, scope: 'user', userId: web.userId, signal }),
-      200
-    );
+    // The levels each model may be saved with, by the contract's rule; the web reads them.
+    const models = catalog.models.map(model => ({
+      ...model,
+      effortLevels: offeredEffortLevels(EFFORT_LADDER, model),
+    }));
+    return c.json({ ...catalog, models }, 200);
   });
 
   // POST /api/providers/:id/credential-check - the provider's own login check
@@ -112,7 +123,7 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
     }
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
     try {
-      const assistantConfig = (await loadConfig(undefined, { readOnly: true })).assistants[id];
+      const assistantConfig = (await loadConfig()).assistants[id];
       const model = assistantConfig?.model;
       const status: CredentialStatus = await getAgentProvider(id).checkCredential({
         assistantConfig,

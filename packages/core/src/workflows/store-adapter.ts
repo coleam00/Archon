@@ -1,5 +1,5 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
-import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -7,30 +7,35 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  * IWorkflowStore trait defined in @archon/workflows.
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
-import { getDatabase } from '../db/connection';
+// Through the namespace, so a test's mock of the module need not list every export.
+import * as connection from '../db/connection';
+import type { IDatabase } from '../db/adapters/types';
+import { createAttentionSequenceWatcher } from '../db/attention-sequence';
+import { nextAttentionDeadline } from '../db/attention-deadlines';
+import { holdAttentionObserver } from '../services/attention-observer';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
-import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
   type WorkflowEventCursor,
   type WorkflowEventPage,
   type IWorkflowStore,
-  type StoppedItemRunsScope,
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
 import { existsSync } from 'node:fs';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
   PreparingStart,
   RefusedStart,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
+import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
-import * as holdsDb from '../db/holds';
+import { sqlHoldStore } from '../db/hold-store';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -40,27 +45,34 @@ import * as itemRunConfigsDb from '../db/item-run-configs';
 import * as itemChangesDb from '../db/item-changes';
 import * as itemPrioritiesDb from '../db/item-priorities';
 import * as itemAsksDb from '../db/item-asks';
+import * as attentionClaimsDb from '../db/attention-claims';
 import * as itemWaitsDb from '../db/item-waits';
-import * as itemStopsDb from '../db/item-stops';
 import * as workflowDb from '../db/workflows';
 import {
   countRunEventsPastRetention,
   deleteRunEventsPastRetention,
+  listOldWorkflowRuns,
   listRunFilesRetention,
+  recordPendingRunConversation,
   retireRunFiles,
+  updateWorkflowRunMetadataIfPending,
 } from '../db/workflow-run-writes';
+import { listEndedRuns } from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt } from '../db/start-receipt-writes';
+import {
+  acceptStartReceipt,
+  countItemStartReceipts,
+  recordAnswerOwed,
+} from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
-import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import { readCheckoutRefusal } from '../db/workflow-run-resume';
+import { expireAttentionWait } from '../db/workflow-run-waits';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
-import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -69,6 +81,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
+import { getProjectByKey, getProjectIdentity } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -86,10 +99,11 @@ import {
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
-import { heldStartReads } from './held-item-starts';
+import { heldStartProjectKey, heldStartReads } from './held-item-starts';
 import { readItemAnswers } from './item-answers';
+import { listRunFailures, listStoppedItemRuns } from './listed-stops';
 import {
-  CheckoutCodebaseAmbiguousError,
+  oncePerCheckout,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -100,15 +114,8 @@ import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/conf
 import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
-import {
-  listUserProviderKeys,
-  getDecryptedProviderCredential,
-  getStoredCredentialStatus,
-  storedCredentialReader,
-} from '../db/user-provider-key-store';
-import { normalizeCredentialVendor } from '@archon/providers';
-import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
+import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
+import { listRunModels } from '../services/provider-models';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -118,19 +125,6 @@ function sqlCursorOrder(cursor: WorkflowEventCursor): string {
   const order = cursor.slice(4);
   if (BigInt(order) > 9223372036854775807n) throw new WorkflowEventCursorError();
   return order;
-}
-
-async function requiredCredentialRows(
-  userId: string,
-  vendors: readonly string[]
-): Promise<{ vendor: string; provider: string; kind: StoredCredentialKind }[]> {
-  const rows = await listUserProviderKeys(userId);
-  return vendors.flatMap(vendor => {
-    const row =
-      rows.find(r => r.provider === vendor) ??
-      rows.find(r => normalizeCredentialVendor(r.provider) === vendor);
-    return row ? [{ vendor, provider: row.provider, kind: row.kind }] : [];
-  });
 }
 
 import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
@@ -150,22 +144,8 @@ function getLog(): ReturnType<typeof createLogger> {
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
-/**
- * The project a waiting binding's holds are read in. A checkout that matches more than one
- * registered project is logged and read in none, so one such checkout cannot fail every read
- * of the waiting starts; its preparation refuses it, and only then can it start.
- */
-async function heldStartProjectKey(cwd: string): Promise<string | null> {
-  try {
-    return await launchProjectKeyOf(cwd);
-  } catch (error) {
-    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
-    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
-    return null;
-  }
-}
-
-const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+const listHeldStarts = (projectKeyOf = oncePerCheckout(launchProjectKeyOf)) =>
+  installHold.listHeldStarts(heldStartProjectKey(projectKeyOf));
 
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
 const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
@@ -196,7 +176,7 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
   const item = await itemsDb.getItem(itemId);
   if (!item) return [];
   const unprepared = await installHold.listUnpreparedStarts(item.key);
-  const db = getDatabase();
+  const db = connection.getDatabase();
   const starts: ItemStart[] = await queuedItemStarts(db.query.bind(db), itemId);
   for (const { cwd, ...start } of unprepared) {
     if (cwd === null || (await launchProjectKeyOf(cwd)) !== item.projectKey) continue;
@@ -206,60 +186,14 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 }
 
 /**
- * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back, whoever caused it: the item waits for that start, not for a
- * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
- * names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
- * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
- * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
- * closes it.
- *
- * The reads follow the way a start moves: the candidates, then each item's starts
- * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
- * A start that exists at the first read and only moves forward is then seen in whatever
- * state it has reached, so a hand-off from one stage to the next does not show as a stop.
- * A queued start sent back to preparation between the starts reads can show the stop for
- * one read (`listItemStarts`). The read again only drops runs.
- */
-async function listStoppedItemRuns(
-  scope?: StoppedItemRunsScope
-): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
-  const candidates = await itemStopsDb.listStoppedItemRuns(scope);
-  const startsOn = new Map<string, Promise<ItemStart[]>>();
-  // The runs the starts check decides on, each mapped to whether a start held it back.
-  const heldBack = new Map<string, boolean>();
-  for (const run of candidates) {
-    if ('type' in run || run.item_id === null || isOutcomeUnknownRun(run)) continue;
-    let read = startsOn.get(run.item_id);
-    if (read === undefined) {
-      read = listItemStarts(run.item_id);
-      startsOn.set(run.item_id, read);
-    }
-    heldBack.set(run.id, (await read).some(startMovesItem));
-  }
-  const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
-  // A start whose run was written after the first read ends the stop by the step rule.
-  const stillStopped = new Set(
-    unheld.length === 0
-      ? []
-      : (await itemStopsDb.listStoppedItemRuns({ runs: unheld, items: [] })).map(run =>
-          'type' in run ? run.runId : run.id
-        )
-  );
-  return candidates.filter(
-    run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id)
-  );
-}
-
-/**
  * The bindings a process is preparing, each placed in the project its checkout is registered
  * as and on its item when that exists. A checkout that no longer resolves has no project.
  */
 async function listPreparingStarts(): Promise<PreparingStart[]> {
   const starts: PreparingStart[] = [];
+  const projectAt = oncePerCheckout(bindingProject);
   for (const { cwd, itemKey, ...start } of await installHold.listPreparingBindings()) {
-    const codebase = await bindingProject(cwd);
+    const codebase = cwd === null ? null : await projectAt(cwd);
     const item =
       codebase === null || itemKey === null
         ? null
@@ -269,11 +203,14 @@ async function listPreparingStarts(): Promise<PreparingStart[]> {
   return starts;
 }
 
+/** The project registered at `cwd`; a checkout that is gone has none. */
+const projectAtPath = async (cwd: string): Promise<Codebase | null> =>
+  existsSync(cwd) ? launchProjectOf(cwd) : null;
+
 /** The project a binding's checkout is registered as; one that fails to resolve has none. */
-async function bindingProject(cwd: string | null): Promise<Codebase | null> {
-  if (cwd === null || !existsSync(cwd)) return null;
+async function bindingProject(cwd: string): Promise<Codebase | null> {
   try {
-    return await launchProjectOf(cwd);
+    return await projectAtPath(cwd);
   } catch (error) {
     // The start is still listed, with no project; the failure is in the log.
     getLog().warn({ err: error as Error, cwd }, 'binding_start.project_unresolved');
@@ -282,24 +219,67 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
 }
 
 /**
- * The refused starts no run caused, each placed in its project and on its item when those
- * resolve, less those whose item has had a step since: the item moved on.
+ * The refused starts listed on their own item that still stop it, each placed in its project
+ * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
+ * listed, not one the item moved on from, one that work on the item holds, or one an end holds
+ * over. One whose item does not resolve has no standing and is listed, as is one that names no
+ * item, which `listStoredRefusedStarts` alone decides. The project is the
+ * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
-  for (const { cwd, ...start } of await refusedStartsDb.listStoredRefusedStarts()) {
-    const codebase = await bindingProject(cwd);
-    const item =
-      codebase === null
+  const projectAt = oncePerCheckout(bindingProject);
+  for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
+    const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
+    const { codebase, item } = await placeRefusedStart(stored, projectAt);
+    const standing =
+      item === null
         ? null
-        : await itemsDb.findItem(
-            projectKeyForCodebase(codebase, codebase.default_cwd),
-            start.itemKey
-          );
-    if (item !== null && (await refusedStartsDb.itemRanSince(item.id, start))) continue;
+        : await refusedStartsDb.refusalStanding(processDatabase.query, {
+            ...start,
+            itemId: item.id,
+          });
+    if (standing !== null && standing.state !== 'outstanding') continue;
     starts.push({ ...start, codebase, item });
   }
   return starts;
+}
+
+/** See `IResourceStartStore.refusedStartStanding`: the one refusal, placed as the list places it. */
+async function refusedStartStanding(
+  receiptId: string,
+  bindingId: string
+): ReturnType<IWorkflowStore['refusedStartStanding']> {
+  const stored = await refusedStartsDb.readStoredRefusedStart(receiptId, bindingId);
+  if (stored === null || stored.itemKey === null) return null;
+  // Unlike the list, a project lookup that fails throws: read as "no project", a withdrawal
+  // would drop a start that stops its item.
+  const { item } = await placeRefusedStart(stored, projectAtPath);
+  if (item === null) return null;
+  const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
+    ...stored,
+    itemId: item.id,
+  });
+  return { item: { id: item.id, projectKey: item.projectKey, key: item.key }, standing };
+}
+
+/**
+ * The project and item a refused start is on: the project its binding's checkout is
+ * registered as, or, when that gives none, its causing run's; and its item there.
+ */
+async function placeRefusedStart(
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>,
+  projectAt = bindingProject
+): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
+  const codebase =
+    (start.cwd === null ? null : await projectAt(start.cwd)) ??
+    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
+  const projectKey = codebase && storageKeyToRecord(codebase);
+  const item =
+    projectKey === null || start.itemKey === null
+      ? null
+      : await itemsDb.findItem(projectKey, start.itemKey);
+  return { codebase, item };
 }
 
 /** Where trigger files with `on` are read from and how a binding is placed in a project. */
@@ -313,39 +293,70 @@ function onBindingDeps(
   };
 }
 
+/**
+ * The process's database as each read finds it, as every store read does: a process may close
+ * and reopen it while a watch runs (one in-process CLI command after another), and a handle
+ * kept from the watch's start would then be closed.
+ */
+const processDatabase: Pick<IDatabase, 'query' | 'dialect'> = {
+  get dialect() {
+    return connection.getDatabase().dialect;
+  },
+  query: <T>(sql: string, params?: unknown[]) => connection.getDatabase().query<T>(sql, params),
+};
+
+/**
+ * This process's attention signal, over the process's database. Every SQL store hands it to
+ * its attention waiters, so a process has one watcher however many wait, and while any wait,
+ * the process contends to be its host's attention observer.
+ */
+const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
+  () => ({ db: processDatabase, listener: connection.getDbNotificationListener() }),
+  {
+    nextDeadline: nextAttentionDeadline,
+    whileWatched: () => holdAttentionObserver({ store: createWorkflowStore() }),
+  }
+);
+
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
-  const wakes = createWakeMapping({ loadConfig: loadMergedConfig, providers: providerRegistry });
+  const wakes = createWakeMapping({ loadConfig: loadMergedConfig });
   // The close that settles a set writes the starts its asks-settled bindings cause.
   const asksSettledStarts = createAsksSettledStarts({
     ...onBindingDeps(itemsDb.getItem),
     getItemAsk: itemAsksDb.getItemAsk,
   });
   return {
-    ...createSqlStateDocumentStore(getDatabase),
+    ...createSqlStateDocumentStore(() => connection.getDatabase()),
+    subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
-    listHolds: holdsDb.listHolds,
-    setHold: holdsDb.setHold,
-    allowHold: holdsDb.allowHold,
-    withdrawHold: holdsDb.withdrawHold,
-    holdsKeeping: holdsDb.holdsKeeping,
-    listHeldStarts,
+    ...sqlHoldStore,
+    listHeldStarts: () => listHeldStarts(),
+    listStartsNotPrepared: () =>
+      installHold.listStartsNotPrepared(heldStartProjectKey(oncePerCheckout(launchProjectKeyOf))),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
     listCheckoutPaths,
-    getRunLimit: installHold.getRunLimit,
-    listUsageLimitedStarts: installHold.listUsageLimitedStarts,
+    ...installHold.admissionReports,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
     pendingRunSlotFull,
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
+    acceptGrantedRetry: (input, grant) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
+    countItemStartReceipts,
+    acceptStartReceiptIfUnmoved: (input, startsSeen) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { startsSeen }),
+    refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
+    recordAnswerOwed,
+    openRestarts: runIds => resourceStarts.openRestarts(runIds),
     listStartReceipts: resourceStarts.listStartReceipts,
     listPendingStartBindings: resourceStarts.listPendingStartBindings,
     getResourceStartRequest: resourceStarts.getResourceStartRequest,
@@ -354,8 +365,11 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
+    ...createStartWithdrawals(heldStartProjectKey(launchProjectKeyOf)),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
+    listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
+    recordHostDrain: resourceStarts.recordHostDrain,
+    listFailedHostDrains: resourceStarts.listFailedHostDrains,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
     completeStartBindingPreparation: resourceStarts.completeStartBindingPreparation,
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,
@@ -363,8 +377,10 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
+    listEndedRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
     getItemRuns: itemsDb.getItemRuns,
     getItem: itemsDb.getItem,
@@ -397,13 +413,17 @@ export function createWorkflowStore(): IWorkflowStore {
       itemAsksDb.answerItemAsk(input, await asksSettledStarts(input.askId)),
     withdrawItemAsk: async input =>
       itemAsksDb.withdrawItemAsk(input, await asksSettledStarts(input.askId)),
+    listAttentionClaims: attentionClaimsDb.listAttentionClaims,
+    claimAttentionItem: attentionClaimsDb.claimAttentionItem,
+    releaseAttentionClaim: attentionClaimsDb.releaseAttentionClaim,
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
-    listStoppedItemRuns,
-    listRunFailures: itemStopsDb.listRunFailures,
+    listStoppedItemRuns: scope => listStoppedItemRuns(listItemStarts, scope),
+    listRunFailures,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
+    listOldWorkflowRuns,
     listRunFilesRetention,
     retireRunFiles,
     countRunEventsPastRetention,
@@ -449,7 +469,9 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
     requestOperatorPause: workflowDb.requestOperatorPause,
+    requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
+    expireAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
     listAttentionWaitStarts,
@@ -462,6 +484,7 @@ export function createWorkflowStore(): IWorkflowStore {
     updateWorkflowRun: workflowDb.updateWorkflowRun,
     updateWorkflowRunMetadataIfRunning: workflowDb.updateWorkflowRunMetadataIfRunning,
     updateWorkflowRunMetadataIfPending,
+    recordPendingRunConversation,
     updateWorkflowActivity: workflowDb.updateWorkflowActivity,
     getWorkflowRunStatus: workflowDb.getWorkflowRunStatus,
     completeWorkflowRun: workflowDb.completeWorkflowRun,
@@ -490,6 +513,8 @@ export function createWorkflowStore(): IWorkflowStore {
     listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
+    getProjectByKey,
+    getProjectIdentity,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,
@@ -559,14 +584,18 @@ export function completedRunWorktreeDeps(
 // Lazy for the same reason as the SQL host's abandon release: the run worktree cleanup
 // loads the isolation provider.
 const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
-  const [cleanup, isolationDb] = await Promise.all([
+  const [cleanup, isolationDb, envUsersDb] = await Promise.all([
     import('../services/cleanup/run-worktree'),
     import('../db/isolation-environments'),
+    import('../db/isolation-env-users'),
   ]);
   return {
     cleanup,
     store: isolationDb.createIsolationStore(),
-    readers: { getCodebase: codebaseDb.getCodebase },
+    readers: {
+      getCodebase: codebaseDb.getCodebase,
+      isConversationCheckout: envUsersDb.isConversationCheckout,
+    },
   };
 });
 
@@ -580,7 +609,6 @@ export function createWorkflowDeps(
 ): Omit<WorkflowDeps, 'loadConfig'> & {
   loadConfig: typeof loadMergedConfig;
 } {
-  const provider = registeredGitHubAppAuthProvider;
   const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
@@ -611,17 +639,20 @@ export function createWorkflowDeps(
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
     readRecordedProviderDefaults: readRecordedRunDefaults,
-    // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
-    // undefined → engine falls back to env inheritance, preserving legacy
-    // behaviour for solo installs.
-    githubApp: provider
-      ? {
-          resolveInstallationToken: (owner, repo): Promise<string> =>
-            provider.getInstallationToken(owner, repo),
-          installCliShim: installGitHubCliShim,
-          installCredentialHelper: installCredentialHelperScript,
-        }
-      : undefined,
+    // Outside the database-only block: a file store's native runs still list with the
+    // install's own login.
+    listRunModels,
+    // A function, not a getter: hosts spread these deps, which would freeze a getter's value.
+    githubApp: () => {
+      const provider = registeredGitHubAppAuthProvider;
+      if (!provider) return undefined;
+      return {
+        resolveInstallationToken: (owner, repo): Promise<string> =>
+          provider.getInstallationToken(owner, repo),
+        installCliShim: installGitHubCliShim,
+        installCredentialHelper: installCredentialHelperScript,
+      };
+    },
     // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.
@@ -644,45 +675,9 @@ export function createWorkflowDeps(
               return undefined;
             }
           },
-          // Looks up one vendor's stored credential kind, with a lazy status read.
-          getUserProviderCredential: async (userId, vendor) => {
-            const [row] = await requiredCredentialRows(userId, [vendor]);
-            return row
-              ? { kind: row.kind, getStatus: () => getStoredCredentialStatus(userId, row.provider) }
-              : undefined;
-          },
-          // Delivers only this graph's vendors, as per-provider request credentials. A
-          // connected credential that is missing or unusable throws rather than disappearing
-          // and letting the provider use another account. The exact decrypted values
-          // (`protectedValues`) travel beside the delivery so the workflow subprocess boundary
-          // can scrub any echoed secret, including the tokens inside an OAuth grant.
-          getUserProviderCredentials: async (
-            userId: string,
-            destinations: readonly string[],
-            vendors: readonly string[],
-            connectedVendors: readonly string[]
-          ): Promise<CredentialDelivery> => {
-            const rows = await requiredCredentialRows(userId, vendors);
-            for (const vendor of connectedVendors) {
-              if (!rows.some(row => row.vendor === vendor)) {
-                throw new StoredCredentialDeliveryError(vendor, {
-                  state: 'not_connected',
-                  source: 'archon',
-                });
-              }
-            }
-            const creds = [];
-            for (const { vendor, provider } of rows) {
-              const stored = await getDecryptedProviderCredential(userId, provider);
-              if (stored.state === 'usable') creds.push({ provider, cred: stored.credential });
-              else throw new StoredCredentialDeliveryError(vendor, stored);
-            }
-            return deliverUserCredentials(
-              creds,
-              destinations,
-              storedCredentialReader(userId, creds)
-            );
-          },
+          // The credential a run spends is its project's default, else the install's.
+          selectRunCredential,
+          deliverRunCredentials,
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.

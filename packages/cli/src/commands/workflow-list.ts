@@ -1,19 +1,24 @@
 import { getPluginsPath } from '@archon/paths';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { providerRegistry } from '@archon/providers';
-import { formatFixtureReport, runFixtures } from '@archon/workflows/fixture-runner';
+import {
+  formatFixtureReport,
+  ignoredFixtureLines,
+  runFixtures,
+} from '@archon/workflows/fixture-runner';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { messageInput } from '@archon/workflows/workflow-inputs';
 import type {
   WorkflowLoadError,
   WorkflowLoadResult,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { createCliCommandHost } from '../utils/command-host';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * Load workflows from the DISCOVERY root with standardized error handling.
@@ -31,7 +36,7 @@ export async function loadWorkflows(
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config);
   } catch (error) {
     const err = error as Error;
     throw new Error(
@@ -52,8 +57,21 @@ export interface WorkflowJsonEntry {
   webSearchMode?: string;
   /** Keys the workflow's YAML declares that the engine drops (#2213). */
   parseWarnings?: string[];
+  /** The message a start needs or takes, when a declared input is filled by it. */
+  message?: { input: string; required: boolean; description?: string };
   /** Why the workflow is deprecated: its pack's `deprecated:` message, else its own. */
   deprecated?: string;
+}
+
+function messageOf(workflow: WorkflowWithSource['workflow']): WorkflowJsonEntry['message'] {
+  const input = messageInput(workflow.inputs);
+  if (input === undefined) return undefined;
+  const { required, description } = input.spec;
+  return {
+    input: input.name,
+    required: required === true,
+    ...(description === undefined ? {} : { description }),
+  };
 }
 
 function deprecationOf(workflow: WorkflowWithSource['workflow']): string | undefined {
@@ -138,7 +156,7 @@ export async function workflowTestCommand(
   invokingCwd: string,
   target: string | undefined,
   options: { json?: boolean } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
   const cwd = await resolveDiscoveryCwd(invokingCwd);
   if (options.json) await reportUnavailablePlugins();
@@ -161,7 +179,7 @@ export async function workflowTestCommand(
       sourceConfig: workflowSourceConfigFrom(config),
       config,
       resolveExecConfig: async () =>
-        resolveDryRunEnvironment(await createCliWorkflowHost(), invokingCwd, config),
+        resolveDryRunEnvironment(await createCliCommandHost(), invokingCwd, config),
       ...(target !== undefined ? { target } : {}),
     });
   } catch (error) {
@@ -171,6 +189,7 @@ export async function workflowTestCommand(
   }
 
   if (options.json) {
+    for (const line of ignoredFixtureLines(report.ignored)) await writeStderr(`${line}\n`);
     await writeJsonLine({
       results: report.results.map(r => ({
         ...r,
@@ -263,6 +282,8 @@ function workflowJsonEntry(
   if (declared?.effort !== undefined) entry.effort = declared.effort;
   if (w.webSearchMode !== undefined) entry.webSearchMode = w.webSearchMode;
   if (parseWarnings && parseWarnings.length > 0) entry.parseWarnings = [...parseWarnings];
+  const message = messageOf(w);
+  if (message !== undefined) entry.message = message;
   const deprecated = deprecationOf(w);
   if (deprecated !== undefined) entry.deprecated = deprecated;
   return entry;
@@ -279,6 +300,11 @@ function printWorkflowEntry(
   );
   if (declared?.provider) {
     console.log(`    Provider: ${declared.provider}`);
+  }
+  const message = messageOf(workflow);
+  if (message !== undefined) {
+    const need = message.required ? 'required' : 'optional';
+    console.log(`    Message (${need})${message.description ? `: ${message.description}` : ''}`);
   }
   const deprecated = deprecationOf(workflow);
   if (deprecated !== undefined) console.log(`    Deprecated: ${deprecated}`);

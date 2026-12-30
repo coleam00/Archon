@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A node that fails over its own unknown outcome, or one of what ran under it, ends the run
- * at once, with stop reason `outcome_unknown`; another node's ordinary failure does not. No
+ * once the nodes beside it have stopped, with stop reason `outcome_unknown`; another node's ordinary failure does not. No
  * built-in node records the kind yet, so these tests have the engine's own `recordNodeState`
  * record it for the named nodes; everything past that write (retry, persistence, aggregates,
  * the walk, the store's transitions) runs as for a real producer, against a real file store.
@@ -35,9 +35,6 @@ import {
   mockGetAgentProviderDag,
   stubMissingContainer,
 } from './test-utils';
-import { skipFsyncInThisFile } from '../file-store/test-utils';
-
-skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const realRecordNodeState = nodeEventWrite.recordNodeState;
@@ -180,6 +177,29 @@ describe('a failure whose outcome is unknown', () => {
 
   // No spy marks the failure: its stored record fails the record check, so the pass cannot read
   // what the node did and the node's own failure ends the run over that unknown outcome.
+  it('fails the run only once the node beside it has settled', async () => {
+    spy = failingWithOutcomeUnknown(['write']);
+    let settledFirst: boolean | undefined;
+    const { store, runId } = await run(
+      'beside',
+      [
+        { id: 'write', kind: 'exec', runtime: 'sh', ...contractFailure },
+        { id: 'beside', kind: 'exec', runtime: 'sh', script: 'sleep 1' },
+      ],
+      {
+        prepare: store => {
+          const fail = store.failWorkflowRun;
+          store.failWorkflowRun = async (...args) => {
+            settledFirst = (await events(store, args[0], 'node_completed', 'beside')).length === 1;
+            return fail(...args);
+          };
+        },
+      }
+    );
+    expect(settledFirst).toBe(true);
+    await expectEnded(store, runId);
+  });
+
   it('ends the run when a failed node record cannot be read', async () => {
     const { store, runId } = await run(
       'unknown-unreadable',
@@ -327,8 +347,13 @@ describe('a failure whose outcome is unknown', () => {
       suspend: mock(async () => undefined),
       prepareSuspend: mock(async () => mock(async () => undefined)),
       finalize: mock(async () => ({ requiresApproval: false })),
+      finalizeForApproval: mock(async () => ({
+        requiresApproval: false,
+        reviewDigest: 'summary-digest',
+      })),
       applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
       discardChanges: mock(async () => undefined),
+      destroy: mock(async () => undefined),
     };
     spy = failingWithOutcomeUnknown(['write']);
     try {
@@ -468,6 +493,7 @@ describe('a failure whose outcome is unknown', () => {
               loop_group: {
                 until_bash: 'false',
                 max_iterations: 2,
+                fresh_context: false,
                 nodes: [write, { id: 'check', kind: 'exec', runtime: 'bun', script: 'check' }],
               },
             },
@@ -702,7 +728,7 @@ describe('a failure whose outcome is unknown', () => {
             id: 'fan',
             kind: 'compose_fan_out',
             include: 'outer',
-            fan_out: { items: '[1]', as: 'item', join: 'all_success' },
+            fan_out: { items: '[1]', as: 'item', max_parallel: 5, join: 'all_success' },
           },
         ] as DagNode[],
       };
@@ -742,7 +768,7 @@ describe('a failure whose outcome is unknown', () => {
         id: 'fan',
         kind: 'compose_fan_out',
         include: 'failer',
-        fan_out: { items: '[1]', as: 'item', join: join_ },
+        fan_out: { items: '[1]', as: 'item', max_parallel: 5, join: join_ },
       }) as DagNode;
 
     it.each([
@@ -840,7 +866,7 @@ describe('a failure whose outcome is unknown', () => {
       const [item] = await stoppedItems({
         ...store,
         getItem: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
       });
       expect(item).toMatchObject({ kind: 'stopped', stoppedIn: { runId } });
       const outcomeUnknown =
@@ -869,6 +895,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 3,
+            fresh_context: false,
             nodes: [
               { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1', ...write },
               {
@@ -927,6 +954,7 @@ describe('a failure whose outcome is unknown', () => {
             loop_group: {
               until_bash: 'false',
               max_iterations: 3,
+              fresh_context: false,
               nodes: [
                 { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' },
                 { id: 'other', kind: 'exec', runtime: 'sh', script: 'exit 1' },
@@ -965,6 +993,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 3,
+            fresh_context: false,
             nodes: [
               {
                 id: 'write',
@@ -1028,6 +1057,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 2,
+            fresh_context: false,
             nodes: [
               {
                 id: 'plan',
@@ -1040,7 +1070,7 @@ describe('a failure whose outcome is unknown', () => {
                 kind: 'compose_fan_out',
                 include: 'writer',
                 depends_on: ['plan'],
-                fan_out: { items: '$plan.output', as: 'item', join: 'all_done' },
+                fan_out: { items: '$plan.output', as: 'item', max_parallel: 5, join: 'all_done' },
               },
             ],
           },
@@ -1089,6 +1119,7 @@ describe('a failure whose outcome is unknown', () => {
         loop_group: {
           until_bash: 'false',
           max_iterations: 1,
+          fresh_context: false,
           nodes: [{ id: 'step', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
         },
       },

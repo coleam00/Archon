@@ -144,7 +144,7 @@ export {
 } from './db/user-github-token-store';
 export { GithubIdentityConflictError } from './db/users';
 
-// Per-user AI-provider credentials
+// Named AI-provider credentials (#6520)
 export {
   assertProviderKeysKeyAtBoot,
   LEGACY_VENDOR_ALIASES,
@@ -154,6 +154,7 @@ export {
   buildAgentCredentialMatrix,
   persistProviderApiKey,
   InvalidProviderKeyError,
+  credentialNameError,
   SUBSCRIPTION_PROVIDERS,
   startOAuth,
   pollOAuth,
@@ -162,10 +163,18 @@ export {
   type AgentReadiness,
 } from './credentials';
 export {
-  listUserProviderKeys,
-  deleteUserProviderKey,
-  getStoredCredentialStatus,
-} from './db/user-provider-key-store';
+  listCredentials,
+  removeCredential,
+  getCredentialStatus,
+  listDefaults,
+  type NamedCredential,
+  type CredentialDefault,
+} from './db/named-credentials';
+export {
+  selectCredential,
+  installCredentialKinds,
+  type CredentialSelection,
+} from './credentials/selection';
 export {
   getUserAiPrefs,
   setUserTiers,
@@ -182,4 +191,4 @@ export type { RunActor, StartActor } from './operations/run-authorization';
 
 export { processProviderRegistration } from './providers/process-registration';
 
-export { generateTitleForUser } from './services/user-title-generator';
+export { generateTitle } from './services/title-credential';

@@ -19,6 +19,8 @@ interface LoadedInstalledPack {
   files: PackWorkflowFile[];
   /** Manifest entrypoint name by its `<folder>/<file>` path. */
   entrypointByPath: Map<string, string>;
+  /** The pack's load errors under authored names, which only its own includes use. */
+  errors: readonly WorkflowLoadError[];
 }
 
 /**
@@ -60,7 +62,7 @@ export async function discoverInstalled(context: DiscoveryContext): Promise<Inst
     const loaded = await loadInstalledPack(context, pack);
     const { qualifiedByName, entrypoints } = qualifyPackNames(loaded, reservedNames);
     const files = installedScopeFiles(context, loaded, qualifiedByName, catalogEntrypoints);
-    const expandedScope = await expandScope(context, files);
+    const expandedScope = await expandScope(context, files, loaded.errors);
     context.allErrors.push(...expandedScope.errors);
     for (const expanded of expandedScope.workflows) {
       (entrypoints.has(expanded.workflow.name) ? workflows : support).push(expanded);
@@ -108,10 +110,14 @@ async function loadInstalledPack(
       });
     }
   }
-  return { pack, label, files: loaded.files, entrypointByPath };
+  return { pack, label, files: loaded.files, entrypointByPath, errors: loaded.errors };
 }
 
-/** Report each load error, under every entrypoint it explains; returns those entrypoints. */
+/**
+ * Report each load error, under every entrypoint it explains; returns those entrypoints.
+ * Any other error is reported under its qualified name: an authored name is the pack's
+ * own, and outside it would claim a same-named workflow of another scope.
+ */
 function reportPackLoadErrors(
   context: DiscoveryContext,
   pack: InstalledPack,
@@ -125,7 +131,13 @@ function reportPackLoadErrors(
       const filename = `${label}/${path}`;
       return filename === error.filename || filename.startsWith(`${error.filename}/`);
     });
-    if (affected.length === 0) context.allErrors.push(error);
+    if (affected.length === 0) {
+      context.allErrors.push(
+        error.workflowName === undefined
+          ? error
+          : { ...error, workflowName: installedWorkflowName(pack, error.workflowName) }
+      );
+    }
     for (const [, entry] of affected) {
       explainedEntrypoints.add(entry);
       context.allErrors.push({ ...error, workflowName: installedWorkflowName(pack, entry) });

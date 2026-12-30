@@ -19,7 +19,6 @@ import type {
 } from './schemas';
 import { isChildBlockReleased, readChildBlock } from './schemas';
 import { checkoutUse, continuablePauseCursor } from './store';
-import { requireTerminalStatusWrite } from './terminal-status-write';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -132,7 +131,8 @@ export async function maybeResumeParentRun(
 
 /**
  * True when `run` is paused blocked on sub-runs that, as the store reads them now, release
- * it (`isChildBlockReleased`). False for any other run.
+ * it (`isChildBlockReleased`). False for any other run, and for one asked to stop, which
+ * `readChildBlock` reads as not blocked: a resume would clear that request.
  */
 export async function isChildBlockReleasedNow(
   deps: WorkflowDeps,
@@ -151,6 +151,8 @@ export async function isChildBlockReleasedNow(
  * workflow from the source it started with, claim the resume, and execute it. Returns
  * the execution result, or undefined when it stood down (the run stays paused and
  * resumable, and `notifyStuck` has told the user, unless another resume won the claim).
+ * A resumed run whose execution threw returns a failed result, after `notifyStuck` has
+ * told the user; an interruption or handoff is rethrown.
  * `trigger` is log context only.
  */
 export async function continueBlockedRun(
@@ -224,21 +226,16 @@ export async function continueBlockedRun(
     if (isWorkflowExecutionInterruption(err) || err instanceof WorkflowExecutionHandoffError)
       throw err;
 
-    // The hydrate CAS above already flipped the parent paused→running, and
-    // executeWorkflow's own failWorkflowRun catch-all doesn't cover its early
-    // setup (config load, env/credential resolution). Without this handler a
-    // throw there would strand the parent at 'running' — a non-terminal status
-    // resumeWorkflow refuses, leaving destructive abandon as the only exit.
-    // Land it in 'failed' instead so it stays resumable.
+    // Tell the operator, and leave the run's status alone. The resume handed executeWorkflow
+    // a claimed run, so a start that threw has already failed it under that claim
+    // (`recordStartFailure`) and it stays resumable. A write here would carry no claim, and
+    // could fail a run that another execution has since taken over.
     getLog().error(
       { err: err as Error, parentRunId, childRunId: trigger.childRunId },
       'workflow.parent_auto_resume_execute_failed'
     );
-    const error = `Auto-resume after sub-run failed: ${(err as Error).message}`;
-    await requireTerminalStatusWrite(deps.store.failWorkflowRun(parentRunId, error), {
-      workflowRunId: parentRunId,
-      site: 'workflow.parent_auto_resume_fail_mark_failed',
-    });
+    const error = (err as Error).message;
+    await notifyStuck(error);
     return { success: false, workflowRunId: parentRunId, error };
   }
 }
@@ -283,13 +280,9 @@ async function resolveParentResumeWorkflow(
   const continuation = await resolveContinuationWorkflow(deps, parent, cwd);
   if (continuation) return continuation.workflow;
   // Only runs predating source capture may resolve from the live checkout.
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    undefined,
-    { admittedRun: true }
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, undefined, {
+    admittedRun: true,
+  });
   return resolveWorkflowName(
     parent.workflow_name,
     workflows.map(entry => entry.workflow)

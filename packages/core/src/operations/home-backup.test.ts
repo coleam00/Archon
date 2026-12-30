@@ -26,9 +26,9 @@ import {
   pruneScheduledBackups,
   takeBackup,
   type BackupHomeResult,
-  type HomeBackupDeps,
   type ListBackupsResult,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
@@ -57,12 +57,13 @@ function deps(
   storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
 ): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
       // One second apart, so two backups into one directory never share a name.
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
+      freeBytes: async () => Number.MAX_SAFE_INTEGER,
     },
   };
 }
@@ -79,45 +80,6 @@ async function backedUp(to: string): Promise<BackupHomeResult> {
   const outcome = await run({ to });
   if (!outcome.ok) throw new Error(`backup refused: ${outcome.refusal.message}`);
   return outcome.result;
-}
-
-/**
- * Another connection, on its own thread, committing a row at a time until stopped: the install
- * going on writing while a backup runs.
- */
-function startWriter(path: string): {
-  started: Promise<void>;
-  committed(): number;
-  stop(): Promise<void>;
-} {
-  const source = `import { Database } from 'bun:sqlite';
-self.onmessage = ({ data: { path, shared } }) => {
-  const state = new Int32Array(shared);
-  const db = new Database(path);
-  db.run('PRAGMA busy_timeout = 5000');
-  while (Atomics.load(state, 1) === 0) {
-    db.run("INSERT INTO runs VALUES ('during')");
-    Atomics.add(state, 0, 1);
-  }
-  db.close();
-  postMessage('stopped');
-};`;
-  const worker = new Worker(URL.createObjectURL(new Blob([source])));
-  const state = new Int32Array(new SharedArrayBuffer(8));
-  const stopped = new Promise<void>(resolve => worker.addEventListener('message', () => resolve()));
-  worker.postMessage({ path, shared: state.buffer });
-  const committed = (): number => Atomics.load(state, 0);
-  return {
-    committed,
-    started: (async () => {
-      while (committed() === 0) await Bun.sleep(1);
-    })(),
-    stop: async () => {
-      Atomics.store(state, 1, 1);
-      await stopped;
-      worker.terminate();
-    },
-  };
 }
 
 /**
@@ -161,17 +123,6 @@ async function emittedDuring<T>(run: () => Promise<T>): Promise<{ value: T; emit
   }
 }
 
-/** Record that the installed wake watcher loaded `sources`, as its own pass does. */
-async function recordWatcherSources(sources: string): Promise<void> {
-  await writeWakeLastPass(wakeLastPassPath(), {
-    at: new Date(0).toISOString(),
-    pid: 1,
-    ok: true,
-    parts: {},
-    sources,
-  });
-}
-
 /** A SQLite store in WAL mode, as a running install keeps it, with one committed row. */
 function openStore(): Database {
   const db = new Database(join(home, 'archon.db'));
@@ -193,6 +144,9 @@ beforeEach(async () => {
   await writeFile(join(home, 'credential-key'), KEY_SECRET, { mode: 0o600 });
   await mkdir(join(home, 'bindings', 'acme'), { recursive: true });
   await writeFile(join(home, 'bindings', 'acme', 'widgets.json'), '{}\n');
+  await mkdir(join(home, 'events', 'bindings'), { recursive: true });
+  await writeFile(join(home, 'events', 'bindings', 'intake.json'), '{"version":1}\n');
+  await mkdir(join(home, 'event-watchers'));
   await mkdir(join(home, 'triggers'));
   await writeFile(join(home, 'triggers', 'nightly.json'), '{}\n');
   await mkdir(join(home, 'stray-dir'));
@@ -208,33 +162,9 @@ afterEach(() => {
 });
 
 describe('backup', () => {
-  test('copies a store another connection writes to throughout, with the files byte for byte', async () => {
+  test('copies the files byte for byte, owner-only, and reports what it left out', async () => {
     openStore().close();
-    const to = await scratch('dest');
-    const writer = startWriter(join(home, 'archon.db'));
-    let result: BackupHomeResult;
-    let during: { before: number; after: number };
-    try {
-      await writer.started;
-      const before = writer.committed();
-      result = await backedUp(to);
-      during = { before, after: writer.committed() };
-    } finally {
-      await writer.stop();
-    }
-
-    // The writer committed while the backup ran, and the copy is one consistent point of it.
-    expect(during.after).toBeGreaterThan(during.before);
-    expect(result.database.quickCheck).toBe('ok');
-    const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
-    try {
-      expect(copy.query('PRAGMA quick_check').values()).toEqual([['ok']]);
-      const [[copied]] = copy.query("SELECT count(*) FROM runs WHERE id = 'during'").values();
-      expect(Number(copied)).toBeGreaterThanOrEqual(during.before);
-      expect(Number(copied)).toBeLessThanOrEqual(during.after);
-    } finally {
-      copy.close();
-    }
+    const result = await backedUp(await scratch('dest'));
 
     const files = join(result.path, 'files');
     for (const stored of [
@@ -242,6 +172,7 @@ describe('backup', () => {
       '.env',
       'credential-key',
       join('bindings', 'acme', 'widgets.json'),
+      join('events', 'bindings', 'intake.json'),
       join('triggers', 'nightly.json'),
     ])
       expect(await readFile(join(files, stored), 'utf8')).toBe(
@@ -262,32 +193,26 @@ describe('backup', () => {
     };
     expect(manifest.engine.version).toBe('9.9.9');
     expect(manifest.skipped.map(entry => entry.name)).toEqual(
-      expect.arrayContaining(['archon.db-wal', 'logs'])
+      expect.arrayContaining(['archon.db-wal', 'event-watchers', 'logs'])
     );
   });
 
   test('holds every secret file owner-only, and never prints one or writes it into the manifest', async () => {
     openStore().close();
     const outside = await scratch('outside');
-    const sourcesInHome = join(home, 'event-sources.json');
     const appKey = join(outside, 'app.pem');
-    const watcherSources = join(outside, 'watched-sources.json');
     // Each secret file, with a value of its own, readable by others at its source.
     const secrets: Record<string, { source: string; value: string }> = {
       '.env': { source: join(home, '.env'), value: ENV_SECRET },
       'credential-key': { source: join(home, 'credential-key'), value: KEY_SECRET },
       'web-push-vapid.json': { source: join(home, 'web-push-vapid.json'), value: 'vapid-4471' },
       GITHUB_APP_PRIVATE_KEY_PATH: { source: appKey, value: 'app-key-5512' },
-      ARCHON_WEBHOOK_SOURCES: { source: sourcesInHome, value: 'webhook-secret-6604' },
-      'wake-watcher-sources': { source: watcherSources, value: 'watched-secret-7319' },
     };
     for (const { source, value } of Object.values(secrets)) {
       await writeFile(source, value);
       if (posix) await chmod(source, 0o644);
     }
     process.env.GITHUB_APP_PRIVATE_KEY_PATH = appKey;
-    process.env.ARCHON_WEBHOOK_SOURCES = sourcesInHome;
-    await recordWatcherSources(watcherSources);
 
     const to = await scratch('dest');
     const { value: result, emitted } = await emittedDuring(() => backedUp(to));
@@ -305,22 +230,42 @@ describe('backup', () => {
     }
   });
 
-  test('holds what a transaction committed, not what one still open wrote', async () => {
-    const db = openStore();
-    db.run('BEGIN IMMEDIATE');
-    db.run("INSERT INTO runs VALUES ('uncommitted')");
-    let result: BackupHomeResult;
+  test('copies a store another connection is writing to: all it committed, nothing of its open transaction', async () => {
+    const writer = openStore();
+    // The backup reads the clock after it starts and before it copies, so these writes land inside it.
+    const base = deps();
+    const during: HomeBackupDeps & PermissionDeps = {
+      ...base,
+      install: {
+        ...base.install,
+        now: () => {
+          writer.run("INSERT INTO runs VALUES ('during')");
+          writer.run('BEGIN IMMEDIATE');
+          writer.run("DELETE FROM runs WHERE id = 'committed'");
+          writer.run("INSERT INTO runs VALUES ('uncommitted')");
+          return base.install.now();
+        },
+      },
+    };
+    const to = await scratch('dest');
+    let outcome: Awaited<ReturnType<typeof run>>;
     try {
-      result = await backedUp(await scratch('dest'));
+      outcome = await invokeOperation(backup, during, { to }, OPERATOR, 'test');
+      writer.run('COMMIT');
     } finally {
-      db.run('COMMIT');
-      db.close();
+      writer.close();
     }
-    const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
+    if (!outcome.ok) throw new Error(`backup refused: ${outcome.refusal.message}`);
+    const { path, database } = outcome.result;
+    expect(database.quickCheck).toBe('ok');
+    // The manifest records `archon.db` as the whole database, so no WAL may sit beside it.
+    expect((await readdir(path)).sort()).toEqual(['archon.db', 'files', 'manifest.json']);
+    const copy = new Database(join(path, 'archon.db'), { readonly: true });
     try {
-      const ids = copy.query('SELECT id FROM runs').values().flat();
-      expect(ids).toContain('committed');
-      expect(ids).not.toContain('uncommitted');
+      expect(copy.query('SELECT id FROM runs ORDER BY id').values()).toEqual([
+        ['committed'],
+        ['during'],
+      ]);
     } finally {
       copy.close();
     }
@@ -432,65 +377,30 @@ describe('backup', () => {
     expect(listed.ok && listed.result.backups[0]?.files.every(file => file.present)).toBe(true);
   });
 
-  test('holds the event-sources file ARCHON_WEBHOOK_SOURCES names, in the home or outside it', async () => {
-    openStore().close();
-    await writeFile(join(home, 'event-sources.json'), '{"home":true}');
-    process.env.ARCHON_WEBHOOK_SOURCES = join(home, 'event-sources.json');
-    const to = await scratch('dest');
-    const inHome = await backedUp(to);
-    expect(await readFile(join(inHome.path, 'files', 'event-sources.json'), 'utf8')).toBe(
-      '{"home":true}'
-    );
-    expect(inHome.unclassified).toEqual(['stray-dir']);
-
-    const host = await scratch('host');
-    await writeFile(join(host, 'sources.json'), '{"host":true}');
-    process.env.ARCHON_WEBHOOK_SOURCES = join(host, 'sources.json');
-    const outside = await backedUp(to);
-    const stored = join(
-      outside.path,
-      'files',
-      'external',
-      'ARCHON_WEBHOOK_SOURCES',
-      'sources.json'
-    );
-    expect(await readFile(stored, 'utf8')).toBe('{"host":true}');
-
-    // List reports the file like any other item the manifest lists: present, then missing.
-    const sourcesFile = async () => {
-      const listed = await list(to);
-      if (!listed.ok) throw new Error(listed.refusal.message);
-      return listed.result.backups.map(
-        backup => backup.files.find(file => file.name === 'ARCHON_WEBHOOK_SOURCES')?.present
-      );
-    };
-    expect(await sourcesFile()).toEqual([true, true]);
-    await rm(stored);
-    expect(await sourcesFile()).toEqual([true, false]);
-  });
-
-  test('holds the sources file an installed wake watcher loads, and names by path one it could not copy', async () => {
+  test('says how to move an old sources file the install still names, by its variable or its watcher, and leaves it out', async () => {
     openStore().close();
     const host = await scratch('host');
-    await writeFile(join(host, 'watched.json'), '{"watched":true}');
-    await recordWatcherSources(join(host, 'watched.json'));
+    const named = join(host, 'sources.json');
+    const watched = join(host, 'watched.json');
+    for (const file of [named, watched]) await writeFile(file, '{"version":1,"sources":[]}');
+    process.env.ARCHON_WEBHOOK_SOURCES = named;
+    await writeWakeLastPass(wakeLastPassPath(), {
+      at: new Date(0).toISOString(),
+      pid: 1,
+      ok: true,
+      parts: {},
+      sources: watched,
+    });
     const to = await scratch('dest');
     const held = await backedUp(to);
-    expect(
-      await readFile(
-        join(held.path, 'files', 'external', 'wake-watcher-sources', 'watched.json'),
-        'utf8'
-      )
-    ).toBe('{"watched":true}');
-    expect(held.notHeld).toEqual([]);
-
-    await recordWatcherSources(join(host, 'gone.json'));
-    const missed = await backedUp(to);
-    expect(missed.notHeld).toEqual([
-      { name: 'wake-watcher-sources', path: join(host, 'gone.json'), reason: 'ENOENT' },
-    ]);
+    expect(held.notHeld.map(({ path }) => path)).toEqual([named, watched]);
+    for (const { reason } of held.notHeld) expect(reason).toContain('archon event move');
+    const manifest = await readFile(join(held.path, 'manifest.json'), 'utf8');
+    expect(homeBackupManifestSchema.parse(JSON.parse(manifest)).files).not.toContainEqual(
+      expect.objectContaining({ originalPath: named })
+    );
     const listed = await list(to);
-    expect(listed.ok && listed.result.backups.map(backup => backup.notHeld.length)).toEqual([0, 1]);
+    expect(listed.ok && listed.result.backups.map(backup => backup.notHeld.length)).toEqual([2]);
   });
 
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {

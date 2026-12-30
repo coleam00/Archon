@@ -23,7 +23,7 @@ export function describeItemLinkConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const titled = await store.recordItemTitle({ projectKey, key: 'whole', title: 'First' });
@@ -40,6 +40,7 @@ export function describeItemLinkConformance(
         kind: 'part_of',
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect([link.from.title, link.to.title]).toEqual([null, 'Ship the order']);
@@ -53,10 +54,15 @@ export function describeItemLinkConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'triage-agent' }, fromRun: null } as const;
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'triage-agent' },
+        byProof: 'declared',
+        fromRun: null,
+      } as const;
       // Every kind the schema names is one the database accepts.
       const recorded = [];
       for (const kind of itemLinkKindSchema.options) {
@@ -78,6 +84,7 @@ export function describeItemLinkConformance(
         to: { projectKey, key: 'whole' },
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         ended: null,
       });
 
@@ -89,6 +96,7 @@ export function describeItemLinkConformance(
         kind: 'depends_on',
         via: 'api',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       expect(again).toEqual({ link: dependsOn, created: false });
@@ -130,11 +138,17 @@ export function describeItemLinkConformance(
         projectKey,
         via: 'cli',
         by: { declared: 'alice' },
+        byProof: 'declared',
         fromRun: null,
       });
       // The original fact is unchanged; the end records who and when.
       expect(ended).toEqual({ ...dependsOn, ended: expect.any(Object) });
-      expect(ended.ended).toMatchObject({ via: 'cli', by: { declared: 'alice' }, fromRun: null });
+      expect(ended.ended).toMatchObject({
+        via: 'cli',
+        by: { declared: 'alice' },
+        byProof: 'declared',
+        fromRun: null,
+      });
       // The end time is when the end was written, not when the link was.
       const endedAt = Date.parse(ended.ended?.at ?? '');
       expect(endedAt).toBeGreaterThanOrEqual(beforeEnd);

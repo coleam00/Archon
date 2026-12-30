@@ -50,8 +50,13 @@ test('fetch-only classifies newly fetched remote commits without updating HEAD',
   expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(initialHead);
 });
 
-test('a reset waits for another git process to release the index lock and never removes it', async () => {
-  const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-workspace-lock-')));
+async function behindCheckout(prefix: string): Promise<{
+  checkout: Git.RepoPath;
+  writer: string;
+  run: (cwd: string, ...args: string[]) => Promise<string>;
+  remoteHead: string;
+}> {
+  const root = trackTempRoot(await mkdtemp(join(tmpdir(), prefix)));
   const remote = join(root, 'remote.git');
   const writer = join(root, 'writer');
   const checkout = repo(join(root, 'checkout'));
@@ -62,34 +67,92 @@ test('a reset waits for another git process to release the index lock and never 
   await run(writer, 'config', 'user.name', 'Archon Test');
   await run(writer, 'config', 'user.email', 'test@example.com');
   await run(writer, 'config', 'commit.gpgsign', 'false');
-  await run(writer, 'commit', '--allow-empty', '-qm', 'base');
+  await writeFile(join(writer, 'tracked'), 'base');
+  await run(writer, 'add', 'tracked');
+  await run(writer, 'commit', '-qm', 'base');
   await run(writer, 'push', '-q', 'origin', 'main');
   await run(root, 'clone', '-q', remote, checkout);
   await run(writer, 'commit', '--allow-empty', '-qm', 'remote advance');
   await run(writer, 'push', '-q', 'origin', 'main');
+  return { checkout, writer, run, remoteHead: await run(writer, 'rev-parse', 'HEAD') };
+}
 
-  // Stands in for another run's `git reset` holding the lock.
+test('a fast-forward waits for another git process to release the index lock and never removes it', async () => {
+  const { checkout, run, remoteHead } = await behindCheckout('archon-workspace-lock-');
+  // Stands in for another start's fast-forward holding the lock.
   const lock = join(checkout, '.git', 'index.lock');
   await writeFile(lock, 'held by another process');
   let settled = false;
-  const sync = git
-    .syncWorkspace(checkout, branch('main'), { mode: 'reset' })
-    .finally(() => (settled = true));
-  await Bun.sleep(600);
+  const sync = git.syncWorkspace(checkout, branch('main')).finally(() => (settled = true));
+  // Longer than the one repeat a merge gets without a lock.
+  await Bun.sleep(1_000);
   expect(settled).toBe(false);
   expect(await readFile(lock, 'utf8')).toBe('held by another process');
   await rm(lock);
 
   expect((await sync).state).toBe('in_sync');
-  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(await run(writer, 'rev-parse', 'HEAD'));
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(remoteHead);
 });
 
-function failingWorkspaceCommand(
-  operation: 'fetch' | 'reset',
-  failure: Error
-): typeof git.execFileAsync {
+test('a fast-forward git refuses fails without waiting for a lock, and keeps the file in the way', async () => {
+  const { checkout, writer, run } = await behindCheckout('archon-workspace-refused-');
+  await writeFile(join(writer, 'notes'), 'from the remote');
+  await run(writer, 'add', 'notes');
+  await run(writer, 'commit', '-qm', 'notes');
+  await run(writer, 'push', '-q', 'origin', 'main');
+  await writeFile(join(checkout, 'notes'), 'untracked');
+  const head = await run(checkout, 'rev-parse', 'HEAD');
+
+  const startedAt = Date.now();
+  const failure = await git.syncWorkspace(checkout, branch('main')).catch((e: unknown) => e);
+
+  expect(failure).toBeInstanceOf(git.CheckoutNotMovedError);
+  expect(failure).toHaveProperty('branch', 'main');
+  expect(Date.now() - startedAt).toBeLessThan(10_000);
+  expect(await readFile(join(checkout, 'notes'), 'utf8')).toBe('untracked');
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(head);
+});
+
+test('files another process is still moving are not local work', async () => {
+  const { checkout } = await behindCheckout('archon-workspace-settle-');
+  const lock = join(checkout, '.git', 'index.lock');
+  await writeFile(lock, 'held by another process');
+  await writeFile(join(checkout, 'tracked'), 'half moved');
+
+  const work = git.readLocalWork(checkout);
+  await Bun.sleep(400);
+  await writeFile(join(checkout, 'tracked'), 'base');
+  await rm(lock);
+
+  expect(await work).toMatchObject({ branch: 'main', commits: 0, uncommitted: false });
+});
+
+test('a checkout on main fast-forwards although a tag is also named main', async () => {
+  const { checkout, run, remoteHead } = await behindCheckout('archon-workspace-tag-');
+  await run(checkout, 'tag', 'main');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.updated).toBe(true);
+  expect(result.state).toBe('in_sync');
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(remoteHead);
+});
+
+test('a detached checkout behind the remote is left where it is', async () => {
+  const { checkout, run } = await behindCheckout('archon-workspace-detached-');
+  await run(checkout, 'checkout', '-q', '--detach');
+  const head = await run(checkout, 'rev-parse', 'HEAD');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.state).toBe('behind');
+  expect(result.updated).toBe(false);
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(head);
+});
+
+function failingFetch(failure: Error): typeof git.execFileAsync {
   return async (_cmd, args) => {
-    if (args.includes(operation)) throw failure;
+    if (args.includes('fetch')) throw failure;
     // The remote branch read validates the name first; git echoes a valid one.
     if (args.includes('check-ref-format')) return output(`${args.at(-1)}\n`);
     return output();
@@ -101,8 +164,6 @@ interface WorkspaceFixture {
   localSha?: string;
   remoteSha?: string;
   remoteRef?: string;
-  shortBefore?: string;
-  shortAfter?: string;
   shortFailure?: Error;
   currentBranch?: string;
   localAncestor?: boolean;
@@ -115,26 +176,26 @@ function workspaceCommands({
   localSha = 'abc12345abcdef',
   remoteSha = localSha,
   remoteRef = 'origin/main',
-  shortBefore = 'abc12345',
-  shortAfter = shortBefore,
   shortFailure,
   currentBranch = 'main',
   localAncestor = true,
   remoteAncestor = false,
   ancestryFailure,
 }: WorkspaceFixture = {}): typeof git.execFileAsync {
-  let shortReads = 0;
+  // A fast-forward moves HEAD to the remote branch.
+  let head = localSha;
   const readShortSha = (): string => {
     if (shortFailure) throw shortFailure;
-    return shortReads++ === 0 ? shortBefore : shortAfter;
+    return head.slice(0, 8);
   };
+  const revParse = (args: string[]): string => (args.includes(remoteRef) ? remoteSha : head);
   return async (_cmd, args) => {
     if (args.includes('status')) return output(status);
     // Real git ends every line with a newline; the sync must trim it before comparing SHAs.
     if (args.includes('--short=8')) return output(`${readShortSha()}\n`);
-    if (args.includes('--abbrev-ref')) return output(`${currentBranch}\n`);
-    if (args.includes('rev-parse'))
-      return output(`${args.includes(remoteRef) ? remoteSha : localSha}\n`);
+    if (args.includes('symbolic-ref')) return output(`refs/heads/${currentBranch}\n`);
+    if (args.includes('rev-parse')) return output(`${revParse(args)}\n`);
+    if (args.includes('merge')) head = remoteSha;
     if (args.includes('merge-base')) {
       expect([localSha, remoteSha]).toContain(args[4]);
       expect(args[5]).toBe(args[4] === localSha ? remoteSha : localSha);
@@ -185,38 +246,13 @@ describe('git utilities', () => {
       );
     });
 
-    test('does not reset by default', async () => {
-      execSpy.mockResolvedValue(output());
-
-      await git.syncWorkspace(repo('/workspace/repo'), branch('main'));
-
-      expect(execSpy.mock.calls.some(([, args]) => args.includes('reset'))).toBe(false);
-    });
-
-    test('hard-resets working tree to origin in reset mode', async () => {
-      execSpy.mockResolvedValue(output());
-
-      await git.syncWorkspace(repo('/workspace/repo'), branch('main'), { mode: 'reset' });
-
-      const resetCalls = execSpy.mock.calls.filter(([, args]) => args.includes('reset'));
-
-      expect(resetCalls).toHaveLength(1);
-      expect(resetCalls[0][1]).toEqual(['-C', '/workspace/repo', 'reset', '--hard', 'origin/main']);
-    });
-
-    test('throws if reset mode fails after successful fetch', async () => {
-      execSpy.mockImplementation(
-        failingWorkspaceCommand('reset', new Error('fatal: Could not reset index file'))
-      );
-
-      await expect(
-        git.syncWorkspace(repo('/workspace/repo'), branch('main'), { mode: 'reset' })
-      ).rejects.toThrow('Reset to origin/main failed');
-    });
-
     test('logs short SHA read failures without failing sync', async () => {
+      // A dirty checkout's HEAD is read on its own; with no commit yet, it cannot be.
       execSpy.mockImplementation(
-        workspaceCommands({ shortFailure: new Error('fatal: bad revision HEAD') })
+        workspaceCommands({
+          status: 'A  staged.ts\n',
+          shortFailure: new Error('fatal: bad revision HEAD'),
+        })
       );
 
       const result = await git.syncWorkspace(repo('/workspace/repo'), branch('main'));
@@ -244,29 +280,26 @@ describe('git utilities', () => {
         newHead: 'abc12345',
         updated: false,
       });
-      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin');
+      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin', undefined);
     });
 
-    test('throws actionable error when configured branch not found on remote', async () => {
+    test('throws the branch and remote as data when a named branch is not on the remote', async () => {
       execSpy.mockImplementation(
-        failingWorkspaceCommand(
-          'fetch',
-          new Error("fatal: couldn't find remote ref does-not-exist")
-        )
+        failingFetch(new Error("fatal: couldn't find remote ref does-not-exist"))
       );
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote");
-      await expect(
-        git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow('update worktree.baseBranch');
+      ).rejects.toMatchObject({
+        name: 'ConfiguredBaseBranchNotFoundError',
+        branch: 'does-not-exist',
+        remote: 'origin',
+        message: "Base branch 'does-not-exist' not found on remote 'origin'.",
+      });
     });
 
     test('throws generic error when auto-detected branch not found (not actionable)', async () => {
-      execSpy.mockImplementation(
-        failingWorkspaceCommand('fetch', new Error("fatal: couldn't find remote ref main"))
-      );
+      execSpy.mockImplementation(failingFetch(new Error("fatal: couldn't find remote ref main")));
       getDefaultBranchSpy.mockResolvedValue(branch('main'));
 
       await expect(git.syncWorkspace(repo('/workspace/repo'))).rejects.toThrow(
@@ -277,7 +310,7 @@ describe('git utilities', () => {
       );
     });
 
-    test('fetch-only mode fetches and does not reset or merge', async () => {
+    test('fetch-only mode fetches and does not merge', async () => {
       execSpy.mockImplementation(
         workspaceCommands({
           remoteSha: 'def67890abcdef',
@@ -297,20 +330,17 @@ describe('git utilities', () => {
       const fetchCalls = execSpy.mock.calls.filter(([, args]) => args.includes('fetch'));
       expect(fetchCalls).toHaveLength(1);
 
-      const resetCalls = execSpy.mock.calls.filter(([, args]) => args.includes('reset'));
-      expect(resetCalls).toHaveLength(0);
       const mergeCalls = execSpy.mock.calls.filter(([, args]) => args.includes('merge'));
       expect(mergeCalls).toHaveLength(0);
     });
 
-    test('dirty tracked files return dirty and do not merge or reset', async () => {
+    test('dirty tracked files return dirty and do not merge', async () => {
       execSpy.mockImplementation(workspaceCommands({ status: ' M src/index.ts\n' }));
 
       const result = await git.syncWorkspace(repo('/workspace/repo'), branch('main'));
 
       expect(result.state).toBe('dirty');
       expect(execSpy.mock.calls.some(([, args]) => args.includes('merge'))).toBe(false);
-      expect(execSpy.mock.calls.some(([, args]) => args.includes('reset'))).toBe(false);
     });
 
     test('untracked files do not mark the checkout dirty', async () => {
@@ -318,9 +348,6 @@ describe('git utilities', () => {
         if (args.includes('status')) {
           expect(args).toContain('--untracked-files=no');
           return output();
-        }
-        if (args.includes('rev-parse') && args.includes('--short=8')) {
-          return output('abc12345\n');
         }
         if (args.includes('rev-parse') && args.includes('HEAD')) {
           return output('abc12345abcdef\n');
@@ -341,7 +368,6 @@ describe('git utilities', () => {
         workspaceCommands({
           remoteSha: 'def67890abcdef',
           currentBranch: 'main',
-          shortAfter: 'def67890',
         })
       );
 
@@ -369,7 +395,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'def67890abcdef',
           remoteSha: 'abc12345abcdef',
-          shortBefore: 'def67890',
           localAncestor: false,
           remoteAncestor: true,
         })
@@ -384,7 +409,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'HEAD-sha',
           remoteSha: 'origin/main-sha',
-          shortBefore: 'HEAD-sha',
           localAncestor: false,
           remoteAncestor: false,
         })
@@ -420,23 +444,23 @@ describe('git utilities', () => {
       );
     });
 
-    test('fetches and resets from custom remote when provided in options', async () => {
-      execSpy.mockResolvedValue(output());
+    test('fetches and fast-forwards from a custom remote', async () => {
+      execSpy.mockImplementation(
+        workspaceCommands({ remoteRef: 'mar/main', remoteSha: 'def67890abcdef' })
+      );
 
-      await git.syncWorkspace(repo('/workspace/repo'), branch('main'), {
-        mode: 'reset',
-        remote: 'mar',
-      });
+      await git.syncWorkspace(repo('/workspace/repo'), branch('main'), { remote: 'mar' });
 
       expect(execSpy).toHaveBeenCalledWith(
         'git',
         ['-C', '/workspace/repo', 'fetch', 'mar', '+refs/heads/main:refs/remotes/mar/main'],
         expect.any(Object)
       );
-
-      const resetCalls = execSpy.mock.calls.filter(([, args]) => args.includes('reset'));
-      expect(resetCalls).toHaveLength(1);
-      expect(resetCalls[0][1]).toEqual(['-C', '/workspace/repo', 'reset', '--hard', 'mar/main']);
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'merge', '--ff-only', 'mar/main'],
+        expect.any(Object)
+      );
     });
 
     test('classifies state against the custom remote ref in fast-forward mode', async () => {
@@ -454,16 +478,17 @@ describe('git utilities', () => {
       );
     });
 
-    test('passes custom remote to getDefaultBranch when baseBranch not provided', async () => {
+    test('passes custom remote and env to getDefaultBranch when baseBranch not provided', async () => {
       execSpy.mockResolvedValue(output());
       getDefaultBranchSpy.mockResolvedValue(branch('develop'));
 
-      await git.syncWorkspace(repo('/workspace/repo'), undefined, { remote: 'upstream' });
+      const env = { GH_TOKEN: 'user-token' };
+      await git.syncWorkspace(repo('/workspace/repo'), undefined, { remote: 'upstream', env });
 
-      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
+      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream', env);
     });
 
-    // Any positive exit status takes the same retry path; each retry waits 250 ms more.
+    // Exit 1 and 128 take the same retry path; each retry waits 250 ms more.
     test.each([128])(
       'bounds fetch retries for exit %s and preserves the final failure',
       async code => {
@@ -540,15 +565,12 @@ describe('git utilities', () => {
 
     test('names the custom remote in the configured-branch-missing error', async () => {
       execSpy.mockImplementation(
-        failingWorkspaceCommand(
-          'fetch',
-          new Error("fatal: couldn't find remote ref does-not-exist")
-        )
+        failingFetch(new Error("fatal: couldn't find remote ref does-not-exist"))
       );
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'), { remote: 'mar' })
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote 'mar'");
+      ).rejects.toThrow("Base branch 'does-not-exist' not found on remote 'mar'");
     });
   });
 });

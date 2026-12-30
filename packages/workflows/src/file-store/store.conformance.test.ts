@@ -1,15 +1,15 @@
 import { afterEach, spyOn } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { CONFORMANCE_CODEBASE_ID, describeWorkflowStoreConformance } from '../store-conformance';
 import * as telemetry from '../run-terminal-telemetry';
 import { createFileWorkflowStore } from './store';
-import { commit } from './commit';
-import { skipFsyncInThisFile } from './test-utils';
+import { commit, readJson } from './commit';
+import { pathFor } from './admission-documents';
 
-skipFsyncInThisFile();
 const roots = trackTempRoots();
 let restore: (() => void) | undefined;
 afterEach(() => {
@@ -34,6 +34,7 @@ describeWorkflowStoreConformance('files', async () => {
             name: 'conformance',
             repository_url: null,
             default_cwd: '/conformance',
+            storage_key: null,
             kind: 'repo',
           }
         : null,
@@ -57,6 +58,17 @@ describeWorkflowStoreConformance('files', async () => {
         run.metadata.wait = structuredClone(wait);
         return { result: undefined, changes: { runs: [{ run }] } };
       }),
+    damageStartBinding: async (receiptId, bindingId) => {
+      // The same field the SQL harness damages: the binding's intent, as text that is no intent.
+      const path = join(root, pathFor('receipts', receiptId));
+      const document = z
+        .looseObject({ bindings: z.array(z.looseObject({ bindingId: z.string() })) })
+        .parse(await readJson(path));
+      const stored = document.bindings.find(item => item.bindingId === bindingId);
+      if (!stored) throw new Error(`Missing binding '${bindingId}' of receipt '${receiptId}'`);
+      stored.intent = '{';
+      await writeFile(path, JSON.stringify(document));
+    },
     terminalReports: () => [...reports],
     close: async () => {},
   };

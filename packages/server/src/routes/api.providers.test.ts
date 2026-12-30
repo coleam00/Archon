@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -49,9 +50,9 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   updateGlobalConfig: mockUpdateGlobalConfig,
   createLogger: () => ({
@@ -98,7 +99,7 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   isDocker: mock(() => false),
 }));
 
@@ -112,6 +113,10 @@ mock.module('@archon/workflows/defaults', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -120,7 +125,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
@@ -130,7 +134,7 @@ mock.module('@archon/core/db/conversations', () => ({
   getConversationById: mock(async () => null),
 }));
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => []),
+  listCodebaseClaims: mock(async () => []),
   getCodebase: mock(async () => null),
   deleteCodebase: mock(async () => {}),
 }));
@@ -142,6 +146,8 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -153,6 +159,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -169,18 +176,16 @@ mock.module('@archon/core/db/env-vars', () => ({
   setEnvVar: mock(async () => {}),
   deleteEnvVar: mock(async () => {}),
 }));
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
 // Read before mocking: a mock factory that spread the module would read the mock itself.
-const { installEnv } = await import('@archon/core/services/provider-models');
+const realProviderModels = await import('@archon/core/services/provider-models');
 const mockListProviderModels = mock(
   async (_request: ProviderModelsRequest): Promise<ProviderModelCatalog> => ({
     state: 'not_connected',
   })
 );
+// The rest stays real on purpose: only the Settings entry point is the route's subject.
 mock.module('@archon/core/services/provider-models', () => ({
-  installEnv,
+  ...realProviderModels,
   listProviderModels: mockListProviderModels,
 }));
 const users = { ...(await import('@archon/core/db/users')) };
@@ -436,39 +441,48 @@ describe('GET /api/providers/{id}/models', () => {
     mockListProviderModels.mockClear();
   });
 
-  test("returns the provider's answer for the install scope", async () => {
-    const catalog: ProviderModelCatalog = {
+  test("returns the provider's answer for the install scope, with each model's effort levels", async () => {
+    mockListProviderModels.mockResolvedValueOnce({
       state: 'models',
-      models: [{ id: 'opus', label: 'Opus', reasoningLevels: ['low', 'high'] }],
-    };
-    mockListProviderModels.mockResolvedValueOnce(catalog);
+      models: [
+        { id: 'opus', label: 'Opus', reasoningLevels: ['off', 'low', 'high'] },
+        { id: 'manual', label: 'Manual' },
+      ],
+    });
     const res = await app.request('/api/providers/claude/models?scope=install');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(catalog);
-    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({
+    expect(await res.json()).toEqual({
+      state: 'models',
+      models: [
+        {
+          id: 'opus',
+          label: 'Opus',
+          reasoningLevels: ['off', 'low', 'high'],
+          effortLevels: ['low', 'high'],
+        },
+        { id: 'manual', label: 'Manual', effortLevels: [...EFFORT_LADDER] },
+      ],
+    });
+    expect(mockListProviderModels.mock.calls[0]?.[0]).toEqual({
       providerId: 'claude',
       scope: 'install',
+      fresh: false,
     });
   });
 
-  test("the user scope lists the calling user's own connection", async () => {
+  test('fresh=true asks the provider again', async () => {
+    await app.request('/api/providers/claude/models?scope=install&fresh=true');
+    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({ fresh: true });
+  });
+
+  test("the user scope lists the install's chosen credentials without a web identity", async () => {
     mockListProviderModels.mockResolvedValueOnce({ state: 'failed', reason: 'key revoked' });
-    const res = await app.request('/api/providers/codex/models?scope=user', {
-      headers: { 'X-Archon-User': 'alice' },
-    });
+    const res = await app.request('/api/providers/codex/models?scope=user');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ state: 'failed', reason: 'key revoked' });
-    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({
-      providerId: 'codex',
-      scope: 'user',
-      userId: 'user-alice',
-    });
-  });
-
-  test('the user scope without an identity is a 401 and lists nothing', async () => {
-    const res = await app.request('/api/providers/claude/models?scope=user');
-    expect(res.status).toBe(401);
-    expect(mockListProviderModels).not.toHaveBeenCalled();
+    const request = mockListProviderModels.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ providerId: 'codex', scope: 'user' });
+    expect(request).not.toHaveProperty('userId');
   });
 
   test('an unknown provider is a 404 and a missing scope a 400; neither lists', async () => {
@@ -497,7 +511,7 @@ describe('GET /api/providers/{id}/models', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: PATCH /api/config/tiers (ungated — solo-OK)
+// Tests: PATCH /api/config/tiers
 // ---------------------------------------------------------------------------
 
 describe('PATCH /api/config/tiers', () => {
@@ -572,7 +586,7 @@ describe('PATCH /api/config/tiers', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
-  test('is ungated — succeeds with no auth identity', async () => {
+  test('works with no identity on an install without login', async () => {
     // No X-Archon-User header, web auth disabled in the harness → still 200.
     const res = await patch({ medium: { provider: 'claude', model: 'sonnet' } });
     expect(res.status).toBe(200);
@@ -580,7 +594,7 @@ describe('PATCH /api/config/tiers', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: PATCH /api/config/aliases (ungated — solo-OK; mirrors /tiers)
+// Tests: PATCH /api/config/aliases
 // ---------------------------------------------------------------------------
 
 describe('PATCH /api/config/aliases', () => {
@@ -670,7 +684,7 @@ describe('PATCH /api/config/aliases', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
-  test('is ungated — succeeds with no auth identity', async () => {
+  test('works with no identity on an install without login', async () => {
     const res = await patch({ '@fast': { provider: 'claude', model: 'haiku' } });
     expect(res.status).toBe(200);
   });

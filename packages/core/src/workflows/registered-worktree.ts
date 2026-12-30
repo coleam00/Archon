@@ -29,12 +29,14 @@ export interface RegisteredWorktree {
   cutFromCommit?: string;
   /** The base the provider cut the branch from, which the run reports as `$BASE_BRANCH`. */
   resolvedBaseBranch?: string;
+  /** What creating it left for the operator; the run placed in it must report these. */
+  creationWarnings: readonly string[];
 }
 
 /**
  * Create a task worktree and register its isolation record. Every launch path that
- * makes a worktree outside the isolation resolver goes through here; both register
- * through `registerWorktree`, which owns the failed-insert rollback.
+ * makes a worktree goes through here, and registers through `registerWorktree`, which
+ * owns the failed-insert rollback.
  *
  * A provider failure is rethrown with the classified, actionable message; the git or
  * filesystem error stays on `cause`. The caller configures isolation first.
@@ -72,5 +74,6 @@ export async function createRegisteredWorktree(
     ...(created ? { ownedWorktree: { envId: record.id, creationId: created.creationId } } : {}),
     ...(created?.cutFromCommit !== undefined ? { cutFromCommit: created.cutFromCommit } : {}),
     ...(env.resolvedBaseBranch !== undefined ? { resolvedBaseBranch: env.resolvedBaseBranch } : {}),
+    creationWarnings: env.warnings ?? [],
   };
 }

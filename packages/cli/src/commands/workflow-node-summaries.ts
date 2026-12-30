@@ -1,6 +1,6 @@
 import { formatSkipCause } from '@archon/workflows/skip-cause';
 import { formatDuration } from '@archon/paths/duration';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   isExecNodeRecord,
   readNodeRecordData,
@@ -29,6 +29,7 @@ import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/sch
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { buildLoopRounds, buildRunNodeStates } from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type { LoopRoundNode } from '@archon/workflows/schemas/loop-rounds';
 import { getLog } from './workflow-shared';
 
@@ -79,7 +80,9 @@ export function formatFanOutOutcome(outcome: FanOutOutcome | undefined): string[
       const parts = [
         `item ${String(slot.index)}: ${fanOutSlotOutcomeLabel(slot.outcome)}${reason}`,
         ...('child_run_id' in slot ? [`run ${slot.child_run_id}`] : []),
-        ...('error' in slot && slot.error !== undefined ? [slot.error] : []),
+        ...('error' in slot && slot.error !== undefined
+          ? ['child_run_id' in slot ? shortError(slot.error, slot.child_run_id) : slot.error]
+          : []),
       ];
       return `  ${parts.join(' — ')}`;
     });
@@ -320,7 +323,7 @@ function executionFields(
  * never read them, and a long run has thousands.
  */
 export function listRunEvents(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   rawEvents: boolean
 ): Promise<WorkflowEventRow[]> {
@@ -359,7 +362,7 @@ export function buildRunNodes(
 export async function withRunDetail<
   Run extends Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'completed_at'>,
 >(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: Run[],
   suppliedEvents?: Map<string, WorkflowEventRow[]>
 ): Promise<(Run & { nodes: NodeSummary[]; attention: RunAttention | null })[]> {
@@ -381,7 +384,7 @@ export async function withRunDetail<
  * run summary with a warning, while JSON callers must fail the request.
  */
 export async function fetchVerboseEvents(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   rawEvents: boolean
 ): Promise<{ events: WorkflowEventRow[]; failed: boolean }> {

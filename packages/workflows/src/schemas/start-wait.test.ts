@@ -34,9 +34,11 @@ describe('the wait a hold records on a pending run', () => {
     setBy: 'operator',
     setAt: since,
     reason: null,
+    setId: target.scope === 'install' ? 'set-1' : 'h1',
+    until: null,
   });
   const install = hold({ scope: 'install' });
-  const project = hold({ scope: 'project', projectKey: 'acme/web' });
+  const project = hold({ scope: 'project', projectKey: 'acme/web', project: null });
 
   test('a start only the install hold keeps records the kind every binary since that hold reads', () => {
     expect(heldByHolds([install]).wait.kind).toBe('install_hold');

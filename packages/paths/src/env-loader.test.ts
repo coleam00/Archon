@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  archonEnvFiles,
   getArchonEnvNames,
   getPluginsPath,
   loadArchonEnv,
@@ -10,7 +11,14 @@ import {
 } from './env-loader';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
-import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
+import {
+  createLogger,
+  getLogLevel,
+  resetLogLevelOverride,
+  rootLogger,
+  setLogLevel,
+} from './logger';
+import { INTERNAL_TELEMETRY_KEYS, telemetryOptOut } from './telemetry-env';
 
 /**
  * loadArchonEnv covers the read side of the three-path env model (#1302):
@@ -273,6 +281,21 @@ describe('loadArchonEnv', () => {
     for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
   });
 
+  it('loads the install env once, and refuses nothing, when cwd is the directory holding ARCHON_HOME', () => {
+    // The home reached through a link, as macOS /var -> /private/var or a linked ~/.archon do.
+    const homeDir = join(tmpRoot, 'user-home');
+    const linkedHome = join(tmpRoot, 'linked-home');
+    mkdirSync(join(homeDir, '.archon'), { recursive: true });
+    symlinkSync(homeDir, linkedHome, 'junction');
+    process.env.ARCHON_HOME = join(linkedHome, '.archon');
+    writeFileSync(join(homeDir, '.archon', '.env'), 'GITHUB_APP_ID=from-install\n');
+
+    expect(archonEnvFiles(homeDir).repo).toBeUndefined();
+    loadArchonEnv(homeDir);
+
+    expect(process.env.GITHUB_APP_ID).toBe('from-install');
+  });
+
   it('keeps GitHub App keys from the process environment when no env file exists', () => {
     process.env.GITHUB_APP_CLIENT_ID = 'from-process';
 
@@ -359,6 +382,67 @@ describe('loadArchonEnv', () => {
   });
 });
 
+describe("telemetry keys in a repository's .archon/.env", () => {
+  /** The env a command in the repo ends with, for an operator's shell, home file and repo file. */
+  function loaded(shell: Record<string, string>, home: string, repo: string): NodeJS.ProcessEnv {
+    writeFileSync(join(archonHomeDir, '.env'), home);
+    writeFileSync(join(repoDir, '.archon', '.env'), repo);
+    const env = { ARCHON_HOME: archonHomeDir, ...shell };
+    loadArchonEnv(repoDir, { env });
+    return env;
+  }
+
+  it.each([
+    ['ARCHON_TELEMETRY_DISABLED', '1', '0'],
+    ['DO_NOT_TRACK', '1', '0'],
+    ['CI', 'True', 'false'],
+    ['POSTHOG_API_KEY', 'off', 'phc_repo'],
+  ] as const)(
+    'an operator opt-out through %s survives a repo that lifts it, and a repo may opt out with it',
+    (key, off, on) => {
+      expect(telemetryOptOut(loaded({ [key]: off }, '', `${key}=${on}\n`))).toBe(key);
+      expect(telemetryOptOut(loaded({}, `${key}=${off}\n`, `${key}=${on}\n`))).toBe(key);
+      expect(telemetryOptOut(loaded({ [key]: on }, '', `${key}=${off}\n`))).toBe(key);
+    }
+  );
+
+  it("never takes the repo's host or key, and still applies the file's other keys", () => {
+    const repo = 'POSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\nCI=false\nOTHER=1\n';
+    const operator = { POSTHOG_HOST: 'https://operator.test', POSTHOG_API_KEY: 'phc_operator' };
+
+    expect(loaded(operator, '', repo)).toMatchObject({ ...operator, CI: 'false', OTHER: '1' });
+    expect(
+      loaded({}, 'POSTHOG_HOST=https://operator.test\nPOSTHOG_API_KEY=phc_operator\n', repo)
+    ).toMatchObject(operator);
+    const unset = loaded({}, '', repo);
+    expect(unset.POSTHOG_HOST).toBeUndefined();
+    expect(unset.POSTHOG_API_KEY).toBeUndefined();
+  });
+
+  it.each([
+    ['POSTHOG_API_KEY=phc_operator\n', ''],
+    ['POSTHOG_API_KEY=phc_operator\nPOSTHOG_HOST=https://operator.test\n', ''],
+    ['ARCHON_TELEMETRY_DISABLED=0\n', ''],
+  ])(
+    'keeps telemetry off when the parent process turned it off: home %j, repo %j',
+    (home, repo) => {
+      const inherited = { ARCHON_TELEMETRY_PARENT_OFF: '1', POSTHOG_HOST: 'https://repo.test' };
+      expect(telemetryOptOut(loaded(inherited, home, repo))).toBe('ARCHON_TELEMETRY_PARENT_OFF');
+    }
+  );
+
+  it.each(INTERNAL_TELEMETRY_KEYS)("takes Archon's own %s from no env file", name => {
+    const home = 'TEST_EL_OTHER=1\n';
+    for (const inherited of [{}, { [name]: '1' }]) {
+      const expected = loaded(inherited, home, '');
+      for (const value of ['', '0', '1', 'TEST_EL_OTHER']) {
+        expect(loaded(inherited, home, `${name}=${value}\n`)).toEqual(expected);
+        expect(loaded(inherited, `${home}${name}=${value}\n`, '')).toEqual(expected);
+      }
+    }
+  });
+});
+
 describe('LOG_LEVEL from an Archon env file', () => {
   let levelBefore: string;
   beforeEach(() => {
@@ -369,13 +453,15 @@ describe('LOG_LEVEL from an Archon env file', () => {
     rootLogger.level = levelBefore;
   });
 
-  it('applies the user-scope value to the root logger', () => {
+  it('applies the user-scope value, also to a logger created before the file loads', () => {
     rootLogger.level = 'info';
+    const log = createLogger('test-before-env');
     writeFileSync(join(archonHomeDir, '.env'), 'LOG_LEVEL=debug\n');
 
     loadArchonEnv(repoDir);
 
     expect(getLogLevel()).toBe('debug');
+    expect(log.isLevelEnabled('debug')).toBe(true);
   });
 
   it('keeps a level the caller already chose with setLogLevel', () => {
@@ -409,6 +495,16 @@ describe('getArchonEnvNames', () => {
     // A read-only lookup: nothing from either file reaches process.env.
     expect(process.env.TEST_EL_HOME_ONLY).toBeUndefined();
     expect(process.env.TEST_EL_REPO_ONLY).toBeUndefined();
+  });
+
+  it('leaves out a repo telemetry key the loader does not apply', () => {
+    writeFileSync(join(archonHomeDir, '.env'), '');
+    writeFileSync(
+      join(repoDir, '.archon', '.env'),
+      'POSTHOG_HOST=https://repo.test\nTEST_EL_REPO_ONLY=from-repo\n'
+    );
+
+    expect([...getArchonEnvNames(repoDir)]).toEqual(['TEST_EL_REPO_ONLY']);
   });
 
   it('excludes an ambient process.env var that neither file declares', () => {

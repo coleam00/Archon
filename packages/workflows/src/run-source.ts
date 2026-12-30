@@ -3,6 +3,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { randomUUID } from 'crypto';
 import { readdir, rm, stat } from 'fs/promises';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
@@ -21,6 +22,7 @@ import {
   type WorkflowSourceMetadata,
   type WorkflowWithSource,
   type RunDefinitions,
+  type RunPackSettings,
 } from './schemas';
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
@@ -35,6 +37,7 @@ import {
   resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
+  type FrozenPackSettings,
   type InstalledPacksRoot,
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
@@ -47,6 +50,7 @@ import { STAGED_SOURCE_TTL_MS } from './staged-source-ttl';
 // Re-exported so callers driving the capture-first sequence need only this module.
 
 export {
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   capturedSourceRoots,
@@ -69,9 +73,6 @@ function getLog(): ReturnType<typeof createLogger> {
  * run's own source path so a container can bind it and cleanup can reclaim it, but it
  * has to exist before discovery — and therefore before the run row. Reserving the id up
  * front is cheaper than inventing a second staging lifecycle for the gap.
- *
- * When the row already exists (a `--detach` child executing the row its parent created),
- * the caller supplies that id instead and the same invariant holds from the other side.
  */
 export interface PreparedWorkflowSource {
   /** Reserved run id; the caller passes it back so the row and the capture agree. */
@@ -83,6 +84,8 @@ export interface PreparedWorkflowSource {
   roots: WorkflowSourceRoots;
   /** Where the project definitions came from; recorded on the run beside the capture. */
   definitions?: RunDefinitions;
+  /** Set when the capture holds the run's pack settings; recorded on the run beside it. */
+  packSettings?: RunPackSettings;
 }
 
 /**
@@ -118,9 +121,12 @@ async function sweepStaleStagedSources(): Promise<void> {
       const path = join(stagingRoot, entry.name);
       const info = await stat(path).catch(() => null);
       if (!info || info.mtimeMs >= cutoff) continue;
-      await rm(path, { recursive: true, force: true }).catch(() => {
-        /* another process may be reclaiming the same entry — losing that race is fine */
-      });
+      // A publication that crashed after sealing its staging left it read-only.
+      await restoreWrite(path)
+        .then(() => rm(path, { recursive: true, force: true }))
+        .catch(() => {
+          /* another process may be reclaiming the same entry — losing that race is fine */
+        });
       getLog().debug({ path }, 'workflow.source_staging_reclaimed');
     }
   } catch {
@@ -233,13 +239,9 @@ export async function resolveContinuationWorkflow(
   // Admission judged this run when it started. A command file emptied since then fails
   // its node, not the whole graph; callers continuing a pre-capture run from live source
   // pass the same option.
-  const { workflows, errors } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    roots,
-    { admittedRun: true }
-  );
+  const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, roots, {
+    admittedRun: true,
+  });
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {
     const readErrors = errors.filter(error => error.errorType === 'read_error');
@@ -338,6 +340,7 @@ export function preparedWorkflowSourceRecord(
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
+    ...(prepared.packSettings !== undefined ? { pack_settings: prepared.packSettings } : {}),
   };
 }
 
@@ -361,12 +364,6 @@ export async function prepareWorkflowSource(
   opts: {
     /** Directory to freeze. */
     sourceRoot: string;
-    /**
-     * File the capture under an id the caller already owns instead of reserving a new
-     * one. Set when the run row exists before its source is frozen — a `--detach` child
-     * whose parent created the row (#2872) — so the capture and the row still agree.
-     */
-    runId?: string;
     /** Installed packs to freeze instead of the live installs; see `captureWorkflowSource`. */
     installedFrom?: InstalledPacksRoot;
     /** The authoring directory to record, when `sourceRoot` is a temporary composition. */
@@ -375,6 +372,8 @@ export async function prepareWorkflowSource(
     includeProjectConfig?: boolean;
     /** Where the definitions came from, recorded on the run. */
     definitions?: RunDefinitions;
+    /** The project's pack settings to freeze with the source, and where they came from. */
+    packSettings?: FrozenPackSettings;
   }
 ): Promise<PreparedWorkflowSource> {
   // Read the SOURCE's command policy, not the target's. A repo may point `commands.folder`
@@ -394,7 +393,7 @@ export async function prepareWorkflowSource(
     );
   }
   await sweepStaleStagedSources();
-  const runId = opts.runId ?? randomUUID();
+  const runId = randomUUID();
   // Staged, not final. The run's source path depends on its registered project
   // identity, which the caller often has not resolved yet at capture time — and looking
   // it up early would duplicate a lookup the run does properly later. Staging under
@@ -410,6 +409,7 @@ export async function prepareWorkflowSource(
     ...(opts.installedFrom !== undefined ? { installedFrom: opts.installedFrom } : {}),
     ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
     ...(opts.includeProjectConfig ? { includeProjectConfig: true } : {}),
+    ...(opts.packSettings ? { packSettingsRoot: opts.packSettings.root } : {}),
   });
   return {
     runId,
@@ -418,6 +418,7 @@ export async function prepareWorkflowSource(
     anchor: capture.anchor,
     roots: capturedSourceRoots(capture.anchor),
     ...(opts.definitions !== undefined ? { definitions: opts.definitions } : {}),
+    ...(opts.packSettings ? { packSettings: opts.packSettings.record } : {}),
   };
 }
 
@@ -568,6 +569,18 @@ async function failRunOnSource(run: SourceRun, message: string): Promise<RunPhas
   };
 }
 
+/**
+ * The error recorded on a run that failed because its captured source at `root` is missing or
+ * altered: by the executor, or by a resume's admission that found it gone.
+ */
+export function capturedSourceFailureMessage(root: string, error: Error): string {
+  return (
+    `This run's captured workflow source at ${root} is missing or altered ` +
+    `(${error.message}). The run cannot be resumed against different source; ` +
+    'start a fresh run to execute the current workflow.'
+  );
+}
+
 async function restoreRecordedSource(
   run: SourceRun,
   recordedSource: WorkflowSourceMetadata
@@ -585,9 +598,7 @@ async function restoreRecordedSource(
       return await releaseUnreadableSource(run, recordedSource, error);
     return await failRunOnSource(
       run,
-      `This run's captured workflow source at ${recordedSource.root} is missing or altered ` +
-        `(${(error as Error).message}). The run cannot be resumed against different source; ` +
-        'start a fresh run to execute the current workflow.'
+      capturedSourceFailureMessage(recordedSource.root, error as Error)
     );
   }
   getLog().debug(

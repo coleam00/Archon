@@ -1,31 +1,59 @@
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
-import type {
-  ResourceStartBindingIntent,
-  SourceReceiptAcceptance,
+import {
+  ItemStartsMovedError,
+  RefusedStartWithdrawnError,
+} from '@archon/workflows/schemas/start-acceptance';
+import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
+import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
+import {
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
+  startCause,
+  type StartCause,
 } from '@archon/workflows/schemas/resource-start';
-import { getDatabase } from './connection';
+import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
+import { foreignRepo } from '../services/registration-remote';
+import { getDatabase, getDatabaseType } from './connection';
+import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
-import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
+import { dropAnsweredRefusal, dropRestartRefusals, recordRefusedHandoffStops } from './item-stops';
+import { recordRefusalRunsSeen } from './refused-starts';
+import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
+import { getLog } from './workflow-run-shared';
 
 /**
  * Record a receipt. A binding that wakes a wait is resolved against the open waits in the
- * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, and,
+ * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, whether
+ * the launch checkout has a remote for the repository the wake names, and,
  * for one that carries `{ input }` reads, the problems `wakes.inputProblems` finds for each
  * run it could wake, both read first.
+ * An observation that meets no wait is not recorded; see `ObservationMetNoWaitError`.
  * The resolution runs only after this transaction has claimed the delivery by writing the
  * receipt's row: a concurrent delivery with the same identity waits on that row and then
  * replays, so it can never close a wait (one opened since, say) for a receipt that is not
  * recorded.
+ * The item each start names is written with the receipt (`startItems`), so item reads show the
+ * start before it is prepared. One whose checkout gives no project yet has its item written
+ * when it is prepared.
+ * With `grant`, the receipt is a retry an operator granted one more start past its limit
+ * (`IResourceStartStore.acceptGrantedRetry`), and the grant is recorded in the same write
+ * (`recordStartGrant`); a replay records none and throws, rolling back.
+ * With `startsSeen`, it is recorded only while its item still has that many receipts
+ * (`assertItemUnmoved`).
+ * A restart of a run whose earlier restart is open is a replay of that one (`replayedRestart`).
+ * A retry is recorded only while the refused start it names was not withdrawn
+ * (`assertRefusalNotWithdrawn`).
  */
 export async function acceptStartReceipt(
   input: SourceReceiptAcceptance,
   projectKeyOf: (cwd: string) => Promise<string | null> = async () => null,
   /** What a wake binding carries from the waiting run; see `WakeMapping`. */
-  wakes?: WakeMapping
+  wakes?: WakeMapping,
+  { grant, startsSeen }: { grant?: StartGrant; startsSeen?: number } = {}
 ): Promise<{ receiptId: string; replay: boolean }> {
   const prepared = new Map<string, PreparedWake>();
   for (const binding of input.bindings) {
@@ -40,61 +68,265 @@ export async function acceptStartReceipt(
         inputProblems.set(waiting.runId, await wakes.inputProblems({ ...binding, wake }, waiting));
     prepared.set(binding.bindingId, {
       projectKey: await projectKeyOf(binding.launch.cwd),
+      ...(wake.repo && {
+        foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo, wake.remoteAliases ?? {}),
+      }),
       inputProblems,
     });
   }
-  const priority = await priorityTargets(input, projectKeyOf);
+  const items = await startItems(input, projectKeyOf);
+  const cause = startCause(input.receipt);
+  const retried = retriedRefusals(input);
   return getDatabase().withTransaction(async query => {
-    const accepted = await insertStartReceipt(
-      query,
-      input,
-      prepared.size === 0
-        ? undefined
-        : claimed => resolveWakes(query, claimed, prepared, wakes?.start)
-    );
-    // Only the acceptance that claims the delivery gives priority or records a stop; a
-    // replay changes nothing.
+    await assertItemUnmoved(query, input, startsSeen);
+    for (const refused of retried) await assertRefusalNotWithdrawn(query, refused);
+    const accepted =
+      (await replayedRestart(query, cause)) ??
+      (await insertStartReceipt(
+        query,
+        input,
+        prepared.size === 0
+          ? undefined
+          : async claimed =>
+              metSomeWait(input, await resolveWakes(query, claimed, prepared, wakes?.start))
+      ));
+    if (grant !== undefined) {
+      if (accepted.replay)
+        throw new StartGrantRefusedError({ kind: 'retried', receiptId: accepted.receiptId });
+      await recordStartGrant(query, input, grant);
+    }
+    // Only the acceptance that claims the delivery writes items, gives priority or records a
+    // stop; a replay changes nothing.
     if (!accepted.replay) {
-      for (const target of priority)
-        await giveItemPriority(
-          query,
-          await ensureItemInProject(query, target.projectKey, target.key)
-        );
+      await writeStartItems(query, items, input.receipt.priority === true);
       // A retry (`retry-start.ts`) replaces the refusal it retries on its causing run's stop:
       // refused again at the hand-off, its own refusal shows there, as the write that
       // completes a run or settles asks records one.
-      const { retries } = input.receipt;
-      if (retries !== undefined)
-        for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
-          await dropRetriedRefusal(query, { receiptId: retries, bindingId });
+      for (const refused of retried) await dropAnsweredRefusal(query, refused);
+      // A restart replaces its run's earlier refused restarts on that run's stop the same way.
+      if (cause.kind === 'restart') await dropRestartRefusals(query, cause.runId);
       await recordRefusedHandoffStops(query, [input]);
     }
     return accepted;
   });
 }
 
+/** See `IStartAcceptanceStore.recordAnswerOwed`. */
+export async function recordAnswerOwed(receiptId: string, owed: boolean): Promise<void> {
+  await getDatabase().query(
+    `UPDATE remote_agent_start_receipts SET answer_owed = ${owed ? 'TRUE' : 'NULL'} WHERE id = $1`,
+    [receiptId]
+  );
+}
+
+async function countItemReceipts(query: Query, itemKey: string): Promise<number> {
+  const counted = await query<{ receipts: number | string }>(
+    `SELECT COUNT(*) AS receipts FROM remote_agent_start_receipts r
+     WHERE r.item_key = $1 OR EXISTS (
+       SELECT 1 FROM remote_agent_start_receipt_bindings b
+       WHERE b.receipt_id = r.id AND b.item_key = $1)`,
+    [itemKey]
+  );
+  // PostgreSQL counts in a bigint, which its driver returns as text.
+  return Number(counted.rows[0]?.receipts);
+}
+
+/** See `IStartAcceptanceStore.countItemStartReceipts`. */
+export function countItemStartReceipts(itemKey: string): Promise<number> {
+  return countItemReceipts((sql, params) => getDatabase().query(sql, params), itemKey);
+}
+
 /**
- * The items a receipt asking for priority (`trigger fire --priority`) gives it to: its item
- * in each of its starts' projects. Priority is a fact on the item, written once here, so no
- * start carries it to apply later. Every project must already be registered.
+ * Make the writes decided on `key` take turns until each transaction ends: on PostgreSQL by a
+ * lock, so a read after it sees what the previous holder wrote; on SQLite by the writer lock the
+ * transaction already holds.
  */
-async function priorityTargets(
+async function takeTurn(query: Query, key: readonly [kind: string, id: string]): Promise<void> {
+  if (getDatabaseType() === 'postgresql')
+    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
+}
+
+type RefusedBinding = { receiptId: string; bindingId: string };
+
+/** The refused starts the receipt `input` retries, or none for any other start. */
+function retriedRefusals({
+  receipt: { retries },
+  bindings,
+  evaluatedBindings = [],
+}: SourceReceiptAcceptance): RefusedBinding[] {
+  return retries === undefined
+    ? []
+    : [...bindings, ...evaluatedBindings].map(({ bindingId }) => ({
+        receiptId: retries,
+        bindingId,
+      }));
+}
+
+/**
+ * The turn a retry and a withdrawal of one refused start take, each before it looks for the
+ * other: a retry writes only its own receipt, never the refused row, so that row alone would let
+ * both through.
+ */
+export async function takeRefusedStartTurn(query: Query, refused: RefusedBinding): Promise<void> {
+  await takeTurn(query, ['refused-start', `${refused.receiptId}:${refused.bindingId}`]);
+}
+
+/** Refuses a retry of a refused start that was withdrawn (`withdrawStartBinding`). */
+async function assertRefusalNotWithdrawn(query: Query, refused: RefusedBinding): Promise<void> {
+  await takeRefusedStartTurn(query, refused);
+  const { receiptId, bindingId } = refused;
+  const withdrawn = await query(
+    'SELECT 1 FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2 AND withdrawn_at IS NOT NULL',
+    [receiptId, bindingId]
+  );
+  if (withdrawn.rows.length > 0) throw new RefusedStartWithdrawnError(receiptId, bindingId);
+}
+
+/**
+ * For a restart of a run whose earlier restart is open (`openRestarts`), the replay of that
+ * one; undefined for every other start. Restarts of one run take turns.
+ */
+async function replayedRestart(
+  query: Query,
+  cause: StartCause
+): Promise<{ receiptId: string; replay: true } | undefined> {
+  if (cause.kind !== 'restart') return undefined;
+  await takeTurn(query, ['restart', cause.runId]);
+  const open = (await openRestarts([cause.runId], query)).get(cause.runId);
+  return open && { receiptId: open.receiptId, replay: true };
+}
+
+/**
+ * Refuses a guarded write (one with `startsSeen`) unless the receipt's item key still has that
+ * many receipts. Guarded writes on one key take turns (`takeTurn`).
+ */
+async function assertItemUnmoved(
+  query: Query,
   input: SourceReceiptAcceptance,
-  projectKeyOf: (cwd: string) => Promise<string | null>
-): Promise<{ projectKey: string; key: string }[]> {
-  const key = input.receipt.itemKey;
-  if (!input.receipt.priority) return [];
-  if (key === undefined) throw new Error('A receipt that asks for priority must name its item.');
-  const projects = new Set<string>();
-  for (const binding of input.bindings) {
-    const projectKey = await projectKeyOf(binding.launch.cwd);
-    if (projectKey === null)
-      throw new Error(
-        `Cannot give item '${key}' priority: '${binding.launch.cwd}' is not a registered project.`
-      );
-    projects.add(projectKey);
+  startsSeen: number | undefined
+): Promise<void> {
+  if (startsSeen === undefined) return;
+  const { itemKey } = input.receipt;
+  if (itemKey === undefined) throw new Error('A guarded start must name its item.');
+  await takeTurn(query, ['item-starts', itemKey]);
+  if ((await countItemReceipts(query, itemKey)) !== startsSeen)
+    throw new ItemStartsMovedError(itemKey);
+}
+
+/**
+ * `resolved`, unless `input` is an observation that met no wait: then the receipt's
+ * transaction rolls back (`ObservationMetNoWaitError`). A refused start is still recorded.
+ */
+function metSomeWait(
+  input: SourceReceiptAcceptance,
+  resolved: SourceReceiptAcceptance
+): SourceReceiptAcceptance {
+  const observed =
+    input.bindings.length > 0 &&
+    input.bindings.every(binding => binding.wake?.observedItemKey !== undefined);
+  const unmet =
+    resolved.outcome === 'unmatched' &&
+    (resolved.evaluatedBindings ?? []).every(binding => binding.status === 'unmatched');
+  if (observed && unmet) throw new ObservationMetNoWaitError(resolved.reason ?? 'no open wait');
+  return resolved;
+}
+
+/**
+ * Record `grant` for the retry `input` matched, keyed by the first receipt of its retry chain
+ * and its binding, so a refusal is granted once however often it is retried. A grant no start
+ * used yet (its retry was refused before admission used it) moves to this retry; a used one
+ * refuses the write. Admission marks it used (`countStartLimits`).
+ */
+async function recordStartGrant(
+  query: Query,
+  input: SourceReceiptAcceptance,
+  grant: StartGrant
+): Promise<void> {
+  const [binding] = input.bindings;
+  let refusal = input.receipt.retries;
+  if (input.outcome !== 'matched' || binding === undefined || refusal === undefined)
+    throw new Error('A grant is recorded only with a retry that makes one start.');
+  for (let earlier: string | null = refusal; earlier !== null; ) {
+    refusal = earlier;
+    earlier =
+      (
+        await query<{ retries_receipt_id: string | null }>(
+          'SELECT retries_receipt_id FROM remote_agent_start_receipts WHERE id = $1',
+          [earlier]
+        )
+      ).rows[0]?.retries_receipt_id ?? null;
   }
-  return [...projects].map(projectKey => ({ projectKey, key }));
+  const granted = await query(
+    `INSERT INTO remote_agent_start_grants
+       (refusal_receipt_id, binding_id, item_id, retry_receipt_id, limit_name, ${ACT_COLUMNS})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     ON CONFLICT (refusal_receipt_id, binding_id) DO UPDATE
+       SET item_id = excluded.item_id, retry_receipt_id = excluded.retry_receipt_id,
+           limit_name = excluded.limit_name, by_declared = excluded.by_declared,
+           by_user_id = excluded.by_user_id, by_proof = excluded.by_proof, via = excluded.via,
+           from_run_id = excluded.from_run_id, from_node_path = excluded.from_node_path,
+           created_at = excluded.created_at
+       WHERE remote_agent_start_grants.request_id IS NULL`,
+    [
+      refusal,
+      binding.bindingId,
+      grant.itemId,
+      input.receipt.id,
+      grant.limitName,
+      ...actColumns(grant.act),
+    ]
+  );
+  if (granted.rowCount === 0) throw new StartGrantRefusedError({ kind: 'used' });
+}
+
+type StartItem = { projectKey: string; key: string };
+
+/**
+ * The item each start of a receipt names, in the project of its checkout. A wake names none
+ * here: it starts on the item of the wait it meets, which exists, or starts nothing. A receipt
+ * asking for priority (`trigger fire --priority`) must name its item, in a registered project.
+ */
+async function startItems(
+  { receipt, bindings }: SourceReceiptAcceptance,
+  projectKeyOf: (cwd: string) => Promise<string | null>
+): Promise<StartItem[]> {
+  if (receipt.priority && receipt.itemKey === undefined)
+    throw new Error('A receipt that asks for priority must name its item.');
+  const items: StartItem[] = [];
+  for (const { bindingId, itemKey, launch, wake } of bindings) {
+    const key = itemKey ?? receipt.itemKey;
+    if (key === undefined || wake !== undefined) continue;
+    let projectKey: string | null;
+    try {
+      projectKey = await projectKeyOf(launch.cwd);
+    } catch (err) {
+      if (receipt.priority) throw err;
+      // The start is still accepted: preparation resolves the checkout again, and owns its refusal.
+      getLog().warn(
+        { err, cwd: launch.cwd, receiptId: receipt.id, bindingId },
+        'start_receipt.item_project_unresolved'
+      );
+      continue;
+    }
+    if (projectKey !== null) items.push({ projectKey, key });
+    else if (receipt.priority)
+      throw new Error(
+        `Cannot give item '${key}' priority: '${launch.cwd}' is not a registered project.`
+      );
+  }
+  return items;
+}
+
+/** Write the items `startItems` found, each given priority when the receipt asks for it. */
+async function writeStartItems(
+  query: Query,
+  items: readonly StartItem[],
+  priority: boolean
+): Promise<void> {
+  for (const { projectKey, key } of items) {
+    const itemId = await ensureItemInProject(query, projectKey, key);
+    if (priority) await giveItemPriority(query, itemId);
+  }
 }
 
 /**
@@ -125,8 +357,8 @@ export async function insertStartReceipt(
 ): Promise<{ receiptId: string; replay: boolean }> {
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
-     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id, fired_source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      ON CONFLICT DO NOTHING`,
     [
       input.receipt.id,
@@ -140,6 +372,7 @@ export async function insertStartReceipt(
       input.reason ?? null,
       input.receipt.itemKey ?? null,
       input.receipt.retries ?? null,
+      input.receipt.firedSource === undefined ? null : JSON.stringify(input.receipt.firedSource),
     ]
   );
   if (inserted.rowCount === 0) {
@@ -193,6 +426,7 @@ async function insertReceiptBindings(
     );
   }
   for (const evaluated of recorded.evaluatedBindings ?? []) {
+    const refusal = evaluatedRefusal(evaluated, recorded.route);
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
        (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
@@ -203,7 +437,7 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        evaluatedRefusal(evaluated, recorded.route),
+        refusal,
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
         recordedInputNames(evaluated.intent),
@@ -212,6 +446,10 @@ async function insertReceiptBindings(
         evaluated.intent?.grants ?? null,
       ]
     );
+    await recordRefusalRunsSeen(query, {
+      receiptId: recorded.receipt.id,
+      bindingId: evaluated.bindingId,
+    });
   }
 }
 
@@ -227,23 +465,29 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
 
 /**
  * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
- * rejection is the hand-off's, with the binding's own report when it cannot start. Any other
- * was made before a start was recorded, by the source while mapping the event or by the wake's
- * resolution here (`rejected_by_source`): only the event coming back starts it, so it records
- * the route its source named for that (`refusalRedelivers`).
+ * rejection is the hand-off's, with the binding's own report when it cannot start, or a wake's
+ * refused while it mapped, with its `wake` route. Any other was made before a start was
+ * recorded, by the source while mapping the event or by the wake's resolution here
+ * (`rejected_by_source`): only the event coming back starts it, so it records the route its
+ * source named for that (`refusalRedelivers`), the `fault` its source named, which lists it in
+ * attention when it is on no item (`messageEntryKey`), and the reason as `problem`, masked and cut
+ * (`storedProblem`), so attention shows what to fix. `preparation_error` keeps it whole for
+ * `trigger inspect` and older binaries.
  */
 function evaluatedRefusal(
   evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
   route: SourceReceiptAcceptance['route']
 ): string | null {
   if (evaluated.status !== 'rejected') return null;
-  const { refused } = evaluated;
-  if (refused !== undefined)
-    return storedBindingRefusal(
-      refused.reason,
-      refused.binding === undefined ? {} : { binding: refused.binding }
-    );
-  return storedBindingRefusal('rejected_by_source', route === undefined ? {} : { route });
+  if (evaluated.refused !== undefined) {
+    const { workflow: _workflow, reason, ...detail } = evaluated.refused;
+    return storedBindingRefusal(reason, detail);
+  }
+  return storedBindingRefusal('rejected_by_source', {
+    ...(route === undefined ? {} : { route }),
+    ...(evaluated.fault === undefined ? {} : { fault: evaluated.fault }),
+    problem: storedProblem(evaluated.reason),
+  });
 }
 
 /**
@@ -264,16 +508,17 @@ export function storableIntent(
 ): [string, string | null, string | null, string | null] {
   // A wake is resolved before a binding is written (`resolveWakes`); none is ever stored.
   const {
-    eventInputs,
-    checkoutFrom,
-    checkoutPr,
+    event: { eventInputs, checkoutFrom, checkoutPr },
+    rest,
+  } = splitEventDerived(binding);
+  const {
     itemKey: _itemKey,
     wake: _wake,
     limit: _limit,
     grants: _grants,
     startOverrides: _startOverrides,
     ...intent
-  } = binding;
+  } = rest;
   const handoff = checkoutFrom ? JSON.stringify(checkoutFrom) : null;
   const pr = checkoutPr ? JSON.stringify(checkoutPr) : null;
   if (!eventInputs || Object.keys(eventInputs).length === 0)

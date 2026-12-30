@@ -40,6 +40,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
     | 'workflow_resume'
     | 'workflow_complete'
     | 'workflow_error'
+    | 'notice'
     | 'assistant'
     | 'tool'
     | 'validation'
@@ -286,6 +287,15 @@ export async function logWorkflowResume(
     type: 'workflow_resume',
     workflow_name: workflowName,
   });
+}
+
+/** Record a notice row in the run's transcript. */
+export async function logNotice(
+  logDir: string,
+  workflowRunId: string,
+  text: string
+): Promise<void> {
+  await logWorkflowEvent(logDir, workflowRunId, { type: 'notice', content: text });
 }
 
 /**

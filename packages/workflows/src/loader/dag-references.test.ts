@@ -12,6 +12,7 @@ import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { validateDagStructure } from './dag-structure';
+import { SLOT_SPEC, type TemplateSlotName } from '../template-walker';
 import { commandBodies } from '../test-utils';
 
 describe('DAG output ref validation', () => {
@@ -949,5 +950,256 @@ nodes:
       .find(w => w.workflow.name === 'parent')
       ?.workflow.nodes.find(n => n.id === 'inc__b');
     expect(b?.when).toBe("$inc__a.output.status == '$a.status' && $inc__a.status != 'done'");
+  });
+});
+
+describe('a reference reads only an upstream node (#8605)', () => {
+  const getRoot = useTempWorkflowRoot();
+  const yaml = (nodes: unknown[], extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({ name: 'order', description: 'Reference order', nodes, ...extra });
+  const a = { id: 'a', bash: 'echo hello' };
+  const loopGroup = (id: string, nodes: unknown[], extra: Record<string, unknown> = {}) => ({
+    id,
+    ...extra,
+    loop_group: { until_bash: 'true', max_iterations: 1, nodes },
+  });
+  const missing = (reader: string, field: string, group = reader): string =>
+    `Node '${reader}' field '${field}' references '$a.output', which is not an upstream dependency — add 'a' to '${group}'.depends_on so its output is produced first`;
+
+  const loop = { prompt: 'go', until_bash: 'true', max_iterations: 1 };
+  const fanOut = { items: '["x"]', as: 'item' };
+  // Node 'b' reading 'a' in each slot an author can write, with the field its error names.
+  const slots = {
+    when: { field: 'when', node: { bash: 'true', when: "$a.output == 'hello'" } },
+    systemPrompt: { field: 'systemPrompt', node: { prompt: 'go', systemPrompt: '$a.output' } },
+    'agents.*.prompt': {
+      field: 'agents.helper.prompt',
+      node: { prompt: 'go', agents: { helper: { description: 'helps', prompt: '$a.output' } } },
+    },
+    'agents.*.description': {
+      field: 'agents.helper.description',
+      node: { prompt: 'go', agents: { helper: { description: '$a.output', prompt: 'help' } } },
+    },
+    'agent.prompt': { field: 'prompt', node: { prompt: 'Read $a.output' } },
+    'binding.value': { field: 'with.v', node: { command: 'go', with: { v: '$a.output' } } },
+    'binding.from': {
+      field: 'with.v.from',
+      node: { script: 'run', runtime: 'bun', with: { v: { from: '$a.output' } } },
+    },
+    'binding.if_skipped': 'literal data',
+    'exec.bash': { field: 'bash', node: { bash: 'echo $a.output' } },
+    'exec.script': { field: 'script', node: { script: 'String.raw`$a.output`', runtime: 'bun' } },
+    'loop.prompt': { field: 'loop.prompt', node: { loop: { ...loop, prompt: '$a.output' } } },
+    'loop.until_bash': {
+      field: 'loop.until_bash',
+      node: { loop: { ...loop, until_bash: 'test $a.output' } },
+    },
+    'loop.compiled_prompt': 'written by include expansion',
+    'loop_group.until_bash': {
+      field: 'loop_group.until_bash',
+      node: {
+        loop_group: {
+          until_bash: 'own=$own.output; test "$own" = $a.output',
+          max_iterations: 1,
+          nodes: [{ id: 'own', bash: 'echo own' }],
+        },
+      },
+    },
+    'cancel.reason': { field: 'cancel', node: { cancel: 'Stop: $a.output' } },
+    'wait.until': { field: 'wait.until', node: { wait: { until: '$a.output' } } },
+    'wait.event': {
+      field: 'wait.event',
+      node: { wait: { event: '$a.output', deadline_ms: 1000 } },
+    },
+    'wait.attention': { field: 'wait.attention', node: { wait: { attention: '$a.output' } } },
+    'wait.options': {
+      field: 'wait.options',
+      node: { wait: { attention: 'Pick', form: 'select', options: '$a.output.options' } },
+    },
+    'wait.recommendation': {
+      field: 'wait.recommendation',
+      node: {
+        wait: {
+          attention: 'Pick',
+          form: 'select',
+          options: [{ id: 'x' }, { id: 'y' }],
+          recommendation: '$a.output.pick',
+        },
+      },
+    },
+    'wait.labels.*': {
+      field: 'wait.labels.approve',
+      node: { wait: { attention: 'Ok?', form: 'approval', labels: { approve: '$a.output' } } },
+    },
+    'workflow.input': { field: 'input', node: { workflow: 'child', input: '$a.output' } },
+    'workflow.with.*': {
+      field: 'with.v',
+      node: { workflow: 'child', with: { v: '$a.output' } },
+    },
+    'workflow.fan_out.items': {
+      field: 'fan_out.items',
+      node: { workflow: 'child', fan_out: { ...fanOut, items: '$a.output' } },
+    },
+    'compose_fan_out.with.*': {
+      field: 'with.v',
+      node: { include: 'block', with: { v: '$a.output' }, fan_out: fanOut },
+    },
+    'compose_fan_out.fan_out.items': {
+      field: 'fan_out.items',
+      node: { include: 'block', fan_out: { ...fanOut, items: '$a.output' } },
+    },
+    'composed.inputs.*': 'written by include expansion',
+  } satisfies Record<TemplateSlotName, { field: string; node: Record<string, unknown> } | string>;
+
+  it.each(
+    Object.entries(slots).flatMap(([slot, reads]) =>
+      typeof reads === 'string' ? [] : [[slot as TemplateSlotName, reads] as const]
+    )
+  )('refuses it in %s, and loads once the node depends on it', (slot, { field, node }) => {
+    expect(SLOT_SPEC[slot].outputReference).toBe(true);
+    // The whole message: the node, the reference and the dependency to add.
+    expect(parseError(yaml([a, { id: 'b', ...node }]))).toBe(missing('b', field));
+    parseWorkflowYaml(yaml([a, { id: 'b', depends_on: ['a'], ...node }]));
+    // Reached through another node.
+    parseWorkflowYaml(
+      yaml([
+        a,
+        { id: 'mid', bash: 'true', depends_on: ['a'] },
+        { id: 'b', depends_on: ['mid'], ...node },
+      ])
+    );
+  });
+
+  it('checks every reference in fan_out.items, not only the first', () => {
+    const items = '[$a.output, $c.output]';
+    const nodes = [a, { id: 'c', bash: 'echo 1' }];
+    const work = {
+      id: 'work',
+      workflow: 'child',
+      depends_on: ['a'],
+      fan_out: { ...fanOut, items },
+    };
+    expectRejected(yaml([...nodes, work]), ["references '$c.output'", "add 'c' to 'work'"]);
+  });
+
+  it('names no dependency to add where none can help', () => {
+    expectRejected(yaml([{ id: 'b', bash: 'echo $b.output' }]), [
+      "references '$b.output', which is the node itself; a node cannot read its own output",
+    ]);
+    expectRejected(yaml([loopGroup('g', [{ id: 'work', bash: 'echo $g.output' }])]), [
+      "references '$g.output', which encloses it, so its output is recorded only after 'work' has run",
+    ]);
+    const later = { id: 'later', bash: 'true', depends_on: ['b'] };
+    const error = parseError(yaml([{ id: 'b', bash: 'echo $later.output' }, later]));
+    expect(error).toContain("'later' itself waits for 'b', so it always runs later");
+    expect(error).not.toContain('add ');
+  });
+
+  describe('from a loop_group body', () => {
+    const readers: [string, Record<string, unknown>, string][] = [
+      ['bash', { bash: 'echo $a.output' }, 'bash'],
+      ['a with: value', { command: 'go', with: { v: '$a.output' } }, 'with.v'],
+      ['a wait field', { wait: { attention: '$a.output' } }, 'wait.attention'],
+      [
+        'fan_out.items',
+        { include: 'block', fan_out: { ...fanOut, items: '$a.output' } },
+        'fan_out.items',
+      ],
+    ];
+    it.each(readers)(
+      '%s reads an outer node only when the group waits for it',
+      (_, node, field) => {
+        const body = [{ id: 'work', ...node }];
+        expect(parseError(yaml([a, loopGroup('g', body)]))).toBe(
+          `loop_group 'g' body: ${missing('work', field, 'g')}`
+        );
+        parseWorkflowYaml(yaml([a, loopGroup('g', body, { depends_on: ['a'] })]));
+      }
+    );
+
+    it('names the outermost group that has to wait, through nested groups', () => {
+      const nested = [loopGroup('inner', [{ id: 'work', bash: 'echo $a.output' }])];
+      expect(parseError(yaml([a, loopGroup('outer', nested)]))).toBe(
+        `loop_group 'outer' body: loop_group 'inner' body: ${missing('work', 'bash', 'outer')}`
+      );
+      parseWorkflowYaml(yaml([a, loopGroup('outer', nested, { depends_on: ['a'] })]));
+      // A sibling of the inner group is that group's to wait for.
+      expectRejected(yaml([loopGroup('outer', [a, ...nested])]), ["add 'a' to 'inner'.depends_on"]);
+    });
+  });
+
+  it('refuses it in the files of command: and loop.command, at discovery', async () => {
+    const root = getRoot();
+    await mkdir(join(root, '.archon', 'commands'), { recursive: true });
+    await writeFile(join(root, '.archon', 'commands', 'plan.md'), 'Read $a.output.');
+    const files = {
+      'agent.yaml': yaml([a, { id: 'b', command: 'plan' }], { name: 'agent' }),
+      'loop.yaml': yaml(
+        [a, { id: 'b', loop: { command: 'plan', until_bash: 'true', max_iterations: 1 } }],
+        { name: 'loop' }
+      ),
+    };
+    const { errors } = await discoverFiles(root, files);
+    expect(errors.map(({ error }) => error).sort()).toEqual([
+      missing('b', 'command plan.md'),
+      missing('b', 'loop.command plan.md'),
+    ]);
+    // A run that started before the rule continues on the graph it has.
+    const admitted = await discoverWorkflows(root, { loadDefaults: false, admittedRun: true });
+    expect(admitted.errors).toEqual([]);
+    expect(admitted.workflows).toHaveLength(2);
+  });
+
+  describe('through an include', () => {
+    const block = (nodes: unknown[], extra: Record<string, unknown> = {}): string =>
+      yaml(nodes, { name: 'block', ...extra });
+    const errorOf = async (files: Record<string, string>): Promise<string | undefined> =>
+      (await discoverFiles(getRoot(), files)).errors.find(e => e.filename === 'parent.yaml')?.error;
+
+    it('reports a with: value where the author wrote it', async () => {
+      const files = {
+        'block.yaml': block([{ id: 'n', prompt: 'Use $INPUTS.x' }], { inputs: { x: {} } }),
+        'parent.yaml': yaml([a, { id: 'inc', include: 'block', with: { x: '$a.output' } }]),
+      };
+      expect(await errorOf(files)).toBe(
+        "Include 'inc' of workflow 'block' field 'with.x' references '$a.output', which is not an upstream dependency — add 'a' to 'inc'.depends_on so its output is produced first"
+      );
+      const admitted = await discoverWorkflows(getRoot(), {
+        loadDefaults: false,
+        admittedRun: true,
+      });
+      expect(admitted.errors).toEqual([]);
+    });
+
+    it('names the include whose returned node a command file reads', async () => {
+      await mkdir(join(getRoot(), '.archon', 'commands'), { recursive: true });
+      await writeFile(join(getRoot(), '.archon', 'commands', 'plan.md'), 'Read $inc.output.');
+      const files = {
+        'block.yaml': block([{ id: 'n', bash: 'echo n' }]),
+        'parent.yaml': yaml([
+          { id: 'inc', include: 'block' },
+          { id: 'b', command: 'plan' },
+        ]),
+      };
+      expect(await errorOf(files)).toBe(
+        "Node 'b' field 'command plan.md' references '$inc.output', which is not an upstream dependency — add 'inc' to 'b'.depends_on so its output is produced first"
+      );
+    });
+
+    // The default joins the caller's graph only when the block is inlined, so the reader is a
+    // node of the block. 'first' is not the node the include returns.
+    it('names the include for a default that a node of the block reads', async () => {
+      const nodes = [
+        { id: 'first', prompt: 'Use $INPUTS.x' },
+        { id: 'last', bash: 'true', depends_on: ['first'] },
+      ];
+      const files = {
+        'block.yaml': block(nodes, { inputs: { x: { default: '$a.output' } } }),
+        'parent.yaml': yaml([a, { id: 'inc', include: 'block' }]),
+      };
+      expect(await errorOf(files)).toBe(
+        "Node 'first' inside included workflow 'block' field 'prompt' references '$a.output', which is not an upstream dependency — add 'a' to 'inc'.depends_on so its output is produced first"
+      );
+    });
   });
 });

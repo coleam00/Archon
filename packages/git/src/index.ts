@@ -1,4 +1,4 @@
-export { GitFailure } from './errors';
+export { CheckoutNotMovedError, GitFailure, RemoteUnreadableError } from './errors';
 export type { GitFailureKind } from './errors';
 // Types
 export type {
@@ -28,6 +28,7 @@ export {
   worktreeRemovalBlocker,
   type WorktreeRemovalBlocker,
   unlockWorktree,
+  unlockWorktreeCommand,
   readWorktreeLock,
   refreshWorktreeIndex,
   getCanonicalRepoPath,
@@ -42,6 +43,7 @@ export {
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,
+  WorktreeProject,
   GitCheckoutIdentity,
   WorktreeLock,
 } from './worktree';
@@ -54,10 +56,11 @@ export {
   getCurrentBranch,
   getCurrentBranchStrict,
   localBranchExists,
-  countCommitsAhead,
   countCommitsNotReachedBy,
+  countCommitsOnNoRemoteBranch,
   hasUncommittedChanges,
-  hasUncommittedChangesStrict,
+  readRemovalWork,
+  removalWorkReason,
   readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
@@ -69,11 +72,13 @@ export {
   readUncommittedWork,
   recordUntrackedCopies,
 } from './copy-record';
-export type { IndexHiding } from './branch';
+export type { IndexHiding, RemovalWork } from './branch';
 export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
 export type { GitHubHost } from './github-host';
+
+export { fetchWithRetry } from './fetch';
 
 // Repository operations
 export {
@@ -82,13 +87,15 @@ export {
   getDefaultRemote,
   listChildRepos,
   syncWorkspace,
-  fetchWithRetry,
+  readLocalWork,
+  fetchBranch,
+  mergeBase,
   cloneRepository,
   validateCloneUrl,
   syncRepository,
 } from './repo';
 export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
-export type { CloneCredentials, CloneRepositoryOptions, RemoteChoice } from './repo';
+export type { CloneCredentials, CloneRepositoryOptions, LocalWork, RemoteChoice } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 
 export {

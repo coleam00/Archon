@@ -71,7 +71,7 @@ const wait = {
   message: 'Pick a base',
 };
 
-test("the reserved 'other' option is an answer line, never a control", () => {
+test("the reserved 'other' option is a CLI answer, never a control", () => {
   const projected = chatAttentionNotice(
     notice('attention', 'paused', {
       wait: {
@@ -84,9 +84,10 @@ test("the reserved 'other' option is an answer line, never a control", () => {
     })
   );
   expect(projected).toMatchObject({ options: [{ id: 'use-main' }], message: 'Pick a base' });
-  expect(projected.type === 'attention' && projected.answerLines).toContain(
-    'Other (other): `archon workflow answer --ref run:p2 --choose other --text <text>`'
-  );
+  expect(projected.type === 'attention' && projected.cliAnswer?.choices).toContainEqual({
+    label: 'Other (other)',
+    command: 'archon workflow answer --ref run:p2 --choose other --text <text>',
+  });
 });
 
 function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
@@ -98,8 +99,12 @@ function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
   });
 }
 
-const answerText = (projected: ChatAttentionNotice): string =>
-  (projected.type === 'attention' ? (projected.answerLines ?? []) : []).join('\n');
+const answerText = (projected: ChatAttentionNotice): string => {
+  const answer = projected.type === 'attention' ? projected.cliAnswer : undefined;
+  return answer === undefined
+    ? ''
+    : [answer.command, ...answer.choices.map(choice => choice.command), answer.see].join('\n');
+};
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
   'a %s notice says how to answer it: exactly its answers, by its ref',
@@ -109,13 +114,19 @@ test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
 );
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
-  "a %s notice's answer lines are what the owner returns",
+  "a %s notice's CLI answer is what the owner returns",
   (_name, fixture) => {
-    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+    const returned = {
+      command: OWNER_SENTINEL,
+      see: OWNER_SENTINEL,
+      choices: [{ label: OWNER_SENTINEL, command: OWNER_SENTINEL }],
+    };
+    const answer = spyOn(owner, 'pauseAnswer').mockReturnValue(returned);
     try {
-      expect(answerText(fixtureNotice(fixture.run))).toBe(OWNER_SENTINEL);
+      const projected = fixtureNotice(fixture.run);
+      expect(projected.type === 'attention' && projected.cliAnswer).toEqual(returned);
     } finally {
-      lines.mockRestore();
+      answer.mockRestore();
     }
   }
 );

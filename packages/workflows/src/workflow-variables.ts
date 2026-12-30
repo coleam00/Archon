@@ -102,6 +102,76 @@ const contextVariables = USER_CONTROLLED_VARIABLES.filter(group => group.kind ==
 export const CONTEXT_VAR_PATTERN_STR = contextVariables.map(group => group.pattern).join('|');
 
 /**
+ * The variables the engine alone sets, in the order a template tries them. User and model
+ * text is `USER_CONTROLLED_VARIABLES`. `substituteWorkflowVariables` documents each.
+ */
+export const ENGINE_CONTROLLED_VARIABLES = [
+  'WORKFLOW_ID',
+  'ARTIFACTS_DIR',
+  'STATE_DIR',
+  'ADOPTED_RUN_DIR',
+  'PACK_DIR',
+  'NODE_SCRATCH_DIR',
+  'TYPED_ARTIFACTS_FILE',
+  'NODE_OUTCOMES_FILE',
+  'BASE_BRANCH',
+  'DOCS_DIR',
+] as const;
+type EngineControlledVariable = (typeof ENGINE_CONTROLLED_VARIABLES)[number];
+
+/**
+ * The variables a wait's question fills: every run has them, and a resume keeps them, so
+ * filling one can neither fail a run nor change the question while it waits for its answer.
+ */
+export const WAIT_QUESTION_VARIABLES = [
+  'WORKFLOW_ID',
+  'ARTIFACTS_DIR',
+  'STATE_DIR',
+] as const satisfies readonly EngineControlledVariable[];
+
+/** A run's values for `WAIT_QUESTION_VARIABLES`. */
+export interface WaitQuestionValues {
+  workflowId: string;
+  artifactsDir: string;
+  stateDir: string | undefined;
+}
+
+const variableToken = (name: string, value: () => string): TemplateToken =>
+  templateToken(`\\$${name}`, value);
+
+function waitQuestionResolvers({
+  workflowId,
+  artifactsDir,
+  stateDir,
+}: WaitQuestionValues): Record<(typeof WAIT_QUESTION_VARIABLES)[number], () => string> {
+  return {
+    WORKFLOW_ID: () => workflowId,
+    ARTIFACTS_DIR: () => artifactsDir,
+    // Engine-controlled like $ARTIFACTS_DIR — substituted even under shellSafe,
+    // or `bash:`/`script:` bodies would never see it. The state directory is threaded
+    // from the executor to every substitution site; a site that forgot to pass it would
+    // otherwise leave the variable literal (AI nodes) or empty (shell nodes), silently
+    // writing state to the wrong place. Loud beats silent.
+    STATE_DIR: () => {
+      if (!stateDir) {
+        throw new Error(
+          '$STATE_DIR is referenced but no state directory was resolved for this run. ' +
+            '$STATE_DIR is only available inside a workflow run; if you are seeing this from a workflow node, ' +
+            'please report it as a bug.'
+        );
+      }
+      return stateDir;
+    },
+  };
+}
+
+/** The tokens a wait's question fills its run's variables with. */
+export function waitQuestionTokens(values: WaitQuestionValues): TemplateToken[] {
+  const resolvers = waitQuestionResolvers(values);
+  return WAIT_QUESTION_VARIABLES.map(name => variableToken(name, resolvers[name]));
+}
+
+/**
  * Reference grammars resolved in the same pass as the workflow variables, so nothing a
  * variable inserts is scanned again (#4046). `before` wins a `$` a workflow variable could
  * also match; `after`
@@ -177,48 +247,29 @@ export function substituteWorkflowVariables(
     references?: TemplateReferences;
   }
 ): { prompt: string; contextSubstituted: boolean } {
-  const variable = (name: string, value: () => string): TemplateToken =>
-    templateToken(`\\$${name}`, value);
-
-  const tokens: TemplateToken[] = [
-    variable('WORKFLOW_ID', () => workflowId),
-    variable('ARTIFACTS_DIR', () => artifactsDir),
-    // Engine-controlled like $ARTIFACTS_DIR — substituted even under shellSafe,
-    // or `bash:`/`script:` bodies would never see it. The state directory is threaded
-    // from the executor to every substitution site; a site that forgot to pass it would
-    // otherwise leave the variable literal (AI nodes) or empty (shell nodes), silently
-    // writing state to the wrong place. Loud beats silent.
-    variable('STATE_DIR', () => {
-      if (!options?.stateDir) {
-        throw new Error(
-          '$STATE_DIR is referenced but no state directory was resolved for this run. ' +
-            '$STATE_DIR is only available inside a workflow run; if you are seeing this from a workflow node, ' +
-            'please report it as a bug.'
-        );
-      }
-      return options.stateDir;
-    }),
+  const engine: Record<EngineControlledVariable, () => string> = {
+    ...waitQuestionResolvers({ workflowId, artifactsDir, stateDir: options?.stateDir }),
     // $ADOPTED_RUN_DIR (#2747) resolves only under an explicit adoption. A run
     // that references it without one throws — mirroring $BASE_BRANCH/$STATE_DIR —
     // because a literal or empty substitution would silently point work at
     // nothing instead of telling the author the run was never started with --adopt.
-    variable('ADOPTED_RUN_DIR', () => {
+    ADOPTED_RUN_DIR: () => {
       if (!options?.adoptedRunDir && !currentAdoptedRunDir()) {
         throw new Error(
           '$ADOPTED_RUN_DIR is referenced but this run did not adopt a prior run. ' +
-            'Start it with `workflow run <name> --adopt <run-id>` (or adopt_run_id on the API) ' +
+            'Start it with `workflow run --workflow <name> --project <project> --adopt <run-id>` (adopt on runStart) ' +
             "to read an earlier run's artifacts by reference."
         );
       }
       return options?.adoptedRunDir ?? currentAdoptedRunDir() ?? '';
-    }),
+    },
     // Engine-controlled like $ARTIFACTS_DIR, so substituted under shellSafe too. A node
     // with no pack directory fails: an empty path would point a read at the checkout.
-    variable('PACK_DIR', () => packDirOrThrow(currentPackDir())),
+    PACK_DIR: () => packDirOrThrow(currentPackDir()),
     // Engine-controlled, so substituted under shellSafe too. Outside node dispatch there
     // is no invocation to own the directory, and an empty path would point writes at the
     // checkout.
-    variable('NODE_SCRATCH_DIR', () => {
+    NODE_SCRATCH_DIR: () => {
       const dir = currentNodeScratchDir();
       if (dir === undefined) {
         throw new Error(
@@ -228,14 +279,14 @@ export function substituteWorkflowVariables(
         );
       }
       return dir;
-    }),
+    },
     // $TYPED_ARTIFACTS_FILE is delivered by every executable invocation context (bash,
     // script, agent prompt, loop attempt), and to exec subprocesses as TYPED_ARTIFACTS_FILE.
     // A context that never supplied one must fail loudly: substituting '' would read as
     // "no typed artifacts", which is the exact silent-empty lookup this contract exists to
     // remove. An explicit empty string is different — a caller that knows it has no
     // listing (the dry-run preview) says so.
-    variable('TYPED_ARTIFACTS_FILE', () => {
+    TYPED_ARTIFACTS_FILE: () => {
       if (options?.typedArtifactsFile === undefined) {
         throw new Error(
           '$TYPED_ARTIFACTS_FILE is referenced but this invocation has no typed-artifact listing. ' +
@@ -244,10 +295,10 @@ export function substituteWorkflowVariables(
         );
       }
       return options.typedArtifactsFile;
-    }),
+    },
     // Delivered beside $TYPED_ARTIFACTS_FILE by the same invocation contexts, and absent
     // from the same ones, so it fails loudly for the same reason.
-    variable('NODE_OUTCOMES_FILE', () => {
+    NODE_OUTCOMES_FILE: () => {
       if (options?.nodeOutcomesFile === undefined) {
         throw new Error(
           '$NODE_OUTCOMES_FILE is referenced but this invocation has no node-outcome listing. ' +
@@ -256,8 +307,8 @@ export function substituteWorkflowVariables(
         );
       }
       return options.nodeOutcomesFile;
-    }),
-    variable('BASE_BRANCH', () => {
+    },
+    BASE_BRANCH: () => {
       if (!baseBranch) {
         throw new Error(
           'No base branch could be resolved for this run, but $BASE_BRANCH is referenced. ' +
@@ -267,10 +318,11 @@ export function substituteWorkflowVariables(
         );
       }
       return baseBranch;
-    }),
+    },
     // Defensive: ensure docsDir always has a value (callers should resolve, but guard here)
-    variable('DOCS_DIR', () => docsDir || 'docs/'),
-  ];
+    DOCS_DIR: () => docsDir || 'docs/',
+  };
+  const tokens = ENGINE_CONTROLLED_VARIABLES.map(name => variableToken(name, engine[name]));
 
   // When shellSafe is true, user-controlled variables stay literal — they are passed via
   // subprocess environment variables instead to prevent shell injection (#2115).
@@ -282,7 +334,7 @@ export function substituteWorkflowVariables(
     };
     tokens.push(
       ...USER_CONTROLLED_VARIABLES.filter(group => group.kind === 'text').flatMap(group =>
-        group.names.map(name => variable(name, () => values[group.source] ?? ''))
+        group.names.map(name => variableToken(name, () => values[group.source] ?? ''))
       )
     );
     tokens.push(

@@ -1,6 +1,18 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import {
+  link,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { isPathInside } from '@archon/paths';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -10,6 +22,7 @@ import {
   type ProcessOwner,
 } from '@archon/paths/process-owner';
 import { createLogger } from '@archon/paths/logger';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 
 const log = createLogger('file-store');
 const queues = new Map<string, Promise<void>>();
@@ -17,6 +30,12 @@ const queues = new Map<string, Promise<void>>();
 let joining: Promise<unknown> = Promise.resolve();
 /** `lock` and `lock.break` paths this module linked but then failed to remove. */
 const stranded = new Set<string>();
+/**
+ * Store roots whose file-store lock this async context currently holds. Both the caller's
+ * spelling and the resolved realpath are recorded, so a locked read skips the Windows ENOENT
+ * retry without resolving symlinks on every read.
+ */
+const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 
 export class FileStoreLockHeldError extends Error {
   constructor(
@@ -67,70 +86,104 @@ function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
 
-const windowsHandleCodes = ['EPERM', 'EBUSY', 'EACCES'];
-/** How long a Windows handle error is retried before the original error is rethrown. */
-const windowsHandleDeadlineMs = 2000;
-
 interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
 }
-const systemClock: Clock = { now: () => Date.now(), sleep: ms => Bun.sleep(ms) };
-
-/**
- * Windows reports a name it cannot touch yet as EPERM, EBUSY or EACCES: another
- * process holds a handle that denies delete sharing, or the file was unlinked
- * while open and stays delete-pending until the last handle closes. Every read,
- * link, rename and unlink of a shared lock or store file retries those codes for
- * up to `windowsHandleDeadlineMs` of elapsed time, then rethrows the original
- * error. The bound is time, not attempts, because a loaded runner makes each
- * attempt slower. The retry never changes what the operation decides.
- */
-export async function retryFileStoreHandles<T>(
-  operation: string,
-  path: string,
-  attempt: () => Promise<T>,
-  clock: Clock = systemClock
-): Promise<{ value: T; retries: number }> {
-  const codes: string[] = [];
-  const startedAt = clock.now();
-  for (;;) {
-    try {
-      const value = await attempt();
-      if (codes.length > 0) {
-        log.debug({ operation, path, codes }, 'file_store.windows_handle_retry');
-      }
-      return { value, retries: codes.length };
-    } catch (error) {
-      const code = windowsHandleCodes.find(candidate => hasCode(error, candidate));
-      if (process.platform !== 'win32' || !code) throw error;
-      const elapsedMs = clock.now() - startedAt;
-      if (elapsedMs >= windowsHandleDeadlineMs) {
-        log.warn(
-          {
-            operation,
-            path,
-            attempts: codes.length + 1,
-            codes: [...new Set([...codes, code])],
-            elapsedMs,
-          },
-          'file_store.windows_handle_retry_exhausted'
-        );
-        throw error;
-      }
-      codes.push(code);
-      await clock.sleep(10);
-    }
-  }
-}
+/** Measures waits only, so it must not follow the wall clock, which can be set back. */
+const systemClock: Clock = { now: () => performance.now(), sleep: ms => Bun.sleep(ms) };
 
 export async function renameReplacing(source: string, target: string): Promise<number> {
-  const { retries } = await retryFileStoreHandles('rename', target, () => rename(source, target));
+  const { retries } = await retryWindowsHandles('rename', target, () => rename(source, target));
   return retries;
 }
 
+export interface ReplacedReadResult {
+  value: string | undefined;
+  /** Transient Windows ENOENT retries while another process replaced the file. */
+  missingRetries: number;
+}
+
+export interface ReadReplacedFileOptions {
+  /** How long ENOENT is retried on Windows, 100 ms by default. Zero disables ENOENT retries. */
+  deadlineMs?: number;
+  clock?: Clock;
+}
+
+const missingDeadlineMs = 100;
+const missingRetryDelaysMs = [1, 2, 5, 10] as const;
+
+function holdsLockFor(path: string): boolean {
+  const roots = heldLocks.getStore();
+  if (!roots) return false;
+  for (const root of roots) if (isPathInside(root, path)) return true;
+  return false;
+}
+
+async function parentDirectoryExists(path: string): Promise<boolean> {
+  try {
+    return (await stat(dirname(path))).isDirectory();
+  } catch (error) {
+    if (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR')) return false;
+    return true;
+  }
+}
+
+async function tryReadText(path: string): Promise<string | undefined> {
+  try {
+    return (await retryWindowsHandles('read', path, () => readFile(path, 'utf8'))).value;
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return undefined;
+    throw error;
+  }
+}
+
+async function canRetryMissingRead(
+  path: string,
+  missingRetries: number,
+  elapsedMs: number,
+  deadlineMs: number
+): Promise<boolean> {
+  if (process.platform !== 'win32' || elapsedMs >= deadlineMs || holdsLockFor(path)) return false;
+  if (missingRetries > 0) return true;
+  return parentDirectoryExists(path);
+}
+
+/**
+ * Read a file that another process may replace via {@link renameReplacing}.
+ *
+ * On Windows, renaming over an existing file can briefly leave a window in which opening the
+ * target name reports ENOENT. Off Windows, ENOENT returns undefined at once. On Windows, an
+ * unlocked read whose parent directory exists retries ENOENT briefly (100 ms elapsed-time bound)
+ * so concurrent readers observe the old or new whole file rather than a false miss, while a
+ * truly missing document still returns undefined without a long wait.
+ */
+export async function readReplacedFile(
+  path: string,
+  { deadlineMs = missingDeadlineMs, clock = systemClock }: ReadReplacedFileOptions = {}
+): Promise<ReplacedReadResult> {
+  const startedAt = clock.now();
+  let missingRetries = 0;
+  for (;;) {
+    const value = await tryReadText(path);
+    if (value !== undefined) {
+      if (missingRetries > 0) {
+        log.debug({ path, missingRetries }, 'file_store.windows_missing_read_retry');
+      }
+      return { value, missingRetries };
+    }
+    const elapsedMs = clock.now() - startedAt;
+    if (!(await canRetryMissingRead(path, missingRetries, elapsedMs, deadlineMs))) {
+      return { value: undefined, missingRetries };
+    }
+    const step = missingRetryDelaysMs[missingRetries] ?? 10;
+    missingRetries++;
+    await clock.sleep(Math.min(step, deadlineMs - elapsedMs));
+  }
+}
+
 async function remove(path: string): Promise<void> {
-  await retryFileStoreHandles('unlink', path, async () => {
+  await retryWindowsHandles('unlink', path, async () => {
     try {
       await unlink(path);
     } catch (error) {
@@ -167,7 +220,7 @@ async function writeOwner(path: string): Promise<void> {
 }
 
 async function readOwner(path: string): Promise<ProcessOwner | null> {
-  const { value: contents } = await retryFileStoreHandles('read', path, async () => {
+  const { value: contents } = await retryWindowsHandles('read', path, async () => {
     try {
       return await readFile(path, 'utf8');
     } catch (error) {
@@ -208,7 +261,7 @@ async function readScratchOwner(name: string, path: string): Promise<ProcessOwne
 }
 
 async function tryLink(source: string, target: string): Promise<boolean> {
-  const { value } = await retryFileStoreHandles('link', target, async () => {
+  const { value } = await retryWindowsHandles('link', target, async () => {
     try {
       await link(source, target);
       return true;
@@ -348,7 +401,7 @@ export async function probeFileStoreFilesystem(root: string): Promise<void> {
   try {
     await writeOwner(source);
     try {
-      await retryFileStoreHandles('link', target, () => link(source, target));
+      await retryWindowsHandles('link', target, () => link(source, target));
     } catch (error) {
       if (unsupportedLinkCodes.some(code => hasCode(error, code))) {
         throw new FileStoreUnsupportedFilesystemError(root, error);
@@ -409,10 +462,15 @@ export async function withFileStoreLock<T>(
   await previous;
   try {
     const release = await acquire(key, timeoutMs, clock);
+    const lockedRoots = new Set(heldLocks.getStore());
+    lockedRoots.add(root);
+    lockedRoots.add(key);
     let result: T;
     try {
-      await sweepScratch(key);
-      result = await operation();
+      result = await heldLocks.run(lockedRoots, async () => {
+        await sweepScratch(key);
+        return operation();
+      });
     } catch (error) {
       try {
         await release();

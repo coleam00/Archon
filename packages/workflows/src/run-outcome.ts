@@ -2,6 +2,7 @@ import { WorkflowStatusReadError } from './workflow-status-read';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { ParentStatusReadError } from './parent-status-read';
 import { createLogger } from '@archon/paths';
+import type { OwnRun } from './own-run';
 import type { ChildIsolationResolver } from './child-isolation';
 import type { executeDagWorkflow } from './dag-executor';
 import { containerPauseHandoff, readPublishedContainerPause } from './dag/pause';
@@ -22,6 +23,9 @@ import { isOperatorPaused, isTerminalRunStatus, pendingWorkflowWaitDeadline } fr
 import { readCancelledByNode } from './schemas/run-terminal-reason';
 import { deadlineWaitCursor } from './store';
 import { TerminalStatusWriteError, requireTerminalStatusWrite } from './terminal-status-write';
+import { WorkflowExecutionHandoffError } from './engine-port';
+import { PackSettingsError } from './pack-settings';
+import type { HeldClaim } from './run-admission';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -43,6 +47,40 @@ export interface RunExitState {
 }
 
 type DagResult = Awaited<ReturnType<typeof executeDagWorkflow>>;
+
+/**
+ * Record a start that threw before its run began executing. The process that claimed the
+ * run owns its failure, so a throw after the claim fails it; the decision reads the claim
+ * this process recorded, not the row read before the claim. A run it never claimed stays
+ * pending for whoever handed it over, except one its project's pack settings refuse. An
+ * interruption or handoff leaves the run owned, so neither fails it.
+ */
+export async function recordStartFailure(
+  deps: WorkflowDeps,
+  error: unknown,
+  held: HeldClaim | undefined,
+  handedOver: WorkflowRun | undefined
+): Promise<void> {
+  if (held) {
+    if (isWorkflowExecutionInterruption(error) || error instanceof WorkflowExecutionHandoffError)
+      return;
+    const message = error instanceof Error ? error.message : String(error);
+    await requireTerminalStatusWrite(
+      deps.store.failWorkflowRun(held.runId, message, { expectedExecutionClaim: held.claim }),
+      { workflowRunId: held.runId, site: 'workflow.setup_failed', failure: error }
+    );
+    return;
+  }
+  // A pending row handed over for a fresh dispatch that its project's pack settings
+  // refuse can never start: nothing claimed it, and no retry would read the file any
+  // differently. Fail it here, so no launching surface leaves it pending.
+  if (handedOver?.status === 'pending' && error instanceof PackSettingsError) {
+    await requireTerminalStatusWrite(
+      deps.store.failWorkflowRun(handedOver.id, error.message, { exitReason: 'launch_failed' }),
+      { workflowRunId: handedOver.id, site: 'workflow.pack_settings_refused', failure: error }
+    );
+  }
+}
 
 /**
  * Read the run's status after the DAG returned and turn it into the execution result:
@@ -236,6 +274,7 @@ export async function recordUnhandledRunFailure(
   workflowRun: WorkflowRun,
   logDir: string,
   error: unknown,
+  ownRun: Pick<OwnRun, 'recordRequestedStop'>,
   exit: RunExitState
 ): Promise<WorkflowExecutionResult> {
   if (isWorkflowExecutionInterruption(error)) {
@@ -262,6 +301,11 @@ export async function recordUnhandledRunFailure(
     }
     throw error;
   }
+  // A run an operator stopped ends cancelled, whatever its unwinding threw. A stop that cannot be
+  // read or recorded never replaces the error this handles.
+  await ownRun.recordRequestedStop().catch((err: unknown) => {
+    getLog().error({ workflowRunId: workflowRun.id, err }, 'executor.requested_stop_unrecorded');
+  });
   const err = error as Error;
   getLog().error(
     { err, workflowName: workflow.name, workflowId: workflowRun.id },

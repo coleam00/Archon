@@ -2,20 +2,17 @@ import { afterEach, beforeEach, expect, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { clearRegistry, providerRegistry } from '@archon/providers';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { discoverWorkflows as discoverWorkflowsWithProviders } from '../workflow-discovery';
-import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '../loader';
+import { parseWorkflow } from '../loader';
+import { discoverWorkflows } from '../workflow-discovery';
 import { isAgentNode, isExecNode, isIncludeDirective, isWorkflowNode } from '../schemas';
-import type { BindingDirective, DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode, BindingDirective } from '../schemas';
 import type { WorkflowDefinition } from '../schemas/workflow';
 import type { JsonValue } from '../output-ref';
 
 /**
  * Shared scaffolding for the loader suites. Importing this module replaces the
- * `@archon/paths` logger with `mockLogger` and registers the built-in providers, so an
- * importing test file must start with `// @archon-test-isolated`. The loader creates its
+ * `@archon/paths` logger with `mockLogger`, so an importing test file must start with `// @archon-test-isolated`. The loader creates its
  * logger on first use, so the mock only has to be installed before the first parse.
  */
 
@@ -50,24 +47,7 @@ mock.module('@archon/paths', () => ({
   ),
 }));
 
-// Provider ids are checked at parse time.
-clearRegistry();
-registerBuiltinProviders();
-
-export function discoverWorkflows(
-  cwd: string | null,
-  options: Omit<Parameters<typeof discoverWorkflowsWithProviders>[1], 'providers'> = {}
-) {
-  return discoverWorkflowsWithProviders(cwd, { ...options, providers: providerRegistry });
-}
-
-export function parseWorkflow(
-  content: string,
-  filename: string,
-  configuredEnvNames?: ReadonlySet<string>
-): ParseResult {
-  return parseWorkflowWithProviders(content, filename, providerRegistry, configuredEnvNames);
-}
+export { discoverWorkflows, parseWorkflow };
 
 /**
  * Parse one workflow YAML directly.
@@ -162,7 +142,7 @@ export function useTempWorkflowRoot(): () => string {
 }
 
 /** The inline prompt text of an agent node, or undefined for any other kind. */
-export function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | undefined {
+export function inlinePrompt(node: AuthoredNode | undefined): string | undefined {
   return node && !isIncludeDirective(node) && isAgentNode(node) && node.source.kind === 'inline'
     ? node.source.prompt
     : undefined;
@@ -170,7 +150,7 @@ export function inlinePrompt(node: DagNode | IncludeDirective | undefined): stri
 
 /** The `with:` bindings of an agent (command-sourced), exec or workflow node. */
 export function nodeWith(
-  node: DagNode | IncludeDirective | undefined
+  node: AuthoredNode | undefined
 ): Record<string, JsonValue | BindingDirective> | undefined {
   if (!node || isIncludeDirective(node)) return undefined;
   if (isExecNode(node)) return node.with;

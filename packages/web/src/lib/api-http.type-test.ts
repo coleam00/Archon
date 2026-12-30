@@ -37,17 +37,12 @@ export function apiHttpTypeChecks(): void {
     // @ts-expect-error wrong field
     body: { message: 1 },
   });
-  requestJson('/api/workflows/{name}/run', 'post', {
-    params: { name: 'deploy' },
-    // @ts-expect-error the server refuses configPath; HTTP callers send config content
-    body: { conversationId: 'web-1', message: 'go', configPath: '/etc/passwd' },
-  });
   // @ts-expect-error unsupported query
   requestJson('/api/dashboard/runs', 'get', { query: { imaginary: true } });
   // @ts-expect-error query cannot widen path
   requestJson('/api/health', 'get', { query: { codebaseId: 'p1' } });
   // @ts-expect-error form unsupported
-  requestJson('/api/codebases', 'post', { body: new FormData() });
+  requestJson('/api/project/add', 'post', { body: new FormData() });
   // @ts-expect-error arbitrary request body unsupported
   requestJson('/api/providers/{id}/credential-check', 'post', { params: { id: 'p1' }, body: {} });
   void health;

@@ -782,7 +782,12 @@ function newComments(fake: ReturnType<typeof fakeForge>): string[] {
     .map(([, comment]) => comment.body);
 }
 
-const act = { via: 'cli', by: { declared: 'Private Person' }, fromRun: null } as const;
+const act = {
+  via: 'cli',
+  by: { declared: 'Private Person' },
+  byProof: 'declared',
+  fromRun: null,
+} as const;
 
 async function leaveAsk(runId: string): Promise<void> {
   await getDatabase().withTransaction(query =>

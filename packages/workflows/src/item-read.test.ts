@@ -1,11 +1,12 @@
 import { stoppedQueueItem } from './queue-items-without-run';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { readItem, readItemOfRun, readWindowItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
-import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
+import { aggregateUsageReports } from './item-usage-sum';
+import { unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -14,6 +15,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { ItemLink } from './schemas/item-link';
 import type { ItemRuling } from './schemas/item-ruling';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+import { itemAnswer } from './item-answers';
 import { RUN_DISPATCH_METADATA_KEY } from './schemas/run-metadata';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
@@ -124,6 +126,7 @@ const events: WorkflowEventRow[] = [
     occurrence: 'pause-earlier',
     answer: { decision: 'accept', text: '' },
     by: { declared: 'triage-agent' },
+    byProof: 'declared',
   }),
   event('first', 'approval_received', '2026-11-01T09:20:00.000Z', {
     via: 'api',
@@ -153,8 +156,15 @@ const rulings: ItemRuling[] = [
     at: '2026-11-01T09:22:00.000Z',
     via: 'api',
     by: null,
+    byProof: null,
     fromRun: null,
-    withdrawn: { at: '2026-11-01T12:00:00.000Z', via: 'cli', by: null, fromRun: null },
+    withdrawn: {
+      at: '2026-11-01T12:00:00.000Z',
+      via: 'cli',
+      by: null,
+      byProof: null,
+      fromRun: null,
+    },
   },
   {
     kind: 'ruling',
@@ -163,6 +173,7 @@ const rulings: ItemRuling[] = [
     at: '2026-11-01T11:15:00.000Z',
     via: 'cli',
     by: { declared: 'operator-agent' },
+    byProof: 'declared',
     fromRun: { runId: 'elsewhere', nodePath: 'triage' },
     withdrawn: null,
   },
@@ -183,7 +194,13 @@ const landing: ItemLanding = {
 };
 const other: WorkflowItem = { id: 'other-row', projectKey: 'acme/web', key: 'issue-3' };
 const whole: WorkflowItem = { id: 'whole-row', projectKey: 'acme/web', key: 'order-1' };
-const linkAct = { at: '2026-11-01T09:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+const linkAct = {
+  at: '2026-11-01T09:00:00.000Z',
+  via: 'cli',
+  by: null,
+  byProof: null,
+  fromRun: null,
+} as const;
 const links: ItemLink[] = [
   { id: 'link-out', kind: 'depends_on', from: item, to: other, ...linkAct, ended: null },
   { id: 'link-in', kind: 'duplicate_of', from: other, to: item, ...linkAct, ended: null },
@@ -193,9 +210,41 @@ const links: ItemLink[] = [
     from: item,
     to: whole,
     ...linkAct,
-    ended: { ...linkAct, at: '2026-11-01T09:30:00.000Z', by: { declared: 'alice' } },
+    ended: {
+      ...linkAct,
+      at: '2026-11-01T09:30:00.000Z',
+      by: { declared: 'alice' },
+      byProof: 'declared',
+    },
   },
 ];
+
+/** The start request of a run admitted on `build`. */
+const ADMITTED: ResourceStartRequestInspection = {
+  id: 'admitted',
+  resource: 'build',
+  hostId: 'host',
+  overlap: 'queue',
+  status: 'admitted',
+  runStatus: 'pending',
+  blocker: null,
+  blockerRunStatus: null,
+  launch: {
+    version: 2,
+    run: {
+      id: 'admitted',
+      workflow_name: 'deliver',
+      codebase_id: 'codebase',
+      user_message: '',
+      metadata: {},
+    },
+    execution: {
+      cwd: '/repo',
+      conversationId: 'conversation',
+      isolation: { kind: 'in-place' },
+    },
+  },
+};
 
 const source: ItemReadSource = {
   branchOf: async () => null,
@@ -204,6 +253,7 @@ const source: ItemReadSource = {
       projectKey === item.projectKey && key === item.key
         ? { item, runs: [first, second], descendantIds: ['child', 'sibling'] }
         : null,
+    listAttentionClaims: async () => new Map(),
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
     listUsageHistories: async (ids, types) =>
@@ -219,7 +269,9 @@ const source: ItemReadSource = {
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
-    getCodebase: async () => null,
+    findChildRuns: async () => [],
+    getProjectIdentity: async () => null,
+    getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),
     listItemAsks: async () => [],
     listOpenItemWaits: async () => [],
@@ -232,9 +284,11 @@ const source: ItemReadSource = {
     listItemLinks: async id => (id === item.id ? links : []),
     getResourceStartRequest: async () => null,
     listSkippedItemStarts: async () => [],
+    listWithdrawnItemStarts: async () => [],
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     listQueuedItemStarts: async () => [],
     listHolds: async () => ({ holds: [], allows: [] }),
+    listResourceSlots: async () => [],
     holdsKeeping: async () => [],
     getRunLimit: async () => null,
     listHeldItemStarts: async () => [],
@@ -253,15 +307,64 @@ const source: ItemReadSource = {
             sourceActor: { source: 'archon-run-ended', id: 'first', display: 'built' },
             itemKey: item.key,
             retries: null,
+            firedSource: null,
             outcome: 'matched',
             reason: null,
             bindings: [],
+            damagedBindings: [],
           }
         : null,
   },
 };
 
 describe('reading an item', () => {
+  test('a run ready to continue names the full resource it waits for, and no other run reads one', async () => {
+    const waiting = run('waiting', {
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'pause',
+          kind: 'time',
+          waitingSince: '2026-11-01T09:00:00.000Z',
+          resumeAt: '2026-11-01T09:01:00.000Z',
+        },
+        capacity_wait: { since: '2026-11-01T09:02:00.000Z' },
+      },
+    });
+    const slot = {
+      resource: 'plan',
+      limit: 1,
+      source: 'start' as const,
+      holders: [{ runId: 'holder', workflowName: 'plan' }],
+      waiters: [{ runId: 'waiting', workflowName: 'plan', since: '2026-11-01T09:02:00.000Z' }],
+      queued: [],
+    };
+    const slots = mock(async () => [slot]);
+    const requests = mock(async () => ({ ...ADMITTED, id: 'waiting', resource: 'plan' }));
+    const reading = (own: WorkflowRun[]) =>
+      readItem(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getItemRuns: async () => ({ item, runs: own, descendantIds: [] }),
+            getResourceStartRequest: requests,
+            listResourceSlots: slots,
+          },
+        },
+        item.projectKey,
+        item.key
+      );
+    const read = await reading([first, waiting]);
+    expect(read?.runs.map(({ capacityWait }) => capacityWait)).toEqual([
+      null,
+      { since: '2026-11-01T09:02:00.000Z', slot, ahead: null, runHolds: [] },
+    ]);
+    expect(slots).toHaveBeenCalledTimes(1);
+    await reading([first]);
+    expect(slots).toHaveBeenCalledTimes(1);
+  });
   test('sums only own-run amounts and does not count a child run twice', async () => {
     const own = run('root', {
       status: 'completed',
@@ -330,7 +433,7 @@ describe('reading an item', () => {
   });
 
   test('a set with an unreadable ask row does not read as settled; a readable set does, with its run gone', async () => {
-    const act = { via: 'cli', by: null, fromRun: null } as const;
+    const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
     const stored = (
       id: string,
       runId: string,
@@ -446,6 +549,7 @@ describe('reading an item', () => {
           coverage: unknownRunUsageReport(first, 'history_absent').coverage,
         },
         heldBehind: null,
+        capacityWait: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
@@ -472,6 +576,7 @@ describe('reading an item', () => {
           coverage: unknownRunUsageReport(second, 'history_absent').coverage,
         },
         heldBehind: null,
+        capacityWait: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
@@ -482,8 +587,8 @@ describe('reading an item', () => {
     // The children's questions are the item's, under their own run ids, oldest first; the
     // unrelated one is not.
     expect(read?.questions.map(question => [question.kind, heldRunOf(question)?.id])).toEqual([
-      ['attention', 'sibling'],
-      ['attention', 'child'],
+      ['ask', 'sibling'],
+      ['ask', 'child'],
     ]);
     expect(read?.answers).toEqual([
       {
@@ -516,6 +621,7 @@ describe('reading an item', () => {
         via: 'cli',
         answer: { decision: 'accept', text: '' },
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
       },
       rulings[1],
@@ -549,7 +655,12 @@ describe('reading an item', () => {
         direction: 'outgoing',
         other: whole,
         ...linkAct,
-        ended: { ...linkAct, at: '2026-11-01T09:30:00.000Z', by: { declared: 'alice' } },
+        ended: {
+          ...linkAct,
+          at: '2026-11-01T09:30:00.000Z',
+          by: { declared: 'alice' },
+          byProof: 'declared',
+        },
       },
     ]);
     expect(read?.degraded).toEqual([]);
@@ -615,6 +726,7 @@ describe('reading an item', () => {
       at: '2026-11-01T12:00:00.000Z',
       via: 'cli',
       by: { declared: 'alice' },
+      byProof: 'declared',
       fromRun: null,
     };
     const failed = run('failed', {
@@ -623,10 +735,10 @@ describe('reading an item', () => {
     });
     const unmerged = (holding: ItemEnd | null): ItemReadSource => ({
       ...source,
-      // The stop rule lists the failed run, which fails the item.
+      // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
         const stop = await stoppedQueueItem(source.store, failed);
-        return stop === null ? [] : [stop];
+        return stop === null || holding !== null ? [] : [stop];
       },
       store: {
         ...source.store,
@@ -651,6 +763,7 @@ describe('reading an item', () => {
       at: '2026-11-01T10:00:00.000Z',
       via: 'cli',
       by: { declared: 'alice' },
+      byProof: 'declared',
       fromRun: null,
     };
     const ended: ItemReadSource = {
@@ -734,6 +847,7 @@ describe('reading an item', () => {
       at: '2026-12-14T10:58:00.000Z',
       via: 'cli',
       by: { declared: 'ops' },
+      byProof: 'declared' as const,
       fromRun: null,
     };
     const read = (record: Awaited<ReturnType<ItemReadSource['store']['getItemRunConfig']>>) =>
@@ -755,6 +869,7 @@ describe('reading an item', () => {
       at: '2026-12-14T10:58:00.000Z',
       via: 'cli',
       by: { declared: 'ops' },
+      byProof: 'declared',
       fromRun: null,
     });
     expect(JSON.stringify(configured)).not.toContain('sealed-layer');
@@ -783,11 +898,13 @@ describe('reading an item', () => {
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
+      project: null,
       spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
       standing: { runId: null, state: 'done', pack: null },
       runs: [],
       queued: [],
       skipped: [],
+      withdrawn: [],
       holds: [],
       runLimit: null,
       startLimits: [],
@@ -899,37 +1016,12 @@ describe('reading an item', () => {
 
   test('an admitted start reads what the observer sees of its executor, and unknown without one', async () => {
     const admitted = run('admitted', { status: 'pending' });
-    const request: ResourceStartRequestInspection = {
-      id: 'admitted',
-      resource: 'build',
-      hostId: 'host',
-      overlap: 'queue',
-      status: 'admitted',
-      runStatus: 'pending',
-      blocker: null,
-      blockerRunStatus: null,
-      launch: {
-        version: 2,
-        run: {
-          id: 'admitted',
-          workflow_name: 'deliver',
-          codebase_id: 'codebase',
-          user_message: '',
-          metadata: {},
-        },
-        execution: {
-          cwd: '/repo',
-          conversationId: 'conversation',
-          isolation: { kind: 'in-place' },
-        },
-      },
-    };
     const pending: ItemReadSource = {
       ...source,
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [admitted], descendantIds: [] }),
-        getResourceStartRequest: async id => (id === 'admitted' ? request : null),
+        getResourceStartRequest: async id => (id === 'admitted' ? ADMITTED : null),
       },
     };
     const awaiting = async (from: ItemReadSource) =>
@@ -1193,6 +1285,7 @@ describe('reading a work order', () => {
     at: '2026-11-01T10:00:00.000Z',
     via: 'cli',
     by: { declared: 'alice' },
+    byProof: 'declared',
     fromRun: null,
   };
 
@@ -1332,7 +1425,10 @@ describe('reading a work order', () => {
   });
 
   test('only an active part_of makes a member', async () => {
-    const ended = { ...partOf(a, order), ended: { ...linkAct, by: { declared: 'alice' } } };
+    const ended = {
+      ...partOf(a, order),
+      ended: { ...linkAct, by: { declared: 'alice' }, byProof: 'declared' as const },
+    };
     const dependsOn: ItemLink = { ...partOf(c, order), id: 'c-needs-order', kind: 'depends_on' };
     expect(
       (await readOrder({ links: [partOf(b, order), ended, dependsOn], merged: [b.id] })).workOrder
@@ -1393,6 +1489,7 @@ describe('placing an item through its links', () => {
                   at: '2026-11-01T10:00:00.000Z',
                   via: 'cli',
                   by: { declared: 'alice' },
+                  byProof: 'declared',
                   fromRun: null,
                 }
               : null,
@@ -1424,5 +1521,43 @@ describe('placing an item through its links', () => {
     const read = await place({ top, items, links: lattice('part_of'), merged: lastLayer });
     expect(read.state).toBe('done');
     expect(read.placed).toBeLessThanOrEqual(3 * items.length);
+  });
+});
+
+describe('itemAnswer', () => {
+  const answered = (data: Record<string, unknown>): WorkflowEventRow => ({
+    id: 'e-1',
+    workflow_run_id: 'run-1',
+    event_type: 'wait_answered',
+    step_index: null,
+    step_name: 'ask',
+    data,
+    created_at: '2026-11-01T10:00:00.000Z',
+  });
+
+  test('reads an answerer and answer a newer binary gave extra keys, keeping the known ones', () => {
+    expect(
+      itemAnswer(
+        answered({
+          occurrence: 'ask-1',
+          answer: { decision: 'retry', text: '', futureAnswerField: 1 },
+          by: { declared: 'triage-agent', futureAnswererField: 1 },
+          byProof: 'token',
+        })
+      )
+    ).toMatchObject({
+      kind: 'attention',
+      answer: { decision: 'retry', text: '' },
+      by: { declared: 'triage-agent' },
+      byProof: 'token',
+    });
+  });
+
+  test('an answer recorded before the proof, or with one this binary does not know, says none', () => {
+    for (const byProof of [undefined, 'passkey'])
+      expect(itemAnswer(answered({ by: { declared: 'triage-agent' }, byProof }))).toMatchObject({
+        by: { declared: 'triage-agent' },
+        byProof: null,
+      });
   });
 });

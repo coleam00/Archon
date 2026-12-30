@@ -1,12 +1,15 @@
 import { lstat } from 'fs/promises';
 import { join } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { GitFailure } from './errors';
+import { GitFailure, RemoteUnreadableError } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -24,26 +27,36 @@ export function landingBranchRef(remote: string | null, branch: string): string 
   return remote === null ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`;
 }
 
-/** Resolve the advertised remote default; never guess or use a stale cached HEAD. */
+/**
+ * Resolve the advertised remote default; never guess or use a stale cached HEAD. Naming a base
+ * branch helps only when the remote was read and advertises none: a remote that could not be
+ * read (`RemoteUnreadableError`) fails the fetch of a named base too.
+ */
 export async function getDefaultBranch(
   repoPath: RepoPath,
   remote = 'origin',
   env?: NodeJS.ProcessEnv
 ): Promise<BranchName> {
   const result = await inspectRemoteDefaultBranch({ kind: 'local', repoPath, remote, env });
-  if (result.status === 'available' && result.defaultBranch) return result.defaultBranch;
-  const reason = result.status === 'unavailable' ? result.evidence : `${remote}/HEAD is not known`;
+  const problem = `Cannot detect default branch for ${repoPath}`;
+  if (result.status === 'unavailable')
+    throw new RemoteUnreadableError(
+      'unclassified',
+      `${problem}: ${result.evidence}`,
+      result.failure
+    );
+  if (result.defaultBranch) return result.defaultBranch;
   throw new GitFailure(
-    result.status === 'unavailable' ? 'unclassified' : 'default_branch_missing',
-    `Cannot detect default branch for ${repoPath}: ${reason}. ` +
-      'Pass --base, set worktree.baseBranch in .archon/config.yaml, or set the codebase default_branch field.',
-    result.status === 'unavailable' ? result.failure : undefined
+    'default_branch_missing',
+    `${problem}: ${remote}/HEAD is not known. ` +
+      'Pass --base, set worktree.baseBranch in .archon/config.yaml, or set the codebase default_branch field.'
   );
 }
 
 /**
- * Count commits that would become unreachable if a local branch and its remote
- * counterpart were deleted.
+ * Count commits that would become unreachable if a local branch, its worktree and its
+ * counterpart on `remote` were deleted. The worktree's own `HEAD` counts because a detached
+ * one can hold commits the branch does not. Null means there is no worktree, or no remote.
  *
  * Every other local branch, remote branch, and tag is treated as a surviving
  * ref that can keep the candidate branch's commits reachable.
@@ -51,7 +64,8 @@ export async function getDefaultBranch(
 export async function getUniqueCommitCount(
   repoPath: RepoPath,
   branchName: BranchName,
-  remote = 'origin'
+  remote: string | null,
+  worktreePath: WorktreePath | null
 ): Promise<number> {
   try {
     const { stdout: refsOutput } = await execFileAsync(
@@ -67,10 +81,8 @@ export async function getUniqueCommitCount(
       ],
       { timeout: 10000 }
     );
-    const deletedRefs = new Set([
-      `refs/heads/${branchName}`,
-      `refs/remotes/${remote}/${branchName}`,
-    ]);
+    const deletedRefs = new Set([`refs/heads/${branchName}`]);
+    if (remote !== null) deletedRefs.add(`refs/remotes/${remote}/${branchName}`);
     const survivingRefs = refsOutput
       .split('\n')
       .map(ref => ref.trim())
@@ -78,7 +90,15 @@ export async function getUniqueCommitCount(
 
     const { stdout: commitsOutput } = await execFileAsync(
       'git',
-      ['-C', repoPath, 'rev-list', branchName, '--not', ...survivingRefs],
+      [
+        '-C',
+        worktreePath ?? repoPath,
+        'rev-list',
+        branchName,
+        ...(worktreePath ? ['HEAD'] : []),
+        '--not',
+        ...survivingRefs,
+      ],
       { timeout: 15000 }
     );
 
@@ -93,22 +113,44 @@ export async function getUniqueCommitCount(
   }
 }
 
+/** The work removing a checkout would discard, by what shows it. */
+export type RemovalWork = 'none' | 'status' | 'flagged_file';
+
 /**
- * Whether removing the checkout would discard work. Removal must see untracked and
+ * What work removing the checkout would discard. Removal must see untracked and
  * submodule changes regardless of user status settings, and edits to a file flagged
  * skip-worktree or assume-unchanged, which a plain status and `git worktree remove`
  * without `--force` both miss. A submodule alone does not count: without `--force`, Git
  * itself refuses to remove a worktree holding an initialized one.
+ * A present flagged file wins over status changes: a refusal that names only the visible
+ * changes would let an operator force the removal and lose the hidden edits with them.
  * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).
  */
-export async function hasUncommittedChangesStrict(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
-  if ((await readRemovalStatus(workingPath)).length > 0) return true;
-  return (await readIndexHiding(workingPath)).flaggedFile;
+export async function readRemovalWork(workingPath: RepoPath | WorktreePath): Promise<RemovalWork> {
+  const status = await readRemovalStatus(workingPath);
+  if ((await readIndexHiding(workingPath)).flaggedFile) return 'flagged_file';
+  return status.length > 0 ? 'status' : 'none';
+}
+
+/**
+ * Why removal keeps a checkout holding `work`, worded as a predicate of "the worktree".
+ * The one wording every refusal for kept work uses; the flagged-file text says how to find
+ * the hidden edits and that forcing the removal discards them.
+ */
+export function removalWorkReason(work: Exclude<RemovalWork, 'none'>): string {
+  switch (work) {
+    case 'status':
+      return 'has uncommitted changes';
+    case 'flagged_file':
+      return (
+        'has a file flagged skip-worktree or assume-unchanged, whose edits git status does not show; ' +
+        'list flagged files with git ls-files -v (an S or a lowercase letter marks one) and preserve ' +
+        'them first, because forcing the removal discards those edits'
+      );
+  }
 }
 
 /** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
@@ -124,7 +166,7 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
       '--untracked-files=all',
       '--ignore-submodules=none',
     ],
-    { timeout: 5 * 60 * 1000 }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   return stdout;
 }
@@ -149,7 +191,7 @@ export async function readIndexHiding(workingPath: RepoPath | WorktreePath): Pro
     'git',
     ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
     // Enough for a large checkout's full index listing: tens of MB at worst.
-    { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
+    { timeout: GIT_TREE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }
   );
   const hiding: IndexHiding = { submodule: false, flaggedFile: false };
   for (const record of stdout.split('\0')) {
@@ -189,7 +231,9 @@ export async function hasUncommittedChanges(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain']);
+    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain'], {
+      timeout: GIT_TREE_TIMEOUT_MS,
+    });
     return stdout.trim().length > 0;
   } catch (error) {
     const err = error as Error & { code?: string };
@@ -220,13 +264,10 @@ export async function isBranchMerged(
   mainBranch: BranchName
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', [
-      '-C',
-      repoPath,
-      'branch',
-      '--merged',
-      mainBranch,
-    ]);
+    const stdout = await runWorktreeCommand(repoPath, {
+      run: 'list-merged-branches',
+      into: mainBranch,
+    });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
   } catch (error) {
@@ -348,9 +389,7 @@ export async function isRevCoveredBy(
 ): Promise<boolean> {
   if (!(await hasCommitObject(workingPath, headSha))) {
     try {
-      await execFileAsync('git', ['-C', workingPath, 'fetch', '--no-tags', remote, headSha], {
-        timeout: 60000,
-      });
+      await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
       throw new GitFailure(
         'coverage_fetch',
@@ -508,35 +547,6 @@ async function refExists(repoPath: RepoPath, ref: string): Promise<boolean> {
 }
 
 /**
- * Count how many local commits on the current branch are ahead of `origin/<branch>`.
- *
- * Returns 0 if origin/<branch> doesn't exist, on detached HEAD, or any error.
- * Used by the post-message reminder to report unpushed work in `source/` —
- * "I don't know" is reported as zero so the reminder stays silent rather than
- * spuriously warning.
- */
-export async function countCommitsAhead(
-  workingPath: RepoPath | WorktreePath,
-  branch: BranchName
-): Promise<number> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', workingPath, 'rev-list', '--count', `origin/${branch}..HEAD`],
-      { timeout: 10000 }
-    );
-    const n = parseInt(stdout.trim(), 10);
-    return Number.isFinite(n) ? n : 0;
-  } catch (error) {
-    // Expected: origin/<branch> missing, detached HEAD, not a git repo.
-    // Unexpected (permission denied, timeout, git corruption): same safe default
-    // (0 keeps the reminder silent), but log so it's visible during triage.
-    getLog().debug({ workingPath, branch, err: error as Error }, 'count_commits_ahead_failed');
-    return 0;
-  }
-}
-
-/**
  * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that none of
  * `tips` reaches. A tip this clone lacks covers nothing. Throws when git cannot answer,
  * an unknown rev included, so a caller deciding whether deletion loses work never reads
@@ -570,6 +580,21 @@ export async function countCommitsNotReachedBy(
       { cause: error }
     );
   }
+}
+
+/**
+ * Count the commits on HEAD that are on no remote branch, as last fetched. Throws when git
+ * cannot answer. Git before 2.42 refuses `--remotes` over stdin, so it is an argument here.
+ */
+export async function countCommitsOnNoRemoteBranch(
+  workingPath: RepoPath | WorktreePath
+): Promise<number> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', workingPath, 'rev-list', '--count', 'HEAD', '--not', '--remotes'],
+    { timeout: 10000 }
+  );
+  return parseInt(stdout.trim(), 10);
 }
 
 /**

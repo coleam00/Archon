@@ -342,7 +342,8 @@ export type ForgeInputBinding<T> =
   | { source: 'literal'; value: T }
   | { source: 'field'; field: ForgeEventField };
 
-function eventRepo(event: ForgeEvent): RepoRef {
+/** The repository `event` is about. */
+export function eventRepo(event: ForgeEvent): RepoRef {
   switch (event.kind) {
     case 'issue.lifecycle':
       return event.issue.repo;
@@ -359,7 +360,10 @@ function eventRepo(event: ForgeEvent): RepoRef {
   }
 }
 
-function eventSubject(event: ForgeEvent): { kind: 'issue' | 'pr'; number: number } | undefined {
+/** The issue or pull request an event names, or undefined for one that names none. */
+export function eventSubject(
+  event: ForgeEvent
+): { kind: 'issue' | 'pr'; number: number } | undefined {
   switch (event.kind) {
     case 'issue.lifecycle':
       return { kind: 'issue', number: event.issue.number };

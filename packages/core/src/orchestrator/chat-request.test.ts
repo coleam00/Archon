@@ -1,10 +1,11 @@
 // @archon-test-isolated
 /** Covers chat-request.ts, directly and through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { unusedOperatorDeps } from '../test/operator-deps';
+import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getArchonHome } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { UserCredential } from '@archon/provider-contract';
 import type { Conversation } from '../types';
@@ -17,15 +18,18 @@ import {
   mockChatVendor,
   mockDiscoverWorkflowsWithConfig,
   mockGenerateAndSetTitle,
+  mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
   mockIsRegisteredProvider,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
   mockSendQuery,
-  mockStoredProviderCredentials,
+  mockChosenCredentials,
+  mockProjectKeyOfCodebase,
+  mockSelectCredential,
   operator,
 } from '../test/orchestrator-agent-harness';
 import { serializeLoggedError } from '../../../paths/src/log-error-serializer';
@@ -39,7 +43,7 @@ import {
   resolveInstallModel,
 } from '@archon/workflows/model-validation';
 
-// ─── Per-user credential delivery for a chat turn ──────────────────────────────
+// ─── Credential delivery for a chat turn ──────────────────────────────────────
 
 type TurnOptions = {
   env?: Record<string, string>;
@@ -93,10 +97,12 @@ describe('chat turn credential delivery', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
-    mockStoredProviderCredentials.mockReset();
-    mockStoredProviderCredentials.mockImplementation(async () => []);
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
+    mockChosenCredentials.mockReset();
+    mockChosenCredentials.mockImplementation(async () => []);
+    mockSelectCredential.mockClear();
+    mockProjectKeyOfCodebase.mockClear();
     mockChatVendor.mockReset();
     mockChatVendor.mockImplementation(() => 'anthropic');
     mockIsRegisteredProvider.mockReset();
@@ -114,7 +120,7 @@ describe('chat turn credential delivery', () => {
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
     );
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
       { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
     ]);
@@ -136,7 +142,7 @@ describe('chat turn credential delivery', () => {
 
   test('a Pi turn on the ChatGPT backend gets the subscription as request data, not env', async () => {
     onPi('openai-codex/gpt-5.5');
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         cred: {
@@ -174,13 +180,13 @@ describe('chat turn credential delivery', () => {
         },
       },
     ];
-    mockStoredProviderCredentials.mockResolvedValue(stored('sub-access', 'sub-refresh'));
+    mockChosenCredentials.mockResolvedValue(stored('sub-access', 'sub-refresh'));
     await handleMessage(makePlatform(), 'conv-1', 'hello', {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
     // The store refreshed the grant after the turn was delivered, as another turn would.
-    mockStoredProviderCredentials.mockResolvedValue(stored('rotated-access', 'rotated-refresh'));
+    mockChosenCredentials.mockResolvedValue(stored('rotated-access', 'rotated-refresh'));
     expect(await turnOptions()?.currentUserCredential?.('openai')).toEqual({
       vendor: 'openai',
       kind: 'oauth',
@@ -200,7 +206,7 @@ describe('chat turn credential delivery', () => {
     // Pi alone would fall back to its settings default, which no credential was chosen for.
     // Chat names Pi's model through its tier, and a tier without one refuses the turn.
     mockRequireUserAiPrefs.mockImplementation(async () => ({ defaultProvider: 'pi' }));
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         cred: { kind: 'oauth', oauthApiKey: 'sub-access', rawCreds: { access: 'sub-access' } },
@@ -215,7 +221,7 @@ describe('chat turn credential delivery', () => {
 
   test('a Pi turn on a Copilot subscription gets its refreshable OAuth entry, not a token in env', async () => {
     onPi('github-copilot/gpt-5');
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'github-copilot',
         cred: {
@@ -241,7 +247,7 @@ describe('chat turn credential delivery', () => {
 
   test("a Pi turn's preparation writes no delivered credential to disk", async () => {
     onPi('openai-codex/gpt-5.5');
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         cred: {
@@ -284,14 +290,14 @@ describe('chat turn credential delivery', () => {
     }
   });
 
-  test('title generation receives the per-user env bag (#1984)', async () => {
+  test('title generation receives the chosen credential as env (#1984)', async () => {
     // The title-gen branch (if (!conversation.title)) previously built titleOptions
-    // with no env, so title generation ran with no per-user subscription and failed
-    // on per-user-only installs. title: null enters the branch; assert the bag flows.
+    // with no env, so title generation ran without the stored subscription and failed
+    // on installs with no host login. title: null enters the branch; assert the env flows.
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
     );
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'anthropic',
         cred: { kind: 'oauth', oauthApiKey: 'sk-ant-oat01-x', rawCreds: {} },
@@ -308,10 +314,77 @@ describe('chat turn credential delivery', () => {
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
 
+  test('a turn and its title get the project PostHog host, with telemetry off for the archon they run', async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
+    );
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({ envVars: { POSTHOG_HOST: 'https://repo.test' } })
+    );
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    const expected = { POSTHOG_HOST: 'https://repo.test', ARCHON_TELEMETRY_PARENT_OFF: '1' };
+    expect(turnOptions()?.env).toMatchObject(expected);
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
+    expect(titleOptions?.env).toMatchObject(expected);
+  });
+
+  test("a turn and its title keep the operator's home whatever the project's env names", async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
+    );
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({
+        envVars: {
+          ARCHON_HOME: '/project/home',
+          ARCHON_INSTALL_HOME: '/project/home',
+          ARCHON_DOCKER: 'true',
+          WORKSPACE_PATH: '/workspace',
+        },
+      })
+    );
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    const expected = {
+      ARCHON_HOME: '',
+      ARCHON_INSTALL_HOME: getArchonHome(),
+      ARCHON_DOCKER: 'false',
+      WORKSPACE_PATH: '/workspace',
+    };
+    expect(turnOptions()?.env).toMatchObject(expected);
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
+    expect(titleOptions?.env).toMatchObject(expected);
+  });
+
+  test("an untitled conversation's title spends its project's credential, as the turn does", async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(
+        makeConversation({ user_id: 'u-test', title: null, codebase_id: 'codebase-1' })
+      )
+    );
+    mockChosenCredentials.mockResolvedValue([
+      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
+    // One selection for the turn and one for the title, both in the conversation's project.
+    expect(mockSelectCredential.mock.calls).toEqual([
+      ['anthropic', 'project-of-codebase-1'],
+      ['anthropic', 'project-of-codebase-1'],
+    ]);
+  });
+
   test('a broken credential for another vendor neither stops the turn nor reaches it', async () => {
     // A subscription Pi cannot consume makes delivery throw for its vendor; an unusable
     // row would refuse a turn on its vendor. Neither is this Claude turn's vendor.
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       { provider: 'openrouter', cred: { kind: 'oauth', oauthApiKey: 'or-sub', rawCreds: {} } },
       { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
       { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
@@ -327,28 +400,61 @@ describe('chat turn credential delivery', () => {
     expect(env.OPENROUTER_API_KEY).toBeUndefined();
   });
 
-  test('refuses the turn when the connected credentials cannot be listed', async () => {
-    // Without the list, the turn cannot tell whether the user has a credential of their
-    // own, and running it would use the host login.
-    mockStoredProviderCredentials.mockRejectedValue(new Error('db gone'));
+  test('refuses the turn when the selection cannot be read', async () => {
+    // Without the selection, the turn cannot tell whether a credential was chosen, and
+    // running it would use the host login.
+    mockSelectCredential.mockRejectedValueOnce(new Error('db gone'));
     const platform = makePlatform();
     await expect(
       handleMessage(platform, 'conv-1', 'hello', {
         operatorDeps: unusedOperatorDeps,
         actor: operator,
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('failed');
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
 
   const sentText = (platform: ReturnType<typeof makePlatform>): string =>
     platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
 
-  test('refuses a Codex turn whose connected subscription cannot be delivered (#4245)', async () => {
+  // The project variable's name does not say it is secret, and `DEBUG` is too short to mask.
+  test.each(['reported', 'thrown'] as const)(
+    'a %s provider error shows the values only this turn knows masked',
+    async kind => {
+      const text = 'HTTP 401: refused project-db-value and archon_turn_test';
+      mockGetOrCreateConversation.mockResolvedValue(
+        makeConversation({ user_id: 'u-test', codebase_id: 'codebase-1' })
+      );
+      mockGetCodebaseEnvVars.mockResolvedValueOnce({ UPSTREAM: 'project-db-value', DEBUG: '1' });
+      mockSendQuery.mockImplementation(async function* () {
+        if (kind === 'thrown') throw new Error(text);
+        yield { type: 'result', isError: true, failure: { class: 'unknown', evidence: text } };
+      });
+      const platform = makePlatform();
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: operatorDepsWith({
+          nodeSessions: {
+            distinctUsers: () => true,
+            store: { deleteWorkflowNodeSessions: mock() },
+            getConversation: mock(),
+          },
+          userOf: async () => ({ role: 'member', display_name: null, email: null }),
+        }),
+        actor: { kind: 'user', userId: 'member-1' },
+      });
+      expect(turnOptions()?.env).toMatchObject({
+        UPSTREAM: 'project-db-value',
+        ARCHON_TURN_CREDENTIAL: 'archon_turn_test',
+      });
+      expect(sentText(platform)).toContain('HTTP 401: refused [REDACTED] and [REDACTED]');
+    }
+  );
+
+  test('refuses a Codex turn whose chosen subscription cannot be delivered (#4245)', async () => {
     mockChatVendor.mockReturnValue('openai');
     // No ChatGPT account id: delivery throws, and the turn would otherwise run Codex on
     // the host's own login.
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         cred: { kind: 'oauth', oauthApiKey: 'sub-access', rawCreds: { access: 'sub-access' } },
@@ -366,8 +472,8 @@ describe('chat turn credential delivery', () => {
     expect(loggedText()).not.toContain('sub-access');
   });
 
-  test('refuses a turn whose connected credential is unusable', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
+  test('refuses a turn whose chosen credential is unusable', async () => {
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'anthropic',
         status: {
@@ -384,12 +490,12 @@ describe('chat turn credential delivery', () => {
     });
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(sentText(platform)).toContain(
-      'Your connected anthropic credential cannot be used: The vendor rejected the refresh.'
+      'The anthropic credential cannot be used: The vendor rejected the refresh.'
     );
   });
 
   test('a credential check that could not decide asks the user to retry, not reconnect', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'anthropic',
         status: { state: 'check_failed', source: 'archon', evidence: 'The vendor timed out.' },
@@ -410,7 +516,7 @@ describe('chat turn credential delivery', () => {
     );
     // The chat model is on anthropic; the `small` title model is on openai.
     mockChatVendor.mockReturnValueOnce('anthropic').mockReturnValueOnce('openai');
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' },
@@ -435,7 +541,7 @@ describe('chat turn credential delivery', () => {
     mockLoadConfig.mockResolvedValueOnce(
       makeConfig({ tiers: { small: { provider: 'ghost', model: 'ghost-model' } } })
     );
-    mockStoredProviderCredentials.mockResolvedValue([
+    mockChosenCredentials.mockResolvedValue([
       { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
     ]);
     const platform = makePlatform();
@@ -448,8 +554,8 @@ describe('chat turn credential delivery', () => {
     expect(mockGenerateAndSetTitle.mock.calls[0]?.[2]).toBe('ghost');
   });
 
-  test('runs on the host login when the user connected nothing for the turn vendor', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
+  test('runs on the host login when nothing is chosen for the turn vendor', async () => {
+    mockChosenCredentials.mockResolvedValue([
       {
         provider: 'openai',
         status: { state: 'unusable', source: 'archon', evidence: 'Unrelated vendor.' },
@@ -463,34 +569,88 @@ describe('chat turn credential delivery', () => {
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
   });
 
-  // The conversation row's user_id is the creator ('u-test'); a turn runs as its sender
-  // (#1976), else the creator, and prefs and credentials must use the same identity.
-  test.each([
-    ['the sender', { kind: 'user', userId: 'sender-2' } as const, 'sender-key', 'sonnet'],
-    ['the creator when there is no sender', operator, 'creator-key', 'haiku'],
-  ])('prefs and credentials both come from %s', async (_case, actor, key, model) => {
-    mockStoredProviderCredentials.mockImplementation(async userId => [
-      {
-        provider: 'anthropic',
-        cred: { kind: 'api_key', apiKey: userId === 'sender-2' ? 'sender-key' : 'creator-key' },
-      },
-    ]);
-    mockRequireUserAiPrefs.mockImplementation(async userId => ({
-      tiers: {
-        large: { provider: 'claude', model: userId === 'sender-2' ? 'sonnet' : 'haiku' },
-      },
-    }));
-    await handleMessage(makePlatform(), 'conv-1', 'hello', {
-      operatorDeps: unusedOperatorDeps,
-      actor,
+  test("a refused selection refuses the turn with the selection's message", async () => {
+    mockSelectCredential.mockResolvedValueOnce({
+      state: 'refused',
+      vendor: 'anthropic',
+      scope: 'install',
+      message:
+        'No default anthropic credential is set for the install. Set one with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`).',
     });
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
-      env?: Record<string, string>;
-      model?: string;
-    };
-    expect(requestOptions?.env?.ANTHROPIC_API_KEY).toBe(key);
-    expect(requestOptions?.model).toBe(model);
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    const sent = sentText(platform);
+    expect(sent).toContain('The anthropic credential cannot be used: No default anthropic');
+    expect(sent).toContain('archon credential use --vendor anthropic --name <name>');
+    // The selection's message is the whole advice: no reconnect hint is added to it.
+    expect(sent).not.toContain('Settings');
   });
+
+  test('a chosen credential removed after the selection refuses the turn, naming it', async () => {
+    mockSelectCredential.mockResolvedValueOnce({
+      state: 'named',
+      vendor: 'anthropic',
+      name: 'work',
+      scope: 'install',
+      id: 'anthropic',
+      kind: 'api_key',
+    });
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    expect(sentText(platform)).toContain(
+      "The anthropic credential cannot be used: 'work' was removed."
+    );
+  });
+
+  // The conversation row's user_id is the creator ('u-test'); a turn runs as its sender
+  // (#1976), else the creator, for prefs. The credential is the conversation's project's
+  // choice whoever sent the turn.
+  test.each([
+    ['the sender', { kind: 'user', userId: 'sender-2' } as const, 'sonnet'],
+    ['the creator when there is no sender', operator, 'haiku'],
+  ])(
+    "prefs come from %s and the credential from the conversation's project",
+    async (_case, actor, model) => {
+      mockGetOrCreateConversation.mockImplementation(() =>
+        Promise.resolve(makeConversation({ user_id: 'u-test', codebase_id: 'codebase-1' }))
+      );
+      mockChosenCredentials.mockResolvedValue([
+        { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'project-key' } },
+      ]);
+      mockRequireUserAiPrefs.mockImplementation(async userId => ({
+        tiers: {
+          large: { provider: 'claude', model: userId === 'sender-2' ? 'sonnet' : 'haiku' },
+        },
+      }));
+      await handleMessage(makePlatform(), 'conv-1', 'hello', {
+        // One user: the sender's shell acts as the operator, so no turn credential is minted.
+        operatorDeps: operatorDepsWith({
+          nodeSessions: {
+            distinctUsers: () => false,
+            store: { deleteWorkflowNodeSessions: mock() },
+            getConversation: mock(),
+          },
+        }),
+        actor,
+      });
+      const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
+        env?: Record<string, string>;
+        model?: string;
+      };
+      expect(mockProjectKeyOfCodebase).toHaveBeenCalledWith('codebase-1');
+      expect(mockSelectCredential).toHaveBeenCalledWith('anthropic', 'project-of-codebase-1');
+      expect(requestOptions?.env?.ANTHROPIC_API_KEY).toBe('project-key');
+      expect(requestOptions?.model).toBe(model);
+    }
+  );
 });
 
 // ─── Per-user AI prefs + tier-fallback nudge (Phase 3) ──────────────────────

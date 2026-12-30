@@ -19,14 +19,16 @@ import { toolCallAttentionContract } from './tool-call-attention.contract';
  */
 import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test';
 import type { Pool as PgPool } from 'pg';
+import { currentExecutionOwner } from '@archon/workflows/store';
 
+const workflowWarnings = mock((_context: unknown, _message: string) => {});
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...realPaths,
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({
     info() {},
-    warn() {},
+    warn: workflowWarnings,
     error() {},
     debug() {},
     trace() {},
@@ -37,6 +39,9 @@ mock.module('@archon/paths', () => ({
   captureWorkflowTerminal: () => undefined,
 }));
 
+/** The warning a write that replaced unreadable metadata logs, apart from a read's. */
+const replaced = (id: string) => ({ workflowRunId: id, action: 'replaced' });
+
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 const SCRATCH_DB = 'archon_pg_workflows_test';
 
@@ -45,6 +50,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
   let db: import('./adapters/postgres').PostgresAdapter;
   let workflows: typeof import('./workflows');
   let conversationId: string;
+  let scratchUrl: string;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -52,11 +58,12 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     // SCRATCH_DB is a compile-time constant, safe to inline as an identifier.
     await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
     await admin.query(`CREATE DATABASE "${SCRATCH_DB}"`);
-    const scratchUrl = new URL(baseUrl!);
-    scratchUrl.pathname = `/${SCRATCH_DB}`;
+    const scratch = new URL(baseUrl!);
+    scratch.pathname = `/${SCRATCH_DB}`;
+    scratchUrl = scratch.toString();
 
     const { PostgresAdapter, postgresDialect } = await import('./adapters/postgres');
-    db = new PostgresAdapter(scratchUrl.toString());
+    db = new PostgresAdapter(scratchUrl);
 
     mock.module('./connection', () => ({
       pool: db,
@@ -142,7 +149,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   );
 
-  test('a durable attention notification wakes an attached waiter before its poll', async () => {
+  test('an attention write from another connection wakes an attached waiter through NOTIFY', async () => {
     const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
     mock.module('../services/run-live-owner', () => ({
       ...realRunLiveOwner,
@@ -150,21 +157,21 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
     const { waitForRunAttention } = await import('../services/run-attention-watch');
-    const { WORKFLOW_EVENT_NOTIFY_CHANNEL } = await import('./adapters/types');
+    const { createAttentionSequenceWatcher } = await import('./attention-sequence');
+    const { PostgresAdapter } = await import('./adapters/postgres');
+    // The watcher listens on a pool of its own, as another process would.
+    const listening = new PostgresAdapter(scratchUrl);
+    // Never read on a timer: only the NOTIFY can wake the waiter before its deadline.
+    const subscribeAttention = createAttentionSequenceWatcher(
+      () => ({ db: listening, listener: listening }),
+      { readMs: 60_000 }
+    );
     const id = await seed('running', {});
     let attached: (() => void) | undefined;
     const ready = new Promise<void>(resolve => {
       attached = resolve;
     });
-    const waiting = waitForRunAttention(workflows, id, {
-      doorbell: (runId, onDoorbell) =>
-        db.listen(
-          WORKFLOW_EVENT_NOTIFY_CHANNEL,
-          payload => {
-            if (payload === runId) onDoorbell();
-          },
-          () => undefined
-        ),
+    const waiting = waitForRunAttention({ ...workflows, subscribeAttention }, id, {
       deadlineMs: 3000,
       pollIntervalMs: 60000,
       onAttached: () => {
@@ -172,6 +179,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       },
     });
     await ready;
+    const writtenAt = Date.now();
     await workflows.setToolCallAttention(id, 's', [
       {
         streamId: 's',
@@ -189,6 +197,9 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       kind: 'attention',
       attention: { kind: 'stalled_tool_calls', runId: id, status: 'running' },
     });
+    // Well inside the deadline: the NOTIFY woke it.
+    expect(Date.now() - writtenAt).toBeLessThan(1000);
+    await listening.close();
   });
 
   async function seed(status: string, metadata: Record<string, unknown>): Promise<string> {
@@ -210,6 +221,28 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     return rows[0].metadata;
   }
 
+  test('a stale metadata patch leaves the legacy value alone and a matching patch warns', async () => {
+    const id = await seed('pending', {});
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      '[1]',
+      id,
+    ]);
+
+    expect(await workflows.updateWorkflowRunMetadataIfRunning(id, { stale: true })).toBe(false);
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+    expect((await storedMetadata(id)) as unknown).toEqual([1]);
+    await workflows.updateWorkflowRun(id, { status: 'running' });
+
+    expect(await workflows.updateWorkflowRunMetadataIfRunning(id, { a: 1 })).toBe(true);
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+    expect(await storedMetadata(id)).toEqual({ a: 1 });
+
+    const warnings = workflowWarnings.mock.calls.length;
+    await workflows.updateWorkflowRun(id, { metadata: { b: 2 } });
+    expect(workflowWarnings.mock.calls.length).toBe(warnings);
+    expect(await storedMetadata(id)).toEqual({ a: 1, b: 2 });
+  });
+
   test('resuming an interrupted run removes its stop reason and error keys', async () => {
     const id = await seed('failed', {
       error: 'Process terminated (SIGINT)',
@@ -224,6 +257,130 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     expect(Object.keys(metadata)).not.toContain('error');
     expect(Object.keys(metadata)).not.toContain('continuation_retry_at');
     expect(metadata.unrelated).toBe('keep me');
+  });
+
+  test.each(['null', '[1]', '[]', '7', '"hello"', 'true', null])(
+    'merging metadata into non-object stored JSONB %p stores the patch object',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.updateWorkflowRun(id, { metadata: { a: 1, cleared: null } });
+
+      // SQL NULL and JSONB null both read as an absent value, so replacing either is quiet.
+      if (stored === null || stored === 'null') {
+        expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      } else {
+        expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      }
+      expect(await storedMetadata(id)).toEqual({ a: 1 });
+      expect((await workflows.getWorkflowRun(id))?.metadata).toEqual({ a: 1 });
+    }
+  );
+
+  test.each(['7', '"hello"', '[1]', 'null', null])(
+    'failing a run whose stored JSONB is %p records the status and the failure',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.failWorkflowRun(id, 'node exploded', {
+        exitReason: 'process_terminated',
+        signal: 'SIGINT',
+      });
+
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('failed');
+      expect(await storedMetadata(id)).toEqual({
+        error: 'node exploded',
+        run_failed: true,
+        stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
+      });
+    }
+  );
+
+  test.each(['7', '\"hello\"', '[1]', 'null', null])(
+    'claiming a pending run with stored JSONB %p persists its execution owner',
+    async stored => {
+      const id = await seed('pending', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      const claimed = await workflows.claimPendingWorkflowRun(id);
+
+      expect(claimed?.status).toBe('running');
+      expect(await storedMetadata(id)).toEqual({ execution_owner: currentExecutionOwner() });
+      if (stored !== null && stored !== 'null') {
+        expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      } else {
+        expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      }
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('running');
+    }
+  );
+
+  test('claiming a waiting run clears its start wait and preserves unrelated keys', async () => {
+    const id = await seed('pending', {
+      start_wait: { kind: 'resource', since: '2026-10-01T00:00:00.000Z' },
+      unrelated: { keep: null },
+    });
+
+    await workflows.claimPendingWorkflowRun(id);
+
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+    expect(await storedMetadata(id)).toEqual({
+      execution_owner: currentExecutionOwner(),
+      unrelated: { keep: null },
+    });
+  });
+
+  test.each([
+    [
+      'claimWriteback',
+      (id: string) => workflows.claimWriteback(id),
+      { writeback_apply_claimed: true },
+    ],
+    [
+      'completeWorkflowRun',
+      (id: string) => workflows.completeWorkflowRun(id, { duration_ms: 1 }, { a: 1 }),
+      { a: 1 },
+    ],
+  ])(
+    '%s warns before it replaces a non-object value stored by an older writer',
+    async (_name, write, expected) => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        '[1]',
+        id,
+      ]);
+      workflowWarnings.mockClear();
+
+      await write(id);
+
+      expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      expect(await storedMetadata(id)).toMatchObject(expected);
+    }
+  );
+
+  test('releasing a write-back claim warns before it replaces a non-object value', async () => {
+    const id = await seed('running', {});
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+      '"x"',
+      id,
+    ]);
+    workflowWarnings.mockClear();
+
+    await workflows.releaseWritebackClaim(id);
+
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+    expect(Object.keys(await storedMetadata(id))).not.toContain('writeback_apply_claimed');
   });
 
   test('releasing a write-back claim removes the key and lets it be claimed again', async () => {
@@ -273,9 +430,11 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
           store: {
             getWorkflowRun: workflows.getWorkflowRun,
             getItemRuns: () => Promise.reject(new Error('a run id reads no item')),
+            getResourceStartRequest: () => Promise.reject(new Error('no uuid, so no start')),
+            getStartReceipt: () => Promise.reject(new Error('no uuid, so no start')),
           },
           codebases: {
-            listCodebases: () => Promise.reject(new Error('a run id names no project')),
+            listCodebaseClaims: () => Promise.reject(new Error('a run id names no project')),
           },
         },
       },

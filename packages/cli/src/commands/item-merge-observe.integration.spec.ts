@@ -8,12 +8,12 @@
  * A merge the script records itself with `recordMerge` lands on its own item through the CLI.
  */
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemWindowSchema } from '@archon/workflows/item-window';
+import { readArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 const cli = join(import.meta.dir, '..', 'cli.ts');
@@ -78,8 +78,12 @@ nodes:
     return { code, stdout, stderr };
   };
 
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
   for (const key of ['created', 'recorded', 'by-hand']) {
-    const started = await run(['workflow', 'run', 'propose', '--item', key, '--folder']);
+    const started = await run([
+      ...['workflow', 'run', '--workflow', 'propose', '--project', 'project', '--item', key],
+    ]);
     expect(started.code, started.stdout + started.stderr).toBe(0);
   }
 
@@ -108,19 +112,16 @@ nodes:
     fromRun: { runId: byHand?.runs[0]?.id, nodePath: 'propose' },
   });
 
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    // Besides the pull request the script opened, the forge was only read.
-    const operations = db
+  // Besides the pull request the script opened, the forge was only read.
+  const operations = readArchonDb(home, db =>
+    db
       .query<{ data: string }, []>(
         `SELECT data FROM remote_agent_workflow_events WHERE event_type = 'integration_operation'`
       )
       .all()
-      .map(({ data }) => (JSON.parse(data) as { operation: string }).operation)
-      .filter(operation => operation !== 'pr.create');
-    expect(operations.length).toBeGreaterThan(0);
-    expect(operations.every(op => ['resolve', 'pr.view'].includes(op))).toBe(true);
-  } finally {
-    db.close();
-  }
+  )
+    .map(({ data }) => (JSON.parse(data) as { operation: string }).operation)
+    .filter(operation => operation !== 'pr.create');
+  expect(operations.length).toBeGreaterThan(0);
+  expect(operations.every(op => ['resolve', 'pr.view'].includes(op))).toBe(true);
 }, 120_000);

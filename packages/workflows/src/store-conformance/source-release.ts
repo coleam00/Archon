@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { executionClaim, type IWorkflowStore } from '../store';
 import { readSourceRelease } from '../schemas';
-import { pauseAtAttention, types } from './fixtures';
+import { attentionAnswer, pauseAtAttention, types } from './fixtures';
 
 /** The claimed row, whose metadata carries the execution claim the release must match. */
 async function running(store: IWorkflowStore) {
@@ -78,6 +78,34 @@ export function describeSourceReleaseConformance(getStore: () => IWorkflowStore)
         expect(executionClaim(successor.metadata)).not.toBe(claimId);
       });
     }
+    test('a recovered fan-out child drops its source release, so its next question takes an answer', async () => {
+      const run = await running(store);
+      expect(
+        await store.releaseRunForUnreadableSource(run.id, {
+          claimId: executionClaim(run.metadata),
+          nodeId: 'check',
+          error: 'EACCES',
+          retryAt: new Date(0).toISOString(),
+        })
+      ).toEqual({ released: true });
+      await store.updateWorkflowRun(run.id, { metadata: { error: 'earlier failure' } });
+      await store.cancelFanOutRun(run.id, 'fan_out_orphan');
+      const recovered = await store.recoverCancelledFanOutRun(run.id);
+      expect(readSourceRelease(recovered.metadata)).toBeUndefined();
+      expect(recovered.metadata).not.toHaveProperty('error');
+      expect(
+        (await store.listWorkflowEvents(run.id))
+          .filter(event => event.event_type === 'workflow_resumed')
+          .map(event => event.data)
+      ).toEqual([{ error: 'earlier failure' }]);
+      await pauseAtAttention(store, run.id);
+      expect(
+        (await store.listDueWorkflowContinuations(new Date())).map(due => due.id)
+      ).not.toContain(run.id);
+      expect(await store.answerAttentionWait(run.id, attentionAnswer('use-main'))).toMatchObject({
+        answered: true,
+      });
+    });
     test('a rejected source release action publishes neither pause nor event', async () => {
       const run = await running(store);
       const before = await store.getWorkflowRun(run.id);

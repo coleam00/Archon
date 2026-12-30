@@ -2,8 +2,9 @@
  * Conformance for the stops nothing writes, on the SQL stores, run by the SQLite and
  * PostgreSQL integration tests: a run whose asks or waits all closed with no step after them,
  * and a cancelled or abandoned top-level run, stop their item (`listStoppedItemRuns`), but
- * only while nothing else on the item still moves it. Each case reads standing and attention
- * together, since both read the one stop rule.
+ * only while nothing else on the item still moves it. A failure with an unknown outcome stays
+ * listed past an end or a merge, and the item stands failed with it. Each case reads standing
+ * and attention together, since both read the one stop rule.
  */
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -19,6 +20,7 @@ import {
   operator,
   type Harness,
 } from './item-asks.conformance';
+import { readItemOfRun } from '@archon/workflows/item-read';
 import { completeOnItem, createOnItem, standingAndStops } from './item-stops.conformance';
 import { checks, completeWithWaits } from './item-waits.conformance';
 
@@ -28,7 +30,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
     try {
       const deps = itemDeps(harness);
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const reads = (runId: string) => standingAndStops(harness, runId);
@@ -44,6 +46,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
           reason: 'Not needed.',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
       };
@@ -135,6 +138,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'part_of',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const order = await createOnItem(harness, 'split', 'order');
@@ -147,6 +151,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const dependent = await completeWithAsks(harness, [ask('Wait for it?')], {
@@ -170,7 +175,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
       const deps = itemDeps(harness);
       const reads = (runId: string) => standingAndStops(harness, runId);
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const cancelOnItem = async (key: string) => {
@@ -220,6 +225,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
           kind: 'depends_on',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
         const run = await cancelOnItem(from);
@@ -247,6 +253,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         reason: 'Not needed.',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect(await reads(ended)).toEqual({
@@ -263,6 +270,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const refused = await createOnItem(harness, 'review', 'refused');
@@ -297,6 +305,106 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         state: 'stopped',
         stops: [{ runId: refused, cancelled: undefined }],
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('an ended or merged item stands failed while attention lists its failure with an unknown outcome', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const reads = async (runId: string) => {
+        const { state, stops } = await standingAndStops(harness, runId);
+        const read = await readItemOfRun(deps.queue, runId);
+        return { state, runId: read?.standing.runId, stops: stops.map(stop => stop.runId) };
+      };
+      const failUnknown = async (key: string) => {
+        const id = await createOnItem(harness, 'build', key);
+        await harness.store.claimPendingWorkflowRun(id);
+        await harness.store.failWorkflowRun(id, 'write timed out', {
+          exitReason: 'outcome_unknown',
+        });
+        return id;
+      };
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+        ''
+      );
+      const itemId = async (key: string) =>
+        (await harness.store.getItemRuns(projectKey, key))?.item.id ?? '';
+      const endByOperator = async (key: string) => {
+        await harness.store.recordItemEnd({
+          itemId: await itemId(key),
+          key,
+          reason: 'Done by hand.',
+          via: 'cli',
+          by: null,
+          byProof: null,
+          fromRun: null,
+        });
+        expect(await harness.store.getHoldingItemEnd(await itemId(key))).toMatchObject({
+          via: 'cli',
+        });
+      };
+
+      // An operator's end: attention still lists the failure, so the item stands at it.
+      // Abandoning the run closes the stop, and the end decides: at rest.
+      const operatorEnded = await failUnknown('operator-ended');
+      await endByOperator('operator-ended');
+      expect(await reads(operatorEnded)).toEqual({
+        state: 'failed',
+        runId: operatorEnded,
+        stops: [operatorEnded],
+      });
+      await harness.store.cancelWorkflowRun(operatorEnded);
+      expect(await reads(operatorEnded)).toMatchObject({ state: 'resting', stops: [] });
+
+      // An end a later run's outcome recorded: the item stands at the failed run, not the
+      // ending one, until that run is abandoned and the engine's end finishes it.
+      const engineEnded = await failUnknown('engine-ended');
+      const ending = await createOnItem(harness, 'deliver', 'engine-ended');
+      await harness.store.claimPendingWorkflowRun(ending);
+      await harness.store.completeWorkflowRun(ending, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'close' },
+        end: { reason: "Workflow 'deliver' ended the item with outcome 'close'", node: 'decide' },
+      });
+      expect(await harness.store.getHoldingItemEnd(await itemId('engine-ended'))).toMatchObject({
+        via: 'engine',
+      });
+      expect(await reads(ending)).toEqual({
+        state: 'failed',
+        runId: engineEnded,
+        stops: [engineEnded],
+      });
+      await harness.store.cancelWorkflowRun(engineEnded);
+      expect(await reads(ending)).toMatchObject({ state: 'done', stops: [] });
+
+      // Resuming the run also closes the stop, but it opens the item again rather than leaving
+      // the end to decide (an end holds only while nothing was resumed since), so standing
+      // reads the resumed run, not the end.
+      const resumed = await failUnknown('resumed');
+      await endByOperator('resumed');
+      await harness.store.resumeWorkflowRun(resumed);
+      expect(await harness.store.getHoldingItemEnd(await itemId('resumed'))).toBeNull();
+      const afterResume = await reads(resumed);
+      // No process owns the resumed run here, so attention asks about its owner instead
+      // (`owner_lost`); a real resume reads `running`. Either way the failure is no stop.
+      expect(await harness.store.getWorkflowRunStatus(resumed)).toBe('running');
+      expect(afterResume).toMatchObject({ runId: resumed, stops: [] });
+
+      // A merge does not settle it either: attention lists the failure past the merge.
+      const merged = await failUnknown('merged');
+      await harness.store.recordItemMerge({
+        projectKey,
+        key: 'merged',
+        change: 'https://example.test/pull/3',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      expect(await reads(merged)).toEqual({ state: 'failed', runId: merged, stops: [merged] });
     } finally {
       await harness.close();
     }

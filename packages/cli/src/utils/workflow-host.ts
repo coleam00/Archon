@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
-import { loadStoreSelection } from '@archon/core/config/store-selection';
+import {
+  assertFileStoreConfiguration,
+  loadStoreSelection,
+} from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type {
   GitCredentialRunStore,
@@ -10,6 +13,7 @@ import type {
 import type { IGitHubAppAuthProvider } from '@archon/core';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { StartedRun } from './install-hosts';
 import { trackerExit } from './tracker-exit';
 import {
   engineChangedSinceLoad,
@@ -18,15 +22,28 @@ import {
   recordLoadedEngine,
 } from './engine-fingerprint';
 
-/** A host that executes workflows: it can start, resume or pause runs. */
+/**
+ * A host that executes workflows: it can start, resume or pause runs, so this process owes
+ * the item tracker's exit pass. `preparesOnly` is a host that prepares starts with the forge
+ * credential and hands each admitted run to a detached executor (`startWrittenStarts`). That
+ * executor activates the tracker and makes the pass, so this process makes none. A command that
+ * only reads a project's remote or forge takes it too (`createCliGithubDeps`).
+ */
 export interface CliWorkflowExecution {
   forgeTrustedEnv: NodeJS.ProcessEnv;
+  preparesOnly?: true;
+  /**
+   * Told each run a run end in this process started: a start the ended run caused, or one its
+   * drain admitted. A run end is awaited before the run settles, so a caller that awaited the
+   * runs it executed has been told all of theirs.
+   */
+  onRunEndStarts?: (startedRuns: readonly StartedRun[]) => void;
 }
 
 /**
  * `executorHost` is set only in a `trigger execute --host <hostId>` process: a drain of
  * that host handed it its run, so its run end drains that host too, beside the hosts the
- * install's trigger files name. No other process has a host of its own here.
+ * install covers (`installHosts`). No other process has a host of its own here.
  */
 export async function createCliWorkflowHost(
   execution?: CliWorkflowExecution,
@@ -34,19 +51,24 @@ export async function createCliWorkflowHost(
 ): Promise<WorkflowHost> {
   const executesWorkflow = execution !== undefined;
   recordLoadedEngine();
-  if (execution) await trackerExit.prepare(execution.forgeTrustedEnv);
+  if (execution && !execution.preparesOnly) await trackerExit.prepare(execution.forgeTrustedEnv);
   // Set once the host exists: what a run's end starts runs through the whole host.
   let host: WorkflowHost | undefined;
   const wrapStore = async <S extends IWorkflowStore>(store: S): Promise<S> => {
     const { drainAfterRunEnds } = await import('@archon/core/workflows/run-end-drain');
-    return drainAfterRunEnds(store, await afterRunEnded(() => host, executorHost));
+    return drainAfterRunEnds(
+      store,
+      await afterRunEnded(() => host, executorHost, execution?.onRunEndStarts)
+    );
   };
   const { createWorkflowDeps, initializeWorkflowGitHubAppAuth } = await import(
     '@archon/core/workflows/store-adapter'
   );
-  // Before any deps are built: `createWorkflowDeps` captures the registered provider.
+  // Only a process that executes runs brings the App up, and so serves their credentials below;
+  // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
+    await assertFileStoreConfiguration();
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
     host = await createFileWorkflowHost(getFileStoreRoot(), wrapStore);
   } else {
@@ -81,12 +103,14 @@ async function serveGitCredentials(
  * Start the starts this process wrote, each on the host its binding names, as `trigger fire`
  * starts its receipt: only these receipts are prepared, so other work on a host waits for its
  * drain. Each admitted run starts in its own detached `trigger execute` process. A failure on
- * one host does not keep the others from starting; the failures are returned.
+ * one host does not keep the others from starting; the runs started and the failures are returned.
  */
 export async function startWrittenStarts(
   host: WorkflowHost,
   written: readonly SourceReceiptAcceptance[]
-): Promise<unknown[]> {
+): Promise<{ startedRuns: StartedRun[]; failures: unknown[] }> {
+  const startedRuns: StartedRun[] = [];
+  const failures: unknown[] = [];
   const byHost = new Map<string, Set<string>>();
   for (const { receipt, bindings } of written)
     for (const binding of bindings) {
@@ -94,37 +118,72 @@ export async function startWrittenStarts(
       ids.add(receipt.id);
       byHost.set(binding.hostId, ids);
     }
-  if (byHost.size === 0) return [];
+  if (byHost.size === 0) return { startedRuns, failures };
   // Loaded only when a start was written, so a process that writes none pays nothing.
-  const [{ startReceiptBindings }, { spawnAdmitted }] = await Promise.all([
+  const [{ startReceiptBindings }, { spawnAdmitted }, { recordedHandOff }] = await Promise.all([
     import('@archon/core/workflows/resource-start-host'),
     import('./spawn-admitted'),
+    import('./install-hosts'),
   ]);
-  const failures: unknown[] = [];
+  const dispatch = (requestId: string, hostId: string) => spawnAdmitted(host, requestId, hostId);
   for (const [hostId, receiptIds] of byHost)
     await startReceiptBindings(
       {
         ...host,
         hostId,
-        startAdmitted: requestId => spawnAdmitted(host, requestId, hostId),
+        startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
         engineChanged: engineChangedSinceLoad,
       },
       receiptIds
     ).catch((error: unknown) => {
       failures.push(error);
     });
-  return failures;
+  return { startedRuns, failures };
+}
+
+/**
+ * Start what an operation wrote here, before the operation reads it back, as a settlement's
+ * starts are after the close. Their receipts are durable either way: a preparation that refused
+ * or that a fault stopped is recorded on its binding, which the operation reports, so the failure
+ * is logged with the receipts rather than thrown over that report. It is logged at info: the
+ * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
+ * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
+ */
+export function startedHere(
+  host: WorkflowHost,
+  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
+): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
+  return async written => {
+    const { failures } = await startWrittenStarts(host, written);
+    if (failures.length === 0) return;
+    // Loaded only when a start failed, so one that did not pays nothing.
+    const [{ drainFailureReasons }, { unrecordedFaults }] = await Promise.all([
+      import('@archon/core/operations/queued-start-drain'),
+      import('@archon/core/workflows/resource-start-drain-error'),
+    ]);
+    const receiptIds = written.map(({ receipt }) => receipt.id);
+    createLogger(`cli.${operation}`).info(
+      { receiptIds, reasons: drainFailureReasons(failures) },
+      `${operation}.start_failed`
+    );
+    const unrecorded = unrecordedFaults(failures);
+    if (unrecorded.length > 0)
+      throw new Error(
+        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon trigger inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
+      );
+  };
 }
 
 /**
  * After a run this process ended, or a set of asks this process settled: start the starts
  * its completion or settlement wrote (`startWrittenStarts`); then drain every host this
  * install serves (`drainInstallHosts`), so a start queued behind the slot the run released is
- * admitted whoever started that run.
+ * admitted whoever started that run. `onStarts` is told each run either started.
  */
 async function afterRunEnded(
   getHost: () => WorkflowHost | undefined,
-  executorHost: string | undefined
+  executorHost: string | undefined,
+  onStarts: CliWorkflowExecution['onRunEndStarts']
 ): Promise<(runId: string, caused: readonly SourceReceiptAcceptance[]) => Promise<void>> {
   const { serializedDrain } = await import('@archon/core/workflows/run-end-drain');
   const drainInstall = serializedDrain(async () => {
@@ -135,10 +194,11 @@ async function afterRunEnded(
       import('./spawn-admitted'),
       import('./install-hosts'),
     ]);
-    const { failures } = await drainInstallHosts(host, {
+    const { startedRuns, failures } = await drainInstallHosts(host, {
       executorHost,
       dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
     });
+    onStarts?.(startedRuns);
     if (failures.length > 0)
       throw new AggregateError(
         failures.map(failure => failure.error),
@@ -157,11 +217,12 @@ async function afterRunEnded(
     const engine = loadedEngine();
     if (engine?.changed()) {
       const causedHosts = caused.flatMap(({ bindings }) => bindings.map(({ hostId }) => hostId));
-      await handOffToInstalledEngine(runId, [...new Set(causedHosts)], executorHost, engine);
+      await handOffToInstalledEngine(host, runId, [...new Set(causedHosts)], executorHost, engine);
       return;
     }
     // One host's failure must not keep the others, or the install's drain, from running.
-    const failures = await startWrittenStarts(host, caused);
+    const { startedRuns, failures } = await startWrittenStarts(host, caused);
+    onStarts?.(startedRuns);
     await drainInstall().catch((error: unknown) => {
       failures.push(error);
     });
@@ -176,25 +237,37 @@ async function afterRunEnded(
  * engine. Its starts stay pending, and it starts the installed CLI's `trigger drain` for
  * each host they or this install name, in the background, so a CLI-only install with no
  * wake job still hands off. The drain runs through the argv `engine` resolved when it
- * loaded: the file this process runs may be the one the upgrade deleted. A drain that
- * cannot be started leaves the starts pending for the next drain of their host (a run
- * end, a wake pass, `trigger drain`), and is logged.
+ * loaded: the file this process runs may be the one the upgrade deleted. Inside a Windows
+ * run the broker runs it by the executable path the owner started from, which a Windows
+ * upgrade replaces in place. A drain that cannot be started leaves the starts pending for
+ * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged and
+ * recorded as the host's failed drain (`recordHostDrain`), which attention lists while
+ * starts wait on that host.
  */
 async function handOffToInstalledEngine(
+  host: WorkflowHost,
   runId: string,
   causedHosts: readonly string[],
   executorHost: string | undefined,
   engine: LoadedEngine
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
-  const [{ installHosts }, { startTriggerExecutor }, { detachedChildEnv }, { mkdir }] =
-    await Promise.all([
-      import('./install-hosts'),
-      import('./run-job-escape'),
-      import('./detached-run-control'),
-      import('node:fs/promises'),
-    ]);
-  const hostIds = [...new Set([...causedHosts, ...(await installHosts(executorHost)).hostIds])];
+  const [
+    { installHosts },
+    { recordHostDrain },
+    { startTriggerExecutor },
+    { detachedChildEnv },
+    { mkdir },
+  ] = await Promise.all([
+    import('@archon/core/workflows/trigger-host'),
+    import('@archon/core/workflows/host-drain-record'),
+    import('./run-job-escape'),
+    import('./detached-run-control'),
+    import('node:fs/promises'),
+  ]);
+  const hostIds = [
+    ...new Set([...causedHosts, ...(await installHosts(host.deps.store, executorHost)).hostIds]),
+  ];
   log.info({ workflowRunId: runId, hostIds }, 'run_end_drain.engine_changed');
   const logDirectory = join(getArchonHome(), 'logs');
   await mkdir(logDirectory, { recursive: true });
@@ -202,7 +275,7 @@ async function handOffToInstalledEngine(
     try {
       await startTriggerExecutor(
         {
-          args: ['trigger', 'drain', '--host', hostId],
+          command: { kind: 'drain', hostId },
           cwd: getArchonHome(),
           env: detachedChildEnv(false),
           log: join(logDirectory, `run-end-drain-${runId}.log`),
@@ -214,6 +287,13 @@ async function handOffToInstalledEngine(
         { err: error as Error, workflowRunId: runId, hostId },
         'run_end_drain.installed_engine_spawn_failed'
       );
+      // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
+      await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
+        log.error(
+          { err: recordError as Error, workflowRunId: runId, hostId },
+          'resource_start.drain_record_failed'
+        );
+      });
     }
   }
 }

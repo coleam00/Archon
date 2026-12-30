@@ -1,9 +1,15 @@
 /**
  * The chat-adapter step of `archon setup`: choosing platforms and collecting
- * Slack credentials and the bot display name.
+ * Slack credentials.
  */
-import { confirm, isCancel, multiselect, note, password, text } from '@clack/prompts';
-import { cancelSetup, type SetupConfig, type SlackConfig } from './setup-shared';
+import { isCancel, multiselect, note, password, text } from '@clack/prompts';
+import {
+  cancelSetup,
+  emptyAllowlistMeans,
+  type SetupConfig,
+  type SetupTarget,
+  type SlackConfig,
+} from './setup-shared';
 import { createPlatformSelection, SETUP_PLATFORMS } from './setup-platform-selection';
 
 /**
@@ -25,7 +31,9 @@ export async function collectPlatforms(): Promise<SetupConfig['platforms']> {
 /**
  * Collect Slack credentials
  */
-export async function collectSlackConfig(): Promise<SlackConfig> {
+export async function collectSlackConfig({
+  saved,
+}: Pick<SetupTarget, 'saved'>): Promise<SlackConfig> {
   note(
     'Slack App Setup\n\n' +
       'Slack setup requires creating an app at api.slack.com/apps\n\n' +
@@ -72,7 +80,7 @@ export async function collectSlackConfig(): Promise<SlackConfig> {
   if (isCancel(appToken)) cancelSetup();
 
   const allowedUserIds = await text({
-    message: 'Enter allowed Slack user IDs (comma-separated, or leave empty for all):',
+    message: `Enter allowed Slack user IDs (comma-separated, ${emptyAllowlistMeans(saved.SLACK_ALLOWED_USER_IDS)}):`,
     placeholder: 'U12345678,U87654321',
   });
 
@@ -81,34 +89,6 @@ export async function collectSlackConfig(): Promise<SlackConfig> {
   return {
     botToken,
     appToken,
-    allowedUserIds: allowedUserIds || '',
+    allowedUserIds: allowedUserIds.trim(),
   };
-}
-
-/**
- * Collect bot display name
- */
-export async function collectBotDisplayName(): Promise<string> {
-  const customName = await confirm({
-    message: 'Do you want to set a custom bot display name? (Default: Archon)',
-  });
-
-  if (isCancel(customName)) cancelSetup();
-
-  if (!customName) {
-    return 'Archon';
-  }
-
-  const name = await text({
-    message: 'Enter the bot display name:',
-    placeholder: 'Archon',
-    validate: value => {
-      if (!value) return 'Name is required';
-      return undefined;
-    },
-  });
-
-  if (isCancel(name)) cancelSetup();
-
-  return name;
 }

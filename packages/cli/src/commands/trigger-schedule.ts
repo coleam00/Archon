@@ -4,10 +4,10 @@
  * the same home names the same job. `pack bindings --apply` installs and removes timers
  * through `installTimer` and `unscheduleJob` here too.
  */
+import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   checkNativeSchedule,
@@ -18,13 +18,13 @@ import {
   removeNativeSchedule,
   replaceNativeSchedule,
   scheduleId,
-  shellQuote,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
+import { recordByHand } from './pack-apply-standing';
 import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
@@ -39,15 +39,6 @@ export interface TimerRequest {
 
 export interface ScheduleRequest extends TimerRequest {
   operation: ScheduleOperation;
-}
-
-/** A start runs as its binding's user, so a binding naming an unknown one never starts. */
-export async function assertKnownRunAsUser(
-  host: WorkflowHost,
-  config: TriggerConfig
-): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new Error('Trigger binding names an unknown run-as user.');
 }
 
 /** The binding's timer in this install: its id is keyed on the home's identity. */
@@ -78,17 +69,34 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
     return writeJsonLine({
       bindingId,
       schedule: operation,
-      removed: await removeNativeSchedule(target, schedules),
+      removed: await turnOffTimer(request),
     });
   await installTimer(request);
   await writeJsonLine({ bindingId, schedule: operation });
 }
 
-/** The job a timer binding is installed as; throws for a fire-only binding, which has none. */
+/**
+ * Removes the binding's timer and records it on a pack's file (`pack-apply-standing`), so
+ * no `pack bindings --apply` installs it again. Also when no job was there: the operator said so.
+ */
+async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest): Promise<boolean> {
+  const removed = await removeNativeSchedule(timerTarget(config), schedules);
+  if (config.schedule) await recordByHand(configPath);
+  return removed;
+}
+
+/**
+ * The job a timer binding is installed as; throws for a binding without a `schedule`, which has
+ * none, saying what starts it instead.
+ */
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
+  if (config.clock)
+    throw new Error(
+      `Binding '${config.binding.bindingId}' has a clock, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows its next time.`
+    );
   if (!config.schedule)
     throw new Error(
-      `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
+      `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellWord(configPath)}`
     );
   const target = timerTarget(config);
   return {
@@ -100,8 +108,8 @@ function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConf
     schedule: config.schedule,
     output: 'log',
     keyed: false,
-    removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
-    installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
+    removeCommand: `archon trigger schedule remove --config ${shellWord(configPath)}`,
+    installCommand: `archon trigger schedule install --config ${shellWord(configPath)}`,
   };
 }
 

@@ -5,15 +5,26 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import { INVOKE_WORKFLOW_SCHEMA, REGISTER_PROJECT_SCHEMA } from './chat-tools';
+import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
+import { operatorDeclarations } from '../operations/operator-declarations';
+import { roleAdmits } from '../operations/operation';
+import { ADMIN_GRANT } from '../operations/run-authorization';
+import type { addLocalProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+import { sessionInputNames } from '@archon/workflows/workflow-inputs';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { childBlockLines, unreadableRunLines } from '@archon/workflows/attention-text';
+import {
+  childBlockLines,
+  runAttentionLines,
+  unreadableRunLines,
+} from '@archon/workflows/attention-text';
+import type { LimitFailure } from '@archon/workflows/node-record-reader';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -36,7 +47,9 @@ export function formatProjectSection(
   if (codebase.repository_url) {
     section += `- Repository: ${maskRemoteCredentials(codebase.repository_url)}\n`;
   }
-  section += `- Directory: ${codebase.default_cwd}\n`;
+  // A relative stored path would read as a directory under wherever the agent runs.
+  const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+  section += problem ? `- ${problem.message}\n` : `- Directory: ${codebase.default_cwd}\n`;
   if (assistant) section += `- AI Provider: ${assistant}\n`;
   return section;
 }
@@ -51,7 +64,11 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
         : spec.default !== undefined
           ? `default: ${JSON.stringify(spec.default)}`
           : 'optional';
-    return `    - ${name} (${kind})${spec.description ? `: ${spec.description}` : ''}\n`;
+    const filled =
+      spec.from === 'message'
+        ? '; the message you send fills it, so do not pass it as an input too'
+        : '';
+    return `    - ${name} (${kind}${filled})${spec.description ? `: ${spec.description}` : ''}\n`;
   });
   return `  Inputs:\n${lines.join('')}`;
 }
@@ -60,11 +77,14 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
  * Format workflow list for the orchestrator prompt.
  */
 export function formatWorkflowSection(workflows: readonly PromptWorkflow[]): string {
-  if (workflows.length === 0) {
+  // A workflow with a session input runs only when another workflow includes it, and every
+  // launch of it is refused, so it is not offered as a workflow to launch.
+  const launchable = workflows.filter(w => sessionInputNames(w.inputs).size === 0);
+  if (launchable.length === 0) {
     return 'No workflows available. Users can create workflows in `.archon/workflows/` as YAML files.\n';
   }
 
-  return workflows
+  return launchable
     .map(w => {
       const deprecation = w.deprecated ? `  Deprecated: ${w.deprecated.message}\n` : '';
       return `**${w.name}**\n  ${w.description}\n${deprecation}${formatInputs(w.inputs)}  Type: DAG (${String(w.nodes.length)} nodes)\n\n`;
@@ -113,6 +133,11 @@ export interface PausedGateContext {
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
    */
   surface?: WorkflowCommandSurface;
+  /**
+   * What the run's usage-limit wait waits for (`readRunLimit`): it names the credential that
+   * ran out and how to switch it. Absent when unread or not recorded; nothing is then offered.
+   */
+  limit?: LimitFailure;
 }
 
 const PAUSED_RUN_HEADER = '## Paused run\n\n';
@@ -158,12 +183,16 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
         childBlockLines(attention).join('\n')
       );
     case 'usage_limit':
+      // The lines are the run view's own, so chat names the credential and the switch as
+      // `workflow get` does; the prose around them says when to use which.
       return (
         PAUSED_RUN_HEADER +
         `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
-        `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-        `again. It has nothing you can answer. Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
-        `Abandon it only if the user wants it stopped: \`${spellRunCommand(surface, 'abandon', runId)}\`.`
+        'tries again on its own; if the limit persists, it pauses again. It has nothing you can ' +
+        'answer. Of the steps below, offer a credential switch, when one is listed, only if the ' +
+        'user wants it to go on another account; a resume only if they want to try sooner; and ' +
+        'abandon only if they want it stopped:\n' +
+        runAttentionLines(surface, gate.run, gate.limit).join('\n')
       );
     case 'attention':
       return (
@@ -180,11 +209,196 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
 /** The provider transport for launching and managing workflow runs. */
 export type LaunchChannel = 'tools' | 'cli';
 
+/** Who the chat prompt is written for. */
+export interface PromptAudience {
+  /**
+   * The assistant's shell acts as the chatting member (its turn credential), not as the
+   * operator, so it is not told to run commands the CLI refuses it.
+   */
+  readonly member: boolean;
+  /** Whether the message's sender may use `admin` operations (`adminMay`). */
+  readonly mayAdmin: boolean;
+  /**
+   * The surface's `IWorkflowPlatform.projectChoice`: how the user chooses the project where no
+   * choice outlives the message. Project Selection states it; the other sections refer there.
+   */
+  readonly projectChoice?: string;
+}
+
+/** The project operations the prompt teaches, by how a withheld one is named to the user. */
+const PROJECT_OPERATIONS = {
+  projectAdd: 'register',
+  projectMove: 'move',
+  projectRemove: 'remove',
+} as const satisfies Partial<Record<keyof typeof operatorDeclarations, string>>;
+type ProjectOperation = keyof typeof PROJECT_OPERATIONS;
+
+/** Which project operations the prompt teaches: those the actor each one runs as may use. */
+type TaughtOperations = { readonly [N in ProjectOperation]: boolean };
+
+/**
+ * `projectAdd` and `projectMove` run as the message's sender when they are tools, and as the
+ * shell's actor when they are `archon` commands: the operator, unless the shell acts as the
+ * member. `/remove-project` is a chat command, which checks the sender on both channels.
+ */
+function taughtProjectOperations(
+  channel: LaunchChannel,
+  { member, mayAdmin }: PromptAudience
+): TaughtOperations {
+  const teaches = (name: ProjectOperation, actorMayAdmin: boolean): boolean =>
+    roleAdmits(operatorDeclarations[name].permission, actorMayAdmin);
+  const toolOrCommandMayAdmin = mayAdmin || (channel === 'cli' && !member);
+  return {
+    projectAdd: teaches('projectAdd', toolOrCommandMayAdmin),
+    projectMove: teaches('projectMove', toolOrCommandMayAdmin),
+    projectRemove: teaches('projectRemove', mayAdmin),
+  };
+}
+
+/**
+ * The one line that replaces what the prompt withholds: the user is told who can do it,
+ * rather than offered something the operation table refuses them. Empty when none is withheld.
+ */
+function withheldLine(taught: TaughtOperations): string {
+  const verbs = (Object.keys(PROJECT_OPERATIONS) as ProjectOperation[])
+    .filter(name => !taught[name])
+    .map(name => PROJECT_OPERATIONS[name]);
+  const last = verbs.pop();
+  if (last === undefined) return '';
+  const list = verbs.length > 0 ? `${verbs.join(', ')} or ${last}` : last;
+  return `To ${list} a project, the user needs an admin. Say so, and do not offer a command or the Web UI action for it. ${ADMIN_GRANT}\n`;
+}
+
+/** Removing a project, which the chat does itself, and the clone-path guidance every user gets. */
+function projectMaintenance(taught: TaughtOperations, workspaces: string): string {
+  return `${
+    taught.projectRemove
+      ? `To remove a registered project, ask the user to submit this command in this conversation:
+   /remove-project {project-name}
+
+`
+      : ''
+  }Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
+Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
+}
+
+/** Project Setup for a provider that calls the operations as typed tools. */
+function toolsProjectSetup(taught: TaughtOperations, workspaces: string): string {
+  const register = operatorDeclarations.projectAdd.name;
+  const move = operatorDeclarations.projectMove.name;
+  const registerExample = {
+    path: `${workspaces}/user/my-new-app/source`,
+    name: 'my-new-app',
+  } satisfies Partial<Record<keyof typeof addLocalProjectInputSchema.shape, string>>;
+  const withheld = withheldLine(taught);
+  return `${withheld && `${withheld}\n`}${
+    taught.projectAdd
+      ? `When a user asks to register an existing local directory, call the \`${register}\` tool with \`path\`, the directory's absolute path, and \`name\` when the user names the project.
+Pass \`folder: true\` when the user wants Archon to run in place without managing git.
+A folder project may itself be a git repository. Git belongs to the user and agent.
+Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
+
+`
+      : ''
+  }${
+    taught.projectMove
+      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+
+`
+      : ''
+  }When a user asks to clone a new repository:
+1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
+   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
+${
+  taught.projectAdd
+    ? `2. Register it by calling \`${register}\` with the path to \`source\` and the project name, e.g.
+   ${register}(${Object.entries(registerExample)
+     .map(([key, value]) => `${key}: "${value}"`)
+     .join(', ')})
+`
+    : ''
+}
+${projectMaintenance(taught, workspaces)}`;
+}
+
+/** Project Setup for a provider that reaches Archon through its shell: the user runs the commands. */
+function cliProjectSetup(
+  taught: TaughtOperations,
+  workspaces: string,
+  projectChoice: string | undefined
+): string {
+  const withheld = withheldLine(taught);
+  const addCommand = operatorDeclarations.projectAdd.cli.command.join(' ');
+  return `${withheld}${
+    taught.projectAdd
+      ? `Registering a project needs an admin. Ask the user to register it, with Add Project in the Web UI or on the CLI:
+   archon ${addCommand} --path "{absolute-path}" --name "{project-name}"
+For in-place execution without Archon-managed git:
+   archon ${addCommand} --path "{absolute-path}" --name "{project-name}" --folder
+A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
+Displaying a command does not execute it. ${
+          projectChoice === undefined
+            ? 'After registration, ask the user to submit /setproject <name> in this conversation.'
+            : 'After registration, tell the user to choose the project as Project Selection says.'
+        }
+`
+      : ''
+  }${
+    taught.projectMove
+      ? `To move a registered project to another directory, ask the user to run:
+   archon ${operatorDeclarations.projectMove.cli.command.join(' ')} --project "{project-name}" --path "{absolute-path}"
+`
+      : ''
+  }
+When asked to clone a repository, choose an unoccupied source path following the guidance below:
+   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
+${
+  taught.projectAdd
+    ? `Then ask the user to register it, for example:
+   archon ${addCommand} --path "${workspaces}/user/my-new-app/source" --name "my-new-app"
+`
+    : ''
+}
+${projectMaintenance(taught, workspaces)}`;
+}
+
+/** How the user chooses the project, and what needs one. */
+function projectSelectionSection(
+  channel: LaunchChannel,
+  projectChoice: string | undefined,
+  projectName: string | undefined
+): string {
+  const needsProject = !projectName && channel === 'cli';
+  const ambiguous = 'If a requested project is ambiguous, ask which project the user means.';
+  if (projectChoice !== undefined) {
+    return `## Project Selection
+
+This conversation ends with your reply, so no project chosen in it lasts. General questions work without a project. When the user has to choose or change the project, tell them:
+
+> ${projectChoice}
+
+${needsProject ? 'Before launching or managing runs, tell the user to choose a registered project that way.' : ambiguous}`;
+  }
+  return `## Project Selection
+
+Ask the user to submit \`/setproject <name>\` in this conversation or thread to persist its active project and enable project run management. Registration alone does not bind the conversation. General questions work without a project.
+${needsProject ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>.' : ambiguous}`;
+}
+
 /**
  * Build the routing rules section, optionally scoped to a specific project.
  * When projectName is provided, rule #4 defaults to that project instead of asking.
+ * A `member`'s shell acts as that member (its turn credential), so it is not told to run
+ * commands the CLI refuses it, nor that its launches use the CLI's identity. A project
+ * operation is taught only when the actor it runs as may use it (`taughtProjectOperations`).
  */
-export function buildRoutingRulesWithProject(channel: LaunchChannel, projectName?: string): string {
+export function buildRoutingRulesWithProject(
+  channel: LaunchChannel,
+  audience: PromptAudience,
+  projectName?: string
+): string {
+  const { member, projectChoice } = audience;
+  const taught = taughtProjectOperations(channel, audience);
   const rule4 = projectName
     ? `4. If ambiguous which project → use **${projectName}** (the active project)`
     : '4. If ambiguous which project → ask the user';
@@ -197,9 +411,9 @@ export function buildRoutingRulesWithProject(channel: LaunchChannel, projectName
 3. If the user mentions a specific project → use that project's name
 ${rule4}
 5. If no project needed (general question) → answer directly without workflow
-6. If the user wants to add a new project → clone it, then register it (see below)
+${taught.projectAdd ? '6. If the user wants to add a new project → clone it, then register it (see below)' : '6. If the user wants to add a new project → you may clone it, but registering it needs an admin (see below)'}
 
-In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
+In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' || member ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
 
   const promptRules = (
     arg: string
@@ -210,20 +424,7 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const exampleTask =
     'Fix GitHub issue #42: the login form rejects valid email addresses. Check the issue against the current code, fix the root cause, and open a reviewed pull request.';
 
-  const projectMaintenance = `Ask the user to submit these project-maintenance commands in this conversation.
-To update a project's path:
-   /update-project {project-name} {new-path}
-
-To remove a registered project:
-   /remove-project {project-name}
-
-Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
-Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
-
-  const projectSelection = `## Project Selection
-
-Ask the user to submit \`/setproject <name>\` in this conversation or thread to persist its active project and enable project run management. Registration alone does not bind the conversation. General questions work without a project.
-${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>.' : 'If a requested project is ambiguous, ask which project the user means.'}`;
+  const projectSelection = projectSelectionSection(channel, projectChoice, projectName);
 
   if (channel === 'tools') {
     const invokeExample = {
@@ -232,11 +433,6 @@ ${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask th
       prompt: exampleTask,
       inputs: '{"base_branch":"dev"}',
     } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
-    const registerExample = {
-      name: 'my-new-app',
-      path: `${workspaces}/user/my-new-app/source`,
-      folder: false,
-    } satisfies Record<keyof typeof REGISTER_PROJECT_SCHEMA.properties, string | boolean>;
     return `${routingRules}
 
 ${projectSelection}
@@ -268,18 +464,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 
 ## Project Setup
 
-When a user asks to register an existing local directory, call the \`register_project\` tool with ${REGISTER_PROJECT_SCHEMA.required.map(name => `\`${name}\``).join(' and ')}.
-Pass \`folder: true\` when the user wants Archon to run in place without managing git.
-A folder project may itself be a git repository. Git belongs to the user and agent.
-Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
-
-When a user asks to clone a new repository:
-1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
-   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-2. Register it by calling \`register_project\` with the project name and the path to \`source\`, e.g.
-   register_project(${REGISTER_PROJECT_SCHEMA.required.map(name => `${name}: "${registerExample[name]}"`).join(', ')})
-
-${projectMaintenance}`;
+${toolsProjectSetup(taught, workspaces)}`;
   }
 
   return `${routingRules}
@@ -289,31 +474,17 @@ ${projectSelection}
 ## Workflow Launch via CLI
 
 ${projectName ? 'Launch only when the user clearly requests work and a listed workflow fits. Use the existing CLI in the registered project directory.' : 'Once the user selects a project, use the existing CLI in its registered directory. Do not launch from the projectless workspace.'}
-- Use \`archon workflow run <workflow> "<message>" --detach\`.
-${promptRules('message argument')}
+- Use \`archon workflow run --workflow <workflow> --project ${projectName ? JSON.stringify(projectName) : '<project>'} --message "<message>" --no-follow\`.
+${promptRules('message')}
 - Pass declared workflow inputs with \`--input name=value\` for each value. Ask for missing required inputs before launching.
 - Quote every shell argument safely, including paths, task text and inputs. Preserve embedded quotes and apostrophes; never interpolate user text as shell code.
-- Use the selected project's listed directory. To change projects, ask the user to submit /setproject <name> first.
+- Use the selected project's listed directory. ${projectChoice === undefined ? 'To change projects, ask the user to submit /setproject <name> first.' : 'To change projects, tell the user how, as Project Selection says.'}
 - Launch at most once per reply. For questions or unclear intent, answer directly without launching.
-- Detached launches are headless: they use CLI identity, have no originating-chat progress or result delivery, and return a run ID. Inspect that ID with the CLI; never claim the run has finished just because launch returned.
+- Detached launches are headless: they ${member ? 'run as the user you are chatting with' : 'use CLI identity'}, have no originating-chat progress or result delivery, and return a run ID. Inspect that ID with the CLI; never claim the run has finished just because launch returned.
 
 ## Project Setup
 
-Ask the user to submit an explicit command:
-   /register-project {project-name} "{path}"
-For in-place execution without Archon-managed git:
-   /register-project --folder {project-name} "{path}"
-A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
-Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
-
-When asked to clone a repository, choose an unoccupied source path following the guidance below:
-   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-Then ask the user to submit:
-   /register-project {project-name} {path-to-source}
-For example:
-   /register-project my-new-app ${workspaces}/user/my-new-app/source
-
-${projectMaintenance}`;
+${cliProjectSetup(taught, workspaces, projectChoice)}`;
 }
 
 /**
@@ -323,7 +494,8 @@ ${projectMaintenance}`;
 export function buildOrchestratorPrompt(
   codebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  audience: PromptAudience
 ): string {
   let prompt = `# Archon Orchestrator
 
@@ -336,8 +508,9 @@ You can answer questions directly or invoke workflows for structured development
 `;
 
   if (codebases.length === 0) {
-    prompt +=
-      'No projects registered yet. Ask the user to add a project or clone a repository.\n\n';
+    prompt += taughtProjectOperations(channel, audience).projectAdd
+      ? 'No projects registered yet. Ask the user to add a project or clone a repository.\n\n'
+      : 'No projects registered yet. Registering one needs an admin.\n\n';
   } else {
     for (const codebase of codebases) {
       prompt += formatProjectSection(codebase);
@@ -348,7 +521,7 @@ You can answer questions directly or invoke workflows for structured development
   prompt += '## Available Workflows\n\n';
   prompt += formatWorkflowSection(workflows);
 
-  prompt += buildRoutingRulesWithProject(channel);
+  prompt += buildRoutingRulesWithProject(channel, audience);
 
   return prompt;
 }
@@ -362,7 +535,8 @@ export async function buildProjectScopedPrompt(
   scopedCodebase: Codebase,
   allCodebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  audience: PromptAudience
 ): Promise<string> {
   const otherCodebases = allCodebases.filter(c => c.id !== scopedCodebase.id);
 
@@ -390,29 +564,50 @@ ${formatProjectSection(scopedCodebase, await resolveProjectAssistant(scopedCodeb
   prompt += '## Available Workflows\n\n';
   prompt += formatWorkflowSection(workflows);
 
-  prompt += buildRoutingRulesWithProject(channel, scopedCodebase.name);
+  prompt += buildRoutingRulesWithProject(channel, audience, scopedCodebase.name);
 
   return prompt;
 }
 
-/** CLI transport for inspecting and controlling runs in a registered project. */
-export function buildRunManagementSection(codebaseId?: string): string {
+/**
+ * CLI transport for inspecting and controlling runs in a registered project. `projectChoice`
+ * is `PromptAudience`'s.
+ */
+export function buildRunManagementSection(codebaseId?: string, projectChoice?: string): string {
   return `## Managing Workflow Runs
 
 You can inspect and control this project's workflow runs directly via the \`archon\` CLI (bash) — you do NOT need to invoke a workflow for run management. Add \`--json\` to any command for a single clean, machine-readable line.
 
-${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. Ask the user to switch projects with /setproject <name> when needed.
+${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
 
 - \`archon workflow runs [--json]\` — recent runs of ALL statuses for this project
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
-- \`archon workflow run <workflow> "<message>" --detach\` — start a run in the background (returns immediately)
-- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. The command says whether the run continues on its own; when it says to resume, run \`archon workflow resume --run <run-id>\` or the run stays stranded.
+- \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
+- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`scheduled\` a waker continues it, so do not resume; on \`not_scheduled\` (no waker runs on this install) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run stays stranded; on \`waker_unknown\` (whether a waker runs cannot be known), read the run with \`archon workflow get <run-id>\` first and run its \`continuation.resumeCommand\` only if it is still paused.
 - \`archon workflow resume --run <run-id> [--json]\` — continue a failed or paused run, skipping completed nodes: it hands the run to a background process and returns once that process has claimed it; follow it with \`archon workflow logs <run-id> --follow\` or \`archon workflow wait <run-id>\`. A refusal carries a \`code\`, and \`final: true\` means resuming again cannot work until something else changes the run. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
-- \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a sub-run with no owner of its own stops at its root's next status check when the root's owner answers; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
+- \`archon workflow cancel --run <run-id> [--json]\` — stop a run that has not ended, or withdraw a pending one: its process is stopped first when it executes nothing else, and is otherwise asked to stop the run and its unfinished sub-runs at its next status check and to record them cancelled itself; it refuses (pointing at abandon) when no process executes the run, as for most paused runs. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`
 
-When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
+When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. \`archon <command> --help\` has every flag, and the \`archon-cli\` skill, if it is loaded, says how to act for the user.`;
+}
+
+/**
+ * This conversation's id, which operations that act on a conversation take: the `scope` of
+ * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ * A `member`'s assistant acts as that member (its turn credential), so it is not taught what
+ * the operator table refuses a member, and is told how to treat a refusal.
+ */
+function formatConversationSection(conversationId: string, member: boolean): string {
+  const scope = `## This Conversation
+
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`).`;
+  if (!member) return `${scope} Reset every scope only when the user asks for every conversation.`;
+  return `${scope}
+
+## Acting for This User
+
+Every \`archon\` command and operation you run here acts as the user you are chatting with, not as the install operator, and is allowed or refused as it would be for that user. Answer, resume, cancel or abandon only runs this user started, unless they are an admin. Other \`archon\` commands than the operator operations and reads of runs are refused in this chat. When something is refused, tell the user why; do not try another way around it.`;
 }
 
 /** Build cacheable chat context with the selected launch and run-management transport. */
@@ -420,16 +615,18 @@ export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
   codebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  audience: PromptAudience
 ): Promise<string> {
   const scopedCodebase = conversation.codebase_id
     ? codebases.find(c => c.id === conversation.codebase_id)
     : undefined;
 
   const prompt = await (scopedCodebase
-    ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
-    : buildOrchestratorPrompt(codebases, workflows, channel));
+    ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel, audience)
+    : buildOrchestratorPrompt(codebases, workflows, channel, audience));
+  const conversationSection = formatConversationSection(conversation.id, audience.member);
   return scopedCodebase && channel === 'cli'
-    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}`
-    : prompt;
+    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id, audience.projectChoice)}\n\n${conversationSection}`
+    : `${prompt}\n\n${conversationSection}`;
 }

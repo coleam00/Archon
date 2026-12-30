@@ -1,5 +1,7 @@
 import { BUNDLED_IS_BINARY, getPluginsPath, shutdownTelemetry } from '@archon/paths';
+import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { exitWithDrain } from '../utils/exit-with-drain';
+import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { getLog } from './context';
 
 let providersRegistered = false;
@@ -46,6 +48,8 @@ export async function registerProviders(): Promise<void> {
     );
     installProviderProcessErrorHandlers(claimPiExtensionProcessError);
   }
+  // Before the read, so a plugin installed while it runs counts as a change since.
+  recordLoadedPlugins();
   await registerHostProviders();
   providersRegistered = true;
 }
@@ -73,14 +77,23 @@ export async function loadRoute<T>(
     { setPlatformPolicies },
     { defaultPlatformPolicies },
     { loadChatPlugins, platformPolicies },
+    { setRemoteAliasSource },
   ] = await Promise.all([
     import('@archon/core/platforms/registry'),
     import('@archon/adapters/platform-policies'),
     import('@archon/core/platforms/chat-plugins'),
+    import('@archon/core/services/remote-aliases'),
   ]);
   setPlatformPolicies(
     platformPolicies(defaultPlatformPolicies, await loadChatPlugins(getPluginsPath()))
   );
+  // Discovered on first use, so a command that compares no remote starts no plugin.
+  let readAliases: RemoteAliasSource | undefined;
+  setRemoteAliasSource(async remote => {
+    const { forgePluginsOnce, pluginRemoteAliases } = await import('@archon/adapters/forge-host');
+    readAliases ??= pluginRemoteAliases(forgePluginsOnce(process.env));
+    return readAliases(remote);
+  });
   if (options.providers !== false) await registerProviders();
   if (options.database) {
     if (!(await usesDatabaseStore())) {

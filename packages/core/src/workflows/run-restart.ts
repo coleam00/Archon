@@ -14,18 +14,19 @@ import {
   restartFrom,
   RESTART_BINDING_ID,
   RESTART_SOURCE_ACTOR,
+  type PreparedWorkflowLaunch,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
-import type { RestartOverride } from '@archon/workflows/schemas/start-overrides';
+import type { RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import {
   readSubrunMetadata,
   readWorkflowSourceState,
-  type RunDefinitions,
 } from '@archon/workflows/schemas/run-metadata';
+import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {
-  CONTINUATION_METADATA_KEY,
+  isContainerRun,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -159,9 +160,9 @@ export async function restartStart(
       'no_start_user',
       `Run ${run.id} records no user to start it again as. Set ARCHON_USER_ID to the user it runs as.`
     );
-  const launch = await restartLaunch(deps, restart);
-  if (!launch.ok) return launch;
   const request = await deps.store.getResourceStartRequest(run.id);
+  const launch = await restartLaunch(deps, restart, request?.launch);
+  if (!launch.ok) return launch;
   const binding: ResourceStartBindingIntent = {
     bindingId: RESTART_BINDING_ID,
     bindingRevision: null,
@@ -175,16 +176,17 @@ export async function restartStart(
       ? {}
       : { checkoutFrom: { runId: handoff.runId, branch: handoff.branch, commit: handoff.commit } }),
     startOverrides: {
-      restart: {
-        runId: run.id,
-        userMessage: run.user_message ?? '',
-        // A `continue` hand-off continues the checkout it was given; anything else replaces
-        // the run, on a copy of the hand-off's commit when it was given one.
-        continuation:
-          handoff?.lane === 'continue'
-            ? { runId: handoff.runId, mode: 'adopt' }
-            : { runId: run.id, mode: 'supersede' },
-      },
+      restart: { runId: run.id },
+      message: run.user_message ?? '',
+      // A `continue` hand-off continues the checkout it was given; anything else replaces
+      // the run, on a copy of the hand-off's commit when it was given one.
+      continuation:
+        handoff?.lane === 'continue'
+          ? { runId: handoff.runId, mode: 'adopt' }
+          : { runId: run.id, mode: 'supersede' },
+      // A container run starts again in a container; any other run lets the workflow and
+      // config decide, so a restart never drops a container they now ask for.
+      ...(isContainerRun(run) ? { container: true } : {}),
     },
   };
   const item = run.item_id === null ? null : await deps.store.getItem(run.item_id);
@@ -202,11 +204,13 @@ export async function restartStart(
  * Where a restart starts and what it runs: the record's workflow and inputs, in the run's
  * project. A run whose definitions came from a directory starts there again (a source root it
  * discovers in, or the checkout it read in place), and one whose definitions came from a base
- * branch is cut from that branch again. Refused when the project or that directory is gone.
+ * branch is cut from a base again (`restartBase`). `started` is the launch the run's own start
+ * request holds. Refused when the project or that directory is gone.
  */
 async function restartLaunch(
   deps: RestartStartDeps,
-  { run, inputs, definitions }: RunRestart
+  { run, inputs, definitions }: RunRestart,
+  started: PreparedWorkflowLaunch | undefined
 ): Promise<{ ok: true; launch: ResourceStartBindingIntent['launch'] } | Refused> {
   const project =
     run.codebase_id === null ? null : await deps.codebases.getCodebase(run.codebase_id);
@@ -232,10 +236,30 @@ async function restartLaunch(
       ...(definitions?.from === 'source' ? { discoveryCwd: definitions.root } : {}),
       isolation:
         definitions?.from === 'base'
-          ? { kind: 'worktree', baseOverride: definitions.branch }
+          ? { kind: 'worktree', ...restartBase(run, definitions.branch, started) }
           : { kind: 'default' },
     },
   };
+}
+
+/**
+ * The base a restart asks for: the branch the run read its definitions from (`read`), so the new
+ * run stays on it. A run refused because its base was no longer that branch asks instead for the
+ * base its own start asked for, or none, so the base is resolved again. The item's landing branch
+ * outranks either (`landingLane`).
+ */
+function restartBase(
+  run: WorkflowRun,
+  read: string,
+  started: PreparedWorkflowLaunch | undefined
+): { baseOverride?: string } {
+  if (!refusedForBaseChange(run.metadata)) return { baseOverride: read };
+  if (started === undefined)
+    throw new Error(
+      `Run ${run.id} was refused because its base changed, but its start request is missing, so the base it asked for is not known.`
+    );
+  const { baseOverride } = started.execution.isolation;
+  return baseOverride === undefined ? {} : { baseOverride };
 }
 
 /** The receipt of a restart of `run`, on its item `itemKey`, as `startCause` reads it back. */
@@ -250,30 +274,5 @@ function restartReceipt(run: WorkflowRun, itemKey: string | undefined): SourceRe
     occurredAt: null,
     sourceActor: { source: RESTART_SOURCE_ACTOR, id: run.id },
     ...(itemKey === undefined ? {} : { itemKey }),
-  };
-}
-
-/**
- * What a restart's prepared launch carries beyond a trigger's (`prepareBinding`): the run's
- * message (a trigger supplies none; provenance is `metadata.resource_start`), the run it is
- * recorded as continuing with its continuation stamp, the hand-off lane its record gives
- * (`adopt` continues the checkout, `supersede` works on a copy), and the cause its
- * conversation id names.
- */
-export function restartLaunchFields(restart: RestartOverride | undefined): {
-  run: { user_message: string; adopted_from_run_id?: string };
-  metadata: Record<string, JsonValue>;
-  lane: CheckoutHandoffRunMetadata['lane'] | undefined;
-  cause: 'restart' | 'trigger';
-} {
-  if (restart === undefined)
-    return { run: { user_message: '' }, metadata: {}, lane: undefined, cause: 'trigger' };
-  const { runId, mode } = restart.continuation;
-  return {
-    run: { user_message: restart.userMessage, adopted_from_run_id: runId },
-    // Written with `adopted_from_run_id`, as every continuation's mode is.
-    metadata: { [CONTINUATION_METADATA_KEY]: { mode } },
-    lane: mode === 'adopt' ? 'continue' : 'copy',
-    cause: 'restart',
   };
 }

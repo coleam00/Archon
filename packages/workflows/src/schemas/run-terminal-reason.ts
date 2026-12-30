@@ -48,7 +48,8 @@ export function exitReasonAsksResume(reason: RunExitReason | undefined): boolean
 /**
  * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
  * can carry setup output and local paths; the full error stays in `workflow get` and
- * `trigger inspect`.
+ * `trigger inspect`. A preflight refusal is written for the operator, so it is shown instead
+ * (`launchFailureReason`).
  */
 export const LAUNCH_FAILED_REASON = 'launch failed before the first node';
 
@@ -85,8 +86,49 @@ export type RunStopSignal = z.infer<typeof runStopSignalSchema>;
 export const runStopReasonSchema = z.object({
   reason: runExitReasonSchema,
   signal: runStopSignalSchema.optional(),
+  /**
+   * Set when run start refused the run in preflight (`RunPreflightRefusedError`). Absent on every
+   * other failure, and on a refusal recorded before this field existed.
+   */
+  preflight_refusal: z.literal(true).optional(),
 });
 export type RunStopReason = z.infer<typeof runStopReasonSchema>;
+
+/**
+ * A preflight refusal's own message, from the run's recorded stop reason and error; undefined
+ * for any other failure. It can quote a provider's or git's error, with credential values redacted.
+ */
+export function preflightRefusalText(
+  stop: RunStopReason | undefined,
+  error: unknown
+): string | undefined {
+  if (stop?.preflight_refusal !== true) return undefined;
+  return typeof error === 'string' && error.trim() !== '' ? error : undefined;
+}
+
+/**
+ * What attention says of a launch failure: a preflight refusal's message, else
+ * `LAUNCH_FAILED_REASON`. Undefined when the run did not fail at launch.
+ */
+export function launchFailureReason(
+  stop: RunStopReason | undefined,
+  error: unknown
+): string | undefined {
+  if (stop?.reason !== 'launch_failed') return undefined;
+  return preflightRefusalText(stop, error) ?? LAUNCH_FAILED_REASON;
+}
+
+/**
+ * Metadata key for a start refused because its base became another branch than its definitions
+ * were read from (core's `BaseChangedRefusedError`). The store writes it in the update that
+ * fails the run. A restart reads it: the branch the run read is then not the base to keep.
+ */
+export const BASE_CHANGED_METADATA_KEY = 'base_changed';
+
+/** Whether the run was refused because its base changed while its start waited. */
+export function refusedForBaseChange(metadata: Record<string, unknown>): boolean {
+  return metadata[BASE_CHANGED_METADATA_KEY] === true;
+}
 
 /**
  * Metadata key for a run ended by its own `cancel:` node: which node, and the reason it gave.

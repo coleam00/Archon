@@ -17,6 +17,7 @@ export interface LintCheck {
 export const LINT_CHECKS = [
   { id: 'check-test-cleanup-drift', args: ['bun', 'run', 'scripts/check-test-cleanup-drift.ts'] },
   { id: 'check-mock-modules', args: ['bun', 'run', 'scripts/check-mock-modules.ts'] },
+  { id: 'check-cli-spec-sqlite', args: ['bun', 'run', 'scripts/check-cli-spec-sqlite.ts'] },
   { id: 'check-pack-portability', args: ['bun', 'run', 'scripts/check-pack-portability.ts'] },
   {
     id: 'check-workflow-persistence',
@@ -26,6 +27,8 @@ export const LINT_CHECKS = [
   { id: 'check-web-api-types', args: ['bun', 'run', 'scripts/check-web-api-types.ts'] },
   { id: 'check-console-tokens', args: ['bun', 'run', 'scripts/check-console-tokens.ts'] },
   { id: 'check-openapi-receivers', args: ['bun', 'run', 'scripts/check-openapi-receivers.ts'] },
+  { id: 'check-operator-surface', args: ['bun', 'run', 'scripts/check-operator-surface.ts'] },
+  { id: 'check-git-exec', args: ['bun', 'run', 'scripts/check-git-exec.ts'] },
   { id: 'biome', args: ['bun', 'x', 'biome', 'lint', '--error-on-warnings', '.'] },
 ] as const satisfies readonly LintCheck[];
 

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_codebases (
   default_branch VARCHAR(255),
   ai_assistant_type VARCHAR(20) DEFAULT 'claude',
   kind VARCHAR(10) NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+  storage_key TEXT,
   allow_env_keys BOOLEAN NOT NULL DEFAULT FALSE,
   commands JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP DEFAULT NOW(),
@@ -84,6 +85,7 @@ COMMENT ON TABLE remote_agent_user_identities IS
 -- Table 2: Conversations
 -- ============================================================================
 
+-- A chat thread on one platform, or a run's own thread: its project, assistant and checkout.
 CREATE TABLE IF NOT EXISTS remote_agent_conversations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   platform_type VARCHAR(20) NOT NULL,
@@ -105,6 +107,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_conversations (
 -- Table 3: Sessions
 -- ============================================================================
 
+-- Provider sessions of a conversation, one of them active, so a later message resumes it.
 CREATE TABLE IF NOT EXISTS remote_agent_sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
@@ -242,6 +245,7 @@ COMMENT ON TABLE remote_agent_workflow_node_sessions IS
 -- Table 7: Messages
 -- ============================================================================
 
+-- The messages of a conversation, kept so the console can show it again.
 CREATE TABLE IF NOT EXISTS remote_agent_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID NOT NULL REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
@@ -321,6 +325,11 @@ ALTER TABLE remote_agent_codebases
 -- that run in place with named artifact/log storage under _folder/<slug>/.
 ALTER TABLE remote_agent_codebases
   ADD COLUMN IF NOT EXISTS kind VARCHAR(10) NOT NULL DEFAULT 'repo';
+
+-- A project's recorded storage identity (owner/repo, _local/<dir>, _folder/<slug>).
+-- No backfill: NULL means it is derived from the project's name and path.
+ALTER TABLE remote_agent_codebases
+  ADD COLUMN IF NOT EXISTS storage_key TEXT;
 
 -- User identity foreign keys (nullable on the four primary tables).
 -- All FKs use ON DELETE SET NULL so future user deletion never cascades destructively.
@@ -457,6 +466,92 @@ CREATE TABLE IF NOT EXISTS remote_agent_user_ai_prefs (
 ALTER TABLE remote_agent_user_ai_prefs
   ADD COLUMN IF NOT EXISTS default_model VARCHAR(255);
 
+-- #6520: named AI credentials. The install holds several credentials per vendor, each
+-- under a name, encrypted at rest like the per-user rows above (`kind` says which
+-- ciphertext is set). Which one a run spends is a default: the install's per vendor
+-- (project_key NULL), or a project's, which then never falls back to the install's.
+-- A default names its credential by name, with no foreign key: a default whose
+-- credential was removed survives, so the runs it covers refuse instead of falling back.
+-- `vendor` has no CHECK, so another vendor needs no schema change.
+CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor VARCHAR(64) NOT NULL,
+  name VARCHAR(64) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  api_key_encrypted TEXT,
+  oauth_creds_encrypted TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  UNIQUE(vendor, name)
+);
+-- Which credential the install (project_key NULL) or one project spends per vendor, by name.
+CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor VARCHAR(64) NOT NULL,
+  project_key TEXT,
+  credential_name VARCHAR(64) NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+-- Each per-user row above adopted as a named credential, once (see
+-- packages/core/src/db/credential-adoption.ts, whose SQL this is, verbatim).
+CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+  source_id UUID PRIMARY KEY,
+  adopted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+-- `archon home recreate-tables` names the tables it recreates in archon.lost_tables, for this
+-- transaction. An empty adoptions table is then a lost record, not a first upgrade: every key
+-- counts as adopted, so a credential the operator removed does not come back.
+INSERT INTO remote_agent_credential_adoptions (source_id)
+SELECT k.id FROM remote_agent_user_provider_keys k
+ WHERE 'remote_agent_credential_adoptions' = ANY (
+   string_to_array(current_setting('archon.lost_tables', true), ','));
+INSERT INTO remote_agent_credentials
+  (id, vendor, name, kind, api_key_encrypted, oauth_creds_encrypted)
+SELECT k.id, k.provider,
+  CASE WHEN n.slug <> '' AND length(n.slug) <= 64 AND NOT EXISTS (
+      SELECT 1 FROM remote_agent_user_provider_keys k2
+      JOIN remote_agent_users u ON u.id = k2.user_id
+      WHERE k2.provider = k.provider AND k2.id <> k.id AND lower(replace(trim(COALESCE(u.display_name, '')), ' ', '-')) = n.slug
+    ) THEN n.slug ELSE CAST(k.user_id AS TEXT) END,
+  k.kind, k.api_key_encrypted, k.oauth_creds_encrypted
+FROM remote_agent_user_provider_keys k
+JOIN (SELECT u.id, lower(replace(trim(COALESCE(u.display_name, '')), ' ', '-')) AS slug FROM remote_agent_users u) n ON n.id = k.user_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  )
+ON CONFLICT DO NOTHING;
+INSERT INTO remote_agent_credential_defaults (vendor, project_key, credential_name, set_by)
+SELECT c.vendor, NULL, c.name, 'adoption'
+FROM remote_agent_credentials c
+JOIN remote_agent_user_provider_keys k ON k.id = c.id
+WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  )
+  AND (SELECT COUNT(*) FROM remote_agent_user_provider_keys k3 WHERE k3.provider = c.vendor) = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_defaults d
+    WHERE d.vendor = c.vendor AND d.project_key IS NULL
+  );
+INSERT INTO remote_agent_credential_adoptions (source_id)
+SELECT k.id FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  );
+-- Named operator tokens (`archon operator token create`): a request that sends one as
+-- `Authorization: Bearer <token>` acts as the operator under `name`. token_hash is the hex
+-- SHA-256 of the token, never the token itself; revoking a token deletes its row. Names may
+-- repeat, so a token can be rotated under the same name.
+-- A row with expires_at set is a chat turn's credential instead (`archon_turn_` prefix): it
+-- names the chatting user (user_id, NULL for an unidentified sender), lives only for that turn,
+-- and is never listed, revoked by id or accepted as an operator token. user_id has no foreign
+-- key, so deleting a user never fails on a live turn's row.
+CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+  id UUID PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================================
 -- Web auth (opt-in): role on the canonical user + Better Auth tables
 -- ============================================================================
@@ -516,6 +611,19 @@ CREATE TRIGGER archon_workflow_event_archive
   BEFORE DELETE ON remote_agent_workflow_events
   FOR EACH ROW EXECUTE FUNCTION archon_archive_workflow_event();
 
+-- An order is never given twice, also after one of these tables was lost and recreated: the
+-- head covers the archive, and the sequence, which goes with the events table that owns it,
+-- continues after the head. A complete store changes nothing here. The ALTER TABLE above
+-- locks out every writer that could draw from the sequence meanwhile.
+UPDATE remote_agent_workflow_event_sequence
+   SET value = archived.head
+  FROM (SELECT MAX(event_order) AS head FROM remote_agent_workflow_event_archive) archived
+ WHERE id = 1 AND value < archived.head;
+SELECT setval('remote_agent_workflow_events_event_order_seq', head.value)
+  FROM remote_agent_workflow_event_sequence head, remote_agent_workflow_events_event_order_seq seq
+ WHERE head.id = 1
+   AND (head.value > seq.last_value OR (head.value = seq.last_value AND NOT seq.is_called));
+
 -- Deferred on purpose: the global ordering lock is taken only after the writer
 -- has acquired its other locks, avoiding deadlocks with other event writers.
 -- Allocation and the high-water update commit atomically with the event rows.
@@ -545,6 +653,12 @@ CREATE CONSTRAINT TRIGGER archon_workflow_event_order
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION archon_assign_workflow_event_order();
 
+-- The install's attention sequence: advanced by a trigger on every table the attention
+-- readers read, which also NOTIFYs, so a waiter wakes when the list may have changed. The
+-- triggers are generated in TypeScript (packages/core/src/db/adapters/attention-sequence-sql.ts)
+-- and applied with the workflow-event NOTIFY trigger.
+CREATE SEQUENCE IF NOT EXISTS remote_agent_attention_sequence;
+
 -- ============================================================================
 -- Schema vintage (#2316)
 -- ============================================================================
@@ -566,6 +680,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_schema_version (
 );
 ALTER TABLE remote_agent_schema_version ADD COLUMN IF NOT EXISTS schema_fingerprint TEXT;
 
+-- State documents of a project or the install: one row per revision, never updated.
 CREATE TABLE IF NOT EXISTS remote_agent_state_revisions (
   project_key TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -584,6 +699,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_state_revisions (
   PRIMARY KEY (project_key, name, revision)
 );
 
+-- One row per delivery, fire or start that arrived, unique per source, so a repeat starts nothing.
 CREATE TABLE IF NOT EXISTS remote_agent_start_receipts (
   id UUID PRIMARY KEY,
   source_instance_id TEXT NOT NULL,
@@ -598,6 +714,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_receipts (
   UNIQUE(source_instance_id, delivery_id)
 );
 
+-- What each receipt starts: one row per binding, from the recorded intent to the run or refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_start_receipt_bindings (
   receipt_id UUID NOT NULL REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
   binding_id TEXT NOT NULL,
@@ -617,6 +734,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_receipt_bindings (
   PRIMARY KEY (receipt_id, binding_id)
 );
 
+-- A named resource and how many runs may hold it at once.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
   resource_key TEXT PRIMARY KEY,
   capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
@@ -634,6 +752,7 @@ ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
 -- row's id is always 'install', and set_at can repeat. NULL on a row an older binary wrote.
 ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS set_id TEXT;
 
+-- Who holds a slot of a resource now, with the process that owns the holder.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
   holder_kind VARCHAR(10) NOT NULL CHECK (holder_kind IN ('run', 'attempt')),
@@ -646,6 +765,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   PRIMARY KEY (resource_key, holder_kind, holder_id)
 );
 
+-- Starts that wait for a slot, a checkout, a hold or the run limit, with their prepared launch.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
   id UUID PRIMARY KEY,
   queue_position BIGSERIAL NOT NULL UNIQUE,
@@ -661,6 +781,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
   created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
   admitted_at TIMESTAMP WITH TIME ZONE,
   FOREIGN KEY (receipt_id, binding_id) REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE SET NULL
+);
+
+-- Host drain outcomes (#7931): one row per host whose drain failed, kept while it keeps
+-- failing (outcome_at is when it started) and set to 'ok' by the next drain that succeeds.
+-- A host that never failed has no row, so a healthy drain writes nothing. Attention lists a
+-- failed host while starts are queued on it.
+CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+  host_id TEXT PRIMARY KEY,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+  cause TEXT,
+  outcome_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  CHECK ((outcome = 'failed') = (cause IS NOT NULL))
 );
 
 -- Provider-attempt holders on the shared resource slot (#2816): owner process
@@ -737,6 +869,141 @@ CREATE TABLE IF NOT EXISTS remote_agent_auth_verification (
   "updatedAt" timestamptz DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
+-- Better Auth JWT and OAuth-provider tables (generated by better-auth@1.7.30 from the
+-- jwt() and mcp() plugins in packages/server/src/auth/instance.ts, same prefix and
+-- IF NOT EXISTS treatment as above). Populated only when /mcp offers OAuth sign-in
+-- (web login plus a root ARCHON_PUBLIC_URL); empty otherwise.
+CREATE TABLE IF NOT EXISTS remote_agent_auth_jwks (
+  "id" text NOT NULL PRIMARY KEY,
+  "publicKey" text NOT NULL,
+  "privateKey" text NOT NULL,
+  "createdAt" timestamptz NOT NULL,
+  "expiresAt" timestamptz,
+  "alg" text,
+  "crv" text
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_client (
+  "id" text NOT NULL PRIMARY KEY,
+  "clientId" text NOT NULL UNIQUE,
+  "clientSecret" text,
+  "clientDiscoveryId" text,
+  "disabled" boolean,
+  "skipConsent" boolean,
+  "enableEndSession" boolean,
+  "subjectType" text,
+  "scopes" jsonb,
+  "clientCredentialsScopes" jsonb,
+  "userId" text REFERENCES remote_agent_auth_user ("id") ON DELETE CASCADE,
+  "createdAt" timestamptz,
+  "updatedAt" timestamptz,
+  "name" text,
+  "uri" text,
+  "icon" text,
+  "contacts" jsonb,
+  "tos" text,
+  "policy" text,
+  "softwareId" text,
+  "softwareVersion" text,
+  "softwareStatement" text,
+  "redirectUris" jsonb NOT NULL,
+  "postLogoutRedirectUris" jsonb,
+  "backchannelLogoutUri" text,
+  "backchannelLogoutSessionRequired" boolean,
+  "tokenEndpointAuthMethod" text,
+  "applicationType" text,
+  "jwks" text,
+  "jwksUri" text,
+  "grantTypes" jsonb,
+  "responseTypes" jsonb,
+  "requirePKCE" boolean,
+  "dpopBoundAccessTokens" boolean,
+  "referenceId" text,
+  "metadata" jsonb
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_resource (
+  "id" text NOT NULL PRIMARY KEY,
+  "identifier" text NOT NULL UNIQUE,
+  "name" text NOT NULL,
+  "accessTokenTtl" integer,
+  "refreshTokenTtl" integer,
+  "signingAlgorithm" text,
+  "signingKeyId" text,
+  "allowedScopes" jsonb,
+  "customClaims" jsonb,
+  "dpopBoundAccessTokensRequired" boolean,
+  "disabled" boolean,
+  "createdAt" timestamptz,
+  "updatedAt" timestamptz,
+  "policyVersion" integer,
+  "metadata" jsonb
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_client_resource (
+  "id" text NOT NULL PRIMARY KEY,
+  "clientId" text NOT NULL REFERENCES remote_agent_auth_oauth_client ("clientId") ON DELETE CASCADE,
+  "resourceId" text NOT NULL REFERENCES remote_agent_auth_oauth_resource ("identifier") ON DELETE CASCADE,
+  "metadata" jsonb,
+  "createdAt" timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_refresh_token (
+  "id" text NOT NULL PRIMARY KEY,
+  "token" text NOT NULL UNIQUE,
+  "clientId" text NOT NULL REFERENCES remote_agent_auth_oauth_client ("clientId") ON DELETE CASCADE,
+  "sessionId" text REFERENCES remote_agent_auth_session ("id") ON DELETE SET NULL,
+  "userId" text NOT NULL REFERENCES remote_agent_auth_user ("id") ON DELETE CASCADE,
+  "referenceId" text,
+  "authorizationCodeId" text,
+  "resources" jsonb,
+  "requestedUserInfoClaims" jsonb,
+  "expiresAt" timestamptz NOT NULL,
+  "createdAt" timestamptz NOT NULL,
+  "revoked" timestamptz,
+  "rotatedAt" timestamptz,
+  "rotationReplayResponse" text,
+  "rotationReplayExpiresAt" timestamptz,
+  "authTime" timestamptz,
+  "confirmation" jsonb,
+  "scopes" jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_access_token (
+  "id" text NOT NULL PRIMARY KEY,
+  "token" text NOT NULL UNIQUE,
+  "clientId" text NOT NULL REFERENCES remote_agent_auth_oauth_client ("clientId") ON DELETE CASCADE,
+  "sessionId" text REFERENCES remote_agent_auth_session ("id") ON DELETE SET NULL,
+  "userId" text REFERENCES remote_agent_auth_user ("id") ON DELETE CASCADE,
+  "referenceId" text,
+  "authorizationCodeId" text,
+  "resources" jsonb,
+  "requestedUserInfoClaims" jsonb,
+  "refreshId" text REFERENCES remote_agent_auth_oauth_refresh_token ("id") ON DELETE CASCADE,
+  "expiresAt" timestamptz NOT NULL,
+  "createdAt" timestamptz NOT NULL,
+  "revoked" timestamptz,
+  "confirmation" jsonb,
+  "scopes" jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_consent (
+  "id" text NOT NULL PRIMARY KEY,
+  "clientId" text NOT NULL REFERENCES remote_agent_auth_oauth_client ("clientId") ON DELETE CASCADE,
+  "userId" text REFERENCES remote_agent_auth_user ("id") ON DELETE CASCADE,
+  "referenceId" text,
+  "resources" jsonb,
+  "requestedUserInfoClaims" jsonb,
+  "scopes" jsonb NOT NULL,
+  "createdAt" timestamptz NOT NULL,
+  "updatedAt" timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_auth_oauth_client_assertion (
+  "id" text NOT NULL PRIMARY KEY,
+  "expiresAt" timestamptz NOT NULL
+);
+
 -- Optional provenance leaves shipped conversation columns valid for older writers.
 ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS origin JSONB;
 
@@ -776,6 +1043,18 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_o
 -- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
 -- same reason.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
+-- When an operator withdrew a start that nobody had prepared, or that was refused and stopped no
+-- item (`trigger withdraw`). Its preparation_status is 'complete' then, the one status no binary
+-- claims, refuses or retries; a refused one keeps its refusal and preparation_error.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMP WITH TIME ZONE;
+-- Who withdrew it, as an ask's closed_* columns say who closed it. withdrawn_via is NULL on a
+-- start an older binary withdrew, which recorded nobody.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_via TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_declared TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_user_id TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_proof TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_run_id TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_node_path TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -799,6 +1078,14 @@ ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS item_key TEXT;
 -- The refused receipt this one retries (`archon trigger retry`): its refusal is replaced on
 -- the causing run's stop and leaves the refused-start listing. NULL for every other receipt.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt_id UUID;
+-- The file `archon trigger fire --binding` fired and its fix, as JSON {file, fix}, so a
+-- refusal of the receipt's binding names that file whichever process drains it. Written once
+-- with the receipt, so a replayed delivery keeps its first file. NULL for every other receipt.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS fired_source TEXT;
+-- TRUE when the start's caller was answered before it settled (it waits, or it did not read)
+-- and has not been shown a refusal since, so attention lists a later refusal of a hand
+-- start that names no item. NULL for every other receipt, and for those an older binary wrote.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS answer_owed BOOLEAN;
 ALTER TABLE remote_agent_resource_start_requests
   ADD COLUMN IF NOT EXISTS item_id UUID REFERENCES remote_agent_items(id);
 ALTER TABLE remote_agent_workflow_runs
@@ -837,6 +1124,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_rulings (
   text TEXT,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -855,6 +1143,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_ends (
   reason TEXT NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -873,6 +1162,55 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
   run_id TEXT NOT NULL,
   execution_claim TEXT,
   PRIMARY KEY (end_id, run_id)
+);
+
+-- The runs a refused start saw on the items with its key when it was refused, and below their
+-- steps, copied in the write that records the refusal, as an end's are: the refusal still
+-- stops its item until work it did not see starts there (`refusalStanding`). The marker
+-- runs_seen_recorded says the copy was made, since an empty copy is valid. NULL means an
+-- older binary recorded the refusal; it is read by that binary's rule, a step started on the
+-- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
+-- the row.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
+-- The runs a refused start saw on its items, copied in the transaction that records the refusal.
+CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+  receipt_id UUID NOT NULL,
+  binding_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  execution_claim TEXT,
+  PRIMARY KEY (receipt_id, binding_id, run_id),
+  FOREIGN KEY (receipt_id, binding_id)
+    REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+);
+
+-- Start grants: an operator's grant of one more start past the start limit that refused a
+-- start (`archon trigger retry --grant`), written in the transaction that records the retry.
+-- The primary key makes one grant per refusal: refusal_receipt_id is the first receipt of
+-- the retry chain (retries_receipt_id), so a refusal retried and refused again is the same
+-- refusal. retry_receipt_id is the one start that may use it, under limit_name; admission
+-- sets request_id, in the transaction that writes that start's request, when the limit is
+-- used up and the grant lets the start through, and a request sent back to preparation
+-- clears it. An unused grant moves to the next granted retry of the same refusal. The act
+-- columns are a ruling's: who granted. from_run_id has no foreign key, so run cleanup keeps
+-- the grant.
+CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+  refusal_receipt_id UUID NOT NULL,
+  binding_id TEXT NOT NULL,
+  item_id UUID NOT NULL REFERENCES remote_agent_items(id),
+  retry_receipt_id UUID NOT NULL,
+  limit_name TEXT NOT NULL,
+  request_id UUID UNIQUE,
+  by_declared TEXT,
+  by_user_id TEXT,
+  by_proof TEXT,
+  via TEXT NOT NULL,
+  from_run_id TEXT,
+  from_node_path TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (refusal_receipt_id, binding_id),
+  UNIQUE (retry_receipt_id, binding_id),
+  FOREIGN KEY (retry_receipt_id, binding_id)
+    REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
 );
 
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
@@ -911,14 +1249,20 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
 -- Before this table an item's config was the one its latest run started with. The upgrade
 -- copies that config in once: the statement before the table notes whether it is new, in
 -- this schema transaction, and the INSERT after it copies only then, so a later apply never
--- changes an item's config by itself.
+-- changes an item's config by itself. A lost table (archon.lost_tables, above) is not new: the
+-- config an item had may differ from its latest run's.
 SELECT set_config('archon.item_run_configs_new',
-  CASE WHEN to_regclass('remote_agent_item_run_configs') IS NULL THEN 'on' ELSE 'off' END, true);
+  CASE WHEN to_regclass('remote_agent_item_run_configs') IS NULL
+         AND 'remote_agent_item_run_configs' <> ALL (
+           string_to_array(COALESCE(current_setting('archon.lost_tables', true), ''), ','))
+       THEN 'on' ELSE 'off' END, true);
+-- The run config an item carries: a fresh start on it that names no config runs on this one.
 CREATE TABLE IF NOT EXISTS remote_agent_item_run_configs (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
   run_config JSONB NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -969,6 +1313,42 @@ CREATE TABLE IF NOT EXISTS remote_agent_holds (
   CHECK ((scope = 'item') = (item_id IS NOT NULL))
 );
 
+-- A condition (`archon hold set --item --until-item|--until-pull-request`): the item, and the items
+-- `part_of` it, start nothing until what the row names is so. kind says what it waits for
+-- ('item_landed': the item awaited_item_id has landed; 'pull_request_merged': the pull request at
+-- the URL pull_request has merged); a kind an engine does not know keeps the item held, so kind has no
+-- CHECK. No answer is stored: each read judges it, and the next host pass deletes a row it finds
+-- met. Kept apart from remote_agent_holds, so an item can have that hold and several conditions.
+-- An older binary does not read these rows and starts the item.
+CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+  id UUID PRIMARY KEY,
+  item_id UUID NOT NULL REFERENCES remote_agent_items(id),
+  kind TEXT NOT NULL,
+  awaited_item_id UUID REFERENCES remote_agent_items(id),
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT
+);
+ALTER TABLE remote_agent_until_holds ADD COLUMN IF NOT EXISTS pull_request TEXT;
+
+-- What the forge last said of each pull request a condition waits for: one a condition names, or
+-- the recorded change of an item another one waits for. pull_request is the URL as awaited, url the
+-- forge's own. state ('open', 'closed', 'merged') is its last answer, null before the first; a
+-- failed read changes only failure_kind, failure and failures, the failures in a row. asks_since is
+-- set once those need a person. A reader takes a read by moving next_read_at. The row goes when
+-- nothing waits for the pull request any more.
+CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
+  pull_request TEXT PRIMARY KEY,
+  url TEXT,
+  state TEXT,
+  failure_kind TEXT,
+  failure TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  asks_since TIMESTAMP WITH TIME ZONE,
+  read_at TIMESTAMP WITH TIME ZONE,
+  next_read_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
 -- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
 -- project or item. It names the hold it excepts and ends with it: a scoped hold by id (the
 -- cascade), the install hold by the set_at of the hold it excepted, so an install hold set
@@ -990,6 +1370,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
 -- older binary wrote, or one against an install hold an older binary set, matches by
 -- excepts_install_at.
 ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
+
+-- The engine's hold on one run that ended without its host process trees confirmed gone: its
+-- commands may still write its checkout, so admission keeps the run's resource slots and
+-- checkout occupied until an operator withdraws the hold (`archon hold withdraw --run`). An
+-- older binary does not read these rows: it releases the run's slots as it ends.
+CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+  run_id UUID PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+  set_id TEXT NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT NOT NULL
+);
 
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
@@ -1024,6 +1416,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_links (
   kind TEXT NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -1031,6 +1424,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_links (
   ended_at TIMESTAMP WITH TIME ZONE,
   ended_by_declared TEXT,
   ended_by_user_id TEXT,
+  ended_by_proof TEXT,
   ended_via TEXT,
   ended_from_run_id TEXT,
   ended_from_node_path TEXT,
@@ -1060,9 +1454,37 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_asks (
   closed_via TEXT,
   closed_by_declared TEXT,
   closed_by_user_id TEXT,
+  closed_by_proof TEXT,
   closed_from_run_id TEXT,
   closed_from_node_path TEXT,
   replaced_by_run_id TEXT
+);
+
+-- Claims (#7839): an operator's lease on an attention item, so two operators never work or
+-- answer the same one. One row per claimed ref, as the queue hands refs out (an ask's, or a
+-- paused run's pause). Held while lease_ends_at is after now: nothing sweeps or marks a row,
+-- and a later claim write prunes lapsed ones. by_declared or by_user_id names the holder as
+-- an ask's close names its answerer; both NULL is the install operator. No foreign key: a
+-- ref names an ask or one pause of a run, and a claim on one that closed is simply moot.
+CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (
+  ref TEXT PRIMARY KEY,
+  by_declared TEXT,
+  by_user_id TEXT,
+  by_proof TEXT,
+  lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+-- Attention observers (#7902): one row per host, naming the process that observes the kinds
+-- of attention no write opens (an owner gone, no_waker, unread trigger files). Held while
+-- lease_ends_at is after now, as a claim is: a lapsed lease is taken over, the holder renews.
+-- observed is a digest of the holder's last observation; when it changes, the same
+-- transaction advances the attention sequence. No attention reader reads this table, so no
+-- trigger counts it.
+CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (
+  host_id TEXT PRIMARY KEY,
+  holder TEXT NOT NULL,
+  lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  observed TEXT
 );
 
 -- Start-limit resets (#6109): a run completed on an item that has a start limit or a grant,
@@ -1079,6 +1501,15 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
   after_position BIGINT NOT NULL,
   queued_ids TEXT NOT NULL
 );
+-- A recreated request table numbers from 1 again, and a start at or below after_position would
+-- not count against its limit. Continue after the highest reset; a complete store is already there.
+-- Ask the column for its sequence: after a partial restore that kept the old one, BIGSERIAL
+-- gave the new table a sequence of another name.
+SELECT setval(own.seq, reset.position)
+  FROM (SELECT MAX(after_position) AS position FROM remote_agent_start_limit_resets) reset,
+       (SELECT pg_get_serial_sequence('remote_agent_resource_start_requests', 'queue_position')
+                 ::regclass AS seq) own
+ WHERE reset.position > COALESCE(pg_sequence_last_value(own.seq), 0);
 
 -- Waits: what a completed run said its item now waits for outside Archon (returns.waits).
 -- A row opens in the write that completes the run and closes once: met by an accepted
@@ -1110,12 +1541,32 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
 -- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
 -- name keeps though a wake may compare another field), or 'branch', when `about` is a
--- branch name met the first time its head settles green. Rows written before the column
+-- branch name met the first time the branch settles green. Rows written before the column
 -- read as 'commit', as they always meant. A branch wait, which names no subject, is stored
 -- with subject_kind 'branch': an older binary ignores about_kind and compares `about` as
 -- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
+-- The commit a branch wait counts from: green there or at a newer commit meets it. NULL when
+-- only a green head does, as for a wait that names none and rows written before the column. An
+-- older binary ignores the column and waits for a green head, which is later, never wrong.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS since_commit TEXT;
+
+-- Bells: what a verified delivery says may have changed, for the source's observer, in
+-- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
+-- ring_id. `name` is the commit, branch, pull request number or label, or '' for a
+-- repository's opened issues. A hint, not a record: rows are deleted minutes after they are
+-- rung, and the source's poll covers a bell nobody heard.
+CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
+  source_instance_id TEXT NOT NULL,
+  repo_host TEXT NOT NULL,
+  repo_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  ring_id TEXT NOT NULL,
+  rung_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (source_instance_id, repo_host, repo_path, kind, name)
+);
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.
@@ -1129,6 +1580,22 @@ ALTER TABLE remote_agent_state_revisions ADD COLUMN IF NOT EXISTS lease_taken_at
 -- none. A `context: same` node does not continue a session from another model. Rows
 -- written before the column existed read as NULL.
 ALTER TABLE remote_agent_workflow_node_sessions ADD COLUMN IF NOT EXISTS model TEXT;
+
+-- How a recorded answerer's name was established, beside the name: 'token' when an operator
+-- token named it, 'declared' when `--as` or the install operator did. NULL when the row does
+-- not say: a row written before the column existed, or a user answerer, whom Archon resolved
+-- itself. Beside the name rather than in it, so a binary that reads only the name is unaffected.
+ALTER TABLE remote_agent_item_rulings ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_ends ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_links ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_links ADD COLUMN IF NOT EXISTS ended_by_proof TEXT;
+ALTER TABLE remote_agent_item_run_configs ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_asks ADD COLUMN IF NOT EXISTS closed_by_proof TEXT;
+ALTER TABLE remote_agent_attention_claims ADD COLUMN IF NOT EXISTS by_proof TEXT;
+
+-- Chat turn credentials on the operator-token table; see its CREATE TABLE.
+ALTER TABLE remote_agent_operator_tokens ADD COLUMN IF NOT EXISTS user_id UUID;
+ALTER TABLE remote_agent_operator_tokens ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE;
 
 -- ============================================================================
 -- Indexes and column comments
@@ -1172,6 +1639,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
   ON remote_agent_holds(project_key) WHERE scope = 'project';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
   ON remote_agent_holds(item_id) WHERE scope = 'item';
+-- One condition per item and awaited item.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+  ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
+-- One condition per item and awaited pull request.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_pull_request
+  ON remote_agent_until_holds(item_id, pull_request) WHERE pull_request IS NOT NULL;
+-- The items a pull request is the recorded change of.
+CREATE INDEX IF NOT EXISTS idx_item_changes_change
+  ON remote_agent_item_changes(change);
+-- One credential default per vendor for the install, and per vendor and project
+-- (`remote_agent_credential_defaults`).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+  ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+  ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_item_links_active
   ON remote_agent_item_links(from_item_id, to_item_id, kind) WHERE ended_at IS NULL;
@@ -1210,6 +1692,38 @@ CREATE INDEX IF NOT EXISTS "remote_agent_auth_account_userId_idx"
   ON remote_agent_auth_account("userId");
 CREATE INDEX IF NOT EXISTS "remote_agent_auth_verification_identifier_idx"
   ON remote_agent_auth_verification("identifier");
+
+-- Better Auth JWT and OAuth-provider models (generated by better-auth@1.7.30)
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_client_userId_idx"
+  ON remote_agent_auth_oauth_client("userId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_client_resource_clientId_idx"
+  ON remote_agent_auth_oauth_client_resource("clientId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_client_resource_resourceId_idx"
+  ON remote_agent_auth_oauth_client_resource("resourceId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_refresh_token_clientId_idx"
+  ON remote_agent_auth_oauth_refresh_token("clientId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_refresh_token_sessionId_idx"
+  ON remote_agent_auth_oauth_refresh_token("sessionId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_refresh_token_userId_idx"
+  ON remote_agent_auth_oauth_refresh_token("userId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_refresh_token_authorizationCodeId_idx"
+  ON remote_agent_auth_oauth_refresh_token("authorizationCodeId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_access_token_clientId_idx"
+  ON remote_agent_auth_oauth_access_token("clientId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_access_token_sessionId_idx"
+  ON remote_agent_auth_oauth_access_token("sessionId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_access_token_userId_idx"
+  ON remote_agent_auth_oauth_access_token("userId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_access_token_authorizationCodeId_idx"
+  ON remote_agent_auth_oauth_access_token("authorizationCodeId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_access_token_refreshId_idx"
+  ON remote_agent_auth_oauth_access_token("refreshId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_consent_clientId_idx"
+  ON remote_agent_auth_oauth_consent("clientId");
+CREATE INDEX IF NOT EXISTS "remote_agent_auth_oauth_consent_userId_idx"
+  ON remote_agent_auth_oauth_consent("userId");
+CREATE UNIQUE INDEX IF NOT EXISTS "remote_agent_auth_oauth_client_resource_clientId__5007fd85_uidx"
+  ON remote_agent_auth_oauth_client_resource("clientId", "resourceId");
 
 -- Conversations
 CREATE INDEX IF NOT EXISTS idx_remote_agent_conversations_codebase
@@ -1284,12 +1798,85 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
   ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
 DROP INDEX IF EXISTS idx_workflow_runs_item;
--- An item's steps, in start order: the stopped-item read's later-step and last-step seeks.
--- Observing runs are left out, so an item a workflow keeps observing costs those seeks nothing;
+-- An item's steps, in start order: the seek for the step an item stands at (`standingStep`).
+-- Observing runs are left out, so an item a workflow keeps observing costs that seek nothing;
 -- the predicate is the stop read's `stepRun` term as it states it.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)
   WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
+-- An item's failures that have not ended (`unendedItemFailure` in item-failures.ts), so a read of one
+-- item's open failures never visits its run history; the predicate is that read's own.
+-- The index's absence is also what says this database has not run the UPDATE before it, which
+-- ends (`run_failed: false`) the failures the earlier rule had closed for good without storing
+-- it, or every old one would be listed: a step any later step followed, one deleted since
+-- included, a step an end on its item saw fail, since the step that opens the item again would
+-- have followed it, and a run no stop shows that a later run of its workflow followed on the item. One
+-- hidden only by an open question or wait was going to be listed again and is left. A later
+-- apply finds the index and marks nothing. Renaming or dropping the index would run the marking
+-- again, against failures the current rule still lists.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NOT NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND CASE
+     WHEN (r.metadata->>'run_failed') IS NOT NULL
+       OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed'
+     THEN EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+     ELSE EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND (n.metadata->>'observes_item') IS NULL
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_items i
+                   WHERE i.id = r.item_id
+                     AND (i.moved_on_at, i.moved_on_tie) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_item_ends e
+                   JOIN remote_agent_item_end_runs k ON k.end_id = e.id
+                   WHERE e.item_id = r.item_id AND k.run_id = r.id::text
+                     AND k.execution_claim IS NOT DISTINCT FROM (r.metadata->>'execution_claim'))
+   END;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures
+  ON remote_agent_workflow_runs(item_id)
+  WHERE item_id IS NOT NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
+-- The failures on no item that have not ended (`unendedNoItemFailure` in item-failures.ts), by the
+-- timer each belongs to, so attention's read and a timer's end never visit the run history.
+-- As above, the index's absence says this database has not run the UPDATE before it, which ends
+-- the failures a later run of the same workflow on no item in the project had hidden, or every old
+-- one would be listed. Never rename or drop the index: that would run the marking again.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures_no_item') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND ((r.metadata->>'run_failed') IS NOT NULL
+     OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed')
+   AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                WHERE n.workflow_name = r.workflow_name
+                  AND n.codebase_id IS NOT DISTINCT FROM r.codebase_id
+                  AND n.item_id IS NULL AND n.parent_run_id IS NULL
+                  AND (n.started_at, n.id) > (r.started_at, r.id));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
+  ON remote_agent_workflow_runs((metadata->'timer'->>'sourceInstanceId'), (metadata->'timer'->>'bindingId'))
+  WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
+-- The ended-run list: the runs that failed, and those that completed with a named outcome, by
+-- when each ended. Expression and predicates are spelled as the read spells them.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    codebase_id)
+  WHERE (status = 'failed' OR (status = 'completed' AND outcome = 'failed'));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_named
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    completed_outcome, codebase_id)
+  WHERE status = 'completed' AND outcome IS NULL AND completed_outcome IS NOT NULL;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;
@@ -1338,6 +1925,9 @@ CREATE INDEX IF NOT EXISTS idx_resource_start_item
   ON remote_agent_resource_start_requests(item_id, status);
 CREATE INDEX IF NOT EXISTS idx_resource_start_receipt
   ON remote_agent_resource_start_requests(receipt_id, binding_id);
+-- Look up retries of a receipt without indexing unrelated deliveries.
+CREATE INDEX IF NOT EXISTS idx_start_receipts_retries_receipt_id
+  ON remote_agent_start_receipts(retries_receipt_id) WHERE retries_receipt_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
   ON remote_agent_start_receipt_bindings(host_id, preparation_status, created_at);
 -- The start ledger's three reads — preparing bindings, held starts and refusals, run by the hold
@@ -1351,6 +1941,10 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
 CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
   ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
   WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
+-- The starts withdrawn unprepared or refused (an item's withdrawn starts): few, so the
+-- rows are the index.
+CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn
+  ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id
@@ -1386,6 +1980,7 @@ CREATE INDEX IF NOT EXISTS idx_workflow_node_sessions_workflow
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_id
   ON remote_agent_messages(conversation_id, created_at ASC);
 
+-- Browsers that asked for a push alert when a run needs a decision.
 CREATE TABLE IF NOT EXISTS remote_agent_web_push_subscriptions (
   id UUID PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES remote_agent_users(id) ON DELETE CASCADE,

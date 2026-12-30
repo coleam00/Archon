@@ -5,18 +5,20 @@ import {
   type IsolationEnvironmentRow,
 } from '@archon/isolation';
 import {
+  chooseRemote,
   countCommitsNotReachedBy,
   execFileAsync,
-  getDefaultRemote,
-  hasUncommittedChangesStrict,
+  fetchWithRetry,
   localBranchExists,
+  readRemovalWork,
   readUncommittedWork,
+  removalWorkReason,
   toBranchName,
   toWorktreePath,
   worktreeExists,
 } from '@archon/git';
-import type { RepoPath } from '@archon/git';
-import { readCheckoutHolders } from '../../db/isolation-env-users';
+import type { RemoteChoice, RepoPath } from '@archon/git';
+import { isConversationCheckout, readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
 import type { FailedRunReleaseReason, ReleasedFailedRun } from './reports';
@@ -119,7 +121,7 @@ export function toUnpushedLock(
     commits,
     display: runId
       ? `failed run ${runId.slice(0, 8)} has ${count}`
-      : `${count}; remove it explicitly with archon complete ${env.branch_name ?? '<branch>'} --force`,
+      : `${count}; remove it explicitly with archon isolation complete --branch ${env.branch_name ?? '<branch>'} --force`,
   };
 }
 
@@ -163,8 +165,8 @@ export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
  * does. Network: never call in a claim.
  */
 export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
-  return remote ? listAdvertisedTips(repo, remote) : [];
+  const choice = await readCleanupRemote(repo);
+  return choice.kind === 'remote' ? listAdvertisedTips(repo, choice.name) : [];
 }
 
 /**
@@ -174,7 +176,7 @@ export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
  * remote-tracking base, and the objects of the advertised branch tips, without which a
  * published commit would read as unpushed. A sweep reads it before it judges a
  * repository's environments, so a failed fetch or listing keeps them all and reports why.
- * A failure is not retried within the sweep.
+ * A failure that outlasts the fetch's own repeats is not retried within the sweep.
  */
 export function sweepRemoteTips(): RemoteTipsReader {
   const read = new Map<RepoPath, Promise<string[]>>();
@@ -189,22 +191,23 @@ export function sweepRemoteTips(): RemoteTipsReader {
 }
 
 async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
-  if (!remote) return [];
+  const choice = await readCleanupRemote(repo);
+  if (choice.kind !== 'remote') return [];
+  const remote = choice.name;
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
-  await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
-    timeout: 5 * 60 * 1000,
-  });
+  await fetchWithRetry(repo, ['--quiet', '--no-prune', '--', remote]);
   return listAdvertisedTips(repo, remote);
 }
 
 /**
- * `worktree.remote`, else `origin` or the only remote. A repository with no remote, or
- * several and none chosen, has no tips to read: its unpushed commits stay counted, so
- * the worktree is retained for them.
+ * The remote cleanup reads tips from and reports a kept branch against, and the one
+ * completion checks a branch against (`readCompletionBlockers`): `worktree.remote`, else
+ * `chooseRemote`. A repository with no remote, or several and none chosen, has no tips to
+ * read: its unpushed commits stay counted, so a sweep retains the worktree for them.
  */
-async function readTipsRemote(repo: RepoPath): Promise<string | null> {
-  return (await loadRepoConfig(repo)).worktree?.remote ?? (await getDefaultRemote(repo));
+export async function readCleanupRemote(repo: RepoPath): Promise<RemoteChoice> {
+  const configured = (await loadRepoConfig(repo)).worktree?.remote;
+  return configured ? { kind: 'remote', name: configured } : chooseRemote(repo);
 }
 
 async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<string[]> {
@@ -246,13 +249,13 @@ export async function checkRemoval(
   // A merged or closed verdict has ruled out an open PR, so only it may let untouched
   // copyFiles copies go; every other settlement keeps the strict read.
   const removeUntouchedCopies = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
-  if (
-    (await worktreeExists(workingPath)) &&
-    (removeUntouchedCopies
-      ? (await readUncommittedWork(workingPath)) === 'work'
-      : await hasUncommittedChangesStrict(workingPath))
-  ) {
-    return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
+  const work = !(await worktreeExists(workingPath))
+    ? 'none'
+    : removeUntouchedCopies
+      ? await readUncommittedWork(workingPath)
+      : await readRemovalWork(workingPath);
+  if (work === 'status' || work === 'flagged_file') {
+    return { blocker: { reason: 'uncommitted_changes', display: removalWorkReason(work) } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {
@@ -284,8 +287,8 @@ export async function checkRemoval(
  * covers: it may go once nothing uses it, it holds no uncommitted work, and every local
  * tip is on a ref of the remote. That covers a run whose completion could not prove it
  * (a failed lookup, a commit published later). Null when the worktree is not a run's own
- * (on its generated branch, from a platform that does not keep workspaces), which leaves
- * the sweep's own judgment.
+ * (on its generated branch, from a platform that does not keep workspaces, kept by no
+ * conversation), which leaves the sweep's own judgment.
  */
 export async function checkOnRemoteRemoval(
   env: IsolationEnvironmentRow,
@@ -293,5 +296,6 @@ export async function checkOnRemoteRemoval(
   remoteTips: RemoteTipsReader
 ): Promise<RemovalCheck | null> {
   if (!isGeneratedTaskBranch(env) || retainsWorkspace(env.created_by_platform)) return null;
+  if (await isConversationCheckout(env.id)) return null;
   return checkRemoval(env, repoPath, { kind: 'on-remote', remoteTips });
 }

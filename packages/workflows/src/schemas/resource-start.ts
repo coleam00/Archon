@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginMetadataSchema, repoRefSchema } from '@archon/forge';
 import { isJsonPointer } from '../json-pointer';
 import { jsonValueSchema } from '../output-ref';
 import {
@@ -9,28 +10,24 @@ import {
   runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
+import { clockTriggerSchema, refineClock } from './clock-trigger';
 import { itemLinkKindSchema } from './item-link';
+import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
+import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
-import { handoffRefusalSchema } from './run-metadata';
-import { sourceRefusalRouteSchema } from './binding-refusal';
+import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { mappingFaultSchema } from './mapping-fault';
+import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
-import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
+import { itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
+import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import { triggerProvenanceSchema } from './trigger-provenance';
-import {
-  DEFAULT_RESOURCE_CAPACITY,
-  declaredCapacitySchema,
-  notProviderResource,
-  resourceNameSchema,
-} from './resource-name';
-export {
-  DEFAULT_RESOURCE_CAPACITY,
-  PROVIDER_RESOURCE_PREFIX,
-  resourceNameSchema,
-} from './resource-name';
+import { declaredCapacitySchema, notProviderResource, resourceNameSchema } from './resource-name';
+export { PROVIDER_RESOURCE_PREFIX, resourceNameSchema } from './resource-name';
 
 export {
   preparedWorkflowLaunchSchema,
@@ -77,6 +74,12 @@ export function readResourceStartReceiptId(
 export const RUN_SOURCE_ACTOR = 'archon-run';
 
 /**
+ * `sourceActor.source` of a receipt a timer's tick or a rule's clock time caused: `id` is the binding id. A
+ * binary from before it reads such a start as any other receipt's.
+ */
+export const TIMER_SOURCE_ACTOR = 'archon-timer';
+
+/**
  * `sourceActor.source` of a receipt the end of a run caused (a run-ended binding): `id`
  * is the ended run and `display` the outcome it completed with, when that is not empty.
  */
@@ -98,12 +101,16 @@ export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 /**
  * `sourceInstanceId` and `sourceActor.source` of a receipt `archon workflow restart` wrote:
  * `id` is the run it starts again. Its one binding is `RESTART_BINDING_ID`, and what the
- * start takes from that run's record rides in `startOverrides.restart`.
+ * start takes from that run's record rides in `startOverrides`.
  */
 export const RESTART_SOURCE_ACTOR = 'archon-restart';
 
 /** The binding id of the one start a restart's receipt records. */
 export const RESTART_BINDING_ID = 'restart';
+
+/** As the restart pair, for `runStart`: its actor's `id` is the receipt's own id. */
+export const OPERATOR_START_SOURCE_ACTOR = 'archon-operator-start';
+export const OPERATOR_START_BINDING_ID = 'operator-start';
 
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
@@ -119,8 +126,8 @@ export function formOfSource(
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, an operator's restart, or another source (a
- * schedule, a webhook, an operator's fire).
+ * run left settling, a node that fired, an operator's restart or start, a timer's tick, or
+ * another source (a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -130,6 +137,9 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
+  z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
+  /** A tick, or a clock time, of the rule `sourceInstanceId` and the start's binding name together. */
+  z.object({ kind: z.literal('timer'), receiptId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -160,6 +170,9 @@ export function startCause(receipt: {
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
   if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
+  if (actor?.source === OPERATOR_START_SOURCE_ACTOR) return { kind: 'operator_start' };
+  if (actor?.source === TIMER_SOURCE_ACTOR)
+    return { kind: 'timer', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -172,13 +185,6 @@ export function requestingRun(
     : null;
 }
 
-/**
- * How many admitted holders a resource slot allows at once, as a start declares it. It
- * defaults to 1, so a resource means "must not overlap" unless configured otherwise. The
- * install config's `concurrency.resources.<resource>` wins at admission.
- */
-export const resourceSlotCapacitySchema = declaredCapacitySchema.default(DEFAULT_RESOURCE_CAPACITY);
-
 export const resourceStartOverlapSchema = z.enum(['skip', 'queue']);
 export const startBindingPreparationStatusSchema = z.enum([
   'pending',
@@ -188,6 +194,18 @@ export const startBindingPreparationStatusSchema = z.enum([
   'unmatched',
   'complete',
 ]);
+export type StartBindingPreparationStatus = z.infer<typeof startBindingPreparationStatusSchema>;
+/**
+ * A binding an owner may claim for preparation: not yet prepared, and held by nobody. Nothing
+ * writes `failed` any more, but a row an older binary wrote stays claimable.
+ */
+export const CLAIMABLE_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] =
+  startBindingPreparationStatusSchema.extract(['pending', 'failed']).options;
+/** A binding whose start is still owed: claimable, or claimed and being prepared now. */
+export const OWED_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] = [
+  ...CLAIMABLE_START_BINDING_STATUSES,
+  startBindingPreparationStatusSchema.enum.preparing,
+];
 export const sourceReceiptOutcomeSchema = z.enum([
   'matched',
   'unmatched',
@@ -198,7 +216,8 @@ export const sourceReceiptOutcomeSchema = z.enum([
 export const resourceStartIntentSchema = z
   .object({
     resource: resourceNameSchema,
-    capacity: resourceSlotCapacitySchema,
+    /** What the start declares; omitted, its slot keeps the one it recorded (`recordedResourceCapacity`). */
+    capacity: declaredCapacitySchema.optional(),
     hostId: z.string().trim().min(1),
     overlap: resourceStartOverlapSchema,
     launch: preparedWorkflowLaunchSchema,
@@ -280,43 +299,16 @@ export const sourceReceiptInputSchema = z
     priority: z.literal(true).optional(),
     /** The refused receipt this one retries (`archon trigger retry`). */
     retries: z.string().uuid().optional(),
+    /**
+     * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one
+     * binding, so a refusal of it names this file whichever process drains it.
+     */
+    firedSource: bindingSourceSchema.optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
 
-/**
- * How a binding names the item its start is on: the value of one field of the start's
- * event, after an optional fixed `prefix`. Data only, no expression; the engine gives the
- * key no meaning. For a source plugin's binding the field is one of the plugin's event
- * fields; for a fire-only trigger file it is a key of the fire's `--inputs`.
- */
-export const itemMappingSchema = z
-  .object({ field: z.string().min(1), prefix: z.string().min(1).optional() })
-  .strict();
-export type ItemMapping = z.infer<typeof itemMappingSchema>;
-
-/**
- * The item key `mapping` makes of the field's value: text as it is, a finite number in
- * decimal. Anything else, a missing or empty value included, is refused with a reason
- * that names the field, so a start never falls through to no item.
- */
-export function mappedItemKey(
-  mapping: ItemMapping,
-  value: unknown
-): { ok: true; key: string } | { ok: false; reason: string } {
-  const field = `field '${mapping.field}'`;
-  if (value === undefined || value === null) return { ok: false, reason: `${field} is missing` };
-  if (value === '') return { ok: false, reason: `${field} is empty` };
-  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value)))
-    return { ok: false, reason: `${field} is not text or a number` };
-  const key = `${mapping.prefix ?? ''}${String(value)}`;
-  if (!itemKeySchema.safeParse(key).success)
-    return {
-      ok: false,
-      reason: `${field} makes an item key longer than ${String(ITEM_KEY_MAX_LENGTH)} characters`,
-    };
-  return { ok: true, key };
-}
+export { itemMappingSchema, type ItemMapping, mappedItemKey } from './item-mapping';
 
 export {
   checkoutHandoffSchema,
@@ -347,6 +339,8 @@ export const bindingWakeSchema = z
     wait: z.string().min(1),
     about: itemWaitAboutSchema,
     subject: itemWaitSubjectSchema.optional(),
+    repo: repoRefSchema.optional(),
+    remoteAliases: pluginMetadataSchema.shape.remoteAliases,
     /** The item an observation of the wait is for, apart from any item the binding maps. */
     observedItemKey: z.string().min(1).optional(),
     input: z.string().min(1).optional(),
@@ -380,7 +374,7 @@ export const resourceStartBindingIntentSchema = z
     hostId: z.string().min(1),
     runAsUserId: z.string().min(1),
     resource: z.string().min(1).refine(notProviderResource.check, notProviderResource.message),
-    /** Omitted, the start takes its workflow's declared capacity, else 1. */
+    /** Omitted, the start takes its workflow's declared capacity, else declares none. */
     capacity: declaredCapacitySchema.optional(),
     overlap: resourceStartOverlapSchema,
     launch: z
@@ -430,27 +424,27 @@ export const resourceStartBindingIntentSchema = z
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
     /**
-     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
-     * event. Preparation reads the head through the forge's `pr.head` and records it as the
-     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
-     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     * The pull request a `checkout: pr-head` binding's event, or a `runStart`'s `pullRequest`,
+     * names. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Binding files omit this
+     * field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
      */
     checkoutPr: checkoutPrSchema.optional(),
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
-     * `workflowName` left, on an item of the project this binding launches in, whose `about`
-     * is exactly this `about`, in the same form (a branch meets only a branch), and whose
-     * `subject` is the event's: an event about another subject at the same commit, or one that
-     * names none (a check), meets no wait that names one. With `itemKey`, the item the event
-     * names, only a wait on that item matches, and that one also when it names no subject.
-     * With `observedItemKey`, only the wait on the item an observation was for matches. The
-     * store resolves the wake when it accepts the receipt, in the same transaction: a match closes the set
-     * as met and the binding starts on the wait's item, with the met wait as event input
-     * `input` when set; anything else is recorded as not started, with why. `inputs` maps
-     * event inputs from the run that left the met wait (its own inputs) and from the item's
-     * answers, and `checkout: "waiting-run"` sets `checkoutFrom` to the checkout that run
-     * recorded when it completed; a value or checkout that cannot be read refuses the start
-     * and leaves the wait open. It never reaches the `intent` column.
+     * `workflowName` left, on an item of the project this binding launches in, whose `about` is
+     * exactly this `about`, in the same form (a branch meets only a branch), and whose `subject` is
+     * the event's: an event about another subject at the same commit, or one that names none (a
+     * check), meets no wait that names one. `repo` is the event's repository: a remote of the
+     * launch checkout must point there, also through one of `remoteAliases`, as its forge's plugin
+     * declares them. With `itemKey`, the item the event names, only a wait on that item matches,
+     * and that one also when it names no subject. With `observedItemKey`, only the wait on the item
+     * an observation was for matches. The store resolves the wake in the transaction that accepts
+     * the receipt: a match closes the set as met and the binding starts on the wait's item, with
+     * the met wait as event input `input` when set; anything else is recorded as not started.
+     * `inputs` maps event inputs from that run's own inputs and the item's answers, and `checkout:
+     * "waiting-run"` sets `checkoutFrom` to the checkout that run recorded when it completed; one
+     * that cannot be read refuses the start and leaves the wait open. Never stored in `intent`.
      */
     wake: bindingWakeSchema.optional(),
     /**
@@ -546,10 +540,9 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
-            /**
-             * The start a rejected binding would have made, without the inputs that did not
-             * map: kept so its refusal names its workflow and is placed in its project.
-             */
+            /** The part of the rule a rejected event did not fit, as its source names it. */
+            fault: mappingFaultSchema.optional(),
+            /** The start it would have made, without its event inputs, to name and place it. */
             intent: resourceStartBindingIntentSchema.optional(),
           })
           .strict()
@@ -743,19 +736,19 @@ const triggerConfigShape = {
   version: z.literal(1),
   sourceInstanceId: z.string().min(1),
   binding: resourceStartBindingIntentSchema.omit({
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // A binding file cannot choose the config and models of its starts.
     startOverrides: true,
   }),
   item: itemMappingSchema.optional(),
+  order: orderEntrySchema.optional(),
   schedule: z
     .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
     .strict()
     .optional(),
+  clock: clockTriggerSchema.optional(),
   on: z
     .object({
       runEnded: runEndedTriggerSchema.optional(),
@@ -783,17 +776,17 @@ export function unknownTriggerKeys(value: unknown): string[] {
 }
 
 /**
- * A trigger file: the binding, and what starts it. With `schedule` a clock fires it; with
- * `on` the end of a run (`runEnded`) or the settling of a run's asks (`asksSettled`) does,
- * exactly one of them; with neither it is fire-only, and nothing but `trigger fire` starts
- * it. A `schedule` or `on` that is present must be complete, so a half-written one is
- * never fire-only. Unknown top-level keys are dropped (`unknownTriggerKeys`); everything
- * inside `binding`, `schedule` and `on` stays strict, because a key there may change what
- * a start does.
+ * A trigger file: the binding, and what starts it. `schedule` fires it on an interval, `clock` at
+ * times of day, and `on` when a run ends (`runEnded`), fails or has its asks settled: at most one of
+ * the three. With none it is fire-only, and nothing but `trigger fire` starts it. One that is present
+ * must be complete, so a half-written one is never fire-only. Unknown top-level keys are dropped
+ * (`unknownTriggerKeys`); everything inside `binding`, `schedule`, `clock` and `on` stays strict,
+ * because a key there may change what a start does.
  *
- * `item` names a fire-only binding's item from a field of the fire's `--inputs`. It sits
- * beside `binding`, not in it, because the launch intent is what the store persists. A
- * timer tick, a run's end and a settled set are about no event the file could map.
+ * `item` names a fire-only binding's item from a field of the fire's `--inputs`, beside `binding`
+ * because the launch intent is what the store persists. No other form has an event to map.
+ *
+ * `order` says an operator orders an item through the binding (`order-entry`). It needs `item`.
  */
 export const triggerConfigSchema = z
   .object(triggerConfigShape)
@@ -809,6 +802,8 @@ export const triggerConfigSchema = z
     message: 'An on binding maps no item: its start is on the item of the run its event names',
     path: ['item'],
   })
+  .superRefine(refineOrder)
+  .superRefine(refineClock)
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],

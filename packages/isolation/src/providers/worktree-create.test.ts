@@ -5,7 +5,6 @@ import {
   errno,
   execSpy,
   findWorktreeByBranchSpy,
-  getCanonicalRepoPathSpy,
   getCurrentBranchStrictSpy,
   chooseRemoteSpy,
   getGitCheckoutIdentitySpy,
@@ -15,10 +14,10 @@ import {
   issueRequest,
   listWorktreesSpy,
   mockAccess,
-  mockReadFile,
   mockRm,
   prRequest,
   forkHeadPresent,
+  gitAnswer,
   ranGit,
   ranGitOn,
   REPO,
@@ -27,6 +26,7 @@ import {
   realGit,
   refreshWorktreeIndexSpy,
   resetWorktreeMocks,
+  START_COMMIT,
   syncResult,
   syncWorkspaceSpy,
   unlockWorktreeSpy,
@@ -37,15 +37,14 @@ import { describe, test, expect, beforeEach, afterEach, spyOn, mock, type Mock }
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
 import * as worktreeCopy from '../worktree-copy';
+import * as worktreeLink from '../worktree-link';
 import type {
   IsolationRequest,
   TaskBranchSelection,
   WorktreeCreateConfig,
   WorktreeSetupInput,
 } from '../types';
-import type { IIsolationStore } from '../store';
 import { classifyIsolationError } from '../errors';
-import { IsolationResolver } from '../resolver';
 import { WorktreeProvider } from './worktree';
 import { refuseUnappliedStartPoint } from './worktree/adopt';
 
@@ -61,6 +60,15 @@ const withConfig = (config: WorktreeCreateConfig): WorktreeProvider =>
 const issuePath = (): string => resolve(provider.getWorktreePath(issueRequest, 'archon/issue-42'));
 const worktreeAdds = (): string[][] =>
   gitCalls().filter(args => args.includes('worktree') && args.includes('add'));
+/** `branch` was created at the commit `startPoint` names, then checked out by a locked add. */
+const expectNewBranch = (branch: string, startPoint: string, commit = START_COMMIT): void => {
+  const inRepo = (...args: string[]): string[] => ['-C', '/workspace/repo', ...args];
+  expect(gitCalls()).toContainEqual(
+    inRepo('rev-parse', '--verify', '--quiet', `${startPoint}^{commit}`)
+  );
+  expect(gitCalls()).toContainEqual(inRepo('branch', '--no-track', branch, commit));
+  expect(gitCalls()).toContainEqual([...LOCKED_ADD, branch]);
+};
 const rejection = async (promise: Promise<unknown>): Promise<Error> => {
   const thrown: unknown = await promise.then(
     () => undefined,
@@ -69,22 +77,6 @@ const rejection = async (promise: Promise<unknown>): Promise<Error> => {
   if (!(thrown instanceof Error)) throw new Error('Expected create() to reject with an Error');
   return thrown;
 };
-/** An isolation store whose `create` always fails with `message`. */
-const failingStore = (message: string): IIsolationStore => ({
-  getById: async () => null,
-  findActiveByWorkflow: async () => null,
-  listActive: async () => [],
-  create: async () => {
-    throw new Error(message);
-  },
-  updateStatus: async () => undefined,
-  updateMetadata: async () => undefined,
-  readCheckoutHolder: async () => null,
-  withCheckoutRemoval: async () => {
-    throw new Error('Unexpected worktree removal');
-  },
-  countActiveByCodebase: async () => 0,
-});
 // `.gitmodules` exists; a worktree path exists only between its own add and remove.
 const gitmodulesPresent = (): void => {
   mockAccess.mockImplementation(async (path: unknown) => {
@@ -117,57 +109,24 @@ describe('a new checkout', () => {
     expect(env.metadata).toHaveProperty('branchCreated', true);
     expect(env.workingPath).toContain('issue-42');
     expect(env.status).toBe('active');
-    // --no-track, -b and the remote-tracking main as start-point
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      expect.arrayContaining([
-        '-C',
-        '/workspace/repo',
-        'worktree',
-        'add',
-        '--no-track',
-        expect.any(String),
-        '-b',
-        'archon/issue-42',
-        'refs/remotes/origin/main',
-      ]),
-      expect.any(Object)
-    );
+    expectNewBranch('archon/issue-42', 'refs/remotes/origin/main');
   });
 
-  test('records the commit a new branch was cut from, read from the created branch', async () => {
-    const cutFrom = 'a'.repeat(40);
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) =>
-      args.includes('rev-parse') && args.includes('HEAD^{commit}')
-        ? { stdout: `${cutFrom}\n`, stderr: '' }
-        : { stdout: '', stderr: '' }
-    );
-
+  test('records the commit it cut the new branch from', async () => {
     const env = await provider.create(issueRequest);
 
-    expect(env.metadata).toMatchObject({ adopted: false, cutFromCommit: cutFrom });
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      ['-C', env.workingPath, 'rev-parse', '--verify', 'HEAD^{commit}'],
-      expect.any(Object)
-    );
+    expect(env.metadata).toMatchObject({ adopted: false, cutFromCommit: START_COMMIT });
   });
 
-  test('removes the locked checkout when reading its cut-from commit fails', async () => {
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args.includes('rev-parse') && args.includes('HEAD^{commit}')) {
-        throw new Error('fatal: not a valid object name HEAD');
-      }
-      return { stdout: '', stderr: '' };
-    });
-    holdSetupLockFromAdd();
+  test('a start point that names no commit is refused before a branch is made', async () => {
+    execSpy.mockResolvedValue({ stdout: '', stderr: '' });
 
-    await expect(provider.create(issueRequest)).rejects.toThrow(/not a valid object name/);
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      expect.arrayContaining(['worktree', 'remove', '--force', '--force']),
-      expect.any(Object)
-    );
+    const error = await rejection(provider.create(issueRequest));
+
+    expect(error).toMatchObject({ kind: 'start_commit_missing' });
+    expect(error.message).toContain("'refs/remotes/origin/main' names no commit");
+    expect(ranGit('branch')).toBe(false);
+    expect(worktreeAdds()).toEqual([]);
   });
 
   test('checks out an existing issue branch as it is', async () => {
@@ -220,12 +179,12 @@ describe('a new checkout', () => {
       expect(env.resolvedBaseBranch).toBeUndefined();
       expect(env.metadata).not.toHaveProperty('cutFromCommit');
       expect(env.metadata).toHaveProperty('branchCreated', true);
+      expectNewBranch(branch, `refs/remotes/origin/${branch}`);
       expect(gitCalls()).toContainEqual([
-        ...LOCKED_ADD.slice(0, -1),
-        '--track',
-        expect.any(String),
-        '-b',
-        branch,
+        '-C',
+        env.workingPath,
+        'branch',
+        '--set-upstream-to',
         `origin/${branch}`,
       ]);
     }
@@ -267,7 +226,7 @@ describe('a new checkout', () => {
       if (args[0] === '-C' && args[1] !== issueRequest.canonicalRepoPath) {
         assertTrusted(args[1]);
       }
-      return { stdout: '', stderr: '' };
+      return gitAnswer(args);
     });
     refreshWorktreeIndexSpy.mockImplementation(async path => assertTrusted(path));
     getGitCheckoutIdentitySpy.mockImplementation(async path => {
@@ -305,7 +264,7 @@ describe('a new checkout', () => {
   test('creates worktree under project-scoped path for locally-registered repo', async () => {
     const env = await provider.create({
       codebaseId: 'cb-local',
-      codebaseName: 'Widinglabs/sasha-demo',
+      project: { name: 'Widinglabs/sasha-demo', storage_key: null },
       canonicalRepoPath: git.toRepoPath('/Users/rasmus/Projects/sasha-demo'), // not under workspaces
       workflowType: 'task',
       identifier: 'fix-issue-42',
@@ -466,7 +425,10 @@ describe('task branches', () => {
 describe('adopting an existing checkout', () => {
   test('adopts the worktree at the expected path without syncing, setting up or refreshing it', async () => {
     worktreeExistsSpy.mockResolvedValue(true);
-    const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue([]);
+    const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue({
+      copied: [],
+      problems: [],
+    });
     try {
       const env = await withConfig({ copyFiles: ['.env'] }).create(issueRequest);
 
@@ -587,20 +549,7 @@ describe('same-repo PRs', () => {
       git.toBranchName('feature/auth'),
       { mode: 'fetch-only', remote }
     );
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      expect.arrayContaining([
-        '-C',
-        '/workspace/repo',
-        'worktree',
-        'add',
-        expect.any(String),
-        '-b',
-        'feature/auth',
-        `${remote}/feature/auth`,
-      ]),
-      expect.any(Object)
-    );
+    expectNewBranch('feature/auth', `refs/remotes/${remote}/feature/auth`);
     expect(execSpy).toHaveBeenCalledWith(
       'git',
       expect.arrayContaining([
@@ -925,20 +874,8 @@ describe('fork PRs', () => {
 describe('base branch and remote', () => {
   const baseSynced = (branch: string | undefined, mode = 'fetch-only', remote = 'origin') =>
     expect(syncWorkspaceSpy).toHaveBeenCalledWith('/workspace/repo', branch, { mode, remote });
-  const cutFrom = (startPoint: string, branch = 'archon/issue-42') =>
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      expect.arrayContaining([
-        'worktree',
-        'add',
-        '--no-track',
-        expect.any(String),
-        '-b',
-        branch,
-        startPoint,
-      ]),
-      expect.any(Object)
-    );
+  const cutFrom = (startPoint: string, branch = 'archon/issue-42', commit = START_COMMIT) =>
+    expectNewBranch(branch, startPoint, commit);
 
   test('cuts from <remote>/<configured base> after syncing it', async () => {
     syncWorkspaceSpy.mockResolvedValue(syncResult('develop'));
@@ -994,7 +931,7 @@ describe('base branch and remote', () => {
   });
 
   test.each([
-    ['resets a managed clone', '/test/.archon/workspaces/owner/repo/source', 'reset'],
+    ['fast-forwards a managed clone', '/test/.archon/workspaces/owner/repo/source', 'fast-forward'],
     [
       'only fetches a checkout that only shares the workspaces prefix',
       '/test/.archon/workspaces-old/owner/repo/source',
@@ -1013,16 +950,37 @@ describe('base branch and remote', () => {
     expect(worktreeAdds()).toEqual([]);
   });
 
-  test('a configured base branch that does not exist reaches the operator unwrapped', async () => {
-    const missing = new git.ConfiguredBaseBranchNotFoundError('does-not-exist', 'origin');
-    syncWorkspaceSpy.mockRejectedValue(missing);
+  test.each([
+    ['worktree.baseBranch', { baseBranch: git.toBranchName('gone') }, {}, 'worktree.baseBranch'],
+    [
+      "the project's base branch",
+      {},
+      { baseBranch: git.toBranchName('gone') },
+      '--clear-base-branch',
+    ],
+    [
+      'the base the start was given',
+      {},
+      { baseOverride: git.toBranchName('gone') },
+      'the base this start was given',
+    ],
+  ] as const)(
+    'a base branch the remote lacks, named by %s, fails with the fix for that setting',
+    async (_label, config, request, fix) => {
+      const missing = new git.ConfiguredBaseBranchNotFoundError('gone', 'origin');
+      syncWorkspaceSpy.mockRejectedValue(missing);
 
-    // The config remedy reaches the operator without network advice.
-    const failure = await withConfig({ baseBranch: git.toBranchName('does-not-exist') })
-      .create(issueRequest)
-      .catch((error: unknown) => error);
-    expect(failure).toBe(missing);
-  });
+      const failure = await withConfig(config)
+        .create({ ...issueRequest, ...request })
+        .catch((error: unknown) => error);
+      // Not wrapped in network advice: the branch is proven absent.
+      expect(failure).toBeInstanceOf(git.ConfiguredBaseBranchNotFoundError);
+      expect(failure).toMatchObject({ branch: 'gone', remote: 'origin', cause: missing });
+      const message = (failure as Error).message;
+      expect(message).toContain(fix);
+      if (fix !== 'worktree.baseBranch') expect(message).not.toContain('config.yaml');
+    }
+  );
 
   test('throws with config error details when repo config fails to load', async () => {
     const failing = new WorktreeProvider(async () => {
@@ -1061,7 +1019,7 @@ describe('base branch and remote', () => {
 
     expect(syncWorkspaceSpy).not.toHaveBeenCalled();
     expect(env.resolvedBaseBranch).toBe('dev');
-    cutFrom('abc123', 'archon/task-layered');
+    cutFrom('abc123', 'archon/task-layered', 'abc123');
   });
 
   test('a start commit read in another clone is fetched here before the cut', async () => {
@@ -1084,7 +1042,7 @@ describe('base branch and remote', () => {
 
     await withConfig({}).create(request);
     baseSynced('dev');
-    cutFrom('abc123', 'archon/task-layered');
+    cutFrom('abc123', 'archon/task-layered', 'abc123');
   });
 
   test('a start commit the fetch does not bring refuses instead of cutting from another', async () => {
@@ -1136,7 +1094,7 @@ describe('submodules', () => {
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args.includes('submodule')) throw error;
       if (removeError && args.includes('remove')) throw removeError;
-      return { stdout: '', stderr: '' };
+      return gitAnswer(args);
     });
   };
 
@@ -1159,6 +1117,26 @@ describe('submodules', () => {
       ]);
     }
   );
+
+  test('a cut initializes submodules with its remote env', async () => {
+    gitmodulesPresent();
+    const remoteEnv = { GH_TOKEN: 'user-token' };
+
+    await provider.create({
+      codebaseId: issueRequest.codebaseId,
+      project: issueRequest.project,
+      canonicalRepoPath: issueRequest.canonicalRepoPath,
+      workflowType: 'task',
+      identifier: 'as-the-run-user',
+      remoteEnv,
+    });
+
+    expect(execSpy).toHaveBeenCalledWith(
+      'git',
+      expect.arrayContaining(['submodule', 'update']),
+      expect.objectContaining({ env: remoteEnv })
+    );
+  });
 
   test('skips submodule init when initSubmodules is false', async () => {
     // Even when .gitmodules exists, explicit opt-out must win.
@@ -1271,7 +1249,7 @@ describe('submodules', () => {
         execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
           if (args.includes('submodule')) throw submoduleError;
           if (statusFails && args.includes('status')) throw new Error('status unavailable');
-          return { stdout: '', stderr: '' };
+          return gitAnswer(args);
         });
         let lockReads = 0;
         readWorktreeLockSpy.mockImplementation(async () => {
@@ -1325,13 +1303,13 @@ describe('setup order and the setup lock', () => {
     const steps: string[] = [];
     const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockImplementation(async () => {
       steps.push('copy');
-      return [{ source: '.seed', destination: '.seed' }];
+      return { copied: [{ source: '.seed', destination: '.seed' }], problems: [] };
     });
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args[2] === 'worktree' && args[3] === 'add') steps.push('add');
       if (args[2] === 'worktree' && args[3] === 'lock') steps.push('lock');
       if (args.includes('submodule')) steps.push('submodule');
-      return { stdout: '', stderr: '' };
+      return gitAnswer(args);
     });
     refreshWorktreeIndexSpy.mockImplementation(async () => {
       steps.push('refresh');
@@ -1375,14 +1353,19 @@ describe('setup order and the setup lock', () => {
 
     const env = await provider.create(issueRequest);
 
-    expect(env.warnings?.join(' ')).toContain('git worktree unlock');
+    expect(env.warnings).toEqual([
+      expect.stringContaining(git.unlockWorktreeCommand(git.toWorktreePath(env.workingPath))),
+    ]);
   });
 });
 
 describe('file copying', () => {
   let copyWorktreeFilesSpy: Mock<typeof worktreeCopy.copyWorktreeFiles>;
   beforeEach(() => {
-    copyWorktreeFilesSpy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue([]);
+    copyWorktreeFilesSpy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue({
+      copied: [],
+      problems: [],
+    });
   });
   afterEach(() => {
     copyWorktreeFilesSpy.mockRestore();
@@ -1420,17 +1403,93 @@ describe('file copying', () => {
     expect(copyWorktreeFilesSpy).not.toHaveBeenCalled();
   });
 
-  test('does not fail worktree creation if file copying fails', async () => {
-    copyWorktreeFilesSpy.mockRejectedValue(new Error('Copy failed'));
+  test('a failed or refused copy is a warning on a usable environment', async () => {
+    copyWorktreeFilesSpy.mockResolvedValue({
+      copied: [],
+      problems: [
+        { entry: '.env', kind: 'copy_failed', code: 'EACCES' },
+        { entry: '../secret', kind: 'outside_root' },
+      ],
+    });
 
-    const env = await withConfig({ copyFiles: ['.env'] }).create(issueRequest);
+    const env = await withConfig({ copyFiles: ['.env', '../secret'] }).create(issueRequest);
 
-    expect(env.workingPath).toContain('issue-42');
+    expect(env.status).toBe('active');
+    expect(env.warnings).toEqual([
+      "`.env` from worktree.copyFiles was not copied into this run's worktree: the copy failed (EACCES).",
+      "worktree.copyFiles.1 was not copied into this run's worktree: it must be a relative path that stays inside the repository.",
+    ]);
   });
 });
 
-describe('infrastructure failures through the resolver', () => {
-  for (const path of ['canonicalization', 'config', 'ancestry']) {
+// Creation refuses `linkFiles` on Windows. Real links are tested in worktree-link.test.ts.
+describe.skipIf(process.platform === 'win32')('file linking', () => {
+  const notIgnored = { entry: '.cache', kind: 'not_ignored', linkRemains: false } as const;
+  let linkWorktreeFilesSpy: Mock<typeof worktreeLink.linkWorktreeFiles>;
+  beforeEach(() => {
+    linkWorktreeFilesSpy = spyOn(worktreeLink, 'linkWorktreeFiles').mockResolvedValue([]);
+  });
+  afterEach(() => {
+    linkWorktreeFilesSpy.mockRestore();
+  });
+
+  test('carries no warnings when every entry is linked', async () => {
+    const env = await withConfig({ linkFiles: ['.cache'] }).create(issueRequest);
+
+    expect(linkWorktreeFilesSpy).toHaveBeenCalledTimes(1);
+    expect(env).not.toHaveProperty('warnings');
+  });
+
+  test.each<[string, IsolationRequest]>([
+    ['a new branch', issueRequest],
+    [
+      'an existing branch',
+      {
+        ...issueRequest,
+        workflowType: 'task',
+        taskBranch: { kind: 'existing', branch: git.toBranchName('feature/live-pr') },
+      },
+    ],
+  ])(
+    'warns on %s about an entry git does not ignore, before the lock warning',
+    async (_, request) => {
+      linkWorktreeFilesSpy.mockResolvedValue([notIgnored]);
+      unlockWorktreeSpy.mockRejectedValue(new Error('fatal: unable to write lock file'));
+
+      const env = await withConfig({ linkFiles: ['.cache'] }).create(request);
+
+      expect(env.status).toBe('active');
+      expect(env.warnings).toEqual([
+        expect.stringMatching(
+          /^`\.cache` from worktree\.linkFiles was not linked .*git does not ignore it/
+        ),
+        expect.stringContaining('still locked'),
+      ]);
+    }
+  );
+
+  test('names an absolute entry by its configured position, never its value', async () => {
+    linkWorktreeFilesSpy.mockResolvedValue([{ entry: '/srv/cache', kind: 'outside_root' }]);
+
+    const env = await withConfig({ linkFiles: ['.cache', '.cache', '/srv/cache'] }).create(
+      issueRequest
+    );
+
+    expect(env.warnings).toEqual([expect.stringMatching(/^worktree\.linkFiles\.2 was not linked/)]);
+    expect(env.warnings?.join()).not.toContain('/srv');
+  });
+
+  test('says so when a link that should be gone could not be removed', async () => {
+    linkWorktreeFilesSpy.mockResolvedValue([{ ...notIgnored, linkRemains: true }]);
+
+    const env = await withConfig({ linkFiles: ['.cache'] }).create(issueRequest);
+
+    expect(env.warnings).toEqual([expect.stringContaining('is still linked')]);
+  });
+});
+
+describe('infrastructure failures during creation', () => {
+  for (const path of ['config', 'ancestry']) {
     test(`${path} preserves its infrastructure cause`, async () => {
       const cause =
         path === 'ancestry'
@@ -1447,10 +1506,6 @@ describe('infrastructure failures through the resolver', () => {
         if (path === 'config') throw cause;
         return { baseBranch: git.toBranchName('main') };
       });
-      if (path === 'canonicalization') {
-        getCanonicalRepoPathSpy.mockImplementation(realGit.getCanonicalRepoPath);
-        mockReadFile.mockRejectedValue(cause);
-      }
       if (path === 'ancestry') {
         syncWorkspaceSpy.mockImplementation(realGit.syncWorkspace);
         execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
@@ -1460,25 +1515,13 @@ describe('infrastructure failures through the resolver', () => {
           return { stdout: '', stderr: '' };
         });
       }
-      const resolver = new IsolationResolver({
-        store: failingStore('must not persist a failed creation'),
-        provider: failing,
-      });
-      const resolution = resolver.resolve({
-        existingEnvId: null,
-        codebase: { id: 'cb-123', defaultCwd: '/workspace/repo', name: 'owner/repo' },
-        hints: { workflowType: 'issue', workflowId: '42' },
-        platformType: 'web',
-      });
+      const error = await rejection(failing.create(issueRequest));
       if (path === 'ancestry') {
-        const error = await rejection(resolution);
         expect(error.cause).toMatchObject({ cause });
         expect(error.message).toContain('original git evidence');
       } else {
-        const result = await resolution;
-        expect(result.status).toBe('blocked');
-        if (result.status !== 'blocked') throw new Error('expected blocked result');
-        expect(result.userMessage).toContain('Permission denied');
+        expect(error.cause).toBe(cause);
+        expect(classifyIsolationError(error)).toContain('Permission denied');
       }
     });
   }
@@ -1488,7 +1531,6 @@ describe('reusing a checkout for a task with a start point', () => {
   const worktree = git.toWorktreePath('/worktrees/factory-x');
   const answer = (args: string[]): { stdout: string; stderr: string } => {
     if (args.includes('rev-parse')) return { stdout: `${'f'.repeat(40)}\n`, stderr: '' };
-    if (args.includes('merge-base')) return { stdout: `${'b'.repeat(40)}\n`, stderr: '' };
     return { stdout: '', stderr: '' };
   };
 
@@ -1505,6 +1547,7 @@ describe('reusing a checkout for a task with a start point', () => {
 
   test('refuses a start point outside the checkout history and names the shared base', async () => {
     const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    const base = spyOn(git, 'mergeBase').mockResolvedValue('b'.repeat(40));
     execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
       const failure = await rejection(
@@ -1522,22 +1565,17 @@ describe('reusing a checkout for a task with a start point', () => {
         '--end-of-options',
         'main^{commit}',
       ]);
+      expect(base).toHaveBeenCalledWith(worktree, 'HEAD', 'f'.repeat(40));
     } finally {
+      base.mockRestore();
       ancestor.mockRestore();
     }
   });
 
   test('refuses a start point that shares no history with the checkout', async () => {
     const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
-    execSpy.mockImplementation(async (_cmd, args) => {
-      if (args.includes('merge-base'))
-        throw new git.GitFailure(
-          'unclassified',
-          'no merge base',
-          Object.assign(new Error('no merge base'), { code: 1 })
-        );
-      return answer(args);
-    });
+    const base = spyOn(git, 'mergeBase').mockResolvedValue(null);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
       const failure = await rejection(
         refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'unrelated')
@@ -1545,6 +1583,7 @@ describe('reusing a checkout for a task with a start point', () => {
       expect(failure).toMatchObject({ kind: 'branch_exists' });
       expect(failure.message).toContain('shares no history with --from');
     } finally {
+      base.mockRestore();
       ancestor.mockRestore();
     }
   });

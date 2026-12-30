@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { userCredentialSchema } from './agent-provider';
+import type { EffortRung } from './effort';
 
 export const providerDiagnosticsSchema = z.object({
   checks: z.array(
@@ -16,8 +17,8 @@ export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
 
 /**
  * The Settings scope a model listing answers for: `install` is the install-wide connection
- * (the provider's native login and the server env), `user` is the requesting user's own
- * connected credentials.
+ * (the provider's native login and the server env), `user` is the host's resolved stored
+ * credentials (the name predates named credentials, which no longer belong to a user).
  */
 export const modelCatalogScopeSchema = z.enum(['install', 'user']);
 export type ModelCatalogScope = z.infer<typeof modelCatalogScopeSchema>;
@@ -59,3 +60,29 @@ export const providerModelCatalogSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('failed'), reason: z.string().min(1) }),
 ]);
 export type ProviderModelCatalog = z.infer<typeof providerModelCatalogSchema>;
+
+/** The model a listing names `modelId` by; none unless the listing answered with models. */
+export function findListedModel(
+  catalog: ProviderModelCatalog | undefined,
+  modelId: string
+): ProviderModel | undefined {
+  if (catalog?.state !== 'models') return undefined;
+  const id = modelId.trim();
+  return catalog.models.find(model => model.id === id);
+}
+
+/**
+ * The ladder rungs a listed model accepts: `ladder` narrowed to the model's reported
+ * `reasoningLevels`. A model not listed, or listed without levels (absent or empty), keeps
+ * the whole ladder: only a model that reports its levels can rule a rung out. A reported
+ * level off the ladder (a provider-native one such as Pi's `off`) is dropped, since tier
+ * and alias `effort` take only rungs.
+ */
+export function offeredEffortLevels(
+  ladder: readonly EffortRung[],
+  model: ProviderModel | undefined
+): readonly EffortRung[] {
+  const levels = model?.reasoningLevels;
+  if (levels === undefined || levels.length === 0) return ladder;
+  return ladder.filter(level => levels.includes(level));
+}

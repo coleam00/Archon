@@ -118,6 +118,16 @@ function scriptAuthoringIssue(issue: z.core.$ZodIssue): NodeIssue {
 }
 
 function validateLoopNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
+  // No provider starts the roles a loop declares: the loop's own call is built from
+  // `loopAiAuthoringSchema`, which has no `agents`. Refusing the node here is what keeps
+  // the same YAML from loading on one provider and warning on another.
+  if (data.agents !== undefined) {
+    addIssue(
+      ctx,
+      "is not supported on loop nodes: the loop's own provider call never starts the roles it declares, on any provider. Declare 'agents:' on an agent node instead.",
+      ['agents']
+    );
+  }
   validateLoopUntilField(data, ctx);
   validateLoopTimeout(data, ctx);
 }

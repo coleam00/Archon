@@ -3,8 +3,8 @@ import { parseArgs } from 'node:util';
 import { clearConfigCache } from '@archon/core/config/config-loader';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
-import { runAi, runPack, runTrigger } from '../routes/commands';
-import type { CliRouteContext } from '../routes/context';
+import { runAi, runPack, runTrigger, runValidate } from '../routes/commands';
+import { type CliRouteContext, unservedCommand } from '../routes/context';
 import {
   prepareWorkflowRoute,
   runWorkflowAttention,
@@ -12,13 +12,12 @@ import {
   runWorkflowResult,
   runWorkflowRuns,
   runWorkflowWait,
-  runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
 export type CliRoute = (ctx: CliRouteContext) => Promise<number>;
@@ -31,12 +30,7 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     const operations = operatorCliOperations;
-    const operation = operationOf(
-      operations.declarations,
-      route.command,
-      route.subcommand,
-      route.values
-    );
+    const operation = operationOf(operations.declarations, route.positionals, route.values);
     return operation === undefined
       ? await run(route)
       : await runOperation(route, operations, operation);
@@ -47,8 +41,10 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
 export const route = {
   trigger: runTrigger,
   pack: runPack,
+  validate: runValidate,
   ai: runAi,
-  run: workflowRoute(runWorkflowRun),
+  // `workflow run` is the runStart operation; dispatch always selects it.
+  run: workflowRoute(unservedCommand),
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
@@ -56,17 +52,22 @@ export const route = {
   attention: workflowRoute(runWorkflowAttention),
   // Dispatch selects the answer and withdraw operations from the table before the
   // subcommand runs.
-  answer: workflowRoute(runUnknownWorkflowSubcommand),
-  withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  answer: workflowRoute(unservedCommand),
+  withdraw: workflowRoute(unservedCommand),
   // `trigger retry` is an operation only; dispatch always selects it.
-  retry: workflowRoute(runUnknownWorkflowSubcommand),
+  retry: workflowRoute(unservedCommand),
   // `capacity list` and `capacity set` are operations only.
-  capacity: workflowRoute(runUnknownWorkflowSubcommand),
+  capacity: workflowRoute(unservedCommand),
   // `workflow config` is an operation only.
-  config: workflowRoute(runUnknownWorkflowSubcommand),
+  config: workflowRoute(unservedCommand),
   // `link record`, `link withdraw` and `landing record` are operations only.
-  link: workflowRoute(runUnknownWorkflowSubcommand),
-  landing: workflowRoute(runUnknownWorkflowSubcommand),
+  link: workflowRoute(unservedCommand),
+  landing: workflowRoute(unservedCommand),
+  // `hold set` and `hold withdraw` are operations only.
+  hold: workflowRoute(unservedCommand),
+  // `item end` and `isolation cleanup` are operations only.
+  item: workflowRoute(unservedCommand),
+  isolation: workflowRoute(unservedCommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 
@@ -96,9 +97,9 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
     cwd: directory,
     effectiveCwd: directory,
     json: values.json === true ? true : undefined,
-    detachedRunConfig: undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
+    caller: OPERATOR_CALLER,
   };
 }
 

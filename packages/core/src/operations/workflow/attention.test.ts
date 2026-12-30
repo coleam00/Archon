@@ -11,6 +11,7 @@ import {
   type WorkflowAttentionWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { validateStructuredOutput } from '@archon/workflows/structured-output';
+import { CallingRunUnknownError } from '../item-act';
 import {
   ResumeRefusedError,
   StalePauseAnswerError,
@@ -186,7 +187,23 @@ describe('answering an attention wait', () => {
     expect(await storedWait(id)).toMatchObject({
       answeredVia: 'cli',
       answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'declared',
     });
+  });
+
+  test('an answer by an operator a token named records that the token proved the name', async () => {
+    await setup();
+    const id = await paused('select');
+    const tokenActor = { kind: 'operator', declared: 'factory-agent', proof: 'token' } as const;
+    await operations.answerWorkflow(id, { choose: ['a'] }, tokenActor, cli);
+    expect(await storedWait(id)).toMatchObject({
+      answeredBy: { declared: 'factory-agent' },
+      answeredByProof: 'token',
+    });
+    const answered = (await store.listWorkflowEvents(id)).find(
+      event => event.event_type === 'wait_answered'
+    );
+    expect(answered?.data).toMatchObject({ byProof: 'token' });
   });
 
   test('an answer given from inside a run records that run and node, and only a run the store knows', async () => {
@@ -203,7 +220,7 @@ describe('answering an attention wait', () => {
       ({ kind: 'operator', fromRun: { runId, nodePath: 'triage.decide' } }) as const;
     await expect(
       operations.answerWorkflow(asked, { choose: ['a'] }, from('no-such-run'), cli)
-    ).rejects.toThrow('which this store does not know');
+    ).rejects.toThrow(CallingRunUnknownError);
     expect(await storedWait(asked)).not.toHaveProperty('answer');
     await operations.answerWorkflow(asked, { choose: ['a'] }, from(outside), cli);
     expect(await answered(asked)).toMatchObject({

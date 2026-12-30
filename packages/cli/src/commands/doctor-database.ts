@@ -5,6 +5,9 @@ export interface DatabaseDeps {
   pool: { query: (sql: string) => Promise<unknown> };
   getDatabaseType: () => string;
   getSchemaVersion: () => Promise<SchemaVersionInfo | null>;
+  getMissingTables: () => Promise<string[]>;
+  /** What those tables missing from the open store means, and what to do about it. */
+  describeMissingTables: (tables: readonly string[]) => string;
 }
 
 /**
@@ -51,10 +54,22 @@ export async function checkDatabase(
       doctorLog().warn({ err }, 'doctor.schema_version_read_failed');
     }
 
+    const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
+
+    // Like the vintage, a failed catalog read degrades the message, not the status;
+    // the note is fixed text so no error detail (or connection string) is echoed.
+    let missing: string[];
+    try {
+      missing = await deps.getMissingTables();
+    } catch (err) {
+      doctorLog().warn({ err }, 'doctor.missing_tables_read_failed');
+      return { label, status: 'pass', message: `${reachable}; table check could not run` };
+    }
+    if (missing.length === 0) return { label, status: 'pass', message: reachable };
     return {
       label,
-      status: 'pass',
-      message: `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`,
+      status: 'fail',
+      message: `${reachable}. ${deps.describeMissingTables(missing)}`,
     };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');
@@ -66,5 +81,15 @@ async function loadDatabaseDeps(): Promise<DatabaseDeps> {
   // Lazy import so doctor doesn't pull in the full @archon/core graph just to
   // print --help or run a different check.
   const { pool, getDatabaseType, getSchemaVersion } = await import('@archon/core');
-  return { pool, getDatabaseType, getSchemaVersion };
+  // From subpaths, not the barrel: every `mock.module('@archon/core')` factory must
+  // list each barrel export, and this reader has one caller.
+  const { getDatabase } = await import('@archon/core/db/connection');
+  const { findMissingTables, missingTablesMessage } = await import('@archon/core/db/schema-tables');
+  return {
+    pool,
+    getDatabaseType,
+    getSchemaVersion,
+    getMissingTables: () => findMissingTables(getDatabase()),
+    describeMissingTables: tables => missingTablesMessage(getDatabase().dialect, tables),
+  };
 }

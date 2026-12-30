@@ -4,7 +4,7 @@ import { operatorPause, readOperatorPauseRecord, type OperatorPauseRecord } from
 import { attentionAnswer, pauseAtAttention, types } from './fixtures';
 
 const request: OperatorPauseRecord = {
-  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null },
+  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, byProof: null, fromRun: null },
 };
 
 async function running(store: IWorkflowStore) {

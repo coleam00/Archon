@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
   GITHUB_APP_CREDENTIAL_KEYS,
 } from '@archon/paths/github-token-env';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
@@ -105,6 +108,61 @@ describe('a bun test process never reads the operator git config', () => {
   );
 });
 
+describe("a bun test process never inherits a node's git credential helper", () => {
+  it(
+    'git in a test process sees no inherited credential helper and keeps maintenance off',
+    async () => {
+      // The child gets a plain env, not bunTestEnv, so only the preload can clear it. What an
+      // Archon node's shell carries: a helper reset, then the run's helper, and the engine's
+      // git credential with the source's port. CI exports none of them, so only this test
+      // fails when the preload stops replacing them.
+      const child = Bun.spawn(
+        bunTestCommand([join(import.meta.dir, 'fixtures', 'git-credential-helper.fixture.ts')]),
+        {
+          cwd: join(repoRoot, 'packages', 'core'),
+          env: {
+            ...process.env,
+            GIT_CONFIG_PARAMETERS:
+              "'credential.https://github.com.helper=' 'credential.https://github.com.helper=!echo node-helper'",
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'credential.helper',
+            GIT_CONFIG_VALUE_0: '!echo count-helper',
+            [GIT_CREDENTIAL_ENV_KEY]: 'engine.node',
+            [GIT_CREDENTIAL_PORT_ENV]: '3090',
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      const report = stdout.split('\n').find(line => line.includes('credentialConfig'));
+      expect(report).toBeDefined();
+      const { credentialConfig, maintenanceAuto, engineGitCredential } = JSON.parse(
+        report ?? '{}'
+      ) as {
+        credentialConfig: string;
+        maintenanceAuto: string;
+        engineGitCredential: Record<string, string | null>;
+      };
+      // Both channels are git's `command` scope. The operator's own config files (and the
+      // config Apple's git builds in) may name helpers; those are not the node's.
+      expect(credentialConfig.split('\n').filter(line => line.startsWith('command\t'))).toEqual([]);
+      expect(maintenanceAuto).toBe('false');
+      // Set, engineGitEnv would probe the checkout's helper config before every engine git call.
+      expect(engineGitCredential).toEqual({
+        [GIT_CREDENTIAL_ENV_KEY]: '',
+        [GIT_CREDENTIAL_PORT_ENV]: '',
+      });
+    },
+    testTimeout(30_000)
+  );
+});
+
 describe('a bun test process never observes the operator webhook sources', () => {
   it(
     'starts with no sources file, whatever the shell exports',
@@ -182,6 +240,75 @@ describe('a bun test process never inherits the operator GitHub credentials', ()
       } finally {
         await removeTempTree(dir);
       }
+    },
+    testTimeout(30_000)
+  );
+});
+
+describe('a bun test process never inherits a parent Claude Code session', () => {
+  it(
+    'starts with the session markers blank and the auth keys kept',
+    async () => {
+      // Set here because this process's own preload already blanked the inherited ones. CI never
+      // sets them, so only this test fails there when the preload stops blanking them.
+      const child = Bun.spawn(
+        bunTestCommand([join(import.meta.dir, 'fixtures', 'claude-session-markers.fixture.ts')]),
+        {
+          cwd: join(repoRoot, 'packages', 'providers'),
+          env: bunTestEnv({
+            ...process.env,
+            CLAUDECODE: '1',
+            CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
+            CLAUDE_CODE_OAUTH_TOKEN: 'operator-token',
+          }),
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      const report = stdout.split('\n').find(line => line.includes('claudeSessionMarkers'));
+      expect(report).toBeDefined();
+      expect(JSON.parse(report ?? '{}')).toEqual({
+        claudeSessionMarkers: {
+          CLAUDECODE: '',
+          CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '',
+          CLAUDE_CODE_OAUTH_TOKEN: 'operator-token',
+        },
+      });
+    },
+    testTimeout(30_000)
+  );
+});
+
+describe('no process of a test run flushes a file handle', () => {
+  // On a closed handle the real sync() rejects with EBADF; the skipped one resolves.
+  it('skips the flush in the test process, also after mock.restore()', async () => {
+    mock.restore();
+    const handle = await open(import.meta.path, 'r');
+    await handle.close();
+    expect(await handle.sync()).toBeUndefined();
+  });
+
+  it(
+    'skips the flush in a Bun child',
+    () => {
+      const probe = `
+      const handle = await require('node:fs/promises').open(process.execPath, 'r');
+      await handle.close();
+      await handle.sync();
+      console.log('flush skipped');
+    `;
+      const child = Bun.spawnSync([process.execPath, '-e', probe]);
+      expect({ code: child.exitCode, stderr: child.stderr.toString() }).toEqual({
+        code: 0,
+        stderr: '',
+      });
+      expect(child.stdout.toString().trim()).toBe('flush skipped');
     },
     testTimeout(30_000)
   );

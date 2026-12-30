@@ -30,6 +30,7 @@ import {
 import { startCauseText, startOriginText } from './schemas/start-origin-text';
 import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
+import { launchCheckout, pathCheckout } from './checkout-keys';
 
 describe('prepared checkout guard declaration', () => {
   const launch = {
@@ -95,48 +96,49 @@ describe('prepared checkout guard declaration', () => {
       expect(prepared.run.metadata).toEqual(launch.run.metadata);
     }
   });
-  test('the shipped strict v2 envelope accepts and preserves the additive metadata key', () => {
-    // Historical reader fixture: changing this would stop proving rollback compatibility.
-    const shippedV2 = z
-      .object({
-        version: z.literal(2),
-        run: z
-          .object({
-            id: z.string().uuid(),
-            workflow_name: z.string().min(1),
-            codebase_id: z.string().min(1),
-            user_message: z.string(),
-            metadata: z.record(z.string(), jsonValueSchema),
-            working_path: z.string().min(1).optional(),
-            origin: z
+  // Historical reader fixture: changing this would stop proving rollback compatibility.
+  const shippedV2 = z
+    .object({
+      version: z.literal(2),
+      run: z
+        .object({
+          id: z.string().uuid(),
+          workflow_name: z.string().min(1),
+          codebase_id: z.string().min(1),
+          user_message: z.string(),
+          metadata: z.record(z.string(), jsonValueSchema),
+          working_path: z.string().min(1).optional(),
+          origin: z
+            .object({
+              conversationId: z.string().optional(),
+              parentConversationId: z.string().optional(),
+              userId: z.string().optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict(),
+      execution: z
+        .object({
+          cwd: z.string().min(1),
+          conversationId: z.string().min(1),
+          isolation: z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('in-place') }).strict(),
+            z
               .object({
-                conversationId: z.string().optional(),
-                parentConversationId: z.string().optional(),
-                userId: z.string().optional(),
+                kind: z.literal('worktree'),
+                branch: z.string().min(1).optional(),
+                fromBranch: z.string().min(1).optional(),
+                baseOverride: z.string().min(1).optional(),
               })
-              .strict()
-              .optional(),
-          })
-          .strict(),
-        execution: z
-          .object({
-            cwd: z.string().min(1),
-            conversationId: z.string().min(1),
-            isolation: z.discriminatedUnion('kind', [
-              z.object({ kind: z.literal('in-place') }).strict(),
-              z
-                .object({
-                  kind: z.literal('worktree'),
-                  branch: z.string().min(1).optional(),
-                  fromBranch: z.string().min(1).optional(),
-                  baseOverride: z.string().min(1).optional(),
-                })
-                .strict(),
-            ]),
-          })
-          .strict(),
-      })
-      .strict();
+              .strict(),
+          ]),
+        })
+        .strict(),
+    })
+    .strict();
+
+  test('the shipped strict v2 envelope accepts and preserves the additive metadata key', () => {
     const current = preparedWorkflowLaunchSchema.parse({
       ...launch,
       run: {
@@ -144,7 +146,23 @@ describe('prepared checkout guard declaration', () => {
         metadata: { ...launch.run.metadata, [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: false },
       },
     });
-    expect(shippedV2.parse(current)).toEqual(current);
+    expect(current).toEqual(shippedV2.parse(current));
+  });
+  test('a container lane is its own kind, which the shipped reader refuses rather than running it in place', () => {
+    const container = {
+      ...launch,
+      execution: { ...launch.execution, isolation: { kind: 'container' } },
+    };
+    const prepared = preparedWorkflowLaunchSchema.parse(container);
+    expect(prepared.execution.isolation).toEqual({ kind: 'container' });
+    expect(launchCheckout(prepared)).toBe(pathCheckout('/project'));
+    expect(shippedV2.safeParse(container).success).toBe(false);
+    expect(
+      preparedWorkflowLaunchSchema.safeParse({
+        ...container,
+        execution: { ...container.execution, isolation: { kind: 'container', branch: 'b' } },
+      }).success
+    ).toBe(false);
   });
 });
 
@@ -260,13 +278,13 @@ describe('item mapping', () => {
     const mapping = { field: 'number', prefix: 'issue-' };
     expect(mappedItemKey(mapping, 42)).toEqual({ ok: true, key: 'issue-42' });
     expect(mappedItemKey({ field: 'id' }, 'abc')).toEqual({ ok: true, key: 'abc' });
-    for (const [value, reason] of [
-      [undefined, "field 'number' is missing"],
-      ['', "field 'number' is empty"],
-      [true, "field 'number' is not text or a number"],
-      ['x'.repeat(200), "field 'number' makes an item key longer than 200 characters"],
+    for (const [value, problem, reason] of [
+      [undefined, 'missing', "field 'number' is missing"],
+      ['', 'unusable', "field 'number' is empty"],
+      [true, 'unusable', "field 'number' is not text or a number"],
+      ['x'.repeat(200), 'unusable', "field 'number' makes an item key longer than 200 characters"],
     ] as const)
-      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, reason });
+      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, problem, reason });
   });
 
   test("a run-ended or asks-settled file reads the item's answers; a linked one is refused", async () => {
@@ -298,6 +316,48 @@ describe('item mapping', () => {
     expect(linked.error?.issues.map(issue => issue.message)).toEqual([
       "A linked start is on a holder item, so it cannot read the item's answers; read them in the started stage",
     ]);
+  });
+
+  test('a clock names times, days and a zone, and stands with no other form or item', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const eight = { at: '08:00', days: 'weekdays', timeZone: 'Europe/Stockholm' };
+    const problems = (clock: unknown, beside: object = {}) =>
+      triggerConfigSchema
+        .safeParse({
+          version: 1,
+          sourceInstanceId: 'source',
+          binding: {
+            bindingId: 'b',
+            bindingRevision: null,
+            hostId: 'h',
+            runAsUserId: 'u',
+            resource: 'r',
+            overlap: 'queue',
+            launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+          },
+          clock,
+          ...beside,
+        })
+        .error?.issues.map(({ path }) => path.join('.')) ?? [];
+    for (const clock of [
+      eight,
+      { ...eight, at: ['07:00', '13:30'], days: ['monday', 'friday'], input: 'scheduled_for' },
+      { ...eight, days: { monthDay: 28 } },
+      { ...eight, days: { monthDay: 'last' }, timeZone: 'UTC' },
+    ])
+      expect(problems(clock)).toEqual([]);
+    for (const at of ['8:00', '24:00', '08:60', [], ['08:00', '08:00'], 8])
+      expect(problems({ ...eight, at })).toEqual(['clock.at']);
+    for (const days of ['mondays', [], ['monday', 'monday'], { monthDay: 29 }, { month_day: 1 }])
+      expect(problems({ ...eight, days })[0]).toStartWith('clock.days');
+    for (const timeZone of ['+01:00', 'Europe/Nowhere', ''])
+      expect(problems({ ...eight, timeZone })).toEqual(['clock.timeZone']);
+    expect(problems({ ...eight, limit: 1 })).toEqual(['clock']);
+    expect(problems(eight, { schedule: { intervalSeconds: 60, runAtLoad: false } })).toEqual([
+      'schedule',
+    ]);
+    expect(problems(eight, { on: { runFailed: { workflowName: 'w' } } })).toEqual(['on']);
+    expect(problems(eight, { item: { field: 'number' } })).toEqual(['item']);
   });
 
   test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
@@ -390,6 +450,37 @@ describe('item mapping', () => {
     expect(timer.error?.issues.map(issue => issue.message)).toEqual([
       'A timer binding maps no item: a tick is about no item',
     ]);
+    // `order` needs `item`, so the file it is on is fire-only too.
+    const order = { kind: 'issue', item: { field: 'subject.number' } };
+    expect(triggerConfigSchema.safeParse({ ...fireOnly, order }).success).toBe(true);
+    const { item: _item, ...unmapped } = fireOnly;
+    for (const start of [
+      { ...fireOnly, schedule: { intervalSeconds: 60, runAtLoad: false } },
+      { ...unmapped, schedule: { intervalSeconds: 60, runAtLoad: false } },
+      { ...unmapped, on: { runEnded: { workflowName: 'w', outcome: 'done' } } },
+    ])
+      expect(triggerConfigSchema.safeParse({ ...start, order }).success).toBe(false);
+  });
+
+  test('an order fills the inputs a fire by hand gives, all as text', async () => {
+    const { orderEntrySchema, orderInputs } = await import('./schemas/order-entry');
+    const order = orderEntrySchema.parse({
+      kind: 'pr',
+      item: { field: 'subject.number', prefix: 'change-' },
+      inputs: { link: { event: 'subject.url' }, number: { event: 'subject.number' } },
+      accepts: ['note'],
+    });
+    const binding = { order, item: { field: 'ref' } };
+    const subject = { kind: 'pr' as const, number: 12, url: 'https://git.example.com/a/b/pull/12' };
+    expect(orderInputs(binding, subject, { note: 'n' })).toEqual({
+      ok: true,
+      inputs: { note: 'n', ref: 'change-12', link: subject.url, number: '12' },
+    });
+    // What the subject fills is not the operator's to give.
+    expect(orderInputs(binding, subject, { ref: 'mine', note: 'n' })).toEqual({
+      ok: false,
+      undeclared: ['ref'],
+    });
   });
 });
 
@@ -500,6 +591,10 @@ describe('why a binding started a run, in words', () => {
       [
         { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
         'binding b · trigger cron-nightly',
+      ],
+      [
+        { kind: 'timer', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · by its timer',
       ],
       // A trigger named like its binding (pack-generated files) is not repeated.
       [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],

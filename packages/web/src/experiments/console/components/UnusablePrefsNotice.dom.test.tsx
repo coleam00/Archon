@@ -22,7 +22,17 @@ const reads: Record<string, () => unknown> = {
   '/api/config': () => ({ config: { assistant: 'claude', assistants: {} }, database: 'sqlite' }),
   '/api/providers': () => ({ providers: [{ id: 'claude', displayName: 'Claude' }] }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
+  '/api/auth/providers': () => ({
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createRecordingGitFixture } from '@archon/git/test-utils';
+import type * as CodebaseDb from '../db/codebases';
 
 const mockLogger = {
   fatal: mock(() => undefined),
@@ -30,7 +31,6 @@ mock.module('@archon/paths', () => ({
   ...realPaths,
   createLogger: mock(() => mockLogger),
   expandTilde: (path: string) => path,
-  getCommandFolderSearchPaths: () => [],
   getProjectSourcePath: (owner: string, repo: string) => join(workspaceRoot, owner, repo, 'source'),
   ensureProjectStructure: async (owner: string, repo: string) => {
     const projectRoot = join(workspaceRoot, owner, repo);
@@ -50,38 +50,30 @@ mock.module('@archon/paths', () => ({
   slugifyFolderName: (name: string) => name,
 }));
 
-const mockCreateCodebase = mock(
-  async (input: {
-    name: string;
-    repository_url?: string;
-    default_cwd: string;
-    default_branch?: string | null;
-    ai_assistant_type: string;
-  }) => ({
+const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, options) => {
+  await options?.place?.();
+  return {
     id: 'codebase-id',
-    ...input,
+    name: input.name,
     repository_url: input.repository_url ?? null,
+    default_cwd: input.default_cwd,
+    storage_key: null,
     default_branch: input.default_branch ?? null,
+    ai_assistant_type: input.ai_assistant_type ?? null,
+    kind: 'repo',
     commands: {},
     created_at: new Date(),
     updated_at: new Date(),
-  })
-);
+  };
+});
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: async (path: string, remove: (detached: string) => Promise<void>) =>
-    remove(path),
-  getCodebaseCommands: mock(async () => ({})),
-  updateCodebaseCommands: mock(async () => undefined),
+  withRegistrationLock: async (work: (registered: readonly []) => Promise<unknown>) => work([]),
   findCodebaseByRepoUrl: mock(async () => null),
   findCodebaseByDefaultCwd: mock(async () => null),
   listCodebaseClaims: mock(async () => []),
   updateCodebase: mock(async () => undefined),
-}));
-
-mock.module('../utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
 }));
 
 const { cloneRepository } = await import('./sql-registration');

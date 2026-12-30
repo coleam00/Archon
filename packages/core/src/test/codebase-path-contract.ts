@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { toBranchName } from '@archon/git';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { setPlatformPolicies } from '../platforms/registry';
 import type { IDatabase } from '../db/adapters/types';
 
@@ -26,9 +26,6 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     repository_url: 'https://example.test/repo',
     default_branch: 'main',
   });
-  await codebases.updateCodebaseCommands(project.id, {
-    probe: { path: 'probe.md', description: 'Probe' },
-  });
   const env = await environments.create({
     codebase_id: project.id,
     workflow_type: 'task',
@@ -44,25 +41,29 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     env.id,
   ]);
   await expect(codebases.updateCodebase(project, { default_cwd: './repo' })).rejects.toThrow(
-    '/register-project ' + quoteCommandArg(project.name) + ' <absolute-path>'
+    moveProjectRemedy(project.name)
   );
   expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(absolutePath);
-  await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
-    'projects/repo',
-    project.id,
-  ]);
+  await db.query(
+    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+    ['projects/repo', project.id]
+  );
   for (const read of [
     () => codebases.getCodebase(project.id),
-    () => codebases.findCodebaseByRepoUrl('https://example.test/repo'),
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
-    () => codebases.listCodebases(),
-    () => environments.findStaleEnvironments(7),
-    () => environments.findActiveByBranchName('path-contract'),
-    () => environments.listAllActiveWithCodebase(),
+    () => environments.findActiveByBranchName(project.id, 'path-contract'),
   ]) {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
   }
+  // A read over every project returns the row as stored; whoever uses the checkout checks it.
+  expect(await environments.listAllActiveWithCodebase()).toMatchObject([
+    { id: env.id, codebase_name: project.name, codebase_default_cwd: 'projects/repo' },
+  ]);
+  expect((await environments.findStaleEnvironments(7)).map(row => row.id)).toEqual([env.id]);
   expect(await codebases.findCodebaseByPathPrefix(absolutePath)).toBeNull();
+  expect(await codebases.listCodebaseClaims()).toMatchObject([
+    { id: project.id, default_cwd: 'projects/repo' },
+  ]);
   expect(await codebases.listCodebaseRegistrations()).toEqual([
     {
       id: project.id,
@@ -76,7 +77,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     [project.id]
   );
   expect(stored.rows[0]?.default_cwd).toBe('projects/repo');
-  await codebases.updateCodebase(project, { default_cwd: absolutePath });
+  await codebases.moveCodebase(project.id, absolutePath);
   expect(await codebases.getCodebase(project.id)).toMatchObject({
     id: project.id,
     name: project.name,
@@ -85,14 +86,19 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     repository_url: project.repository_url,
     default_branch: project.default_branch,
   });
-  expect(await codebases.getCodebaseCommands(project.id)).toEqual({
-    probe: { path: 'probe.md', description: 'Probe' },
-  });
-  expect((await environments.findStaleEnvironments(7))[0]?.codebase_name).toBe(project.name);
-  expect((await environments.findActiveByBranchName('path-contract'))?.metadata).toEqual(
-    env.metadata
-  );
+  expect((await environments.findStaleEnvironments(7)).map(row => row.id)).toEqual([env.id]);
+  expect(
+    (await environments.findActiveByBranchName(project.id, 'path-contract'))?.metadata
+  ).toEqual(env.metadata);
   expect((await environments.listAllActiveWithCodebase())[0]?.codebase_default_cwd).toBe(
     absolutePath
   );
+  // One row per checkout: a second registration at the same default_cwd, under a free name,
+  // is refused under the store's lock (a racing registration then returns the first row).
+  await expect(
+    codebases.createCodebase({ name: 'second', default_cwd: absolutePath, kind: 'folder' })
+  ).rejects.toThrow(
+    `The checkout ${absolutePath} is already registered as project "${project.name}".`
+  );
+  expect((await codebases.listCodebaseClaims()).map(row => row.id)).toEqual([project.id]);
 }

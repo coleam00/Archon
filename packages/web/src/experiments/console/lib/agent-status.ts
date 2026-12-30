@@ -8,9 +8,11 @@
 import type {
   AgentCredentialStatus,
   AgentCredentials,
+  CredentialDefault,
   CredentialStatus,
-  ProviderKeyConnection,
   ProviderModel,
+  StoredCredential,
+  StoredCredentialList,
 } from '../skills';
 
 export type AgentReadinessState = 'ready' | 'not-checked' | 'dynamic';
@@ -30,16 +32,47 @@ function usableCredentialDetail(c: AgentCredentialStatus): string {
 }
 
 /**
- * Status text for a row whose stored connection this agent does not consume (a Claude
- * subscription on Pi's Anthropic row). One credential is stored per vendor, so connecting a
- * key on that row would replace the other agent's connection; the row instead points at the
- * env channel, which the agent reads alongside the stored connection. Null when the
- * connection is consumed or absent.
+ * Status text for a row whose install default this agent cannot spend (a Claude
+ * subscription on Pi's Anthropic row). The default is per vendor, so changing it here would
+ * change it for the agent that spends it; the row instead points at the env channel, which
+ * the agent reads alongside the stored credential. Null when the default is consumed or absent.
  */
 export function unconsumedConnectionNote(c: AgentCredentialStatus): string | null {
   if (c.connected === null || c.connectionConsumed) return null;
-  const stored = c.connected === 'oauth' ? 'subscription' : 'key';
-  return `${stored} used by another agent · to use ${c.displayName} here, set its API key in the install or codebase env`;
+  const stored = c.connected === 'oauth' ? 'a subscription' : 'a key';
+  return `install default is ${stored} this agent cannot use · to use ${c.displayName} here, set its API key in the install or codebase env`;
+}
+
+/** One vendor's stored credentials and the defaults that name them. */
+export interface VendorCredentials {
+  credentials: StoredCredential[];
+  /** The install default (projectKey null), or null when none is set. */
+  installDefault: CredentialDefault | null;
+  projectDefaults: CredentialDefault[];
+  /**
+   * Why runs with no project default refuse for this vendor, or null when they do not:
+   * the install default names a removed credential, or credentials are stored and none is
+   * the install default (Archon never guesses which one to spend).
+   */
+  refusal: string | null;
+}
+
+export function vendorCredentials(list: StoredCredentialList, vendor: string): VendorCredentials {
+  const credentials = list.credentials.filter(c => c.vendor === vendor);
+  const defaults = list.defaults.filter(d => d.vendor === vendor);
+  const installDefault = defaults.find(d => d.projectKey === null) ?? null;
+  let refusal: string | null = null;
+  if (installDefault?.missing === true) {
+    refusal = `install default '${installDefault.name}' was removed: runs refuse until it is set again`;
+  } else if (installDefault === null && credentials.length > 0) {
+    refusal = 'no install default: runs without a project default refuse';
+  }
+  return {
+    credentials,
+    installDefault,
+    projectDefaults: defaults.filter(d => d.projectKey !== null),
+    refusal,
+  };
 }
 
 /**
@@ -123,17 +156,21 @@ export interface PiCredentialGroups {
 }
 
 /**
- * Split a large static catalog (Pi) into the three display groups. Ambient
- * credentials are status-only per #1956 even when they also accept a key.
+ * Split a large static catalog (Pi) into the three display groups. A backend with a stored
+ * credential is active even without a default, so its refusal shows. Ambient credentials
+ * are status-only per #1956 even when they also accept a key.
  */
-export function splitPiCredentials(agent: AgentCredentials): PiCredentialGroups {
+export function splitPiCredentials(
+  agent: AgentCredentials,
+  storedVendors: ReadonlySet<string>
+): PiCredentialGroups {
   const active: AgentCredentialStatus[] = [];
   const addable: AgentCredentialStatus[] = [];
   const ambient: AgentCredentialStatus[] = [];
   for (const c of agent.credentials) {
     if (c.kinds.includes('ambient')) {
       ambient.push(c);
-    } else if (c.connected !== null || c.installEnv) {
+    } else if (c.connected !== null || c.installEnv || storedVendors.has(c.vendor)) {
       active.push(c);
     } else if (c.kinds.includes('api_key')) {
       addable.push(c);
@@ -170,12 +207,4 @@ export function modelCountByBackend(
     if (backend !== null) counts.set(backend, (counts.get(backend) ?? 0) + 1);
   }
   return counts;
-}
-
-/** The user's stored label for a connected vendor, or null. */
-export function connectionLabel(
-  connections: ProviderKeyConnection[],
-  vendor: string
-): string | null {
-  return connections.find(c => c.provider === vendor)?.label ?? null;
 }

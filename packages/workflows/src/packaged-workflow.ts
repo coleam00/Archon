@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowSource } from './schemas';
+import type { AuthoredNode, WorkflowDefinition, WorkflowSource } from './schemas';
 import {
   isAgentNode,
   isComposeFanOutNode,
@@ -198,7 +198,7 @@ export function qualifyPackReferences(
     }
     return targets?.[0];
   };
-  const visit = (nodes: WorkflowDefinition['nodes']): void => {
+  const visit = (nodes: readonly AuthoredNode[]): void => {
     for (const node of nodes) {
       if (isIncludeDirective(node) || isComposeFanOutNode(node)) {
         node.include = resolve(node.include) ?? node.include;

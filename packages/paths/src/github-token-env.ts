@@ -18,7 +18,7 @@ export function ghTokenKeysForHost(
 /**
  * Set to `1` on an env that carries a run's resolved GitHub identity before the run has a
  * `WORKFLOW_ID`: the Archon CLI the engine spawns with it (the start-time forge check, a
- * `trigger execute` child), and the git the engine runs as the run's user (`remoteReadEnv`).
+ * `trigger execute` child), and the git the engine runs as the run's user (`remoteReadIdentity`).
  * `carriesRunGitHubIdentity` reads it.
  */
 export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';
@@ -40,6 +40,13 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
  * its workflow host) starts one, and an App-mode run without one fails before it starts.
  */
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';
+
+/**
+ * The environment key the git credential helper and the `gh` shim read: the `<holder>.<secret>`
+ * credential they present to the source on {@link GIT_CREDENTIAL_PORT_ENV}, formatted by
+ * `formatGitCredential` in `@archon/workflows/run-git-credential-binding`.
+ */
+export const GIT_CREDENTIAL_ENV_KEY = 'ARCHON_GIT_CREDENTIAL';
 
 /**
  * The env keys that name the install's GitHub App identity. One install serves one

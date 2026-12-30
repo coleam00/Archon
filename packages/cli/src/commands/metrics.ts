@@ -1,8 +1,7 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  attentionQueueSource,
-  resolveAttentionProject,
-} from '@archon/core/operations/attention-queue';
+import type { CliReaders } from '../utils/command-host';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
+import { unknownProjectMessage } from '@archon/core/services/project-reference';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { reportItemMetrics } from '@archon/workflows/item-metrics';
 import type { ItemMetricFigures, ItemMetricsReport } from '@archon/workflows/schemas/item-metric';
@@ -31,6 +30,7 @@ import type {
   MetricsReport,
 } from '@archon/workflows/schemas/metric';
 import { writeStderr, writeStdout } from '../utils/stdout';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export interface MetricsCommandOptions {
   since?: string;
@@ -42,35 +42,36 @@ export interface MetricsCommandOptions {
   byModel?: string;
   /** Split each metric by the value its records carry for this dimension key. */
   byDimension?: string;
-  /** A codebase id, name or project key, resolved as `workflow attention --project` does. */
+  /** A project id, project name or project key, resolved as `workflow attention --project` does. */
   project?: string;
   json?: boolean;
 }
 
-// Scripts branch on these, never on message text.
-const EXIT = { ok: 0, usage: 1, unknownSplit: 2, refused: 4 } as const;
-
-type MetricsHost = Pick<WorkflowHost, 'deps' | 'records'>;
+type MetricsHost = Pick<CliReaders, 'deps' | 'records'>;
 
 class MetricsUsageError extends Error {}
 
 interface MetricsProject {
   key: string;
+  name: string;
   codebaseId: string;
   /** The codebase's checkout, whose config and `.archon/workflows` packs declare item metrics. */
   cwd: string;
 }
 
 async function resolveProject(host: MetricsHost, spec: string): Promise<MetricsProject> {
-  const project = await resolveAttentionProject(host.records.codebases, spec);
-  const codebase =
-    project.codebaseId === null
-      ? null
-      : await host.records.codebases.getCodebase(project.codebaseId);
-  if (codebase === null) {
-    throw new MetricsUsageError(`Project '${spec}' is not a registered codebase.`);
-  }
-  return { key: project.key, codebaseId: codebase.id, cwd: codebase.default_cwd };
+  const resolved = await resolveTargetProject(host.records.codebases, spec);
+  if (!resolved.ok) throw new MetricsUsageError(resolved.refusal.message);
+  const { project } = resolved;
+  const codebase = await host.records.codebases.getCodebase(project.codebaseId);
+  // Removed between the two reads: the project names nothing now.
+  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec, { byKey: true }));
+  return {
+    key: project.key,
+    name: project.name,
+    codebaseId: codebase.id,
+    cwd: codebase.default_cwd,
+  };
 }
 
 function latestText(latest: MetricInstrumentReport['latest']): string {
@@ -237,9 +238,15 @@ function itemFiguresText(figures: ItemMetricFigures): string {
   return `${value} hours mean (n ${String(figures.n)}, ${String(figures.missing)} missing a time)`;
 }
 
-function itemMetricsText(report: ItemMetricsReport): string {
+/** `report.project` is the project's key, which a rename keeps; text shows `projectName`. */
+interface ProjectItemMetrics {
+  report: ItemMetricsReport;
+  projectName: string;
+}
+
+function itemMetricsText({ report, projectName }: ProjectItemMetrics): string {
   const lines = [
-    `Item metrics for ${report.project} over ${String(report.items)} items with a run from ${report.window.since} to ${report.window.until}:`,
+    `Item metrics for ${projectName} over ${String(report.items)} items with a run from ${report.window.since} to ${report.window.until}:`,
   ];
   if (report.degraded_items.length > 0)
     lines.push(
@@ -282,7 +289,7 @@ export async function metricsCommand(
     /** Where packs declare item metrics; the project's checkout and config when absent. */
     sourceRoots?: LiveWorkflowSourceRoots;
   } = {}
-): Promise<number> {
+): Promise<CommandExit<'metrics'>> {
   const stdout = io.stdout ?? writeStdout;
   const stderr = io.stderr ?? writeStderr;
   let queried: { report: MetricsReport; project: MetricsProject | null };
@@ -292,8 +299,8 @@ export async function metricsCommand(
     if (!(error instanceof MetricsQueryError || error instanceof MetricsUsageError)) throw error;
     await stderr(`Error: ${error.message}\n`);
     return error instanceof MetricsByModelNodeError || error instanceof MetricsDimensionKeyError
-      ? EXIT.unknownSplit
-      : EXIT.usage;
+      ? COMMAND_EXITS.metrics.unknownSplit.code
+      : 1;
   }
   const { report, project } = queried;
   // Item metrics are per project and have no subject or split, so those filters leave them out.
@@ -311,21 +318,21 @@ export async function metricsCommand(
 
 async function writeReport(
   report: MetricsReport,
-  itemMetrics: ItemMetricsReport | null,
+  items: ProjectItemMetrics | null,
   json: boolean,
   stdout: typeof writeStdout,
   stderr: typeof writeStderr
-): Promise<number> {
+): Promise<CommandExit<'metrics'>> {
   // Same document form as writeJsonLine, through the injectable stdout.
   await stdout(
     json
-      ? `${JSON.stringify({ ...report, item_metrics: itemMetrics }, null, 2)}\n`
-      : `${reportText(report)}${itemMetrics === null ? '' : itemMetricsText(itemMetrics)}`
+      ? `${JSON.stringify({ ...report, item_metrics: items?.report ?? null }, null, 2)}\n`
+      : `${reportText(report)}${items === null ? '' : itemMetricsText(items)}`
   );
   for (const refusal of report.refused) await stderr(`${refusalLine(refusal)}\n`);
-  for (const failure of itemMetrics?.errors ?? [])
+  for (const failure of items?.report.errors ?? [])
     await stderr(`error: item metrics of ${failure.pack} (${failure.source}): ${failure.error}\n`);
-  return report.refused.length > 0 ? EXIT.refused : EXIT.ok;
+  return report.refused.length > 0 ? COMMAND_EXITS.metrics.refused.code : 0;
 }
 
 async function queryReport(
@@ -355,18 +362,19 @@ async function projectItemMetrics(
   window: MetricsReport['window'],
   io: { sourceRoots?: LiveWorkflowSourceRoots },
   stderr: typeof writeStderr
-): Promise<ItemMetricsReport | null> {
+): Promise<ProjectItemMetrics | null> {
   const roots =
     io.sourceRoots ??
     liveSourceRoots(project.cwd, workflowSourceConfigFrom(await host.deps.loadConfig(project.cwd)));
   try {
-    return await reportItemMetrics(
+    const report = await reportItemMetrics(
       attentionQueueSource(host.deps.store, host.records.isolation),
       roots,
       project.key,
       window,
       name === undefined ? {} : { name }
     );
+    return { report, projectName: project.name };
   } catch (error) {
     if (!(error instanceof FileStoreUnsupportedError)) throw error;
     await stderr(`note: item metrics left out: ${error.message}\n`);

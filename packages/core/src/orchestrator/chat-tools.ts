@@ -9,6 +9,7 @@ import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import type { Codebase } from '../types';
 import { resolveProjectReference } from '../services/project-reference';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import { toError } from '../utils/error';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -18,18 +19,15 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export interface ProjectRegistration {
-  projectName: string;
-  projectPath: string;
-  folder?: boolean;
-}
-
 /** A workflow launch the chat agent asked for, resolved and awaiting dispatch after the turn. */
 export interface ChatLaunch {
   entry: WorkflowWithSource;
   codebase: Codebase;
   prompt: string;
-  /** Declared inputs resolved at the tool boundary, empty when none; the dispatch gate validates them again. */
+  /**
+   * Inputs as the agent gave them, checked at the tool boundary, empty when none. The dispatch
+   * checks them again with `prompt`, so the input the prompt fills is not among them.
+   */
   inputs: Record<string, string>;
 }
 
@@ -60,8 +58,8 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
 
 export interface InvokeWorkflowContext {
   workflows: readonly WorkflowWithSource[];
-  /** Read at call time, so a project `register_project` created earlier in the turn resolves. */
-  listCodebases: () => Promise<readonly Codebase[]>;
+  /** Read at call time, so a project `projectAdd` registered earlier in the turn resolves. */
+  listCodebaseClaims: () => Promise<readonly Codebase[]>;
   /**
    * Queue the launch for dispatch after the turn ends. Returns `null` when accepted, or
    * the launch already queued this turn, which is kept and named in the refusal.
@@ -88,11 +86,12 @@ function parseInputsArgument(raw: unknown): Record<string, string> | undefined |
 /**
  * Parse the agent's `inputs` argument and validate it with the dispatch gate's own resolver,
  * so the tool and the gate cannot disagree. Returns the refusal to hand back to the agent, or
- * the resolved map.
+ * the map as given: the dispatch fills in the input that `prompt` is the message for.
  */
 function resolveLaunchInputs(
   entry: WorkflowWithSource,
-  raw: unknown
+  raw: unknown,
+  prompt: string
 ): { refusal: string } | { inputs: Record<string, string> } {
   const supplied = parseInputsArgument(raw);
   if (supplied === null) {
@@ -103,7 +102,8 @@ function resolveLaunchInputs(
   }
   const workflow = entry.workflow;
   try {
-    return { inputs: resolveTopLevelInputs(workflow, supplied) ?? {} };
+    resolveTopLevelInputs(workflow, supplied, prompt);
+    return { inputs: supplied ?? {} };
   } catch (e: unknown) {
     if (e instanceof WorkflowMissingInputsError) {
       const missing = e.missing
@@ -158,7 +158,7 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
           const names = ctx.workflows.map(w => w.workflow.name).join(', ');
           return `No workflow named "${workflowName}". Available: ${names || '(none)'}`;
         }
-        const codebases = await ctx.listCodebases();
+        const codebases = await ctx.listCodebaseClaims();
         const reference = resolveProjectReference(codebases, projectName);
         if (reference.kind === 'not_found') {
           const names = codebases.map(c => c.name).join(', ');
@@ -169,8 +169,10 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
           return `"${projectName}" names more than one registered project: ${candidates}. Call invoke_workflow again with the project id. Nothing was launched.`;
         }
         const codebase = reference.project;
+        const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+        if (problem) return `${problem.message} Nothing was launched.`;
 
-        const resolved = resolveLaunchInputs(entry, input.inputs);
+        const resolved = resolveLaunchInputs(entry, input.inputs, prompt);
         if ('refusal' in resolved) return resolved.refusal;
         const { inputs } = resolved;
 
@@ -191,51 +193,6 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
       } catch (e: unknown) {
         const err = toError(e);
         getLog().error({ err }, 'chat_tools.invoke_workflow_failed');
-        throw err;
-      }
-    },
-  };
-}
-
-export const REGISTER_PROJECT_SCHEMA = defineNativeToolInputSchema({
-  properties: {
-    name: { kind: 'string', description: 'Project name to register.' },
-    path: { kind: 'string', description: 'Absolute path of the local directory.' },
-    folder: {
-      kind: 'boolean',
-      description:
-        'true only when the user explicitly wants a folder project that runs in place without Archon managing git.',
-    },
-  },
-  required: ['name', 'path'],
-});
-
-/**
- * The `register_project` native tool. Registers inside the call, unlike `invoke_workflow`:
- * registration is quick and the agent may need the result to continue (clone, register,
- * then answer).
- */
-export function buildRegisterProjectTool(ctx: {
-  registerProject: (registration: ProjectRegistration) => Promise<string>;
-}): NativeTool {
-  return {
-    name: 'register_project',
-    description: 'Register an existing local directory as an Archon project.',
-    inputSchema: REGISTER_PROJECT_SCHEMA,
-    handler: async (input): Promise<string> => {
-      const projectName = typeof input.name === 'string' ? input.name.trim() : '';
-      const projectPath = typeof input.path === 'string' ? input.path.trim() : '';
-      if (projectName === '') return 'register_project: name is required.';
-      if (projectPath === '') return 'register_project: path is required.';
-      try {
-        return await ctx.registerProject({
-          projectName,
-          projectPath,
-          ...(input.folder === true ? { folder: true } : {}),
-        });
-      } catch (e: unknown) {
-        const err = toError(e);
-        getLog().error({ err, projectName }, 'chat_tools.register_project_failed');
         throw err;
       }
     },

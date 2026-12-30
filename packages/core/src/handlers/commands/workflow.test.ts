@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
@@ -16,6 +15,7 @@ import {
   stubWorkflowCodebase,
   baseConversation,
   resetCommandHandlerMocks,
+  replyText,
 } from './test-harness';
 
 describe('CommandHandler', () => {
@@ -120,11 +120,7 @@ describe('CommandHandler', () => {
 
         await handleCommand(conversationWithCodebase, '/workflow list', operator);
 
-        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
-          expect.any(String),
-          expect.any(Function),
-          providerRegistry
-        );
+        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(expect.any(String), expect.any(Function));
       });
 
       // #2213 — chat is the surface most non-CLI authors use; a silently
@@ -147,8 +143,8 @@ describe('CommandHandler', () => {
         expect(result.message).toContain("unknown key 'interactive' will be ignored");
         // Rendered under `gated`, not under `clean` — the author must be able to
         // tell which workflow is affected without cross-referencing.
-        const gatedIdx = result.message.indexOf('`gated`');
-        const warningIdx = result.message.indexOf("unknown key 'interactive'");
+        const gatedIdx = replyText(result).indexOf('`gated`');
+        const warningIdx = replyText(result).indexOf("unknown key 'interactive'");
         expect(gatedIdx).toBeGreaterThan(-1);
         expect(warningIdx).toBeGreaterThan(gatedIdx);
       });
@@ -281,7 +277,6 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
         expect(startRequest(result.workflow).definition.name).toBe('gated');
         expect(startRequest(result.workflow).parseWarnings).toEqual([
           "Node 'plan': unknown key 'interactive' will be ignored.",
@@ -304,7 +299,6 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
         expect(startRequest(result.workflow).parseWarnings).toBeUndefined();
       });
 
@@ -414,7 +408,7 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('/workflow list');
       });
 
-      test('should return success with workflow info when workflow is found', async () => {
+      test('hands the workflow off without a message of its own when it is found', async () => {
         spyDiscoverWorkflows.mockResolvedValueOnce({
           workflows: [
             makeTestWorkflowWithSource({ name: 'test-workflow', description: 'A test workflow' }),
@@ -428,9 +422,8 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('Starting workflow: `test-workflow`');
-        expect(result.workflow).toBeDefined();
+        // A hand-off says nothing itself: the table's answer is the conversation's first word.
+        expect(result.message).toBeUndefined();
         expect(startRequest(result.workflow).definition.name).toBe('test-workflow');
         expect(startRequest(result.workflow).args).toBe('');
       });
@@ -449,7 +442,6 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
         expect(result.workflow).toBeDefined();
         expect(startRequest(result.workflow).definition.name).toBe('fix-issue');
         expect(startRequest(result.workflow).args).toBe('#42 add dark mode');
@@ -469,7 +461,6 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
         expect(startRequest(result.workflow).force).toBe(true);
         expect(startRequest(result.workflow).args).toBe('do it');
       });
@@ -488,13 +479,12 @@ describe('CommandHandler', () => {
           operator
         );
 
-        expect(result.success).toBe(true);
         expect(startRequest(result.workflow).force).toBeUndefined();
         expect(startRequest(result.workflow).args).toBe('do it');
       });
 
-      // The run route's entry: the message is the run's $ARGUMENTS byte for byte, and
-      // only the caller's `force` argument sets force (#4159).
+      // The message is the run's $ARGUMENTS byte for byte, and only the caller's `force`
+      // argument sets force (#4159).
       test.each([
         'Explain what git push --force does',
         'Fix the "login bug"\n\nsteps:\n  1. a',
@@ -542,8 +532,7 @@ describe('CommandHandler', () => {
 
         expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
           '/workspace/canonical',
-          expect.any(Function),
-          providerRegistry
+          expect.any(Function)
         );
         expect(startRequest(result.workflow).definition.worktree?.enabled).toBe(false);
       });
@@ -596,7 +585,7 @@ describe('CommandHandler', () => {
         const usage = await handleCommand(conversationWithCodebase, '/workflow', operator);
         expect(usage.success).toBe(false);
 
-        const advertised = [...usage.message.matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
+        const advertised = [...replyText(usage).matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
         const dispatched = WORKFLOW_SUBCOMMANDS.flatMap(s => [s.name, ...(s.aliases ?? [])]);
         expect(advertised.sort()).toEqual([...dispatched].sort());
 

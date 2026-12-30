@@ -1,9 +1,8 @@
-/** Removing a worktree Archon created, then its local and remote branches. */
+/** Removing a worktree Archon created, then its local branch. */
 import {
   errno,
   execSpy,
   getCanonicalRepoPathSpy,
-  inspectRemoteBranchSpy,
   mockAccess,
   mockLstat,
   mockReadFile,
@@ -12,6 +11,7 @@ import {
   readWorktreeRegistrationSpy,
   REPO,
   resetWorktreeMocks,
+  unlockWorktreeSpy,
 } from './worktree-test-fixture';
 import { describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import * as git from '@archon/git';
@@ -102,20 +102,18 @@ describe('ownership and removal', () => {
     expect(result).toEqual({
       worktreeRemoved: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       directoryClean: true,
       warnings: [],
     });
   });
 
-  test('force removal deletes the local and remote branch too', async () => {
+  test('force removal deletes the local branch too', async () => {
     getCanonicalRepoPathSpy.mockResolvedValue(REPO);
 
     const result = await provider.destroy(WORKTREE, {
       ...ownedDestroyOptions,
       force: true,
       branchName: BRANCH,
-      deleteRemoteBranch: true,
     });
 
     expect(execSpy).toHaveBeenCalledWith(
@@ -128,15 +126,9 @@ describe('ownership and removal', () => {
       ['-C', '/workspace/repo', 'branch', '-D', 'feature-branch'],
       expect.any(Object)
     );
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      ['-C', '/workspace/repo', 'push', 'origin', '--delete', 'feature-branch'],
-      expect.any(Object)
-    );
     expect(result).toEqual({
       worktreeRemoved: true,
       branchDeleted: true,
-      remoteBranchDeleted: true,
       directoryClean: true,
       warnings: [],
     });
@@ -153,7 +145,6 @@ describe('ownership and removal', () => {
       ...ownedDestroyOptions,
       branchName,
       canonicalRepoPath: git.toRepoPath(worktreePath),
-      deleteRemoteBranch: true,
     });
 
     expect(execSpy).toHaveBeenCalledWith(
@@ -166,13 +157,7 @@ describe('ownership and removal', () => {
       ['-C', '/metadata/repository', 'branch', '-D', branchName],
       expect.any(Object)
     );
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      ['-C', '/metadata/repository', 'push', 'origin', '--delete', branchName],
-      expect.any(Object)
-    );
     expect(result.branchDeleted).toBe(true);
-    expect(result.remoteBranchDeleted).toBe(true);
   });
 
   test('refuses an unregistered checkout without issuing removal or branch deletion', async () => {
@@ -231,13 +216,99 @@ describe('ownership and removal', () => {
   );
 });
 
-describe('guarded release', () => {
-  const release = () =>
-    provider.destroy(WORKTREE, {
-      ...ownedDestroyOptions,
-      guardedRemoval: { creationId: 'test-creation', beforeRemove: async () => {} },
-    });
+const release = () =>
+  provider.destroy(WORKTREE, {
+    ...ownedDestroyOptions,
+    guardedRemoval: { creationId: 'test-creation', beforeRemove: async () => {} },
+  });
 
+describe('a removal that Git fails', () => {
+  /** Git fails the removal with `code`; what is at the path stays until `rm` deletes it. */
+  const failRemoval = (code: number): Error => {
+    const failure = Object.assign(new Error('failed to delete'), { code });
+    failGit('remove', failure);
+    mockAccess.mockImplementation(async () => {
+      if (mockRm.mock.calls.length > 0) throw errno('ENOENT');
+    });
+    return failure;
+  };
+  const destroy = () => provider.destroy(WORKTREE, { ...ownedDestroyOptions, branchName: BRANCH });
+
+  test('is finished when Git stopped partway and unregistered the worktree', async () => {
+    failRemoval(255);
+
+    expect(await destroy()).toEqual({
+      worktreeRemoved: true,
+      branchDeleted: true,
+      directoryClean: true,
+      warnings: [],
+    });
+    expect(mockRm).toHaveBeenCalledWith(WORKTREE, { recursive: true, force: true });
+  });
+
+  test('deletes nothing while Git still registers the worktree', async () => {
+    const failure = failRemoval(255);
+    readWorktreeRegistrationSpy.mockResolvedValue({ lockReason: null });
+
+    await expect(destroy()).rejects.toBe(failure);
+    expect(mockRm).not.toHaveBeenCalled();
+    expect(ranGit('branch')).toBe(false);
+  });
+
+  test('deletes nothing when the registration cannot be read', async () => {
+    failRemoval(255);
+    readWorktreeRegistrationSpy.mockRejectedValue(new Error('list failed'));
+
+    await expect(destroy()).rejects.toThrow('Could not check whether Git still tracks');
+    expect(mockRm).not.toHaveBeenCalled();
+    expect(ranGit('branch')).toBe(false);
+  });
+
+  // Someone else unregistered the worktree after our proof: what is there now is not proven ours.
+  test('deletes nothing when Git refused, even with the worktree unregistered', async () => {
+    failRemoval(128);
+
+    await expect(destroy()).rejects.toThrow('failed to delete');
+    expect(mockRm).not.toHaveBeenCalled();
+    expect(ranGit('branch')).toBe(false);
+  });
+
+  test('reports a rest it could not delete and keeps the branch', async () => {
+    failRemoval(255);
+    mockAccess.mockResolvedValue(undefined);
+    mockRm.mockRejectedValue(errno('EPERM'));
+
+    const result = await destroy();
+
+    expect(result).toMatchObject({
+      worktreeRemoved: true,
+      branchDeleted: null,
+      directoryClean: false,
+      warnings: [expect.stringContaining(`delete ${WORKTREE} by hand`)],
+    });
+    expect(ranGit('branch')).toBe(false);
+    expect(removeSafeDirectorySpy).not.toHaveBeenCalled();
+  });
+
+  test('is finished under the release lock too', async () => {
+    failRemoval(255);
+    readWorktreeRegistrationSpy.mockReset().mockResolvedValue(null);
+
+    expect(await release()).toMatchObject({ directoryClean: true, warnings: [] });
+    expect(mockRm).toHaveBeenCalledTimes(1);
+    expect(unlockWorktreeSpy).not.toHaveBeenCalled();
+  });
+
+  test('drops the release lock while Git still registers the worktree', async () => {
+    const failure = failRemoval(255);
+
+    await expect(release()).rejects.toBe(failure);
+    expect(mockRm).not.toHaveBeenCalled();
+    expect(unlockWorktreeSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('guarded release', () => {
   test('drops the safe.directory entry once the checkout is gone', async () => {
     const result = await release();
 
@@ -275,13 +346,12 @@ describe('a checkout that is already gone', () => {
     expect(result.warnings).toHaveLength(1);
   });
 
-  test('still deletes the local and remote branch through canonicalRepoPath', async () => {
+  test('still deletes the local branch through canonicalRepoPath', async () => {
     alreadyRemoved();
 
     const result = await provider.destroy(WORKTREE, {
       ...ownedDestroyOptions,
       branchName: BRANCH,
-      deleteRemoteBranch: true,
     });
 
     expect(ranGit('remove')).toBe(false);
@@ -290,14 +360,8 @@ describe('a checkout that is already gone', () => {
       ['-C', '/workspace/repo', 'branch', '-D', 'feature-branch'],
       expect.any(Object)
     );
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      ['-C', '/workspace/repo', 'push', 'origin', '--delete', 'feature-branch'],
-      expect.any(Object)
-    );
     expect(result.worktreeRemoved).toBe(true); // Already gone counts as removed
     expect(result.branchDeleted).toBe(true);
-    expect(result.remoteBranchDeleted).toBe(true);
   });
 });
 
@@ -306,8 +370,8 @@ describe('branch cleanup', () => {
     getCanonicalRepoPathSpy.mockResolvedValue(REPO);
   });
 
-  const destroyBranch = (deleteRemoteBranch = false) =>
-    provider.destroy(WORKTREE, { ...ownedDestroyOptions, branchName: BRANCH, deleteRemoteBranch });
+  const destroyBranch = () =>
+    provider.destroy(WORKTREE, { ...ownedDestroyOptions, branchName: BRANCH });
 
   test('a local branch that is already gone counts as deleted', async () => {
     // Git's wording is ignored; the branch's absence afterwards decides.
@@ -320,70 +384,19 @@ describe('branch cleanup', () => {
     expect(result.warnings).toHaveLength(0);
   });
 
-  test('a remote branch that is already gone counts as deleted', async () => {
-    failGit('push', new Error('error: remote ref does not exist'));
+  test('failed local deletion cannot hide a surviving ref behind not-found prose', async () => {
+    failGit(
+      '-D',
+      Object.assign(new Error('branch not found; remote ref does not exist'), {
+        stderr: "couldn't find remote ref; did not match any branch",
+      }),
+      args => (args.includes('rev-parse') ? 'abc123\n' : '')
+    );
 
-    const result = await destroyBranch(true);
-
-    expect(result.remoteBranchDeleted).toBe(true);
-    expect(result.warnings).toHaveLength(0);
-  });
-
-  for (const remote of [false, true]) {
-    test(`failed ${remote ? 'remote' : 'local'} deletion cannot hide a surviving ref behind not-found prose`, async () => {
-      inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: true });
-      failGit(
-        remote ? 'push' : '-D',
-        Object.assign(new Error('branch not found; remote ref does not exist'), {
-          stderr: "couldn't find remote ref; did not match any branch",
-        }),
-        args => (args.includes('rev-parse') ? 'abc123\n' : '')
-      );
-
-      const result = await destroyBranch(remote);
-
-      expect(remote ? result.remoteBranchDeleted : result.branchDeleted).toBe(false);
-      expect(result.warnings).toHaveLength(1);
-      expect(result.warnings[0]).toContain('feature-branch');
-    });
-  }
-
-  // An inspection that cannot run is not proof the remote branch is gone.
-  test('a remote deletion that cannot be verified is reported as failed', async () => {
-    inspectRemoteBranchSpy.mockResolvedValue({
-      status: 'unavailable',
-      evidence: 'git ls-remote origin timed out after 10s',
-    });
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args.includes('push')) throw new Error('fatal: Could not read from remote repository');
-      return { stdout: '', stderr: '' };
-    });
-
-    const result = await destroyBranch(true);
-
-    expect(result.remoteBranchDeleted).toBe(false);
-    expect(result.warnings).toHaveLength(1);
-  });
-
-  test('does not attempt remote branch deletion when deleteRemoteBranch is not set', async () => {
     const result = await destroyBranch();
 
-    expect(ranGit('push')).toBe(false);
-    expect(result.remoteBranchDeleted).toBeNull(); // Not requested
-  });
-
-  test('deletes the remote branch on the configured remote', async () => {
-    await provider.destroy('worktree-path', {
-      ...ownedDestroyOptions,
-      branchName: git.toBranchName('archon/issue-42'),
-      deleteRemoteBranch: true,
-      remote: 'upstream',
-    });
-
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      ['-C', '/workspace/repo', 'push', 'upstream', '--delete', 'archon/issue-42'],
-      expect.any(Object)
-    );
+    expect(result.branchDeleted).toBe(false);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('feature-branch');
   });
 });

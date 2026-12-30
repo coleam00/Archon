@@ -3,7 +3,7 @@ import * as sessionSpendReader from './session-spend-reader';
 import { overStreams } from '../test/plugin';
 import { createProvider, descriptor } from './index';
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -55,6 +55,10 @@ mock.module('@anthropic-ai/claude-agent-sdk', () => ({
   archiveSession: unmocked('archiveSession'),
   unarchiveSession: unmocked('unarchiveSession'),
   matchDeniedModels: unmocked('matchDeniedModels'),
+  copySubagentsForFork: unmocked('copySubagentsForFork'),
+  copyTranscriptForFork: unmocked('copyTranscriptForFork'),
+  loadRemoteControlHost: unmocked('loadRemoteControlHost'),
+  readUsageStats: unmocked('readUsageStats'),
 }));
 
 import {
@@ -63,6 +67,7 @@ import {
   providerCredentialKeySchema,
   type ProviderStopReason,
 } from '@archon/provider-contract';
+import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import { ProviderStartupRefusalError } from '@archon/provider-contract/plugin';
 import { ClaudeProvider, shouldPassNoEnvFile } from './provider';
@@ -70,6 +75,11 @@ import * as claudeModule from './provider';
 import * as binaryResolver from './binary-resolver';
 import * as pluginsModule from './plugins';
 import { ClassifiedProviderError } from '../shared/failure';
+import {
+  CLAUDE_CODE_MIN_VERSION,
+  judgeClaudeCodeVersion,
+  type ClaudeCodeVersionVerdict,
+} from './version-floor';
 
 type SendQueryArgs = Parameters<ClaudeProvider['sendQuery']>;
 type RequestOptions = NonNullable<SendQueryArgs[3]>;
@@ -2333,7 +2343,7 @@ describe('subprocess environment and binary', () => {
       // install key alongside the user's subscription token (the CLI would prefer
       // the API key and rebill).
       [
-        'per-user subscription via requestOptions.env suppresses the mirror',
+        'a delivered subscription via requestOptions.env suppresses the mirror',
         { CLAUDE_API_KEY: 'sk-install-fallback' },
         {
           CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-user',
@@ -2396,6 +2406,89 @@ describe('subprocess environment and binary', () => {
       spy.mockRestore();
     }
   });
+});
+
+describe('Claude Code version floor', () => {
+  const savedBinPath = process.env.CLAUDE_BIN_PATH;
+  beforeEach(() => {
+    delete process.env.CLAUDE_BIN_PATH;
+  });
+  afterEach(() => {
+    if (savedBinPath !== undefined) process.env.CLAUDE_BIN_PATH = savedBinPath;
+  });
+
+  /** A stub Claude Code printing `output` for `--version`, at a fresh path (verdicts are kept per path). */
+  function stubClaude(output: string): string {
+    const dir = tempRoots(mkdtempSync(join(tmpdir(), 'archon-claude-version-')));
+    const binary = join(dir, 'claude');
+    writeFileSync(binary, `#!/bin/sh\necho "${output}"\n`);
+    chmodSync(binary, 0o755);
+    return binary;
+  }
+
+  /** A request pinning `binary` as the configured Claude Code. */
+  const pinned = (binary: string) => ({ assistantConfig: { claudeBinaryPath: binary } });
+
+  async function doctorRow(binary: string) {
+    const { checks } = await client.diagnose({
+      ...pinned(binary),
+      signal: new AbortController().signal,
+    });
+    expect(checks).toHaveLength(1);
+    return checks[0];
+  }
+
+  test.each<[string, ClaudeCodeVersionVerdict['kind']]>([
+    ['2.1.326', 'below'],
+    ['2.1.327', 'ok'],
+    ['2.1.354', 'ok'],
+    ['2.10.0', 'ok'],
+    ['1.99.999', 'below'],
+  ])('%s is %s', (version, kind) => {
+    expect(judgeClaudeCodeVersion(`${version} (Claude Code)`).kind).toBe(kind);
+  });
+
+  test.skipIf(process.platform === 'win32')(
+    'below the floor, doctor fails and a node start is refused with the same text',
+    async () => {
+      const binary = stubClaude('2.1.320 (Claude Code)');
+
+      const row = await doctorRow(binary);
+      expect(row?.status).toBe('fail');
+      const failure = await failureOf(
+        client.sendQuery('test', '/workspace', undefined, pinned(binary))
+      );
+
+      expect(mockQuery).not.toHaveBeenCalled();
+      expect(failure.class).toBe('misconfigured');
+      expect(row?.message).toEndWith(`: ${failure.evidence}`);
+      for (const part of ['2.1.320', CLAUDE_CODE_MIN_VERSION, '`claude update`']) {
+        expect(failure.evidence).toContain(part);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'at or above the floor, doctor names the version and the node starts',
+    async () => {
+      const binary = stubClaude('2.1.354 (Claude Code)');
+
+      const row = await doctorRow(binary);
+      expect(row?.status).toBe('ok');
+      expect(row?.message).toContain('Claude Code 2.1.354');
+      expect((await optionsFor(pinned(binary))).pathToClaudeCodeExecutable).toBe(binary);
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'an unreadable version warns in doctor and does not refuse the node',
+    async () => {
+      const binary = stubClaude('garbage');
+
+      expect((await doctorRow(binary))?.status).toBe('warn');
+      await optionsFor(pinned(binary));
+    }
+  );
 });
 
 describe('withFirstMessageTimeout', () => {
@@ -3689,7 +3782,8 @@ describe('provider contract', () => {
       };
       const direct = await createProvider().diagnose(request);
       expect(await overStreams(createProvider, descriptor).diagnose!(request)).toEqual(direct);
-      expect(direct.checks[0].status).toBe('ok');
+      // Bun spawns and prints its own version, which the row judges as any other.
+      expect(direct.checks[0].message).toStartWith(`${process.execPath} (via config): `);
       expect(resolver).toHaveBeenCalledWith(process.execPath);
     } finally {
       resolver.mockRestore();
@@ -3857,6 +3951,24 @@ describe('buildRequestSubprocessEnv credential input log', () => {
     }
   });
 
+  // The masker cannot import this list: `@archon/paths` depends on no other package.
+  test('the masker knows every credential key the contract names', () => {
+    const unknown = keys.filter(
+      key => collectCredentialValues({ [key]: 'credential-value' }).length === 0
+    );
+    // These hold a file descriptor's number or switch a backend on, never a secret.
+    expect(unknown).toEqual([
+      'CLAUDE_CODE_API_KEY_HELPER_FD',
+      'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+      'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+      'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+      'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_USE_FOUNDRY',
+      'CLAUDE_CODE_USE_MANTLE',
+      'CLAUDE_CODE_USE_VERTEX',
+    ]);
+  });
+
   const credentialInputLogs = (): unknown[] =>
     mockLogger.info.mock.calls
       .filter(call => call[1] === 'claude.credential_input')
@@ -3880,7 +3992,7 @@ describe('buildRequestSubprocessEnv credential input log', () => {
     userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
   };
 
-  test('a delivered per-user credential is logged as delivered, even when an install key competes', () => {
+  test('a delivered stored credential is logged as delivered, even when an install key competes', () => {
     process.env.ANTHROPIC_API_KEY = 'install-secret-token';
     claudeModule.buildRequestSubprocessEnv(delivered);
     expect(credentialInputLogs()).toEqual([

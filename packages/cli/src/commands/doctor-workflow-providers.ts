@@ -82,6 +82,8 @@ interface WorkflowChecks {
   scriptRuntimes: CheckResult | CheckResult[];
   allowEmptyProviderInventory: boolean;
   selection: ProviderSelectionResult;
+  /** The config and AI profile runs resolve with; absent when they did not resolve. */
+  ai?: { config: MergedConfig; aiProfile: ResolvedAiProfile };
 }
 
 const providers = (status: CheckResult['status'], message: string): CheckResult => ({
@@ -114,7 +116,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   }
   let discovered: Discovered;
   try {
-    discovered = await discoverWorkflowsWithConfig(cwd, async () => config, providerRegistry);
+    discovered = await discoverWorkflowsWithConfig(cwd, async () => config);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -171,18 +173,20 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       // Named, not quoted: one tier nothing sets fails every workflow that uses it.
       ...(selection.failures.length > 0
         ? [
-            `workflows did not resolve (${selection.failures.map(failure => failure.workflowName).join(', ')}); run \`archon validate workflows\``,
+            `workflows did not resolve (${selection.failures.map(failure => failure.workflowName).join(', ')}); run \`archon validate workflows --all\``,
           ]
         : []),
     ],
   };
   const prefsCheck = checkUserAiPrefs(config, workflows, aiProfile, problems);
-  const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false) =>
-    withProviders(
+  const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false): WorkflowChecks => ({
+    ...withProviders(
       prefsCheck && (prefsCheck.status === 'fail' || check.status !== 'fail') ? prefsCheck : check,
       selected,
       allowEmptyProviderInventory
-    );
+    ),
+    ai: { config, aiProfile },
+  });
   if (config.assistant !== undefined)
     return withPrefs(providers('skip', 'default provider configured'));
   const check = checkProviderSelection(selection);

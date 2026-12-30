@@ -32,6 +32,7 @@ test('open work reuses reads per run and item only within one listing', async ()
     at: new Date().toISOString(),
     via: 'cli',
     by: { declared: 'operator' },
+    byProof: 'declared',
     fromRun: null,
   };
   const store = {
@@ -77,6 +78,7 @@ test("open work hides a child on its root item's end, not the item it records it
     at: new Date().toISOString(),
     via: 'cli',
     by: { declared: 'operator' },
+    byProof: 'declared',
     fromRun: null,
   };
   const endedItems = new Set(['root-item']);

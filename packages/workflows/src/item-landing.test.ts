@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import type { ItemLinkRead } from './schemas/item-link';
 import type { ItemLanding, ItemLandingDegraded } from './schemas/item-landing';
 import type { WorkflowItem } from './schemas/workflow-run';
@@ -26,6 +27,7 @@ function store(
   links: ItemLinkRead[]
 ): Parameters<typeof resolveItemLanding>[0] {
   return {
+    getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
     getItemLanding: async (id): Promise<ItemLanding | ItemLandingDegraded | null> => {
       const branch = branches[id.slice('id-'.length)];
       if (branch === undefined) return null;
@@ -80,6 +82,8 @@ describe('resolveItemLanding', () => {
     const links = [partOf('m', 'a'), partOf('m', 'b')];
     const resolving = resolveItemLanding(store({ a: 'feat/a', b: 'feat/b' }, links), item('m'));
     await expect(resolving).rejects.toThrow(ItemLandingUnresolvedError);
+    // Its type is what lets attention show its message.
+    await expect(resolving).rejects.toThrow(RunPreflightRefusedError);
     await expect(resolving).rejects.toThrow(/'a'.*'feat\/a'.*'b'.*'feat\/b'/);
     // The same branch from both is no disagreement.
     expect(

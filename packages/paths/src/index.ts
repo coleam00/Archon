@@ -34,6 +34,9 @@ export {
   getProjectWorktreesPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
+  ensureProjectStorage,
+  storageKeyToRecord,
+  getManagedSourcePath,
   getProjectStoragePaths,
   getStoragePathsForRoot,
   slugifyFolderName,
@@ -45,7 +48,11 @@ export {
   projectKeyForStorageRoot,
   projectKeyForCodebase,
 } from './project-paths';
-export type { ProjectStorageKey, ProjectStoragePaths } from './project-paths';
+export type {
+  ProjectStorageIdentity,
+  ProjectStorageKey,
+  ProjectStoragePaths,
+} from './project-paths';
 // Run and artifact paths
 export {
   getScopeArtifactsPath,
@@ -75,12 +82,6 @@ export {
 } from './markdown-discovery';
 
 // Detached workflow install identity
-export {
-  DETACHED_INSTALL_CONTEXT_KEYS,
-  captureDetachedInstallContext,
-  restoreDetachedInstallContext,
-} from './detached-install-context';
-export type { DetachedInstallContext, DetachedInstallContextKey } from './detached-install-context';
 
 // Env loader
 export { loadArchonEnv, isVerboseBoot, getPluginsPath, getArchonEnvNames } from './env-loader';
@@ -96,7 +97,7 @@ export {
 } from './logger';
 export type { Logger } from './logger';
 
-// Build-time constants (rewritten by scripts/build-binaries.sh)
+// Build-time constants (substituted at compile time by scripts/compile-archon.ts)
 export {
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,

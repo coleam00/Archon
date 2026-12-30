@@ -5,14 +5,23 @@
  */
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
+import { labelAttentionItemInputSchema } from './attention-operations';
+import { useCredentialInputSchema } from './credential-operations';
+import { surfaceUnsupportedRefusals, surfaceUnsupportedRefusalSchema } from './model-surfaces';
 import { echoRefusals } from './operation.test-fixture';
 import {
+  inputInvalid,
   inputInvalidRefusalSchema,
   invokeOperation,
   operationOver,
+  operationRefusals,
+  parseOperationInput,
   refusalSet,
+  roleAdmits,
   type OperationPermission,
 } from './operation';
+import { operatorOperations } from './operator-operations';
+import { setBaseBranchInputSchema } from './project-operations';
 import { UserLookupFailedError, type RunActor } from './run-authorization';
 
 const operation = operationOver<object>();
@@ -26,6 +35,8 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     action: name,
     name,
     permission,
+    readOnly: false,
+    deletes: null,
     cli: {
       command: ['test', 'echo'],
       input: {
@@ -188,8 +199,7 @@ test('a declaration states who may use it, and the codes run returns fit that', 
   const withoutNotPermitted = refusalSet({
     name: 'Bare',
     schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
-    kinds: { input_invalid: 'invalid' },
-    described: { invalid: 'The input does not fit' },
+    byCode: {},
   });
   const adminBare = operation(
     declaration('admin_bare', 'admin'),
@@ -214,9 +224,10 @@ test('an admin entry checks its caller before it reads the input, and run never 
     },
   });
   const deps = {
-    roleOf: async (userId: string) => {
+    userOf: async (userId: string) => {
       roles.push(userId);
-      return userId === 'admin' ? ('admin' as const) : ('member' as const);
+      const role = userId === 'admin' ? ('admin' as const) : ('member' as const);
+      return { role, display_name: null, email: null };
     },
   };
   const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>
@@ -238,4 +249,260 @@ test('an admin entry checks its caller before it reads the input, and run never 
   // The operator is let through with no role read.
   expect(roles).toEqual(['member', 'admin']);
   expect(ran).toEqual(['v', 'v']);
+});
+
+test('an entry that answers with a secret is refused on a model surface before its input is read', async () => {
+  const ran: string[] = [];
+  const result = z.object({ value: z.string() });
+  const run = async (_deps: object, { value }: { value: string }) => {
+    ran.push(value);
+    return { ok: true as const, result: { value } };
+  };
+  const secretRefusals = refusalSet({
+    name: 'Secret',
+    schema: z.discriminatedUnion('code', [
+      surfaceUnsupportedRefusalSchema,
+      inputInvalidRefusalSchema,
+    ]),
+    byCode: surfaceUnsupportedRefusals,
+  });
+  const secret = operation(
+    { ...declaration('secret'), answersWithSecret: true },
+    { input, result, refusals: { set: secretRefusals, codes: [] }, run }
+  );
+  const leaky = operation(
+    { ...declaration('leaky'), answersWithSecret: true },
+    // @ts-expect-error an entry that answers with a secret needs surface_unsupported in its set.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  expect(leaky.name).toBe('leaky');
+
+  // An input the schema would refuse is refused for the surface: nothing was parsed.
+  for (const via of ['chat_tool', 'mcp'] as const)
+    expect(await invokeOperation(secret, {}, { stray: 1 }, { kind: 'operator' }, via)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'surface_unsupported',
+        message:
+          "secret answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: `archon test echo`).",
+      },
+    });
+  expect(ran).toEqual([]);
+
+  for (const via of ['cli', 'http'] as const)
+    expect(await invokeOperation(secret, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
+      ok: true,
+      result: { value: via },
+    });
+  expect(ran).toEqual(['cli', 'http']);
+});
+
+test('a refusal set declares a kind and a meaning for every code', () => {
+  const schema = z.discriminatedUnion('code', [
+    z.object({ code: z.literal('echo_refused'), message: z.string() }),
+    inputInvalidRefusalSchema,
+  ]);
+  // @ts-expect-error a code with no entry does not compile.
+  const undeclared = refusalSet({ name: 'Undeclared', schema, byCode: {} });
+  const unexplained = refusalSet({
+    name: 'Unexplained',
+    schema,
+    // @ts-expect-error an entry with no meaning does not compile.
+    byCode: { echo_refused: { kind: 'conflict' } },
+  });
+  expect([undeclared.name, unexplained.name]).toEqual(['Undeclared', 'Unexplained']);
+});
+
+test('an operation lists each refusal it can return once, with its meaning', () => {
+  const { echo_refused, input_invalid, not_permitted } = echoRefusals.byCode;
+  const echo = { code: 'echo_refused', ...echo_refused };
+  const invalid = { code: 'input_invalid', ...input_invalid };
+  const codes = ['echo_refused'];
+  expect(
+    operationRefusals({ permission: 'anyone', refusals: { set: echoRefusals, codes } })
+  ).toEqual([echo, invalid]);
+  // The table refuses an admin entry's caller; `run` lists `input_invalid` when it refuses one too.
+  expect(
+    operationRefusals({
+      permission: 'admin',
+      refusals: { set: echoRefusals, codes: [...codes, 'input_invalid'] },
+    })
+  ).toEqual([echo, invalid, { code: 'not_permitted', ...not_permitted }]);
+
+  // A surface that offers the operation never gets `surface_unsupported`.
+  const { operatorTokenCreate } = operatorOperations;
+  expect(operatorTokenCreate.refusals.set.byCode).toHaveProperty('surface_unsupported');
+  expect(operationRefusals(operatorTokenCreate).map(({ code }) => code)).toEqual([
+    'input_invalid',
+    'not_permitted',
+  ]);
+});
+
+test('a refusal for missing input names each missing field once, and keeps every other issue', () => {
+  const schema = z.strictObject({
+    project: z.string(),
+    item: z.string(),
+    change: z.union([z.string(), z.number()]),
+    limit: z.number().optional(),
+    yes: z.literal(true, { error: 'pass yes: true to confirm' }),
+  });
+  const refusalFor = (raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) throw new Error('the input parsed');
+    return inputInvalid(parsed.error, raw);
+  };
+
+  expect(refusalFor({ yes: true })).toEqual({
+    code: 'input_invalid',
+    message: 'missing required input: project, item, change',
+  });
+  // A wrong type is not a missing field, and a literal keeps its own message even when absent.
+  expect(refusalFor({ project: 'p', item: 'i', change: 'c', limit: 'ten' })).toEqual({
+    code: 'input_invalid',
+    message:
+      'limit: Invalid input: expected number, received string; yes: pass yes: true to confirm',
+  });
+  expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
+    'missing required input: item; project: Invalid input: expected string, received number'
+  );
+});
+
+test('a refused choice still names a misspelt key or a malformed value', () => {
+  const scope = z.union(
+    [
+      z.strictObject({ project: z.string(), reason: z.string().optional() }),
+      z.strictObject({ install: z.literal(true), reason: z.string().optional() }),
+    ],
+    { error: 'Name project or install' }
+  );
+  const refused = (raw: unknown) => {
+    const parsed = parseOperationInput({ input: scope }, raw);
+    if (parsed.ok) throw new Error('the input parsed');
+    return parsed.refusal.message;
+  };
+
+  // One variant is meant: its own issues say what is wrong.
+  expect(refused({ project: 'p', typo: 1 })).toBe('input: Unrecognized key: "typo"');
+  expect(refused({ install: true, reason: 5 })).toBe(
+    'reason: Invalid input: expected string, received number'
+  );
+  // None or both are: the choice, after what is wrong whichever is meant.
+  expect(refused({})).toBe('input: Name project or install');
+  expect(refused({ project: 'p', install: true })).toBe('input: Name project or install');
+  expect(refused({ typo: 1, other: 2 })).toBe(
+    'input: Unrecognized keys: "typo", "other"; input: Name project or install'
+  );
+  expect(refused({ project: 'p', install: true, typo: 1 })).toBe(
+    'input: Unrecognized key: "typo"; input: Name project or install'
+  );
+  expect(refused({ reason: 5 })).toBe(
+    'reason: Invalid input: expected string, received number; input: Name project or install'
+  );
+});
+
+test('a refused choice names a key left out of every form of it, and states only an open choice', () => {
+  const refused = (input: z.ZodType, raw: unknown) => {
+    const parsed = parseOperationInput({ input }, raw);
+    if (parsed.ok) throw new Error('the input parsed');
+    return parsed.refusal.message;
+  };
+  const set = { class: 'ci' };
+  const unset = ['urgency'];
+
+  // The keys given settle the choice.
+  for (const [input, raw, message] of [
+    [setBaseBranchInputSchema, { baseBranch: 'main' }, 'missing required input: project'],
+    [setBaseBranchInputSchema, { clearBaseBranch: true }, 'missing required input: project'],
+    [useCredentialInputSchema, { name: 'work' }, 'missing required input: vendor'],
+    [useCredentialInputSchema, { clear: true }, 'missing required input: vendor'],
+    [labelAttentionItemInputSchema, { set }, 'missing required input: ref'],
+    [labelAttentionItemInputSchema, { set, unset }, 'missing required input: ref'],
+  ] as const)
+    expect(refused(input, raw)).toBe(message);
+
+  // Two forms that both fit agree on what is wrong, so the choice is not what is missing.
+  for (const [raw, named] of [
+    [{ ref: '', set, unset }, /^ref: /],
+    [{ ref: 'r', set: { 'bad key': 'x' }, unset }, /^set\.bad key: /],
+    [{ ref: 'r', set, unset, typo: 1 }, /^input: Unrecognized key: "typo"$/],
+  ] as const) {
+    const message = refused(labelAttentionItemInputSchema, raw);
+    expect(message).toMatch(named);
+    expect(message).not.toContain('at least one key');
+  }
+
+  // Nothing given: the key every form needs, and the choice.
+  for (const [input, key] of [
+    [setBaseBranchInputSchema, 'project'],
+    [useCredentialInputSchema, 'vendor'],
+    [labelAttentionItemInputSchema, 'ref'],
+  ] as const)
+    expect(refused(input, {})).toMatch(new RegExp(`^missing required input: ${key}; input: `));
+});
+
+test('a refused input says which keys were left out, one list per way to complete it', () => {
+  const flat = z.strictObject({
+    project: z.string(),
+    limit: z.number().min(1),
+    yes: z.literal(true),
+    note: z.string().optional(),
+  });
+  const choice = z.union([
+    z.strictObject({ run: z.string().min(1) }),
+    z.strictObject({
+      project: z.string().min(1),
+      item: z.string().min(1),
+      all: z.literal(true).optional(),
+    }),
+  ]);
+  const missing = (input: z.ZodType, raw: unknown) => {
+    const parsed = parseOperationInput({ input }, raw);
+    if (parsed.ok) throw new Error('the input parsed');
+    return parsed.missing;
+  };
+
+  expect(missing(flat, { project: 'p', yes: true })).toEqual([['limit']]);
+  // A literal left out is a key left out, and a malformed value beside one does not hide it.
+  expect(missing(flat, { project: 'p', limit: 0 })).toEqual([['yes']]);
+  expect(missing(flat, { project: 'p', limit: 0, yes: true })).toEqual([]);
+
+  expect(missing(choice, {})).toEqual([['run'], ['project', 'item']]);
+  expect(missing(choice, { item: 'x' })).toEqual([['project']]);
+  expect(missing(choice, { all: true })).toEqual([['project', 'item']]);
+  // Every key of a variant is there with a wrong value, or two variants are mixed: no key to add.
+  expect(missing(choice, { run: '' })).toEqual([]);
+  expect(missing(choice, { project: '', item: '' })).toEqual([]);
+  expect(missing(choice, { run: 'r', item: 'x' })).toEqual([]);
+
+  // A way that asks for more than another does is not listed beside it.
+  const nameOrClear = z.union([
+    z.strictObject({ vendor: z.string(), name: z.string(), clear: z.boolean().optional() }),
+    z.strictObject({ vendor: z.string(), clear: z.boolean() }),
+  ]);
+  expect(missing(nameOrClear, { clear: true })).toEqual([['vendor']]);
+});
+
+test('the missing keys stay with the parse: a surface gets only the refusal', async () => {
+  const echo = operation(declaration('echo'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { value }) => ({ ok: true, result: { value } }),
+  });
+  expect(await invokeOperation(echo, {}, {}, { kind: 'operator' }, 'http')).toEqual({
+    ok: false,
+    refusal: { code: 'input_invalid', message: 'missing required input: value' },
+  });
+});
+
+test('the role alone refuses only an admin entry to a caller who may not admin', () => {
+  const permissions = [
+    'anyone',
+    'runStarter',
+    'identified',
+    'conversationAccess',
+    'admin',
+  ] as const satisfies readonly OperationPermission[];
+  expect(permissions.filter(permission => !roleAdmits(permission, false))).toEqual(['admin']);
+  expect(permissions.every(permission => roleAdmits(permission, true))).toBe(true);
 });

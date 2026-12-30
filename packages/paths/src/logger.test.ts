@@ -49,12 +49,32 @@ describe('logger', () => {
     });
   });
 
-  describe('child logger level inheritance', () => {
-    it('child created after error level only enables error+', () => {
-      setLogLevel('error');
-      const log = createLogger('test-child');
+  describe('level of a logger that already exists', () => {
+    afterEach(() => {
+      setLogSink(undefined);
+    });
+
+    it('follows each later level change, up and down', () => {
+      const written: string[] = [];
+      setLogSink(line => {
+        const { module, msg } = JSON.parse(line) as { module: string; msg: string };
+        written.push(`${module}: ${msg}`);
+      });
+      const log = createLogger('test-existing');
+
+      setLogLevel('warn');
       expect(log.isLevelEnabled('info')).toBe(false);
-      expect(log.isLevelEnabled('error')).toBe(true);
+      log.info('info at warn');
+      log.warn('warn at warn');
+
+      setLogLevel('debug');
+      expect(log.isLevelEnabled('debug')).toBe(true);
+      log.debug('debug at debug');
+
+      setLogLevel('silent');
+      log.fatal('fatal at silent');
+
+      expect(written).toEqual(['test-existing: warn at warn', 'test-existing: debug at debug']);
     });
   });
 
@@ -94,6 +114,20 @@ describe('logger', () => {
       expect(parsed.err.message).toContain('push failed for [REDACTED]');
       expect(line).toContain('helper said [REDACTED]');
       expect(parsed.url).toBe('https://a.example/x');
+    });
+
+    it('masks URL userinfo in an error message and its stack', () => {
+      const lines: string[] = [];
+      setLogSink(line => lines.push(line));
+      createLogger('test-redaction').error(
+        { err: new Error('clone failed for https://tok123@github.com/o/r.git') },
+        'clone failed'
+      );
+      const line = lines[0] ?? '';
+      expect(line.includes('tok123')).toBe(false);
+      const { err } = JSON.parse(line) as { err: { message: string; stack: string } };
+      expect(err.message).toBe('clone failed for https://***@github.com/o/r.git');
+      expect(err.stack).toContain('https://***@github.com/o/r.git');
     });
 
     it('masks a registered token on the default stream, with no sink', () => {

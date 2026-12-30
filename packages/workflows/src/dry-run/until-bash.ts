@@ -20,9 +20,11 @@ import {
   type RawSubprocessRejection,
 } from '../subprocess';
 import {
+  DRY_RUN_ID,
   bindingShellContext,
   firstOperationalFailure,
   resolveText,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
 import { writeDryRunInvocationListings } from './invocation-listings';
@@ -93,6 +95,10 @@ export async function evaluateLoopCompletion(
     const { env, credentialValues: preparedCredentials } = await prepareCodeExecution(
       ctx,
       inputEnv,
+      {
+        nodeId: node.id,
+        source: { text: control.until_bash, label: `${node.kind}.until_bash`, runtime: 'sh' },
+      },
       execution,
       { ...listings, loopPrevOutput: previousText }
     );
@@ -163,8 +169,8 @@ function probeExecution(
 ): ReturnType<typeof executionMetadata> {
   return executionMetadata(
     startNodeExecution({
-      runId: 'dry-run',
-      path: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+      runId: DRY_RUN_ID,
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(
         ctx.loopGroupPath.map(frame => ({
@@ -257,7 +263,7 @@ async function executeProbe(
       !failure.treeSurvived
     )
       return { kind: 'incomplete' };
-    const { userMessage } = formatSubprocessFailure(failure, label);
+    const { userMessage } = formatSubprocessFailure(failure, label, command);
     throw new Error(failure.signal ? `${userMessage} [signal ${failure.signal}]` : userMessage);
   }
 }

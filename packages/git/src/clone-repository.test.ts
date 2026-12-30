@@ -6,6 +6,7 @@ import { mkdtemp, readFile, mkdir as realMkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { deflateSync } from 'zlib';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { clearLogger, output, git, mockLogger, repo } from './test-fixtures/git-harness';
 import { createRecordingGitFixture } from './test-utils';
 
@@ -66,7 +67,7 @@ describe('git utilities', () => {
         'git',
         ['clone', 'https://github.com/owner/repo.git', '/tmp/target'],
         {
-          timeout: 120000,
+          timeout: GIT_CLONE_TIMEOUT_MS,
           env: expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }) as NodeJS.ProcessEnv,
         }
       );
@@ -442,6 +443,19 @@ describe('git utilities', () => {
       ['fatal: The requested URL returned error: 500\n', 'git clone failed'],
       [
         "fatal: unable to access 'https://example.test/no space/not found/': Could not resolve host: example.test\n",
+        'git clone failed',
+      ],
+      // Captured from git 2.54.0: a refused SSH connection, a missing file:// repository, a refused SSH key.
+      [
+        "Cloning into '/tmp/target'...\nssh: connect to host 127.0.0.1 port 1: Connection refused\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\nfatal: '/nonexistent/repo.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\ngit@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
         'git clone failed',
       ],
     ])('keeps other clone failures unclassified: %s', async (stderr, message) => {

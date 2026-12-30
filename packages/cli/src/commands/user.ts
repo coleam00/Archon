@@ -1,9 +1,5 @@
-import {
-  linkPlatformIdentity,
-  listUsersWithIdentities,
-  PlatformIdentityConflictError,
-  setUserRole,
-} from '@archon/core/db/users';
+import { listUsersWithIdentities, PlatformIdentityConflictError } from '@archon/core/db/users';
+import { cliWriters } from '../utils/cli-writers';
 import { identityPlatformSchema, userRoleSchema } from '@archon/core/schemas/user';
 
 export async function userListCommand(): Promise<void> {
@@ -26,7 +22,7 @@ export async function userRoleCommand(userId: string, role: string): Promise<voi
   if (!parsed.success) {
     throw new Error(`Invalid role: ${role}. Expected ${userRoleSchema.options.join(' or ')}.`);
   }
-  await setUserRole(userId, parsed.data);
+  await cliWriters.setUserRole(userId, parsed.data);
   console.log(`${userId}\t${parsed.data}`);
 }
 
@@ -45,7 +41,7 @@ export async function userLinkCommand(
     );
   }
   try {
-    await linkPlatformIdentity(userId, platform.data, platformUserId, undefined, move);
+    await cliWriters.linkPlatformIdentity(userId, platform.data, platformUserId, undefined, move);
   } catch (error) {
     if (error instanceof PlatformIdentityConflictError) {
       throw new Error(`${error.message} Pass --move to move it.`, { cause: error });

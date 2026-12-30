@@ -322,6 +322,11 @@ function subprocessDiagnostic(
  * Log fields expose a controlled, tail-truncated subset — never the full `err`
  * object, to prevent Pino's default error serializer from emitting three copies
  * of the script body (`err.message`, `err.stack`, `err.cmd`).
+ *
+ * `command` is the executable the caller spawned; pass it only when it is what ran.
+ * Naming it shows which binary ran when an interpreter dies at startup without output
+ * (a Git Bash that exits silently). It is never argv, so no script body or credentials
+ * reach the message.
  */
 export function formatSubprocessFailure(
   err: Partial<
@@ -330,7 +335,8 @@ export function formatSubprocessFailure(
       'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed' | 'outputLimit'
     >
   >,
-  label: string
+  label: string,
+  command?: string
 ): SubprocessFailure {
   const { stderrTail, stdoutTail } = subprocessStreamTails(
     (err.stderr ?? '').trim(),
@@ -353,8 +359,9 @@ export function formatSubprocessFailure(
 
   const exitCode = typeof err.code === 'number' ? err.code : undefined;
   return {
-    userMessage: `${label} failed${codeSuffix}: ${truncated}`,
+    userMessage: `${label} failed${codeSuffix}${command ? ` running '${command}'` : ''}: ${truncated}`,
     logFields: {
+      ...(command ? { command } : {}),
       exitCode,
       errorCode,
       killed: err.killed === true,

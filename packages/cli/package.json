@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.19.0",
+  "version": "0.21.2",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -25,7 +25,9 @@
     "dotenv": "^17.2.3",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
-    "yaml": "^2.9.0"
+    "github-slugger": "^2.0.0",
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0"
@@ -66,34 +68,29 @@
       "src/commands/setup-env.test.ts",
       "src/commands/setup-provider-auth.test.ts",
       "src/commands/setup-pi-credential.test.ts",
+      "src/commands/setup-saved-answers.test.ts",
       "src/commands/skill.test.ts",
       "src/commands/doctor.test.ts",
       "src/commands/doctor-assistant-login.test.ts",
       "src/commands/doctor-config.test.ts",
       "src/commands/doctor-connected-providers.test.ts",
+      "src/commands/doctor-model-efforts.test.ts",
       "src/commands/doctor-database.test.ts",
+      "src/commands/doctor-holds.test.ts",
       "src/commands/doctor-folder-project.test.ts",
       "src/commands/doctor-install.test.ts",
       "src/commands/doctor-platforms.test.ts",
+      "src/commands/doctor-public-url.test.ts",
       "src/commands/doctor-providers.test.ts",
       "src/commands/doctor-skill.test.ts",
       "src/commands/doctor-process-provider.test.ts",
       "src/commands/telemetry.test.ts"
     ],
     [
-      "src/commands/workflow.test.ts"
-    ],
-    [
-      "src/commands/workflow-cleanup.test.ts"
-    ],
-    [
-      "src/commands/workflow-run-owned.test.ts",
       "src/commands/workflow-run-inputs.test.ts",
       "src/commands/workflow-run-resume.test.ts",
-      "src/commands/workflow-run-config.test.ts",
       "src/commands/workflow-run-capture.test.ts",
       "src/commands/workflow-run-signals.test.ts",
-      "src/commands/workflow-run-adoption.test.ts",
       "src/commands/workflow-run-credentials.test.ts"
     ],
     [
@@ -112,13 +109,13 @@
       "src/commands/workflow-run-output.test.ts"
     ],
     [
+      "src/commands/workflow-run-follow.test.ts"
+    ],
+    [
       "src/commands/workflow-transcript.test.ts"
     ],
     [
       "src/commands/workflow-inspect.test.ts"
-    ],
-    [
-      "src/commands/workflow-end-turn.test.ts"
     ],
     [
       "src/commands/workflow-runs.test.ts"
@@ -155,12 +152,6 @@
       "src/commands/setup-spawn.test.ts"
     ],
     [
-      "src/commands/isolation.test.ts"
-    ],
-    [
-      "src/commands/isolation-completion-registration.test.ts"
-    ],
-    [
       "src/commands/chat.test.ts"
     ],
     [
@@ -185,6 +176,9 @@
       "src/commands/validate.test.ts"
     ],
     [
+      "src/commands/validate-config.test.ts"
+    ],
+    [
       "src/commands/metrics.test.ts"
     ],
     [
@@ -197,13 +191,12 @@
       "src/default-cwd-canonicalization.test.ts",
       "src/utils/stdout.test.ts",
       "src/utils/cli-user.test.ts",
-      "src/utils/workflow-exit-code.test.ts",
+      "src/utils/exit-codes.test.ts",
       "src/utils/safe-console.test.ts",
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
-      "src/utils/tracker-exit.test.ts",
-      "src/utils/github-release.test.ts"
+      "src/utils/tracker-exit.test.ts"
     ],
     [
       "src/utils/detached-resume-receipt.test.ts"
@@ -227,12 +220,15 @@
       "src/commands/workflow-attention-text.test.ts",
       "src/commands/workflow-item-text.test.ts",
       "src/commands/run-operation-text.test.ts",
+      "src/commands/run-list-ended-text.test.ts",
+      "src/commands/run-cleanup-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",
       "src/commands/item-operation-text.test.ts",
       "src/commands/item-record-operation-text.test.ts",
       "src/commands/item-end-operation-text.test.ts",
-      "src/commands/landing-operation-text.test.ts"
+      "src/commands/landing-operation-text.test.ts",
+      "src/commands/continuation-text.test.ts"
     ],
     [
       "src/commands/pause-answer-surfaces.test.ts"
@@ -241,12 +237,16 @@
       "src/adapters/cli-adapter.test.ts"
     ],
     [
+      "src/commands/docs.test.ts",
       "src/commands/forge.test.ts",
       "src/commands/script-types.test.ts"
     ],
     [
       "src/commands/plugin.test.ts",
-      "src/commands/plugin-pack.test.ts"
+      "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-private.test.ts",
+      "src/commands/plugin-bundled-copy.test.ts",
+      "src/commands/plugin-search.test.ts"
     ],
     [
       "src/commands/pack.test.ts"
@@ -282,9 +282,6 @@
     [
       "src/commands/state.test.ts",
       "src/test-support/state-document-store.conformance.test.ts"
-    ],
-    [
-      "src/commands/workflow-run-definitions.test.ts"
     ],
     [
       "src/commands/token-hygiene.test.ts"

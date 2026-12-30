@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { Codebase } from '../schemas/codebase';
-import { projectRefForCodebase, resolveAttentionProject } from './attention-queue';
+import { unknownProjectMessage } from '../services/project-reference';
+import { projectRefForCodebase, type RegisteredProjectRef } from './attention-queue';
+import { resolveTargetProject } from './run-target';
 
 function codebase(id: string, name: string): Codebase {
   return {
@@ -8,6 +11,7 @@ function codebase(id: string, name: string): Codebase {
     name,
     repository_url: null,
     default_cwd: `/repos/${id}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     kind: 'repo',
@@ -17,10 +21,14 @@ function codebase(id: string, name: string): Codebase {
   };
 }
 
-const resolve = (rows: Codebase[], spec: string): ReturnType<typeof resolveAttentionProject> =>
-  resolveAttentionProject({ listCodebases: async () => rows }, spec);
+/** The project `spec` names among `rows`, or its refusal's message thrown. */
+async function resolve(rows: Codebase[], spec: string): Promise<RegisteredProjectRef> {
+  const resolved = await resolveTargetProject({ listCodebaseClaims: async () => rows }, spec);
+  if (!resolved.ok) throw new Error(resolved.refusal.message);
+  return resolved.project;
+}
 
-describe('resolveAttentionProject', () => {
+describe('what a project spec names (projectRefOf, through resolveTargetProject)', () => {
   const acmeWeb = codebase('acme-web-id', 'acme/web');
   const webTools = codebase('web-tools-id', 'web-tools');
 
@@ -67,10 +75,35 @@ describe('resolveAttentionProject', () => {
     await expect(refusal).rejects.toThrow('other-id');
   });
 
-  test('a project key no codebase has names an unregistered project', async () => {
-    expect(await resolve([acmeWeb, webTools], 'acem/web')).toMatchObject({
-      key: 'acem/web',
-      codebaseId: null,
+  describe('beside a project whose stored path is not absolute', () => {
+    const relative = { ...codebase('broken-id', 'broken'), default_cwd: 'code/broken' };
+    const dot = { ...codebase('dot-id', 'dot'), default_cwd: '.' };
+
+    test('another project resolves by id, name and key', async () => {
+      const key = projectRefForCodebase(webTools).key;
+      for (const spec of [webTools.id, webTools.name, key])
+        expect((await resolve([relative, dot, webTools], spec)).codebaseId).toBe(webTools.id);
     });
+
+    test('a name it shares with another project is ambiguous, naming both ids', async () => {
+      const refusal = resolve([{ ...relative, name: 'web-tools' }, webTools], 'web-tools');
+      await expect(refusal).rejects.toThrow('broken-id');
+      await expect(refusal).rejects.toThrow('web-tools-id');
+    });
+
+    test("this process's directory is no project's key, and a project without one refuses with its repair", async () => {
+      const here = projectKeyForCodebase(dot, dot.default_cwd);
+      expect(here).toStartWith('@cwd/');
+      await expect(resolve([dot, webTools], here)).rejects.toThrow(
+        unknownProjectMessage(here, { byKey: true })
+      );
+      await expect(resolve([dot, webTools], dot.id)).rejects.toThrow('archon project move');
+    });
+  });
+
+  test('a project key no codebase has is refused, as a name nothing has is', async () => {
+    await expect(resolve([acmeWeb, webTools], 'acem/web')).rejects.toThrow(
+      unknownProjectMessage('acem/web', { byKey: true })
+    );
   });
 });

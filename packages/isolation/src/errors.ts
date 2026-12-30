@@ -1,4 +1,10 @@
-import { GitFailure, ConfiguredBaseBranchNotFoundError, type GitFailureKind } from '@archon/git';
+import {
+  GitFailure,
+  ConfiguredBaseBranchNotFoundError,
+  removalWorkReason,
+  type GitFailureKind,
+  type RemovalWork,
+} from '@archon/git';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -16,8 +22,6 @@ export class WorktreePostCreateError extends Error {
     this.name = 'WorktreePostCreateError';
   }
 }
-
-import type { IsolationBlockReason } from './types';
 
 export class MissingProjectDirectoryError extends Error {
   constructor(repoPath: string, project: string) {
@@ -45,44 +49,12 @@ export class ExistingBranchDivergedError extends Error {
 }
 
 export class WorktreeUncommittedChangesError extends Error {
-  constructor(readonly path: string) {
-    super(`Worktree at ${path} has uncommitted changes.`);
-    this.name = 'WorktreeUncommittedChangesError';
-  }
-}
-
-/**
- * Git unregistered a worktree it was removing but left files behind that Archon
- * could not delete. No retry can prove the directory is Archon's again, so the
- * operator must delete it by hand.
- */
-export class WorktreeLeftoverError extends Error {
   constructor(
     readonly path: string,
-    cause: unknown,
-    detail: string
+    readonly work: Exclude<RemovalWork, 'none'>
   ) {
-    super(
-      `Git unregistered the worktree at ${path} but left files it could not delete, and removing them failed (${detail}). Retrying abandon cannot finish this; delete ${path} by hand.`,
-      { cause }
-    );
-    this.name = 'WorktreeLeftoverError';
-  }
-}
-
-/**
- * Error thrown when isolation is required but cannot be provided.
- * This error signals that ALL message handling should stop - not just workflows.
- * The user has already been notified of the specific reason (worktree limit reached,
- * isolation creation failure, etc.) before this error is thrown.
- */
-export class IsolationBlockedError extends Error {
-  readonly reason: IsolationBlockReason;
-
-  constructor(message: string, reason: IsolationBlockReason) {
-    super(message);
-    this.name = 'IsolationBlockedError';
-    this.reason = reason;
+    super(`Worktree at ${path} ${removalWorkReason(work)}.`);
+    this.name = 'WorktreeUncommittedChangesError';
   }
 }
 
@@ -164,10 +136,12 @@ type ErrorWithCleanupFailure = Error & { cleanupFailure?: string };
 
 /**
  * Record that the cleanup this error triggered did not finish, so the operator
- * learns what was left behind without losing the cause that started it.
+ * learns what was left behind without losing the cause that started it. Each cleanup
+ * step that leaves something adds its own detail.
  */
 export function recordCleanupFailure(err: Error, detail: string): void {
-  (err as ErrorWithCleanupFailure).cleanupFailure = detail;
+  const failed = err as ErrorWithCleanupFailure;
+  failed.cleanupFailure = failed.cleanupFailure ? `${failed.cleanupFailure} ${detail}` : detail;
 }
 
 /** The kind this error itself names, before its errno code or cause is consulted. */

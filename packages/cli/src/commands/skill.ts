@@ -1,8 +1,7 @@
 /**
  * Skill command - Install an agent skill into a project
  *
- * Without `--pack`, writes the bundled `archon-cli` skill (core SKILL.md plus the
- * operate, setup and authoring reference folders) into
+ * Without `--pack`, writes the bundled `archon-cli` skill into
  * <targetPath>/.claude/skills/archon-cli/ (for Claude Code) and
  * <targetPath>/.agents/skills/archon-cli/ (the canonical Codex project-level skill
  * path) so both Claude Code and Codex pick them up. It removes the two retired
@@ -11,6 +10,9 @@
  *
  * With `--pack <id>`, copies the skill folder an installed workflow pack declares in
  * its manifest's `skill` field to the same two roots, under the skill's own name.
+ *
+ * `skill export --out <dir>` writes the `archon-attention` skill that /mcp serves into
+ * <dir>/archon-attention/, for MCP clients that load skills from files.
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
@@ -18,17 +20,19 @@ import { basename, dirname, join, resolve } from 'path';
 import {
   ARCHON_SKILL_NAME,
   describeIssues,
+  isPackReceipt,
+  packRevision,
   PLUGIN_MANIFEST_FILE,
   type PluginReceipt,
   RETIRED_ARCHON_SKILL_NAMES,
   type WorkflowPackManifest,
-  type WorkflowPackReceipt,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
-import { brokenReceiptNote, stagingName } from './plugin-common';
+import { brokenReceiptNote, stagingName } from '@archon/core/plugins/common';
 import { withPluginMutationLock } from './plugin-mutation-lock';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** Write a skill's relative-path→content map under <skillRoot>, creating dirs as needed. */
 function writeSkillFiles(skillRoot: string, files: Record<string, string>): void {
@@ -43,9 +47,9 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill into <targetPath>/.claude/skills/ (Claude Code)
- * and <targetPath>/.agents/skills/ (Codex):
- *   - `archon-cli` — router + capability references (run/manage/setup/author)
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`) into
+ * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
+ * wrote, in that order. A caller reports these rather than spelling the paths again.
  *
  * Pure file-system helper used by both the standalone `skill add` CLI
  * command and the interactive setup wizard.
@@ -59,16 +63,17 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
  * `archon` invocation — including `archon --help` — fails at module load when
  * the source skill files are missing from disk.
  */
-export async function copyArchonSkill(targetPath: string): Promise<void> {
+export async function copyArchonSkill(targetPath: string): Promise<string[]> {
   const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
-  for (const skillsRoot of projectSkillSearchRoots(targetPath)) {
+  return projectSkillSearchRoots(targetPath).map(skillsRoot => {
     for (const retired of RETIRED_ARCHON_SKILL_NAMES) {
       rmSync(join(skillsRoot, retired), { recursive: true, force: true });
     }
     const currentRoot = join(skillsRoot, ARCHON_SKILL_NAME);
     rmSync(currentRoot, { recursive: true, force: true });
     writeSkillFiles(currentRoot, BUNDLED_SKILL_FILES);
-  }
+    return currentRoot;
+  });
 }
 
 /**
@@ -76,7 +81,7 @@ export async function copyArchonSkill(targetPath: string): Promise<void> {
  *
  * Returns an exit code: 0 on success, 1 on failure.
  */
-export async function skillInstallCommand(targetPath: string): Promise<number> {
+export async function skillInstallCommand(targetPath: string): Promise<PlainExit> {
   const absoluteTarget = resolve(targetPath);
 
   if (!existsSync(absoluteTarget)) {
@@ -89,7 +94,7 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
     const installTargets = projectSkillSearchRoots(absoluteTarget);
     console.log(
-      `Adding Archon skill (archon-cli, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
+      `Adding Archon skill (${ARCHON_SKILL_NAME}, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
 
     await copyArchonSkill(absoluteTarget);
@@ -102,8 +107,31 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
   }
 }
 
-function isPackReceipt(receipt: PluginReceipt): receipt is WorkflowPackReceipt {
-  return receipt.manifest.kind === 'workflow-pack';
+/**
+ * Write the `archon-attention` skill, core's `attentionSkillTree()`, into `outDir`. The folder
+ * named after the skill is replaced whole, so a reference for an operation since removed does
+ * not linger. Core's module is imported here, not at the top, so `skill add` and CLI startup
+ * do not load the operator table.
+ *
+ * Returns an exit code: 0 on success, 1 on failure.
+ */
+export async function attentionSkillExportCommand(outDir: string): Promise<PlainExit> {
+  try {
+    const { ATTENTION_SKILL_NAME, attentionSkillTree } = await import(
+      '@archon/core/operations/attention-skill'
+    );
+    const tree = attentionSkillTree();
+    rmSync(join(outDir, ATTENTION_SKILL_NAME), { recursive: true, force: true });
+    writeSkillFiles(outDir, tree);
+    console.log(
+      `Wrote the ${ATTENTION_SKILL_NAME} skill (${Object.keys(tree).length} files) into ${join(outDir, ATTENTION_SKILL_NAME)}`
+    );
+    return 0;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    console.error(`Error: Failed to export skill: ${err.message}`);
+    return 1;
+  }
 }
 
 /**
@@ -128,7 +156,9 @@ async function packShippingSkill(
     if (other.id === packId) continue;
     // A pack whose tree manifest cannot be read is a discovery error already, and
     // ships no skill anyone could have installed.
-    const otherSkill = await readTreeManifest(packTreePath(pluginsDir, other.id, other.commit))
+    const otherSkill = await readTreeManifest(
+      packTreePath(pluginsDir, other.id, packRevision(other))
+    )
       .then(manifest => manifest.skill)
       .catch(() => undefined);
     if (otherSkill?.name === name) return other.id;
@@ -177,7 +207,7 @@ export async function packSkillInstallCommand(
   packId: string,
   targetPath: string,
   pluginsDir: string
-): Promise<number> {
+): Promise<PlainExit> {
   const absoluteTarget = resolve(targetPath);
   if (!existsSync(absoluteTarget)) {
     console.error(`Error: Directory does not exist: ${absoluteTarget}`);
@@ -231,7 +261,7 @@ async function installPackSkill(
   packId: string,
   absoluteTarget: string,
   pluginsDir: string
-): Promise<number> {
+): Promise<PlainExit> {
   const { receipts, broken } = await scanReceipts(pluginsDir);
   const brokenSelf = broken.find(entry => entry.id === packId);
   if (brokenSelf) {
@@ -251,7 +281,7 @@ async function installPackSkill(
     );
     return 1;
   }
-  const tree = packTreePath(pluginsDir, receipt.id, receipt.commit);
+  const tree = packTreePath(pluginsDir, receipt.id, packRevision(receipt));
   const { skill } = await readTreeManifest(tree);
   if (!skill) {
     console.error(

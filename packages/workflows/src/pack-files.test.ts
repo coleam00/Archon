@@ -9,7 +9,6 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { readBundleIndex } from './defaults/bundle-inventory';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 
 registerBuiltinProviders();
@@ -69,7 +68,6 @@ async function project(files: Record<string, string>) {
   };
   const discover = (roots: WorkflowSourceRoots = live) =>
     discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots: roots,
     });

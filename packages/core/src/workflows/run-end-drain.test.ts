@@ -90,7 +90,7 @@ describe('the drain after a run ends', () => {
     const wrapped = drainAfterRunEnds(store, async (runId, receipts) => {
       followed.push([runId, receipts]);
     });
-    const input = { askId: 'a', via: 'cli', by: null, fromRun: null } as const;
+    const input = { askId: 'a', via: 'cli', by: null, byProof: null, fromRun: null } as const;
     await wrapped.answerItemAsk({ ...input, answer: { text: '' } });
     await wrapped.withdrawItemAsk(input);
     await wrapped.answerItemAsk({ ...input, answer: { text: '' } });

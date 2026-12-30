@@ -4,7 +4,9 @@ import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:te
 import { chmod, mkdir, writeFile, readFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
+import { parseWorkflow } from '../../../loader';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
@@ -23,6 +25,7 @@ import {
   nodeDockerCalls,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -389,6 +392,86 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect(completed?.data?.node_output).toBe('named script output');
   });
 
+  it('a named script reads an input at the env limit literally; one byte over, through input() only', async () => {
+    const mockDeps = createMockDeps();
+    const scriptsDir = join(testDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(
+      join(scriptsDir, 'measure.ts'),
+      "import { input } from 'archon:script';\nconsole.log(input('big').length);"
+    );
+    await writeFile(join(scriptsDir, 'edge.ts'), 'console.log(process.env.INPUTS_EDGE?.length);');
+    const literal = join(scriptsDir, 'literal.ts');
+    await writeFile(literal, 'console.log(process.env.INPUTS_BIG?.length);');
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    const big = valueAtEnvLimit('INPUTS_BIG', 1);
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        cwd: testDir,
+        workflow: {
+          name: 'large-input',
+          nodes: [
+            { id: 'measure', kind: 'exec', script: 'measure', runtime: 'bun' },
+            { id: 'edge', kind: 'exec', script: 'edge', runtime: 'bun' },
+            { id: 'literal', kind: 'exec', script: 'literal', runtime: 'bun' },
+          ],
+        },
+        workflowRun: makeWorkflowRun('large-input', {
+          metadata: { inputs: { edge, big } },
+        }),
+      })
+    );
+    const events = persistedEvents(mockDeps.store);
+    const output = (step: string) =>
+      events.find(event => event.event_type === 'node_completed' && event.step_name === step)?.data
+        ?.node_output;
+    expect(output('measure')).toBe(String(big.length));
+    expect(output('edge')).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'literal'
+    );
+    // Script discovery names a script by its forward-slash path on every platform.
+    const label = literal.replaceAll('\\', '/');
+    expect(String(failed?.data?.error)).toContain(
+      `Node 'literal' (${label} line 1) reads input 'big' (INPUTS_BIG) from the environment`
+    );
+  });
+
+  it("relays an input named key as is in a script's stderr and masks a credential beside it", async () => {
+    const platform = createMockPlatform();
+    const token = 'synthetic-github-token-8199';
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        platform,
+        cwd: testDir,
+        workflow: {
+          name: 'input-named-key',
+          nodes: [
+            {
+              id: 'push',
+              kind: 'exec',
+              runtime: 'bun',
+              script:
+                'console.error(`Pushed ${process.env.INPUTS_KEY}-fix with ${process.env.GH_TOKEN}`);',
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('input-named-key-run', {
+          metadata: { inputs: { key: 'PROJ-12' } },
+        }),
+        config: { ...minimalConfig, envVars: { GH_TOKEN: token } },
+      })
+    );
+    const relayed = deliveredMessages(platform).filter(message =>
+      message.startsWith("Script node 'push' stderr:")
+    );
+    expect(relayed).toHaveLength(1);
+    expect(relayed[0]).toContain('Pushed PROJ-12-fix with [REDACTED]');
+    expect(relayed[0]).not.toContain(token);
+  });
+
   const recordedContainer = { isolation: 'container', isolation_env_id: 'env' };
   const contextRequired = 'Container backend requires a container execution context';
   const backendRequired = 'Container execution requires a container backend context';
@@ -436,8 +519,13 @@ describe('executeDagWorkflow -- script nodes', () => {
         }),
         suspend: mock(async () => undefined),
         finalize: mock(async () => ({ requiresApproval: false })),
+        finalizeForApproval: mock(async () => ({
+          requiresApproval: false,
+          reviewDigest: 'summary-digest',
+        })),
         applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
         discardChanges: mock(async () => undefined),
+        destroy: mock(async () => undefined),
       };
       mockDeps.store.releaseRunForUnreadableSource.mockImplementation(
         async (_id, _release, beforePublish) => {
@@ -1060,7 +1148,7 @@ describe('executeDagWorkflow -- script nodes', () => {
       event => event.event_type === 'node_failed' && event.step_name === 'report-denied-operation'
     );
     expect(failed?.data?.error).toBe(
-      "Script node 'report-denied-operation' failed [exit 7]: EACCES: script operation denied"
+      "Script node 'report-denied-operation' failed [exit 7] running 'bun': EACCES: script operation denied"
     );
   });
 
@@ -1413,5 +1501,51 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect((completedEvent![0] as { data: { node_output: string } }).data.node_output).toBe(
       'CLEAN'
     );
+  });
+
+  it('validates a script that reads every name the engine gives a host node', async () => {
+    const savedCliCommand = process.env.ARCHON_CLI_COMMAND;
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify(['/opt/archon/bin/archon']);
+    const runSpy = spyOn(subprocess, 'runSubprocess').mockResolvedValue({
+      stdout: '',
+      stderr: '',
+      credentialValues: [],
+    });
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(),
+          cwd: testDir,
+          workflow: {
+            name: 'engine-names',
+            nodes: [{ id: 'run', kind: 'exec', runtime: 'bun', script: 'console.log(1)' }],
+          },
+          workflowRun: makeWorkflowRun('engine-names'),
+          // Decides how the search path is spelled, which is `Path` on Windows without it.
+          config: { ...minimalConfig, envVars: { PATH: '/x' } },
+        })
+      );
+      // The engine's own bag: the host's process env is merged in below this stub.
+      const names = Object.keys(runSpy.mock.calls[0]?.[3].env ?? {});
+      expect(names).toEqual(expect.arrayContaining(['ARCHON_CLI_COMMAND', 'PATH']));
+
+      const result = parseWorkflow(
+        `name: engine-names
+description: Read every name the engine gives a host node
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+${names.map(name => `      console.log(process.env.${name});`).join('\n')}
+`,
+        'engine-names.yaml'
+      );
+      expect(result.workflow).not.toBeNull();
+      expect(result.warnings).toEqual([]);
+    } finally {
+      runSpy.mockRestore();
+      if (savedCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
+      else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
+    }
   });
 });

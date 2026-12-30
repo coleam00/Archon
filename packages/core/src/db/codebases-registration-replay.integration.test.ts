@@ -26,7 +26,7 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-test('a replayed registration transaction reads each registered project identity once', async () => {
+test('a replayed registration transaction reads each identity once and places the checkout once', async () => {
   const registered = ['one', 'two', 'three'];
   for (const name of registered) {
     await db.query(
@@ -54,15 +54,17 @@ test('a replayed registration transaction reads each registered project identity
     reads.push(project.name);
     return `example.com/${project.name}`;
   };
+  const place = mock(async () => undefined);
   const created = await createCodebase(
     {
       name: 'owner/new',
       repository_url: 'https://example.com/owner/new.git',
       default_cwd: join(root, 'new'),
     },
-    readIdentity
+    { readIdentity, place }
   );
 
   expect(created.name).toBe('owner/new');
   expect(reads.sort()).toEqual(registered.map(name => `owner/${name}`).sort());
+  expect(place).toHaveBeenCalledTimes(1);
 });

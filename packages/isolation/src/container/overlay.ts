@@ -24,6 +24,8 @@
  *    foothold vector) and listed as skipped in the summary so the approver sees them.
  * The summary and the apply are ONE walk run in two modes (`buildWalkScript`), so
  * every refusal above is decided once and the summary lists exactly what apply does.
+ * The approval is bound to a digest of the upper and touched live paths; apply checks
+ * it before writing anything and refuses with `WriteBackDriftError` when either changed.
  * Both helper containers run with `--network none --security-opt no-new-privileges`
  * and drop every capability except the few their mode needs (`helperHardening`),
  * as defense-in-depth around the script logic.
@@ -44,11 +46,17 @@ import type {
   OverlayChangeSummary,
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import {
+  WriteBackApplyUncertainError,
+  WriteBackDriftError,
+} from '@archon/workflows/container-context';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, mkdtemp, readdir, readlink, rm } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { createLogger, getArchonTempPath } from '@archon/paths';
 import type { HostIdentity } from '../backends/container';
-import type { DockerRunner } from './docker-exec';
+import type { DockerExecOptions, DockerRunner } from './docker-exec';
 import { extractDockerError } from './docker-exec';
 import { IsolationFailure } from '../errors';
 
@@ -120,14 +128,32 @@ function parseRecords(stdout: string): WalkRecord[] {
   return out;
 }
 
+/** The summary plus, when the walk was asked for one, the digest of the reviewed live state. */
+export interface OverlayInspection {
+  summary: OverlayChangeSummary;
+  reviewDigest?: string;
+}
+
 /**
- * Walk the overlay upperdir and classify every change against the live root.
- * Read-only helper (volume + lower both `:ro`). See file header for the guards.
+ * Walk the overlay and classify every change against the live root, also digesting the
+ * upper fingerprints and every touched live path. The digest is what a write-back approval
+ * is bound to. Read-only helper (volume + lower both `:ro`). See file header for the guards.
  */
-export async function summarizeOverlayChanges(
+export async function inspectOverlayChanges(
   docker: DockerRunner,
-  target: OverlayHelperTarget
-): Promise<OverlayChangeSummary> {
+  target: OverlayHelperTarget,
+  withReviewDigest: true
+): Promise<OverlayInspection & { reviewDigest: string }>;
+export async function inspectOverlayChanges(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  withReviewDigest: false
+): Promise<OverlayInspection>;
+export async function inspectOverlayChanges(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  withReviewDigest: boolean
+): Promise<OverlayInspection> {
   const mode = 'summary';
   let stdout: string;
   try {
@@ -145,7 +171,7 @@ export async function summarizeOverlayChanges(
       `${target.hostRoot}:/lower:ro`,
       target.image,
       '-c',
-      buildWalkScript(mode),
+      buildWalkScript(mode, withReviewDigest),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/lower',
@@ -158,7 +184,75 @@ export async function summarizeOverlayChanges(
     });
   }
 
-  return summarizeRecords(parseRecords(stdout));
+  const records = parseRecords(stdout);
+  return {
+    summary: summarizeRecords(records),
+    ...(withReviewDigest ? { reviewDigest: await reviewDigest(target.hostRoot, records) } : {}),
+  };
+}
+
+type LiveEntry =
+  | { kind: 'absent' }
+  | { kind: 'file'; sha256: string }
+  | { kind: 'symlink'; target: string }
+  | { kind: 'directory'; entries: { name: string; entry: LiveEntry }[] }
+  | { kind: 'other'; mode: string }
+  | { kind: 'unreadable'; code: string };
+
+function insideRoot(root: string, relative: string): string | null {
+  const base = resolve(root);
+  const full = resolve(base, relative.replace(/\/+$/, ''));
+  return full === base || full.startsWith(`${base}${sep}`) ? full : null;
+}
+
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function liveEntry(root: string, relative: string): Promise<LiveEntry> {
+  const full = insideRoot(root, relative);
+  if (full === null) return { kind: 'unreadable', code: 'outside_root' };
+  try {
+    const stat = await lstat(full);
+    if (stat.isSymbolicLink()) return { kind: 'symlink', target: await readlink(full) };
+    if (stat.isFile()) return { kind: 'file', sha256: await fileSha256(full) };
+    if (stat.isDirectory()) {
+      const names = (await readdir(full)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const entries = [];
+      for (const name of names)
+        entries.push({ name, entry: await liveEntry(root, join(relative, name)) });
+      return { kind: 'directory', entries };
+    }
+    return { kind: 'other', mode: String(stat.mode) };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unreadable', code: code ?? 'error' };
+  }
+}
+
+/**
+ * The digest of what the summary classified and what the touched live paths hold. Upper
+ * `F` record — one aggregate over every upper file — lets a change to the frozen overlay
+ * after the review differ too.
+ */
+async function reviewDigest(root: string, records: readonly WalkRecord[]): Promise<string> {
+  const rendered = records
+    .map(({ tag, fields }) => [tag, ...fields] as const)
+    .sort((a, b) => (a.join('\0') < b.join('\0') ? -1 : a.join('\0') > b.join('\0') ? 1 : 0));
+  const touched = new Set(
+    records
+      .filter(({ tag }) => tag === 'A' || tag === 'M' || tag === 'D' || tag === 'L')
+      .map(({ fields }) => fields[0] ?? '')
+      .filter(path => path !== '')
+  );
+  const live = [];
+  for (const path of [...touched].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+    live.push([path, await liveEntry(root, path)] as const);
+  return createHash('sha256')
+    .update(JSON.stringify({ records: rendered, live }))
+    .digest('hex');
 }
 
 function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
@@ -206,6 +300,38 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
   };
 }
 
+/** Refuse the apply when the live paths no longer match the state the approval reviewed. */
+async function assertReviewedLiveState(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  expectedReviewDigest: string | undefined
+): Promise<void> {
+  if (expectedReviewDigest === undefined) return;
+  const current = await inspectOverlayChanges(docker, target, true);
+  if (current.reviewDigest !== expectedReviewDigest) throw new WriteBackDriftError();
+}
+
+/**
+ * The error for an apply that failed once its writable helper had started: how many paths the
+ * helper confirmed completed, and the original failure as `cause`.
+ */
+function uncertainApplyFailure(err: unknown): WriteBackApplyUncertainError {
+  const processError = err instanceof IsolationFailure ? err.cause : undefined;
+  const partial =
+    processError instanceof Error &&
+    'stdout' in processError &&
+    typeof processError.stdout === 'string'
+      ? processError.stdout
+      : '';
+  const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
+  const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
+  return new WriteBackApplyUncertainError(
+    `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
+      `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
+    { cause: err }
+  );
+}
+
 /**
  * Apply the overlay diff onto the live project root — the ONE moment the live root
  * is written. Mounts the volume `:ro` at `/upper` and the live root `:rw` at
@@ -213,14 +339,16 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
  *
- * `owner` is who everything apply creates is handed to, from `applyOwner`, or
+ * `owner` is who everything apply creates is handed to, from `daemonWriteOwner`, or
  * `undefined` where the daemon already gives the helper's writes to the host user.
  */
 export async function applyOverlayChanges(
   docker: DockerRunner,
   target: OverlayHelperTarget,
-  owner: HostIdentity | undefined
+  owner: HostIdentity | undefined,
+  expectedReviewDigest?: string
 ): Promise<WriteBackApplySummary> {
+  await assertReviewedLiveState(docker, target, expectedReviewDigest);
   const mode = 'apply';
   let stdout: string;
   let stderr: string;
@@ -245,21 +373,10 @@ export async function applyOverlayChanges(
       owner ? `${String(owner.uid)}:${String(owner.gid)}` : '',
     ]));
   } catch (err) {
-    if (!(err instanceof IsolationFailure)) throw err;
-    const detail = extractDockerError(err);
-    const processError = err.cause;
-    const partial =
-      processError instanceof Error &&
-      'stdout' in processError &&
-      typeof processError.stdout === 'string'
-        ? processError.stdout
-        : '';
-    const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
-    throw new Error(
-      `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
-        `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
-      { cause: err }
-    );
+    // From here the writable helper may already have touched the live root, so no failure is
+    // provably empty: each one says the attempt may have written, and an approved apply must
+    // neither retry it nor discard the overlay that holds the rest of the diff.
+    throw uncertainApplyFailure(err);
   }
 
   let filesApplied = 0;
@@ -277,46 +394,56 @@ export async function applyOverlayChanges(
 }
 
 /**
- * Who the apply must hand what it writes to, or `undefined` when nobody. Asked of
- * the daemon rather than guessed from the platform, a uid map or a folder owner: a
- * helper with the apply's own flags creates a file in a directory Archon owns, and
- * the host reads its owner. When the host sees `hostUser`, the daemon already gives
- * the helper's writes to the host user (Docker Desktop, rootless, Archon running as
- * root) and nothing is handed back. Otherwise (a rootful daemon) apply hands what it
- * creates to `hostUser`. `hostUser` is `undefined` where the host has no uids
- * (Windows), and then there is nothing to ask. A failed probe throws, so the apply
- * refuses before it writes anything.
+ * Who a host-visible write by this daemon's containers must be handed to, or
+ * `undefined` when nobody. Asked of the daemon rather than guessed from the
+ * platform, a uid map or a folder owner: a helper creates a file in a directory
+ * Archon owns, and the host reads its owner. When the host sees `hostUser`, the
+ * daemon already gives container root's writes to the host user (Docker Desktop,
+ * rootless, Archon running as root) and nothing is handed back. Otherwise (a
+ * rootful daemon) the writes must be handed to `hostUser`. `hostUser` is
+ * `undefined` where the host has no uids (Windows), and then nothing is asked.
+ *
+ * The helper runs with the apply's flags: on a rootful daemon it needs
+ * DAC_OVERRIDE to write into the host user's directory. Uid mapping is a property
+ * of the daemon, not of capabilities, so the answer holds for the run container's
+ * root writes too (the runner image sets no USER and isolation never sets one).
+ *
+ * Two callers read it and say what a failure means: `applyChanges` refuses the
+ * apply before it writes, and the artifacts hand-back on suspend and destroy logs
+ * and skips. A failed probe throws.
  */
-export async function applyOwner(
+export async function daemonWriteOwner(
   docker: DockerRunner,
   image: string,
-  hostUser: HostIdentity | undefined
+  hostUser: HostIdentity | undefined,
+  options?: DockerExecOptions
 ): Promise<HostIdentity | undefined> {
   if (hostUser === undefined) return undefined;
   const temp = getArchonTempPath();
   await mkdir(temp, { recursive: true });
-  const dir = await mkdtemp(join(temp, 'apply-owner-'));
+  const dir = await mkdtemp(join(temp, 'write-owner-'));
   try {
-    await docker([
-      'run',
-      '--rm',
-      ...helperHardening('apply'),
-      '--entrypoint',
-      'touch',
-      '-v',
-      `${dir}:/probe`,
-      image,
-      '/probe/written',
-    ]);
+    await docker(
+      [
+        'run',
+        '--rm',
+        ...helperHardening('apply'),
+        '--entrypoint',
+        'touch',
+        '-v',
+        `${dir}:/probe`,
+        image,
+        '/probe/written',
+      ],
+      options
+    );
     const { uid } = await lstat(join(dir, 'written'));
     return uid === hostUser.uid ? undefined : hostUser;
   } catch (err) {
     const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
-    throw new Error(
-      'Write-back apply refused before writing: could not learn which user the Docker ' +
-        `daemon writes files as: ${detail}`,
-      { cause: err }
-    );
+    throw new Error(`Could not learn which user the Docker daemon writes files as: ${detail}`, {
+      cause: err,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -444,19 +571,28 @@ export type OverlayWalkMode = 'summary' | 'apply';
  * `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped (`path`,
  * `reason`). A directory that already exists prints nothing.
  */
-export function buildWalkScript(mode: OverlayWalkMode): string {
+export function buildWalkScript(mode: OverlayWalkMode, withFingerprints = false): string {
   return `${SHELL_HELPERS}
 MODE='${mode}'
+FINGERPRINT='${withFingerprints ? '1' : '0'}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
 # Apply hands what it creates to $4 ("uid:gid"), decided by the engine (see
-# applyOwner); empty when the daemon already gives root's writes to the host user.
+# daemonWriteOwner); empty when the daemon already gives root's writes to the host user.
 OWNER="\${4-}"
 # -h: a symlink's own owner changes; the link is never followed.
 own() {
   [ -z "$OWNER" ] || chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }
 }
+# Fingerprints are hashed in ONE batched pass after the walk: a per-file hash in the
+# loop forks three processes per file, which a large overlay cannot afford under the
+# helper's timeout.
+LIST="/tmp/archon-overlay-fingerprints.$$"
+HASHED="/tmp/archon-overlay-fingerprints.$$.hashed"
+# A list that cannot be created or appended to leaves the digest without its
+# upper-content binding (or with a partial one), so either failure fails the walk.
+if [ "$FINGERPRINT" = "1" ]; then : > "$LIST" || { printf 'ERR list\\n' >&2; exit 3; }; fi
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
   # overlay.ts for why (#2558). \${rel%/*} is NOT dirname: with no slash it
@@ -531,6 +667,9 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     # Decided before the write replaces it, so both modes report the same tag. -L
     # too: apply replaces a dangling symlink, which -e alone would call absent.
     if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then existed=1; else existed=0; fi
+    # Only a regular file's contents are fingerprinted; the D, A-dir and L records
+    # already carry the path and target the digest needs.
+    if [ "$FINGERPRINT" = "1" ]; then printf './%s\\0' "$rel" >> "$LIST" || { printf 'ERR list\\n' >&2; exit 3; }; fi
     if applying; then
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
@@ -544,5 +683,24 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   fi
   printf 'S\\t%s\\tspecial-file\\0' "$rel"
 done
+# The walk runs in a subshell, so its own exit status is the pipeline's: keep it, or the
+# fingerprint pass below would mask a failed apply.
+WALK_STATUS=$?
+[ "$WALK_STATUS" = "0" ] || exit "$WALK_STATUS"
+if [ "$FINGERPRINT" = "1" ]; then
+  if [ -s "$LIST" ]; then
+    # ONE record for the whole upper, not one per file: per-file records overflow the
+    # helper's 16 MiB stdout cap on a dependency-sized overlay, and the digest only has
+    # to CHANGE when the upper does. Sorted first, so two walks of one frozen upper agree
+    # whatever order readdir returned — reviewDigest used to sort the per-file records.
+    sort -z -o "$LIST" "$LIST" || { printf 'ERR sort batch\\n' >&2; exit 3; }
+    xargs -0 sha256sum --zero < "$LIST" > "$HASHED" || { printf 'ERR hash batch\\n' >&2; exit 3; }
+    # $LIST is free again: the aggregate line over the per-file hash records lands there.
+    sha256sum < "$HASHED" > "$LIST" || { printf 'ERR hash aggregate\\n' >&2; exit 3; }
+    IFS= read -r agg < "$LIST" || { printf 'ERR read aggregate\\n' >&2; exit 3; }
+    printf 'F\\t%s\\0' "\${agg%% *}"
+  fi
+  rm -f "$LIST" "$HASHED"
+fi
 `;
 }

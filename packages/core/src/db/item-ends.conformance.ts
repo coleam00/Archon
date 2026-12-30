@@ -20,7 +20,6 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { readOpenWorkRuns } from '../operations/open-work';
-import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
   ask,
   completeWithAsks,
@@ -32,7 +31,10 @@ import {
 } from './item-asks.conformance';
 import { starts } from './start-limits.conformance';
 
-const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
+const projectKey = projectKeyForCodebase(
+  { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+  ''
+);
 const end = { projectKey, key: 'pr-7', reason: 'Done by hand in another repository.' };
 
 /** An operator's end of `pr-7`, written through the store as the `itemEnd` operation writes it. */
@@ -45,6 +47,7 @@ async function endItem(store: Harness['store']): Promise<ItemEnd> {
     reason: end.reason,
     via: 'cli',
     by: { declared: 'maintainer' },
+    byProof: 'declared',
     fromRun: null,
   });
 }
@@ -159,9 +162,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const harness = await makeHarness();
       const logs: string[] = [];
       const previousLevel = rootLogger.level;
-      const previousSqlLevel = workflowRunLog().level;
       rootLogger.level = 'error';
-      workflowRunLog().level = 'error';
       try {
         const parent = await startOnItem(harness);
         const child = await createOnItem(harness, parent);
@@ -213,7 +214,6 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       } finally {
         setLogSink(undefined);
         rootLogger.level = previousLevel;
-        workflowRunLog().level = previousSqlLevel;
         await harness.close();
       }
     }
@@ -287,12 +287,13 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
         kind: 'ended',
         reason: end.reason,
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         via: 'cli',
       });
       expect(Date.parse(recorded.at)).toBeGreaterThanOrEqual(before);
       expect(Date.parse(recorded.at)).toBeLessThanOrEqual(Date.now());
       expect(await stoppedRefs(harness)).toEqual([]);
-      // Ending changes no run, and the stop stays recorded, so a binary that predates ends
+      // Ending changes no completed run, and the stop stays recorded, so a binary that predates ends
       // still lists it.
       expect(await harness.store.getWorkflowRunStatus(latest)).toBe('completed');
       expect((await harness.store.listStoppedItemRuns()).map(run => 'id' in run && run.id)).toEqual(
@@ -325,6 +326,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
         reason,
         via: 'engine',
         by: null,
+        byProof: null,
         fromRun: { runId: ending, nodePath: 'decide' },
       });
       expect(await stoppedRefs(harness)).toEqual([]);
@@ -356,7 +358,13 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const planned = await completeWithAsks(harness, [ask('Keep the flag?')], { item: 'pr-7' });
       const waiting = await startOnItem(harness);
-      const wait = { event: 'checks', about: 'a'.repeat(40), subject: null, within_minutes: 60 };
+      const wait = {
+        event: 'checks',
+        about: 'a'.repeat(40),
+        subject: null,
+        since_commit: null,
+        within_minutes: 60,
+      };
       await harness.store.completeWorkflowRun(waiting, { duration_ms: 1 }, undefined, {
         waits: [wait],
       });
@@ -714,6 +722,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
           reason: 'x',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         })
       ).rejects.toBeInstanceOf(ItemEndRefusedError);

@@ -8,16 +8,14 @@ import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { WorkflowOperations } from '../operations/workflow-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
+import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
 import {
   handleDetachProject,
-  handleRegisterProject,
   handleRemoveProject,
   handleSetProject,
-  handleUpdateProject,
 } from '../orchestrator/project-commands';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
-import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
+import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
 import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
@@ -60,7 +58,7 @@ export type ChatCommandRoute = { readonly name: string } & (
     }
   | {
       readonly phase: 'before-conversation';
-      readonly handler: (input: PreConversationCommandInput) => Promise<CommandResult>;
+      readonly handler: (input: PreConversationCommandInput) => Promise<CommandReply>;
     }
 );
 
@@ -68,14 +66,15 @@ export type ChatCommandRoute = { readonly name: string } & (
 export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<string>): Promise<CommandResult> {
+async function projectReply(reply: Promise<string>): Promise<CommandReply> {
   return { success: true, message: await reply };
 }
 
 /**
  * Every chat command the router accepts, in `/help` order within each group.
  * Routing, dispatch and `/help` read this table, so a command added here is
- * routed, run and advertised at once.
+ * routed, run and advertised at once. `/help` leaves out a `choosesProject` command on a
+ * surface where it can choose nothing.
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
@@ -84,24 +83,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
     phase: 'conversation',
-    handler: ({ operations, conversation, args, surface }) =>
-      handleWorkflowCommand(operations, conversation, args, surface),
-  },
-  {
-    name: 'register-project',
-    args: '<name> <path>',
-    summary: 'Register a local project',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRegisterProject(message)),
-  },
-  {
-    name: 'update-project',
-    args: '<id|name> <new-path>',
-    summary: "Update a project's path",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleUpdateProject(message)),
+    handler: ({ conversation, args, surface }) =>
+      handleWorkflowCommand(conversation, args, surface),
   },
   {
     name: 'remove-project',
@@ -116,11 +99,13 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     args: '<id|name>',
     summary: 'Bind this conversation to a registered project',
     group: 'projects',
+    choosesProject: true,
     phase: 'conversation',
     // Takes the full Conversation: it updates by the DB primary key
     // (conversation.id, not the platform conversation id) and needs the prior
     // cwd/isolation state for the detach note.
-    handler: ({ message, conversation }) => projectReply(handleSetProject(message, conversation)),
+    handler: ({ message, conversation, surface }) =>
+      projectReply(handleSetProject(message, conversation, surface)),
   },
   {
     name: 'detach-project',
@@ -129,22 +114,24 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
       'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
     phase: 'before-conversation',
-    handler: ({ platform, conversationId, args, parentConversationId }) =>
-      projectReply(handleDetachProject(platform, conversationId, args, parentConversationId)),
+    handler: async ({ platform, conversationId, args, parentConversationId }) => ({
+      success: true,
+      message: await handleDetachProject(platform, conversationId, args, parentConversationId),
+    }),
   },
   {
     name: 'commands',
-    summary: 'List the commands registered for this project',
+    summary: "List this project's command files and the shared ones in ~/.archon/commands",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => listRegisteredCommands(conversation),
+    handler: ({ conversation, surface }) => listProjectCommands(conversation, surface),
   },
   {
     name: 'init',
     summary: "Create the .archon folder in this conversation's project",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => handleInitCommand(conversation),
+    handler: ({ conversation, surface }) => handleInitCommand(conversation, surface),
   },
   {
     name: 'status',
@@ -166,7 +153,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Show this help message',
     group: 'session',
     phase: 'conversation',
-    handler: ({ surface }) => helpCommand(surface, CHAT_COMMANDS),
+    handler: ({ surface, conversation }) => helpCommand(surface, CHAT_COMMANDS, conversation.id),
   },
 ];
 
@@ -183,7 +170,8 @@ export function findChatCommand(command: string): ChatCommandRoute | undefined {
     removed && {
       name: removed.name,
       phase: 'conversation',
-      handler: () => removedCommandReply(`/${removed.name}`, removed),
+      handler: ({ conversation }) =>
+        removedCommandReply(`/${removed.name}`, removed, conversation.id),
     }
   );
 }

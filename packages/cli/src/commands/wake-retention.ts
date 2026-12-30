@@ -73,7 +73,7 @@ export async function startRetentionLoop(
       const errors: string[] = [];
       let result: WakeRetentionResult | undefined;
       try {
-        const pass = await runConfiguredRetention(async () => host.deps.store);
+        const pass = await runConfiguredRetention(async () => host.deps.store, { apply: true });
         errors.push(...(pass?.failed ?? []).map(({ path, error }) => `${path}: ${error}`));
         if (pass)
           result = {

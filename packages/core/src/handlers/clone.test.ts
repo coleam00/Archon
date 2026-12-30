@@ -9,7 +9,7 @@
  * - Lazy logger pattern means @archon/paths mock must be set up before the module import
  */
 import { describe, test, expect, mock, beforeEach, afterAll, afterEach, spyOn } from 'bun:test';
-import { join, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
@@ -21,8 +21,7 @@ import * as helperInstaller from '../github-auth/credential-helper-install';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { AppNotInstalledError } from '../github-auth/errors';
 import type * as CodebaseDb from '../db/codebases';
-import type * as Commands from '../utils/commands';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import {
   CheckoutCodebaseAmbiguousError,
   findCodebaseForCheckoutPath,
@@ -37,9 +36,7 @@ const realExecFileAsync = gitUtils.execFileAsync;
 const realAddSafeDirectory = gitUtils.addSafeDirectory;
 
 // Capture the real functions before the re-export is replaced by the module mock.
-const { findCommandFiles: discoverCommandFiles, isPathInside } = await import(
-  '@archon/paths/archon-paths'
-);
+const { isPathInside } = await import('@archon/paths/archon-paths');
 
 const appRequest = mock(async () => {
   throw Object.assign(new Error('Not Found'), { status: 404 });
@@ -57,6 +54,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -64,12 +62,6 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     created_at: new Date(),
     updated_at: new Date(),
   })
-);
-const mockGetCodebaseCommands = mock<typeof CodebaseDb.getCodebaseCommands>(() =>
-  Promise.resolve({})
-);
-const mockUpdateCodebaseCommands = mock<typeof CodebaseDb.updateCodebaseCommands>(() =>
-  Promise.resolve()
 );
 const mockFindCodebaseByRepoUrl = mock<typeof CodebaseDb.findCodebaseByRepoUrl>(() =>
   Promise.resolve(null)
@@ -81,17 +73,15 @@ const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
 );
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
-const mockRemoveUnregisteredCheckout = mock<typeof CodebaseDb.removeUnregisteredCheckout>(
-  (path, remove) => remove(path)
+const mockWithRegistrationLock = mock<typeof CodebaseDb.withRegistrationLock>(async work =>
+  work(await mockListCodebaseClaims())
 );
 const mockCreateProjectSourceSymlink = mock((): Promise<void> => Promise.resolve());
 const mockEnsureProjectStructure = mock((): Promise<void> => Promise.resolve());
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: mockRemoveUnregisteredCheckout,
-  getCodebaseCommands: mockGetCodebaseCommands,
-  updateCodebaseCommands: mockUpdateCodebaseCommands,
+  withRegistrationLock: mockWithRegistrationLock,
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   listCodebaseClaims: mockListCodebaseClaims,
@@ -119,7 +109,6 @@ mock.module('@archon/paths/canonical-path', () => ({
 mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
-  getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   ensureProjectStructure: mockEnsureProjectStructure,
   getProjectSourcePath: mock(
     (owner: string, repo: string) =>
@@ -149,19 +138,12 @@ mock.module('../config/config-loader', () => ({
   loadRepoConfig: mock(() => Promise.resolve({})),
 }));
 
-// ── utils/commands mock ─────────────────────────────────────────────────────
-const mockFindCommandFiles = mock<typeof Commands.findCommandFiles>(() => Promise.resolve([]));
-mock.module('../utils/commands', () => ({
-  findCommandFiles: mockFindCommandFiles,
-}));
-
 // ── Import module under test AFTER mocks are registered ────────────────────
 import {
   cloneRepository,
   registerRepository,
   registerFolder,
   inspectProjectBaseBranch,
-  ProjectRegistrationError,
 } from './sql-registration';
 
 // ── Spies for fs/promises and @archon/git ──────────────────────────────────
@@ -227,26 +209,24 @@ function clearMocks(): void {
   // preventing cross-test bleed when tests queue different return values.
   mockListCodebaseClaims.mockReset().mockResolvedValue([]);
   mockCreateCodebase.mockReset();
-  mockGetCodebaseCommands.mockReset();
-  mockUpdateCodebaseCommands.mockReset();
   mockFindCodebaseByRepoUrl.mockReset();
   mockFindCodebaseByDefaultCwd.mockReset();
   mockUpdateCodebase.mockReset();
   mockCreateProjectSourceSymlink.mockClear();
+  mockWithRegistrationLock.mockClear();
   mockEnsureProjectStructure.mockClear();
-  mockFindCommandFiles.mockReset();
   mockLogger.info.mockClear();
   mockLogger.debug.mockClear();
   mockLogger.warn.mockClear();
   mockLogger.error.mockClear();
 
   // Restore sensible defaults after reset (mockReset removes all implementations)
-  mockGetCodebaseCommands.mockResolvedValue({});
-  mockUpdateCodebaseCommands.mockResolvedValue(undefined);
-  mockFindCodebaseByRepoUrl.mockResolvedValue(null);
+  // As both stores answer it, from the rows the claims mock lists.
+  mockFindCodebaseByRepoUrl.mockImplementation(async url =>
+    registrationRemote.findRemoteOwner(await mockListCodebaseClaims(), url, {})
+  );
   mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
   mockUpdateCodebase.mockResolvedValue(undefined);
-  mockFindCommandFiles.mockResolvedValue([]);
 }
 
 afterAll(() => {
@@ -262,6 +242,7 @@ function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -292,6 +273,12 @@ function getGitCloneCall(): Parameters<typeof gitUtils.cloneRepository> | undefi
   return spyCloneGitRepository.mock.calls.at(-1) as
     | Parameters<typeof gitUtils.cloneRepository>
     | undefined;
+}
+
+/** Each clone is written to a private sibling of its project's `source/`. */
+function privateClone(source: string) {
+  const escaped = join(dirname(source), '.source.cloning-').replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
+  return expect.stringMatching(new RegExp(`^${escaped}[0-9a-f]+$`));
 }
 
 describe('findCodebaseForCheckoutPath', () => {
@@ -491,31 +478,34 @@ describe('cloneRepository', () => {
     afterEach(() => helper.mockRestore());
 
     test.each([
-      'https://github.com/owner/repo.git',
-      'github.com/owner/repo',
-      'git@github.com:owner/repo.git',
-    ])('clones %s with installation credentials and sets up before persistence', async url => {
-      helper.mockImplementation(async () => {
-        expect(mockCreateCodebase).not.toHaveBeenCalled();
-        return { kind: 'installed', helperPath: '/helper' };
-      });
-      const result = await cloneRepository(url, options);
-      expect(getInstallationToken).toHaveBeenCalledWith('owner', 'repo');
-      expect(spyCloneGitRepository).toHaveBeenCalledWith(
-        result.repositoryUrl,
-        gitUtils.toRepoPath(result.defaultCwd),
-        { credentials: { username: 'x-access-token', password: 'installation-secret' } }
-      );
-      expect(helper).toHaveBeenCalledWith(result.defaultCwd);
-      process.env.GITHUB_TOKEN = 'pat';
-      await cloneRepository('https://github.com/owner/repo');
-      expect(spyCloneGitRepository.mock.calls.at(-1)?.[2]).toEqual({
-        credentials: { username: 'x-access-token', password: 'pat' },
-      });
-      await cloneRepository('https://gitlab.com/owner/repo', options);
-      expect(getInstallationToken).toHaveBeenCalledTimes(1);
-      expect(helper).toHaveBeenCalledTimes(1);
-    });
+      ['https://github.com/owner/repo.git', 'https://github.com/owner/repo.git'],
+      ['github.com/owner/repo', 'https://github.com/owner/repo'],
+      ['git@github.com:owner/repo.git', 'https://github.com/owner/repo.git'],
+    ])(
+      'clones %s with installation credentials and sets up before persistence',
+      async (url, cloned) => {
+        helper.mockImplementation(async () => {
+          expect(mockCreateCodebase).not.toHaveBeenCalled();
+          return { kind: 'installed', helperPath: '/helper' };
+        });
+        const result = await cloneRepository(url, options);
+        expect(getInstallationToken).toHaveBeenCalledWith('owner', 'repo');
+        expect(spyCloneGitRepository).toHaveBeenCalledWith(
+          cloned,
+          privateClone(result.defaultCwd),
+          { credentials: { username: 'x-access-token', password: 'installation-secret' } }
+        );
+        expect(helper).toHaveBeenCalledWith(getGitCloneCall()?.[1]);
+        process.env.GITHUB_TOKEN = 'pat';
+        await cloneRepository('https://github.com/owner/repo');
+        expect(spyCloneGitRepository.mock.calls.at(-1)?.[2]).toEqual({
+          credentials: { username: 'x-access-token', password: 'pat' },
+        });
+        await cloneRepository('https://gitlab.com/owner/repo', options);
+        expect(getInstallationToken).toHaveBeenCalledTimes(1);
+        expect(helper).toHaveBeenCalledTimes(1);
+      }
+    );
 
     test('rejects HTTP GitHub URLs before token lookup for clone and inspection', async () => {
       const url = 'http://github.com/owner/repo';
@@ -624,9 +614,9 @@ describe('cloneRepository', () => {
       await expect(cloneRepository('https://github.com/owner/repo', options)).rejects.toThrow(
         'credential helper'
       );
-      expect(spyFsRm).toHaveBeenCalledWith('/home/test/.archon/workspaces/owner/repo/source', {
-        recursive: true,
-      });
+      expect(spyFsRm.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+        getGitCloneCall()?.[1],
+      ]);
       expect(mockCreateCodebase).not.toHaveBeenCalled();
     });
 
@@ -907,8 +897,6 @@ describe('cloneRepository', () => {
             await cloneRepository('https://github.com/owner/repo');
           }
 
-          const target = getGitCloneCall()?.[1];
-          if (!target) throw new Error('Clone destination missing');
           expect(spyCloneGitRepository).toHaveBeenCalledTimes(rejected ? 1 : 2);
           const { stdout } = await realExecFileAsync('git', [
             'config',
@@ -916,7 +904,11 @@ describe('cloneRepository', () => {
             '--get-all',
             'safe.directory',
           ]);
-          expect(stdout.trim().split('\n')).toEqual(['/workspace/other', target]);
+          // The private clone's own grant is gone.
+          expect(stdout.trim().split('\n')).toEqual([
+            '/workspace/other',
+            '/home/test/.archon/workspaces/owner/repo/source',
+          ]);
         } finally {
           for (const [key, value] of Object.entries(previousEnv)) {
             if (value === undefined) delete process.env[key];
@@ -1150,6 +1142,7 @@ describe('cloneRepository', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       });
       mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
 
@@ -1172,14 +1165,6 @@ describe('cloneRepository', () => {
 
       expect(result.alreadyExisted).toBe(true);
       expect(result.codebaseId).toBe('found-via-git-suffix');
-    });
-
-    test('refuses registration when directory exists but no matching codebase is found', async () => {
-      const refusal = await cloneRepository('https://github.com/owner/repo').catch(
-        (error: unknown) => error
-      );
-      expect(refusal).toBeInstanceOf(ProjectRegistrationError);
-      expect(refusal instanceof Error && refusal.message).toContain('Directory already exists');
     });
   });
 
@@ -1206,13 +1191,28 @@ describe('cloneRepository', () => {
 
   // ── Error handling ─────────────────────────────────────────────────────
   describe('error handling', () => {
+    /** The store ran `place`, then its write failed. */
+    function failAfterPlacing(error: Error): void {
+      mockCreateCodebase.mockImplementationOnce(async (_input, options) => {
+        await options?.place?.();
+        throw error;
+      });
+    }
+    let placement: { mockRestore: () => void }[] = [];
+    beforeEach(() => {
+      placement = [
+        spyOn(fsPromises, 'rmdir').mockResolvedValue(undefined),
+        spyOn(fsPromises, 'rename').mockResolvedValue(undefined),
+      ];
+    });
+    afterEach(() => {
+      for (const spy of placement) spy.mockRestore();
+    });
+
     test('reports both registration and cleanup failures with the detached checkout path', async () => {
       const registrationError = new Error('Project owner at /existing/checkout; use worktrees');
       const cleanupError = new Error('permission denied');
-      mockCreateCodebase.mockRejectedValueOnce(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce((path, remove) =>
-        remove(`${path}.removing`)
-      );
+      failAfterPlacing(registrationError);
       spyFsRm.mockRejectedValueOnce(cleanupError);
 
       const error = await cloneRepository('https://github.com/owner/repo').catch(
@@ -1224,17 +1224,17 @@ describe('cloneRepository', () => {
         cleanupError,
       ]);
       expect(error instanceof Error && error.cause).toBe(registrationError);
-      expect(error instanceof Error && error.message).toContain(
-        'Checkout cleanup failed at /home/test/.archon/workspaces/owner/repo/source.removing:'
+      expect(error instanceof Error && error.message).toMatch(
+        /Checkout cleanup failed at .*[\\/]owner[\\/]repo[\\/]\.source\.removing-[^:]+:/
       );
     });
 
     test('reports a cleanup failure after the delete without a leftover path', async () => {
       const registrationError = new Error('registration failed');
       const lockError = new Error('lock release failed');
-      mockCreateCodebase.mockRejectedValueOnce(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce(async (path, remove) => {
-        await remove(`${path}.removing`);
+      failAfterPlacing(registrationError);
+      mockWithRegistrationLock.mockImplementationOnce(async work => {
+        await work([]);
         throw lockError;
       });
 
@@ -1245,10 +1245,10 @@ describe('cloneRepository', () => {
         registrationError,
         lockError,
       ]);
-      expect(error instanceof Error && error.message).not.toContain('.removing');
+      expect(error instanceof Error && error.message).not.toContain('.removing-');
     });
 
-    test('a failed clone registers nothing and removes nothing', async () => {
+    test("a failed clone registers nothing and touches no project's checkout", async () => {
       spyCloneGitRepository.mockResolvedValue({
         ok: false,
         error: { code: 'unknown', message: 'fatal: repository unavailable' },
@@ -1257,39 +1257,21 @@ describe('cloneRepository', () => {
       await expect(cloneRepository('https://github.com/owner/repo')).rejects.toThrow(
         'Failed to clone repository: fatal: repository unavailable'
       );
-      expect(spyFsRm).not.toHaveBeenCalled();
+      expect(spyFsRm.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+        getGitCloneCall()?.[1],
+      ]);
+      expect(mockWithRegistrationLock).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
     });
-  });
 
-  // ── Command auto-loading ───────────────────────────────────────────────
-  describe('command auto-loading', () => {
-    test('reports an unreadable command directory and keeps the saved checkout', async () => {
-      const existing = makeCodebase();
-      mockListCodebaseClaims.mockResolvedValueOnce([existing]);
-      const error = Object.assign(new Error('commands unavailable'), { code: 'EACCES' });
-      spyFsStat.mockImplementation(realFsStat);
-      spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
-        if (!String(path).endsWith('.git')) throw error;
+    test("a failed second lookup surfaces the clone's own error", async () => {
+      spyCloneGitRepository.mockImplementation(async () => {
+        mockListCodebaseClaims.mockRejectedValue(new Error('lookup unavailable'));
+        return { ok: false, error: { code: 'unknown', message: 'fatal: unavailable' } };
       });
-      const result = await cloneRepository('https://github.com/owner/repo');
-      expect(result).toMatchObject({ codebaseId: existing.id, commandCount: 0 });
-      expect(mockLogger.warn).toHaveBeenCalled();
-      expect(spyFsRm).not.toHaveBeenCalled();
-    });
-
-    test('preserves a registered checkout when loading its commands fails', async () => {
-      spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
-        if (String(path).endsWith('.git')) throw new Error('missing checkout');
-      });
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase());
-      mockFindCommandFiles.mockResolvedValue([{ commandName: 'build', relativePath: 'build.md' }]);
-      const error = new Error('command store unavailable');
-      mockGetCodebaseCommands.mockRejectedValueOnce(error);
-
-      await expect(cloneRepository('https://github.com/owner/repo')).rejects.toBe(error);
-      expect(mockCreateCodebase).toHaveBeenCalledTimes(1);
-      expect(spyFsRm).not.toHaveBeenCalled();
+      await expect(cloneRepository('https://github.com/owner/repo')).rejects.toThrow(
+        'Failed to clone repository: fatal: unavailable'
+      );
     });
   });
 });
@@ -1302,52 +1284,6 @@ describe('registerRepository', () => {
     setupSpies();
   });
 
-  test.each([false, true])(
-    'registers only executable command files (existing codebase: %s)',
-    async alreadyExists => {
-      const cwd = await fsPromises.mkdtemp(join(tmpdir(), 'archon-command-registration-'));
-      try {
-        const commandRoot = join(cwd, '.archon', 'commands');
-        for (const folder of ['zeta', 'alpha', 'group/sub']) {
-          await fsPromises.mkdir(join(commandRoot, folder), { recursive: true });
-        }
-        await fsPromises.writeFile(join(commandRoot, 'zeta', 'review.md'), 'zeta');
-        await fsPromises.writeFile(join(commandRoot, 'alpha', 'review.md'), 'alpha');
-        await fsPromises.writeFile(join(commandRoot, 'group', 'sub', 'hidden.md'), 'hidden');
-        await fsPromises.writeFile(join(commandRoot, 'build.md'), 'build');
-        const codebase = makeCodebase({ default_cwd: cwd });
-        mockListCodebaseClaims.mockResolvedValue(alreadyExists ? [codebase] : []);
-        mockCreateCodebase.mockResolvedValue(codebase);
-        mockFindCommandFiles.mockImplementation(discoverCommandFiles);
-        // Reusing a registered remote reloads its commands without creating another checkout.
-        spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
-          if (!alreadyExists && String(path).endsWith('.git'))
-            throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-        });
-
-        const result = alreadyExists
-          ? await cloneRepository('https://github.com/owner/repo')
-          : await registerRepository(cwd);
-
-        expect(mockUpdateCodebaseCommands).toHaveBeenCalledWith(codebase.id, {
-          review: {
-            path: join('.archon', 'commands', 'alpha', 'review.md'),
-            description: 'From .archon/commands',
-          },
-          build: {
-            path: join('.archon', 'commands', 'build.md'),
-            description: 'From .archon/commands',
-          },
-        });
-        expect(result.commandCount).toBe(2);
-        expect(result.alreadyExisted).toBe(alreadyExists);
-      } finally {
-        restoreSpies();
-        await removeTempTree(cwd);
-      }
-    }
-  );
-
   test('canonicalizes a forward-slash path before validation, lookup and persistence', async () => {
     const gitSpelling = 'C:/workspace/myrepo';
     const canonical = resolve('/canonical/myrepo');
@@ -1358,6 +1294,8 @@ describe('registerRepository', () => {
 
     expect(mockFindCodebaseByDefaultCwd).toHaveBeenCalledWith(canonical);
     expect(mockCreateProjectSourceSymlink).toHaveBeenCalledWith('_local', 'myrepo', canonical);
+    // It creates the source directory the link replaces, which breaks parallel registrations.
+    expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     expect(mockCreateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ default_cwd: canonical })
     );
@@ -1377,9 +1315,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'owner/repo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'owner/repo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     const result = await registerRepository('/home/user/myrepo');
@@ -1478,7 +1418,12 @@ describe('registerRepository', () => {
 
   test('refuses a worktree whose primary checkout is a folder project', async () => {
     const primary = resolve('/home/user/primary-checkout');
-    const folder = makeCodebase({ name: 'notes', kind: 'folder', default_cwd: primary });
+    const folder = makeCodebase({
+      name: 'notes',
+      kind: 'folder',
+      default_cwd: primary,
+      storage_key: null,
+    });
     spyExecFileAsync.mockResolvedValue({ stdout: '.git', stderr: '' });
     spyGetCanonicalRepoPath.mockResolvedValue(gitUtils.toRepoPath(primary));
     mockFindCodebaseByDefaultCwd.mockImplementation(async path =>
@@ -1510,9 +1455,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'myrepo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'myrepo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     await registerRepository('/home/user/myrepo');
@@ -1562,6 +1509,7 @@ describe('registerFolder', () => {
         name: 'platform',
         repository_url: null,
         default_cwd: resolvedPath,
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 
@@ -1642,6 +1590,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1658,9 +1607,7 @@ describe('remote registration identity', () => {
     );
 
     expect(error?.message).toContain('/home/test/.archon/workspaces/owner/repo/source');
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve('/home/user/repo'))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve('/home/user/repo')));
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
     // The refusal is decided before anything is written to disk.
@@ -1673,6 +1620,7 @@ describe('remote registration identity', () => {
       id: 'existing-id',
       name: 'owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1689,9 +1637,7 @@ describe('remote registration identity', () => {
       (err: unknown) => err as Error
     );
 
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve(lookalike))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve(lookalike)));
   });
 
   test('should not downgrade default_cwd from local to managed path', async () => {
@@ -1701,6 +1647,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/user/repo',
+      storage_key: null,
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
@@ -1728,9 +1675,8 @@ describe('remote registration identity', () => {
     const result = await cloneRepository('https://github.com/owner/repo');
 
     expect(result.name).toBe('owner/repo-2');
-    expect(getGitCloneCall()?.[1]).toBe(
-      gitUtils.toRepoPath('/home/test/.archon/workspaces/owner/repo-2/source')
-    );
+    expect(result.defaultCwd).toBe('/home/test/.archon/workspaces/owner/repo-2/source');
+    expect(getGitCloneCall()?.[1]).toEqual(privateClone(result.defaultCwd));
     expect(result.alreadyExisted).toBe(false);
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
   });
@@ -1753,6 +1699,7 @@ describe('RegisterResult shape', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 
@@ -1763,7 +1710,6 @@ describe('RegisterResult shape', () => {
       name: 'owner/repo',
       repositoryUrl: 'https://github.com/owner/repo',
       defaultCwd: '/home/test/.archon/workspaces/owner/repo/source',
-      commandCount: 0,
       alreadyExisted: false,
     });
   });
@@ -1803,13 +1749,14 @@ describe('project names and clone targets from remotes', () => {
     const created = mockCreateCodebase.mock.calls[0]?.[0] as {
       name: string;
       repository_url: string;
+      default_cwd: string;
     };
     // Git is handed the same URL that is stored as the project's repository.
     expect(getGitCloneCall()?.[0]).toBe(created.repository_url);
     return {
       name: created.name,
       repositoryUrl: created.repository_url,
-      targetPath: getGitCloneCall()?.[1] ?? '',
+      targetPath: created.default_cwd,
     };
   };
 

@@ -5,19 +5,24 @@
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
  * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
- * fraction for a whole-number flag, no flag selecting the operation, or an empty input the
- * operation refuses, since the CLI answers no flags with its usage) goes in as `--data-file`,
- * after the operation's mode flag.
+ * fraction for a whole-number flag, no flag selecting the operation, or an input the CLI
+ * answers with its usage: one that leaves a key out, or an empty one the operation refuses)
+ * goes in as `--data-file`, after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CliAddress, OperationTable, ResultOf } from '@archon/core/operations/operation';
+import {
+  parseOperationInput,
+  type CliAddress,
+  type OperationTable,
+  type ResultOf,
+} from '@archon/core/operations/operation';
 import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import { kebab } from '@archon/core/operations/operation-names';
+import { inputFlagName } from '../args';
 import {
   runOperationCommand,
   type OperationCommandDeps,
@@ -41,7 +46,7 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
 
 /**
  * The argv that spells `input` for `cli`: its mode flag, then each key as its flags, spelled
- * in kebab case (`--include-closed=...`); or undefined when a flag cannot carry it, or no
+ * as the CLI spells them (`--include-closed=...`); or undefined when a flag cannot carry it, or no
  * flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {
@@ -53,7 +58,8 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
     // An integer flag carries only a whole number; the CLI refuses any other text as a flag
     // error before the operation runs, so the schema's refusal of it is reached by --data-file.
     const carried = flag?.kind !== 'integer' || Number.isSafeInteger(input[key]);
-    const flags = flag !== undefined && carried ? flagsOf(kebab(key), input[key]) : undefined;
+    const flags =
+      flag !== undefined && carried ? flagsOf(inputFlagName(key, flag), input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);
   }
@@ -77,17 +83,28 @@ export function cliSurface<T extends OperationTable>(
     run: (route, name) =>
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
+  /**
+   * Settles when the last call made has. Calls take turns because each one captures the
+   * process's console and environment, and a test the runner stopped leaves its call running
+   * into the next test.
+   */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = (run: () => Promise<SurfaceOutcome>): Promise<SurfaceOutcome> => {
+    const turn = last.then(run, run);
+    last = turn;
+    return turn;
+  };
   /** `input` to operation `name`, as the operator, naming itself with `--as` when `as` is given. */
   const call = async (
     name: keyof T & string,
     input: Record<string, unknown>,
     as?: string
   ): Promise<SurfaceOutcome> => {
-    const { cli, input: schema } = table[name];
-    let argv =
-      Object.keys(input).length === 0 && !schema.safeParse({}).success
-        ? undefined
-        : spelled(cli, input);
+    const { cli } = table[name];
+    const parsed = parseOperationInput(table[name], input);
+    const answeredWithUsage =
+      !parsed.ok && (parsed.missing.length > 0 || Object.keys(input).length === 0);
+    let argv = answeredWithUsage ? undefined : spelled(cli, input);
     if (argv === undefined) {
       const file = join(
         track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
@@ -126,7 +143,7 @@ export function cliSurface<T extends OperationTable>(
     return outcome;
   };
   return {
-    call: (name, input) => call(name, input),
-    callNamed: (declared, name, input) => call(name, input, declared),
+    call: (name, input) => inTurn(() => call(name, input)),
+    callNamed: (declared, name, input) => inTurn(() => call(name, input, declared)),
   };
 }

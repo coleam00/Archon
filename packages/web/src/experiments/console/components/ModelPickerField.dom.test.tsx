@@ -32,7 +32,17 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
+  '/api/auth/providers': () => ({
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(
@@ -44,7 +54,7 @@ globalThis.fetch = Object.assign(
       await patchGate;
       return Response.json(path.startsWith('/api/config') ? { config, database: 'sqlite' } : prefs);
     }
-    const listing = /^\/api\/providers\/([^/]+)\/models\?scope=(\w+)$/.exec(path);
+    const listing = /^\/api\/providers\/([^/]+)\/models\?scope=(\w+)(&fresh=true)?$/.exec(path);
     if (listing) {
       const catalog = catalogs[`${listing[1]}:${listing[2]}`];
       return catalog
@@ -92,7 +102,12 @@ beforeEach(() => {
       state: 'models',
       models: [
         { id: 'opus-x', label: 'Opus X' },
-        { id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low', 'high'] },
+        {
+          id: 'opus-y',
+          label: 'Opus Y',
+          reasoningLevels: ['low', 'high'],
+          effortLevels: ['low', 'high'],
+        },
         { id: 'sonnet-z', label: 'Sonnet Z' },
       ],
     },
@@ -207,7 +222,7 @@ test.each([
   }
 );
 
-test('the field searches the listing as you type and Refresh shows a new lookup', async () => {
+test('the field searches the listing as you type and Refresh asks the provider again', async () => {
   const container = await open(<ModelTiersPanel />);
   await type(container, 'large model', 'SONNET');
   expect(container.textContent).toContain('sonnet-z');
@@ -217,7 +232,7 @@ test('the field searches the listing as you type and Refresh shows a new lookup'
   await click(container, 'Refresh');
   expect(listings()).toEqual([
     '/api/providers/claude/models?scope=install',
-    '/api/providers/claude/models?scope=install',
+    '/api/providers/claude/models?scope=install&fresh=true',
   ]);
   expect(container.textContent).toContain('sonnet-w');
   expect(container.textContent).not.toContain('sonnet-z');
@@ -299,6 +314,18 @@ test('picking a model clears an effort it does not offer', async () => {
   expect(select?.value).toBe('');
 });
 
+test('picking a model keeps an effort it offers', async () => {
+  config.tiers = {
+    ...config.tiers,
+    large: { provider: 'claude', model: 'opus-x', effort: 'high' },
+  };
+  const container = await open(<ModelTiersPanel />);
+  await type(container, 'large model', 'opus');
+  await click(container, 'opus-yreasoning: low · high');
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="large effort"]');
+  expect(select?.value).toBe('high');
+});
+
 test('the editor is read-only while a save runs', async () => {
   const gate = Promise.withResolvers<void>();
   patchGate = gate.promise;
@@ -306,16 +333,16 @@ test('the editor is read-only while a save runs', async () => {
   await type(container, 'large model', 'opus-y');
   await click(container, 'Save changes');
   // An edit made now would be lost when the stored values load again.
-  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(true);
+  expect(field(container, 'large model').closest('fieldset:disabled')).not.toBeNull();
   gate.resolve();
   await settle();
-  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(false);
+  expect(field(container, 'large model').closest('fieldset:disabled')).toBeNull();
 });
 
 test('after a Refresh fails, the picker stops holding the model to the old listing', async () => {
   catalogs['claude:install'] = {
     state: 'models',
-    models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'] }],
+    models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'], effortLevels: ['low'] }],
   };
   const container = await open(<ModelTiersPanel />);
   await type(container, 'large model', 'opus-y');
@@ -349,7 +376,7 @@ test.each(['Codex default model', 'Install default chat model'])(
     config.assistant = 'codex';
     catalogs['codex:install'] = {
       state: 'models',
-      models: [{ id: 'gpt-b', label: 'GPT B', reasoningLevels: ['low'] }],
+      models: [{ id: 'gpt-b', label: 'GPT B', reasoningLevels: ['low'], effortLevels: ['low'] }],
     };
     const container = await open(<AssistantConfigPanel />);
     await type(container, label, 'gpt-b');

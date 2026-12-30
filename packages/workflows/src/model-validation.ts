@@ -21,6 +21,8 @@ import {
 } from '@archon/provider-contract';
 
 import tierDefaults from './defaults/tier-defaults.json';
+import { effortNotOfferedMessage, type EffortNotOfferedIssue } from './effort-binding';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import { EFFORT_LEVELS } from './schemas/dag-node';
 import type { EffortLevel } from './schemas/dag-node';
 import {
@@ -124,7 +126,8 @@ export type RunModelPresetValidationIssue =
       effort: string;
       valid: readonly string[];
       field: 'effort';
-    };
+    }
+  | EffortNotOfferedIssue;
 
 function runModelPresetValidationMessage(issue: RunModelPresetValidationIssue): string {
   switch (issue.kind) {
@@ -139,11 +142,13 @@ function runModelPresetValidationMessage(issue: RunModelPresetValidationIssue): 
         `has invalid ${issue.provider} effort '${issue.effort}'. ` +
         `Valid: ${issue.valid.join(', ')}`
       );
+    case 'effort-not-offered':
+      return effortNotOfferedMessage(issue);
   }
 }
 
 /** A strict execution-input preset failed a provider-owned semantic invariant. */
-export class RunModelPresetValidationError extends Error {
+export class RunModelPresetValidationError extends RunPreflightRefusedError {
   constructor(readonly issue: RunModelPresetValidationIssue) {
     super(runModelPresetValidationMessage(issue));
     this.name = 'RunModelPresetValidationError';

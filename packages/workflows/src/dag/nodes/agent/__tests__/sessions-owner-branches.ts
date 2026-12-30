@@ -19,7 +19,7 @@ import {
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
 import type { DagNode, WorkflowRunNodeSession } from '../../../../schemas';
-import { dagNodeSchema } from '../../../../schemas';
+import { makeTestResolvedNode } from '../../../../test-utils';
 import type { PersistedNodeOutput } from '../../../../store';
 
 export function setupAddressableTests() {
@@ -232,19 +232,24 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       const nodes = fixture.ownerWorkflow('claude', true);
       const group = nodes[1];
       if (group?.kind !== 'loop_group') throw new Error('missing group');
-      group.loop_group.until_bash = 'exit 1';
-      group.loop_group.nodes.push(
-        dagNodeSchema.parse({
-          id: 'pause',
-          depends_on: ['review'],
-          wait:
-            boundary === 'time'
-              ? { duration_ms: 3600000 }
-              : boundary === 'event'
-                ? { event: 'checks.complete', deadline_ms: 3600000 }
-                : { attention: 'Fix checks' },
-        })
-      );
+      const pause = makeTestResolvedNode({
+        id: 'pause',
+        depends_on: ['review'],
+        wait:
+          boundary === 'time'
+            ? { duration_ms: 3600000 }
+            : boundary === 'event'
+              ? { event: 'checks.complete', deadline_ms: 3600000 }
+              : { attention: 'Fix checks' },
+      });
+      nodes[1] = {
+        ...group,
+        loop_group: {
+          ...group.loop_group,
+          until_bash: 'exit 1',
+          nodes: [...group.loop_group.nodes, pause],
+        },
+      };
       let owners = 0;
       mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
         if (prompt === 'owner') owners++;

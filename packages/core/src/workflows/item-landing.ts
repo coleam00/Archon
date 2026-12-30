@@ -16,15 +16,19 @@ import {
   type RepoPath,
 } from '@archon/git';
 import { landingSourceText, resolveItemLanding } from '@archon/workflows/item-landing';
+import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
 import type { ResolvedItemLanding } from '@archon/workflows/schemas/item-landing';
+import { projectSelector } from '@archon/workflows/schemas/registered-project';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import { shellWord } from '@archon/paths/shell-word';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
+import { type RemoteReadIdentity, unreadableRemoteText } from './remote-read';
 
 /** The item's landing branch cannot be used: not on the remote, unreadable, or the run works in place. */
-export class LandingBranchRefusedError extends Error {
+export class LandingBranchRefusedError extends RunPreflightRefusedError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'LandingBranchRefusedError';
@@ -48,18 +52,13 @@ export function refuseInPlaceLanding(item: WorkflowItem, landing: ResolvedItemLa
   );
 }
 
-/** Quote a value for a shell unless it is plainly a single word, so the command runs as shown. */
-function shellArgument(value: string): string {
-  return /^[\w./:@%+=,-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /**
- * The command that creates `branch` on the remote of project `projectKey` and records it on
+ * The command that creates `branch` on the remote of `project` (`projectSelector`) and records it on
  * item `itemKey`. A branch such as `feat/$USER` is valid to git, so the values are
  * shell-quoted when they need it.
  */
-export function landingCreateCommand(projectKey: string, itemKey: string, branch: string): string {
-  return `archon landing record --project ${shellArgument(projectKey)} --item ${shellArgument(itemKey)} --branch ${shellArgument(branch)} --from <start-point>`;
+export function landingCreateCommand(project: string, itemKey: string, branch: string): string {
+  return `archon landing record --project ${shellWord(project)} --item ${shellWord(itemKey)} --branch ${shellWord(branch)} --from <start-point>`;
 }
 
 /**
@@ -90,18 +89,19 @@ async function landingOnRemote(
   remote: string,
   branch: string,
   refuse: (problem: string, options?: ErrorOptions) => Error,
-  env?: NodeJS.ProcessEnv
+  identity?: RemoteReadIdentity
 ): Promise<boolean> {
-  const read = await inspectRemoteBranch({ kind: 'local', repoPath, remote, env }, branch).catch(
-    (error: unknown) => {
-      if (error instanceof InvalidBaseBranchError)
-        throw refuse(`'${branch}' is not a valid branch name`, { cause: error });
-      throw error;
-    }
-  );
+  const read = await inspectRemoteBranch(
+    { kind: 'local', repoPath, remote, env: identity?.env },
+    branch
+  ).catch((error: unknown) => {
+    if (error instanceof InvalidBaseBranchError)
+      throw refuse(`'${branch}' is not a valid branch name`, { cause: error });
+    throw error;
+  });
   if (read.status === 'unavailable')
     throw refuse(
-      `remote '${remote}' could not be read: ${read.evidence}`,
+      `remote '${remote}' could not be read: ${unreadableRemoteText(identity, read.evidence)}`,
       read.failure ? { cause: read.failure } : undefined
     );
   return read.exists;
@@ -115,11 +115,11 @@ export interface LandingCheck {
    */
   checkedLanding?: string;
   /**
-   * What the remote read authenticates with: the launching user's GitHub credential, or
-   * its scrub (`remoteReadEnv`). Called only when the remote is read, so a start on no item
-   * resolves no credential. This process's env when unset.
+   * Who the remote read authenticates as: the launching user's GitHub credential, or its
+   * scrub (`remoteReadIdentity`). Called only when the remote is read, so a start on no item
+   * resolves no credential. This process when unset.
    */
-  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
+  remoteIdentity?: () => Promise<RemoteReadIdentity>;
 }
 
 /**
@@ -127,10 +127,10 @@ export interface LandingCheck {
  * when nothing records a branch, so the run takes its base as it would without an item.
  */
 export async function resolveRunLanding(
-  store: Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks'>,
+  store: Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks' | 'getProjectByKey'>,
   codebase: Pick<Codebase, 'kind' | 'name' | 'default_cwd'>,
   item: WorkflowItem,
-  { checkedLanding, remoteEnv }: LandingCheck
+  { checkedLanding, remoteIdentity }: LandingCheck
 ): Promise<ResolvedItemLanding | null> {
   const landing = await resolveItemLanding(store, item);
   if (landing === null || landing.branch === checkedLanding) return landing;
@@ -138,10 +138,15 @@ export async function resolveRunLanding(
   const refuse = (problem: string, options?: ErrorOptions) =>
     new LandingBranchRefusedError(`${subject}, but ${problem}. The run is refused.`, options);
   const { repoPath, remote } = await landingRemote(codebase, refuse);
-  if (!(await landingOnRemote(repoPath, remote, landing.branch, refuse, await remoteEnv?.()))) {
+  const identity = await remoteIdentity?.();
+  if (!(await landingOnRemote(repoPath, remote, landing.branch, refuse, identity))) {
     const owner = landing.from.kind === 'own' ? item : landing.from.item;
+    const project = projectSelector(
+      owner.projectKey,
+      await store.getProjectByKey(owner.projectKey)
+    );
     throw new LandingBranchRefusedError(
-      `${subject}, but '${landing.branch}' is not on remote '${remote}'. The run is refused. Record another branch, or create this one with: ${landingCreateCommand(owner.projectKey, owner.key, landing.branch)}`
+      `${subject}, but '${landing.branch}' is not on remote '${remote}'. The run is refused. Record another branch, or create this one with: ${landingCreateCommand(project, owner.key, landing.branch)}`
     );
   }
   return landing;

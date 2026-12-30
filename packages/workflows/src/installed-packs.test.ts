@@ -33,8 +33,11 @@ import {
   resolveChildInstalledPacks,
   type WorkflowSourceCapture,
 } from './workflow-source';
+import { readManifest as readManifestBeforeStore } from './workflow-source/__fixtures__/manifest-before-store';
+import { entryKey } from './workflow-source/manifest';
 import { WORKFLOW_SOURCE_METADATA_KEY } from './schemas/workflow-run';
 import { isAgentNode, type ResolvedWorkflow, type WorkflowPack } from './schemas';
+import { findWorkflowLoadError } from './schemas/workflow';
 import type { WorkflowDeps } from './deps';
 import * as bundleInventory from './defaults/bundle-inventory';
 
@@ -78,6 +81,8 @@ interface PackFixture {
   newerKeys?: true;
   /** The `owner` the manifest declares. */
   owner?: string;
+  /** Installed from a folder, with `commit` as the digest of its files. */
+  fromFolder?: true;
 }
 
 /** Write a pack exactly where `archon plugin add` puts one. */
@@ -108,7 +113,9 @@ async function install(pack: PackFixture): Promise<void> {
       schemaVersion: 1,
       id: pack.id,
       manifest,
-      commit: pack.commit,
+      ...(pack.fromFolder
+        ? { folder: { path: '/packs/kit', digest: pack.commit } }
+        : { commit: pack.commit }),
       installedAt: new Date(0).toISOString(),
       ...(pack.newerKeys && { installedBy: '0.99.0' }),
     })
@@ -159,7 +166,7 @@ nodes:
 }
 
 const discover = (): ReturnType<typeof discoverWorkflowsWithConfig> =>
-  discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  discoverWorkflowsWithConfig(project, loadConfig);
 const names = (entries: readonly { workflow: { name: string } }[]): string[] =>
   entries.map(entry => entry.workflow.name);
 
@@ -222,7 +229,6 @@ describe('installed packs in the catalog', () => {
       const catalog = await discoverWorkflowsWithConfig(
         project,
         loadConfig,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
       expect(names(catalog.workflows)).toContain('deploy');
@@ -452,13 +458,51 @@ nodes:
     const { workflows } = await discoverWorkflowsWithConfig(
       project,
       loadConfig,
-      providerRegistry,
       capturedSourceRoots(child.anchor)
     );
     expect(workflows.find(entry => entry.workflow.name === REVIEW)?.workflow.description).toBe(
       'Review a change (v1)'
     );
   });
+
+  test.each([
+    ['only a pack from a folder', false, 1],
+    ['packs from a folder and from GitHub', true, 2],
+  ] as const)(
+    'a run with %s records the folder pack apart, and an older Archon can resume it',
+    async (_case, withGithub, version) => {
+      const id = 'local/kit';
+      const fromFolder = (revision: string): PackFixture => ({
+        ...reviewKit(revision),
+        id,
+        name: 'kit',
+        fromFolder: true,
+      });
+      await install(fromFolder(COMMIT_A));
+      if (withGithub) await install(reviewKit());
+      const captureRoot = join(home, 'runs', 'parent');
+      const { manifest } = await captureWorkflowSource({ sourceRoot: project, captureRoot });
+      const recorded = [{ key: 'local.kit', id, digest: COMMIT_A }];
+      expect(manifest).toMatchObject({ version, installed_folder_packs: recorded });
+      expect(manifest.version === 2 ? manifest.installed_plugins.map(({ id }) => id) : []).toEqual(
+        withGithub ? [ID] : []
+      );
+
+      const older = await readManifestBeforeStore(captureRoot);
+      expect(older).not.toHaveProperty('installed_folder_packs');
+      expect(await entryKey(captureRoot, older)).toBe(await entryKey(captureRoot, manifest));
+
+      // A child started after an update of the pack still records what its parent runs.
+      await uninstall(id, COMMIT_A);
+      await install(fromFolder(COMMIT_B));
+      const child = await captureWorkflowSource({
+        sourceRoot: project,
+        captureRoot: join(home, 'runs', 'child'),
+        installedFrom: { kind: 'captured', captureRoot },
+      });
+      expect(child.manifest.installed_folder_packs).toEqual(recorded);
+    }
+  );
 
   test('a capture with no installed pack stays manifest version 1', async () => {
     const capture = await captureWorkflowSource({
@@ -521,6 +565,26 @@ describe('installed pack boundaries', () => {
     expect(names(workflows)).not.toContain('reach');
     expect(errors.some(error => error.filename.startsWith('other/borrower/go'))).toBe(true);
     expect(names(workflows)).toContain(REVIEW);
+  });
+
+  test('a broken support workflow is known by its qualified name outside its pack', async () => {
+    const kit = reviewKit();
+    kit.files['helper/helper.yaml'] =
+      'name: helper\ndescription: Support workflow\nnodes:\n  - id: summarize\n    command: summarize\n    depends_on: [nowhere]\n';
+    await install(kit);
+    await writeFile(
+      join(project, '.archon', 'workflows', 'helper.yaml'),
+      'name: helper\ndescription: d\nnodes:\n  - id: h\n    include: missing\n'
+    );
+    const { errors } = await discover();
+    expect(findWorkflowLoadError(errors, 'helper')?.error).toContain(
+      "include target 'missing' not found"
+    );
+    expect(findWorkflowLoadError(errors, HELPER)?.error).toContain('nowhere');
+    expect(findWorkflowLoadError(errors, HELPER)?.source).toBe('installed');
+    expect(findWorkflowLoadError(errors, REVIEW)?.error).toContain(
+      "include target 'helper' failed to load from acme/review-kit/helper/helper.yaml"
+    );
   });
 
   test('a workflow: child inside a pack may launch an entrypoint but not a support workflow', async () => {
@@ -619,6 +683,7 @@ describe('installed pack boundaries', () => {
         error:
           "Packaged workflow 'acme/review-kit/crowded' must contain exactly one .yaml or .yml file (found 2).",
         errorType: 'validation_error',
+        source: 'installed',
       },
     ]);
   });
@@ -687,7 +752,7 @@ describe('a pack folder given as the source', () => {
     return dir;
   }
   const discoverFrom = (source: string): ReturnType<typeof discoverWorkflowsWithConfig> =>
-    discoverWorkflowsWithConfig(source, loadConfig, providerRegistry);
+    discoverWorkflowsWithConfig(source, loadConfig);
 
   test('declares its published identity with an owner, keeping its key', async () => {
     const folder = await packFolder('local', { owner: 'acme' });
@@ -885,7 +950,6 @@ describe('a pack folder given as the source', () => {
     const captured = await discoverWorkflowsWithConfig(
       folder,
       loadConfig,
-      providerRegistry,
       capturedSourceRoots(capture.anchor)
     );
     expect(captured.workflows.some(entry => entry.workflow.pack?.key === 'twin-kit')).toBe(false);
@@ -920,7 +984,6 @@ describe('a pack folder given as the source', () => {
       const captured = await discoverWorkflowsWithConfig(
         folder,
         loadConfig,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
       expect(ownWorkflow(captured)).toMatchObject({ key: name, source: 'project' });
@@ -949,12 +1012,7 @@ describe('a pack folder given as the source', () => {
       captureRoot: join(home, 'runs', 'run-1'),
     });
     const captured = reads(
-      await discoverWorkflowsWithConfig(
-        folder,
-        loadConfig,
-        providerRegistry,
-        capturedSourceRoots(capture.anchor)
-      )
+      await discoverWorkflowsWithConfig(folder, loadConfig, capturedSourceRoots(capture.anchor))
     );
     expect(captured).toMatchObject({ pack: false, other: true });
     expect(captured.errors).toContainEqual(neither);

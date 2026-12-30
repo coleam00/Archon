@@ -1,4 +1,5 @@
 import {
+  CHECKS_COMMIT_SINCE,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
   type ForgeError,
@@ -10,10 +11,19 @@ import {
   mutationTarget,
   mutationAttempt,
 } from '@archon/forge/operations';
-import { githubErrorDetail, parseRemote, parseSubjectUrl, type Fetch, type Sleep } from './api';
+import {
+  githubErrorDetail,
+  githubRemoteAliases,
+  handleGithubRepoIdentity,
+  parseRemote,
+  parseSubjectUrl,
+  type Fetch,
+  type Sleep,
+} from './api';
 import { handleGithubActorSelf } from './actor';
 import { handleGithubChecksLogs } from './check-logs';
 import { handleGithubChecksCommit, handleGithubChecksState } from './commit-checks';
+import { revalidatingFetch } from './conditional-fetch';
 import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
 import { handleGithubPrMergeState } from './merge-state';
@@ -40,11 +50,13 @@ export const githubPluginMetadata = {
   version: '1',
   forge: 'github',
   hosts: ['github.com'],
+  remoteAliases: Object.fromEntries(githubRemoteAliases),
   capabilities: [
     'resolve',
     RESOLVE_SUBJECT,
     'checks.state',
     'checks.commit',
+    CHECKS_COMMIT_SINCE,
     'checks.logs',
     'workitem.view',
     'workitem.comments',
@@ -66,7 +78,7 @@ export const githubPluginMetadata = {
     'pr.view',
     PR_VIEW_ANY_STATE,
     'pr.create',
-    'pr.edit-body',
+    'pr.edit',
     'pr.ready',
     'pr.draft',
     'pr.close',
@@ -85,28 +97,32 @@ export const githubPluginMetadata = {
     'attachment.put',
     'actor.self',
     'repo.overview',
+    'repo.identity',
   ],
   display: { name: 'GitHub', icon: Buffer.from(GITHUB_MARK_SVG).toString('base64') },
   mutationConditions: { 'pr.merge': ['head'] },
   token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
   remedies: {
-    unsupported_op:
-      '`archon plugin update coleam00/Archon/plugins/forge-github` installs the latest ' +
-      'released plugin, which may not support this operation either.',
-    // Per-user GitHub mode scrubs the shared token from a run started by a user who has
-    // not connected their own identity, so a shared `GH_TOKEN` cannot fix that refusal.
+    // Per-user GitHub empties the shared token and hides the host's `gh` login from a run
+    // whose user has not connected, so only connecting fixes that refusal. It comes first
+    // because a run's short reason shows only the start of the line. The text is the same in
+    // App and token mode, so it must not send an App install to a token variable: the server
+    // does not start with both (`selectGitHubAuthMode`).
     no_credential:
-      "Set `GH_TOKEN` in Archon's env file (`~/.archon/.env`, `ARCHON_HOME/.env` when " +
-      'configured, or `/.archon/.env` in Docker), set `GITHUB_TOKEN`, use `gh auth login`, ' +
-      'or configure GitHub App mode. When per-user GitHub is enabled, connect your own ' +
-      'GitHub identity instead: `archon auth github` or the Web UI Settings page.',
+      'With per-user GitHub on, run `archon auth github` or use the Web UI Settings page to ' +
+      'connect your GitHub identity. Otherwise use `gh auth login`, or, only on an install ' +
+      "with no GitHub App, set `GH_TOKEN` or `GITHUB_TOKEN` in Archon's env file " +
+      '(`~/.archon/.env`, `ARCHON_HOME/.env` when configured, or `/.archon/.env` in Docker). ' +
+      "Archon's server does not start with either variable set beside GitHub App credentials.",
   },
 } satisfies PluginMetadata;
 
 export interface GitHubOperationOptions {
   readonly token: string | undefined;
   readonly fetch?: Fetch;
-  /** The wait inside a write's read-back; tests replace it so they do not sleep. */
+  /** Where answers to reads are kept to be revalidated; absent, every read is full. */
+  readonly cacheDir?: string;
+  /** The wait between a write's repeated reads; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
 }
 
@@ -141,6 +157,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'checks.logs': handleGithubChecksLogs,
   'actor.self': handleGithubActorSelf,
   'repo.overview': handleGithubRepoOverview,
+  'repo.identity': handleGithubRepoIdentity,
 };
 
 type ResolveValue = Extract<
@@ -203,8 +220,10 @@ export async function handleGithubOperation(
     // Keyed by the request's own op, the handler takes that request; TypeScript cannot
     // correlate the table's members with the request union on its own.
     const read = readHandlers[request.op] as ReadHandler<ReadOp>;
+    // Wrapped only here, after writes have returned: the reads inside a write are always full.
+    const readFetch = options.cacheDir ? revalidatingFetch(fetchImpl, options.cacheDir) : fetchImpl;
     // A read that fails temporarily is repeated by the host, which records the repeats.
-    return await read(request, fetchImpl, token);
+    return await read(request, readFetch, token);
   } catch (cause) {
     return failure(request.operationId, githubErrorDetail(cause));
   }

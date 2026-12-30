@@ -8,9 +8,14 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { makeFixture, runs } from '../test-support/checkout-handoff-fixture';
-import { route } from '../test-support/cli-route';
+import { loadWorkflowCommands } from '../routes/workflow';
+import { runResumeOwner } from '../routes/workflow-run';
+import type { CliRoute } from '../test-support/cli-route';
 
 const track = trackTempRoots();
+
+// The detached owner a resume hands its run to, as the CLI's dispatch routes it.
+const resumeOwner: CliRoute = async ctx => await runResumeOwner(await loadWorkflowCommands(ctx));
 
 const GATED =
   'name: gated\ndescription: Waits.\nnodes:\n  - id: gate\n    wait: { attention: Go on?, form: approval }\n';
@@ -25,8 +30,10 @@ async function heldWorktree(first: string) {
   fixture.git('add', '.');
   fixture.git('commit', '-qm', 'more workflows');
   fixture.git('push', '-q', 'origin', 'main');
-  for (const workflow of [first, 'gated'])
-    await fixture.cli(route.run, ['workflow', 'run', workflow, '--branch', 'held']);
+  for (const workflow of [first, 'gated']) {
+    await fixture.run(workflow, '--branch', 'held');
+    await fixture.settle();
+  }
   const [ended, holder] = runs(fixture);
   if (!ended || !holder) throw new Error('Expected two runs');
   expect(holder).toMatchObject({ status: 'paused', working_path: ended.working_path });
@@ -35,7 +42,7 @@ async function heldWorktree(first: string) {
 
 test('a failed run whose worktree another run holds is refused on resume and stays failed', async () => {
   const { fixture, ended, holder } = await heldWorktree('fails');
-  const resumed = await fixture.cli(route.run, [
+  const resumed = await fixture.cli(resumeOwner, [
     'workflow',
     'run',
     '--internal-resume-run',
@@ -50,15 +57,9 @@ test('a failed run whose worktree another run holds is refused on resume and sta
 async function adoptHeld(workflow: string) {
   const { fixture, ended, holder } = await heldWorktree('build');
   expect(ended.status).toBe('completed');
-  // Without --no-wait a writing adopter waits for the holder, like any start.
-  const result = await fixture.cli(route.run, [
-    'workflow',
-    'run',
-    workflow,
-    '--adopt',
-    ended.id,
-    '--no-wait',
-  ]);
+  // Without --no-queue a writing adopter waits for the holder, like any start.
+  const result = await fixture.run(workflow, '--adopt', ended.id, '--no-queue');
+  await fixture.settle();
   const adopters = fixture.rows<{ status: string; working_path: string }>(
     `SELECT status, working_path FROM remote_agent_workflow_runs
       WHERE adopted_from_run_id = '${ended.id}'`
@@ -66,15 +67,13 @@ async function adoptHeld(workflow: string) {
   return { fixture, ended, holder, result, adopters };
 }
 
-test('with --no-wait, a workflow that writes to its checkout does not adopt a worktree a live run holds', async () => {
+test('with --no-queue, a workflow that writes to its checkout does not adopt a worktree a live run holds', async () => {
   const { fixture, holder, result, adopters } = await adoptHeld('build');
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stderr + result.stdout).toContain(holder.id.slice(0, 8));
-  expect(adopters).toMatchObject([{ status: 'cancelled' }]);
-  const [cancelled] = fixture.rows<{ data: string }>(
-    "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'workflow_cancelled'"
-  );
-  expect(JSON.parse(cancelled?.data ?? '{}')).toMatchObject({ held_by_run_id: holder.id });
+  // It queues behind the holder, so --no-queue refuses it and withdraws its request.
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr).toContain('--no-queue refuses to queue it');
+  expect(adopters).toEqual([]);
+  expect(runs(fixture).find(run => run.id === holder.id)?.status).toBe('paused');
 });
 
 test('a workflow that only reads its checkout adopts a worktree beside the run that holds it', async () => {

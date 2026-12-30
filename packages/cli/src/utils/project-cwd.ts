@@ -3,14 +3,14 @@ import { findRepoRoot } from '@archon/git';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { createCliWorkflowHost } from './workflow-host';
+import { createCliCommandHost } from './command-host';
 
 export async function resolveDiscoveryCwd(cwd: string): Promise<string> {
   cwd = await canonicalPath(cwd);
   try {
     // No SQLite file means no registered project, and building the host would create the file.
     if (await sqliteFileMissing()) return (await findRepoRoot(cwd)) ?? cwd;
-    const host = await createCliWorkflowHost();
+    const host = await createCliCommandHost();
     const { codebase, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
     return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? cwd);
   } catch {

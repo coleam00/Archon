@@ -123,6 +123,8 @@ runcmd:
          Required:
            CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...  (or CLAUDE_API_KEY)
            DOMAIN=archon.example.com
+             (ARCHON_PUBLIC_URL is derived as https://<DOMAIN>: the /mcp address,
+             the Secure login cookie and console links. No need to set it.)
            DATABASE_URL=postgresql://postgres:postgres@postgres:5432/remote_coding_agent
 
       2. (Optional) Set up basic auth to protect the Web UI:

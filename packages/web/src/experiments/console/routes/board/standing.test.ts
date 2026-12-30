@@ -40,19 +40,24 @@ test('a stage of the graph places as before, by record or by published name', ()
   expect(stageAt(standingOn('acme/flow:plan', null), STAGES)).toBe('plan');
 });
 
-test('a failed item names the run its stop names, not a later run that completed', () => {
-  // An unknown-outcome failure stays listed after a later run on the item ended.
+test('an item with several listed failures names the one it stands at', () => {
+  // Attention can list them in another order than their runs started.
   const read = {
     standing: { runId: 'r2', state: 'failed', pack: null },
     runs: [
-      { id: 'r1', workflow: 'build', pack: null, outcome: null },
-      { id: 'r2', workflow: 'plan', pack: null, outcome: 'planned' },
+      { id: 'r1', workflow: 'plan', pack: null, outcome: null },
+      { id: 'r2', workflow: 'build', pack: null, outcome: null },
     ],
     questions: [
       {
         kind: 'stopped',
-        stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
-        failed: { error: null, outcomeUnknown: ['write'] },
+        stoppedIn: { runId: 'r1', workflow: 'plan', outcome: null },
+        failed: { error: null },
+      },
+      {
+        kind: 'stopped',
+        stoppedIn: { runId: 'r2', workflow: 'build', outcome: null },
+        failed: { error: null },
       },
     ],
   } as unknown as ItemRead;
@@ -189,4 +194,26 @@ test('a queued item reads as preparing only while nothing else of it waits to st
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
     'stopped'
   );
+});
+
+test('a stopped item names the refused start its stop shows, and the run that held its checkout', () => {
+  const read = {
+    standing: { runId: 'r1', state: 'stopped', pack: null },
+    runs: [{ id: 'r1', workflow: 'build', pack: null, outcome: 'ready' }],
+    questions: [
+      {
+        kind: 'stopped',
+        stoppedIn: { runId: 'r1', workflow: 'build', outcome: 'ready' },
+        refusedStarts: [
+          {
+            workflow: 'review',
+            reason: 'checkout_refused',
+            reasonText: 'the checkout could not be handed on',
+            checkoutHeld: { runId: 'r0000000-held', itemKey: 'pr-1' },
+          },
+        ],
+      },
+    ],
+  } as unknown as ItemRead;
+  expect(startHolder(read)?.holderRunId).toBe('r0000000-held');
 });

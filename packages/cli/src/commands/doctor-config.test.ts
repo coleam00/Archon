@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, describe, it, expect } from 'bun:test';
+import { afterEach, beforeEach, describe, it, expect } from 'bun:test';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -50,7 +51,7 @@ describe('checkConfigFiles', () => {
     const roots = trackTempRoots();
     const priorHome = process.env.ARCHON_HOME;
     // The merge reads platform streaming defaults; these files configure none.
-    beforeAll(() => setPlatformPolicies([]));
+    beforeEach(() => setPlatformPolicies([]));
     afterEach(() => {
       if (priorHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = priorHome;
@@ -82,6 +83,26 @@ describe('checkConfigFiles', () => {
       expect(result.status).toBe('fail');
       expect(result.message).toContain('env.PORT');
       expect(result.message).toContain('globalTypoKey');
+    });
+
+    it('names a streaming entry only when its platform is known to have no such setting', async () => {
+      setPlatformPolicies([
+        ...defaultPlatformPolicies,
+        {
+          id: 'streams',
+          workspaceRetention: 'age-based',
+          streaming: { defaultMode: 'batch', envVar: 'STREAMS_STREAMING_MODE' },
+        },
+      ]);
+      const project = files(
+        'streaming:\n  github: stream\n  streams: stream\n  not-installed: stream\n',
+        ''
+      );
+      const result = await checkConfigFiles(project);
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('streaming.github');
+      expect(result.message).not.toContain('streaming.streams');
+      expect(result.message).not.toContain('streaming.not-installed');
     });
   });
 });
@@ -134,10 +155,17 @@ describe('plugins the config runs, in doctor and plugin list', () => {
     const env = { ARCHON_HOME: home };
     const results = [
       await captureCommand(env, () =>
-        doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
+        doctorCommand({
+          checks: { forge: () => checkForgeConfig(env), chat: () => checkChatConfig(env) },
+        })
       ),
       await captureCommand(env, () =>
-        listPlugins({ configPath: join(home, 'config.yaml'), pluginsDir: join(home, 'plugins') })
+        listPlugins({
+          configPath: join(home, 'config.yaml'),
+          pluginsDir: join(home, 'plugins'),
+          archonVersion: '0.0.0',
+          projectDir: home,
+        })
       ),
     ];
     for (const { stdout, output } of results) {
@@ -154,6 +182,8 @@ describe('checkCwdEnvIsolation', () => {
       cwd: '/repo',
       files: ['.env', '.env.local'],
       keys: ['LOCAL_KEY', 'OTHER_KEY', 'SECRET_KEY'],
+      installKeys: [],
+      telemetryKeys: [],
     });
     expect(result).toEqual({
       label: 'Target repo .env',
@@ -164,7 +194,48 @@ describe('checkCwdEnvIsolation', () => {
     });
   });
 
+  it('names install-only keys as never loaded, not as stripped', () => {
+    const result = checkCwdEnvIsolation({
+      cwd: '/repo',
+      files: ['.env'],
+      keys: [],
+      installKeys: ['ARCHON_HOME', 'GITHUB_APP_ID'],
+      telemetryKeys: [],
+    });
+    expect(result.status).toBe('pass');
+    expect(result.message).toBe(
+      `ARCHON_HOME, GITHUB_APP_ID named in ${join('/repo', '.env')} only the install env sets; ` +
+        "Archon never loads the repo's value"
+    );
+  });
+
+  it('reports stripped, install-only and telemetry keys together', () => {
+    const { message } = checkCwdEnvIsolation({
+      cwd: '/repo',
+      files: ['.env'],
+      keys: ['API_KEY'],
+      installKeys: ['ARCHON_HOME'],
+      telemetryKeys: ['DO_NOT_TRACK'],
+    });
+    expect(message).toBe(
+      `1 key from ${join('/repo', '.env')} is kept out of runs, so the target repo's secrets ` +
+        "cannot reach Archon's processes: API_KEY. " +
+        `ARCHON_HOME named in ${join('/repo', '.env')} only the install env sets; ` +
+        "Archon never loads the repo's value. " +
+        `DO_NOT_TRACK named in ${join('/repo', '.env')} cannot turn telemetry on or choose where ` +
+        'it goes; set your own in ~/.archon/.env'
+    );
+  });
+
   it('skips when nothing was stripped', () => {
-    expect(checkCwdEnvIsolation({ cwd: '/repo', files: [], keys: [] }).status).toBe('skip');
+    expect(
+      checkCwdEnvIsolation({
+        cwd: '/repo',
+        files: [],
+        keys: [],
+        installKeys: [],
+        telemetryKeys: [],
+      }).status
+    ).toBe('skip');
   });
 });

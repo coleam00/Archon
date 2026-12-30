@@ -1,4 +1,4 @@
-import { describe, it, expect, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, it, expect, spyOn } from 'bun:test';
 import { readFileSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 
@@ -20,7 +20,7 @@ import { GitHubSetupFixture } from './setup-github-fixture';
 describe('GitHub setup wizard', () => {
   const fixture = new GitHubSetupFixture();
   it.each(['app', 'pat'] as const)(
-    'Add completes %s authentication missing its webhook',
+    'Add completes %s authentication missing its webhook, asking before it replaces the rest',
     async selectedMode => {
       fixture.setupMode = 'add';
       fixture.authMode = selectedMode;
@@ -37,10 +37,13 @@ describe('GitHub setup wizard', () => {
       expect(selectGitHubAuthMode(fixture.read()).kind).toBe(selectedMode);
       if (selectedMode === 'app')
         expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
-          appId: '999',
+          appId: '123',
           privateKey: fixture.privateKey,
         });
-      else expect(fixture.read().GITHUB_TOKEN).toBe('old-token');
+      else expect(fixture.read().GITHUB_TOKEN).toBe(fixture.pat);
+      expect(fixture.replaceOptions?.map(option => option.label)).toEqual([
+        selectedMode === 'app' ? 'GitHub App credentials' : 'GitHub token',
+      ]);
     }
   );
 
@@ -101,7 +104,7 @@ describe('GitHub setup wizard', () => {
   it('force clears selected-file dual mode without selecting GitHub', async () => {
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
     try {
-      for (const mode of ['fresh', 'add', 'update'] as const) {
+      for (const mode of ['add', 'update'] as const) {
         fixture.setupMode = mode;
         for (const source of ['path', 'inline'] as const) {
           const original = serializeEnv({
@@ -287,7 +290,6 @@ describe('GitHub setup wizard', () => {
                 webhookSecret: value,
                 allowedUsers: '',
               },
-        botDisplayName: 'Archon',
       });
       expect(parseDotenv(content).WEBHOOK_SECRET).toBe(value);
     }
@@ -315,25 +317,38 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().GITHUB_TOKEN).toBeUndefined();
   });
 
-  it('same-mode PAT reruns keep non-empty credentials and webhook settings', async () => {
-    fixture.authMode = 'pat';
-    fixture.switchAnswer = false;
-    writeFileSync(
-      fixture.target,
-      'GITHUB_TOKEN=existing-token\nGH_TOKEN=existing-token\nWEBHOOK_SECRET=existing-secret\n'
-    );
-    expect(await fixture.run()).toBe(0);
-    expect(fixture.read()).toMatchObject({
-      GITHUB_TOKEN: 'existing-token',
-      GH_TOKEN: 'existing-token',
-      WEBHOOK_SECRET: 'existing-secret',
-    });
-  });
+  it.each([false, true])(
+    'same-mode PAT reruns replace the token unless the operator keeps it (kept=%j), and keep the webhook secret',
+    async kept => {
+      fixture.authMode = 'pat';
+      fixture.switchAnswer = false;
+      fixture.allowedUsers = 'new-user';
+      fixture.keepSaved = kept ? ['GitHub token'] : [];
+      writeFileSync(
+        fixture.target,
+        'GITHUB_TOKEN=existing-token\nWEBHOOK_SECRET=existing-secret\nGITHUB_ALLOWED_USERS=existing-user\n'
+      );
+      expect(await fixture.run()).toBe(0);
+      const env = fixture.read();
+      expect(env.GITHUB_TOKEN).toBe(kept ? 'existing-token' : fixture.pat);
+      // GH_TOKEN outranks GITHUB_TOKEN, so the new one must not appear beside a kept token.
+      if (kept) expect(env.GH_TOKEN).toBeUndefined();
+      else expect(env.GH_TOKEN).toBe(fixture.pat);
+      expect(env.WEBHOOK_SECRET).toBe('existing-secret');
+      expect(env.GITHUB_ALLOWED_USERS).toBe('new-user');
+      const shown = fixture.output.join('\n');
+      expect(shown).not.toContain('Generated webhook secret');
+      for (const secret of ['existing-token', 'existing-secret', fixture.pat])
+        expect(shown).not.toContain(secret);
+    }
+  );
 
   it('an inline App key survives a same-mode merge and remains usable', async () => {
     fixture.keySource = 'inline';
     expect(await fixture.run()).toBe(0);
     expect(await fixture.run()).toBe(0);
+    // Identical answers leave nothing to decide.
+    expect(fixture.replaceOptions).toBeUndefined();
     expect(loadGitHubAppConfig(fixture.read())).toMatchObject({ privateKey: fixture.privateKey });
   });
 
@@ -358,5 +373,98 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().WEBHOOK_SECRET).toBe('keep-webhook');
     expect(fixture.initialAuthMode).toBe('pat');
     expect(fixture.output.join('\n')).not.toContain(fixture.read().WEBHOOK_SECRET);
+  });
+
+  describe('the check of the typed token', () => {
+    const TOKEN_KEYS = [
+      'GH_TOKEN',
+      'GITHUB_TOKEN',
+      'GH_ENTERPRISE_TOKEN',
+      'GITHUB_ENTERPRISE_TOKEN',
+    ] as const;
+    let savedTokens: (string | undefined)[];
+
+    beforeEach(() => {
+      savedTokens = TOKEN_KEYS.map(key => process.env[key]);
+      for (const key of TOKEN_KEYS) delete process.env[key];
+      fixture.authMode = 'pat';
+    });
+    afterEach(() => {
+      TOKEN_KEYS.forEach((key, i) => {
+        const value = savedTokens[i];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
+    });
+
+    /** Run setup to its end and return what it showed, which never includes the token. */
+    async function shownBySetup(): Promise<string> {
+      expect(await fixture.run()).toBe(0);
+      expect(fixture.read().GH_TOKEN).toBe(fixture.pat);
+      const shown = [...fixture.output, ...fixture.passwordMessages].join('\n');
+      expect(shown).not.toContain(fixture.pat);
+      expect(shown).not.toContain('gh auth login');
+      return shown;
+    }
+
+    /** The environment of the one `gh` call, whose arguments never include the token. */
+    function ghEnv(): NodeJS.ProcessEnv {
+      expect(fixture.gh).toHaveBeenCalledTimes(1);
+      const [command, args, options] = fixture.gh.mock.calls[0]!;
+      expect(command).toBe('gh');
+      expect(args.join(' ')).not.toContain(fixture.pat);
+      return options?.env ?? {};
+    }
+
+    it.each([
+      ['no token', undefined],
+      ['the old saved token', 'old-saved-token'],
+    ])('asks gh about the typed token when the environment holds %s', async (_name, inherited) => {
+      if (inherited) process.env.GH_TOKEN = process.env.GITHUB_TOKEN = inherited;
+      expect(await shownBySetup()).toContain('github.com accepted the token');
+      expect(ghEnv()).toMatchObject({
+        GH_HOST: 'github.com',
+        GH_TOKEN: fixture.pat,
+        GITHUB_TOKEN: fixture.pat,
+      });
+    });
+
+    it('says a typed token was refused, though the saved one still works', async () => {
+      process.env.GH_TOKEN = process.env.GITHUB_TOKEN = 'old-saved-token';
+      fixture.gh.mockImplementation(async (_command, _args, options) => {
+        if (options?.env?.GH_TOKEN === fixture.pat)
+          throw Object.assign(new Error('Command failed: gh api graphql'), {
+            code: 1,
+            stderr: 'gh: Bad credentials (HTTP 401)\n',
+          });
+        return { stdout: '', stderr: '' };
+      });
+      expect(await shownBySetup()).toContain(
+        'gh could not log in to github.com with the token you just typed: gh: Bad credentials (HTTP 401)'
+      );
+    });
+
+    it('advises installing gh when it is missing', async () => {
+      fixture.gh.mockRejectedValue(Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }));
+      expect(await shownBySetup()).toContain('gh not found in PATH — install it first');
+    });
+
+    it('asks the Enterprise host that GITHUB_URL names', async () => {
+      fixture.inheritedEnv = { GITHUB_URL: 'https://github.example.com' };
+      await shownBySetup();
+      expect(ghEnv()).toMatchObject({
+        GH_HOST: 'github.example.com',
+        GH_ENTERPRISE_TOKEN: fixture.pat,
+        GITHUB_ENTERPRISE_TOKEN: fixture.pat,
+      });
+    });
+
+    it('sends the token nowhere when GITHUB_URL is not a base URL', async () => {
+      fixture.inheritedEnv = { GITHUB_URL: 'https://user:url-secret@github.example.com' };
+      const shown = await shownBySetup();
+      expect(shown).toContain('The token was not checked');
+      expect(shown).not.toContain('url-secret');
+      expect(fixture.gh).not.toHaveBeenCalled();
+    });
   });
 });

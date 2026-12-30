@@ -19,8 +19,9 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
-import { WorkflowSourceIntegrityError } from './integrity';
+import { WorkflowSourceGoneError, WorkflowSourceIntegrityError } from './integrity';
 import { loadWorkflowSource } from './load';
 import * as manifestModule from './manifest';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
@@ -176,8 +177,9 @@ describe('publishCapture', () => {
       const a = await publish(at, 'run-a', { modes: { [flow]: 0o645 } });
       const b = await publish(at, 'run-b', { modes: { [flow]: 0o755 } });
       expect(b.key).not.toBe(a.key);
-      expect((await fsp.stat(join(a.runRoot, flow))).mode & 0o777).toBe(0o645);
-      expect((await fsp.stat(join(b.runRoot, flow))).mode & 0o777).toBe(0o755);
+      // Sealed: the write bits are gone, the rest are as captured.
+      expect((await fsp.stat(join(a.runRoot, flow))).mode & 0o777).toBe(0o445);
+      expect((await fsp.stat(join(b.runRoot, flow))).mode & 0o777).toBe(0o555);
     }
   );
 
@@ -200,13 +202,45 @@ describe('publishCapture', () => {
     await loadWorkflowSource(join(at.runsDir, 'run-b'), b.manifest.digest, CONFIG);
   });
 
-  test('a damaged entry refuses a new run of the same source', async () => {
+  test('a damaged entry refuses a new run of the same source, and hands its staging back writable', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
+    // The damage is deliberate: lift the seal first.
+    await restoreWrite(join(at.storeDir, first.key));
     await writeFile(join(at.storeDir, first.key, 'project/.archon/workflows/flow.yaml'), 'x');
-    await expect(publish(at, 'run-b')).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
+    const { staging } = await stage(at, 'run-b');
+    await expect(
+      publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') })
+    ).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
     expect(await readdir(at.runsDir)).toEqual(['run-a']);
+    // The caller owns a failed publication's staging; a plain remove takes it.
+    await rm(staging, { recursive: true });
   });
+
+  const runsAsRoot = process.getuid?.() === 0;
+  test.skipIf(runsAsRoot)(
+    "a write through one run's link is refused, and another run on the same entry still verifies",
+    async () => {
+      const at = await projectSource();
+      const a = await publish(at, 'run-a');
+      const b = await publish(at, 'run-b');
+      expect(b.key).toBe(a.key);
+      const refused = { code: expect.stringMatching(/^(EACCES|EPERM)$/) };
+      await expect(
+        writeFile(join(a.runRoot, 'project/.archon/workflows/flow.yaml'), 'name: changed\n')
+      ).rejects.toMatchObject(refused);
+      // A read-only directory on Windows still accepts a new file.
+      if (process.platform !== 'win32') {
+        await expect(
+          mkdir(join(a.runRoot, 'project/.archon/workflows/__pycache__'))
+        ).rejects.toMatchObject(refused);
+        await expect(writeFile(join(a.runRoot, 'stray.txt'), 'x')).rejects.toMatchObject(refused);
+      }
+      await loadWorkflowSource(b.runRoot, b.manifest.digest, CONFIG, b.key);
+      const c = await publish(at, 'run-c');
+      expect(c.key).toBe(a.key);
+    }
+  );
 
   test.skipIf(posixOnly)('a keyed load refuses an entry whose layout changed', async () => {
     const at = await projectSource();
@@ -233,19 +267,33 @@ describe('publishCapture', () => {
   // The key a build before #6555 recorded for this capture. A recorded key names an entry on
   // disk, so a change to how keys are computed must not move it.
   const RECORDED_KEY = 'a1446783124350e82af57178aa50e4eac90edbb77426ef21a03ba1e660248ab0';
-  test.skipIf(posixOnly)('a capture keeps the key an earlier build recorded', async () => {
-    const at = await projectSource();
-    const flow = 'project/.archon/workflows/flow.yaml';
-    const dirs = ['project', 'project/.archon', 'project/.archon/workflows'];
-    const { staging, manifest } = await stage(at, 'run-a', {
-      modes: { [flow]: 0o644 },
-      dirModes: Object.fromEntries(dirs.map(dir => [dir, 0o755])),
-    });
-    await chmod(join(staging, 'manifest.json'), 0o644);
-    const runRoot = join(at.runsDir, 'run-a');
-    expect(await publishCapture({ staging, runRoot })).toBe(RECORDED_KEY);
-    await loadWorkflowSource(runRoot, manifest.digest, CONFIG, RECORDED_KEY);
-  });
+  test.skipIf(posixOnly)(
+    'an entry an earlier build stored writable keeps its key; the same source now gets a sealed entry beside it',
+    async () => {
+      const at = await projectSource();
+      const flow = 'project/.archon/workflows/flow.yaml';
+      const dirs = ['project', 'project/.archon', 'project/.archon/workflows'];
+      const shape: Staged = {
+        modes: { [flow]: 0o644 },
+        dirModes: Object.fromEntries(dirs.map(dir => [dir, 0o755])),
+      };
+      // Store it as that build did: the writable staging tree moved into place unchanged.
+      const { staging, manifest } = await stage(at, 'run-old', shape);
+      await chmod(join(staging, 'manifest.json'), 0o644);
+      const oldEntry = join(at.storeDir, RECORDED_KEY);
+      await mkdir(at.storeDir, { recursive: true });
+      await mkdir(at.runsDir, { recursive: true });
+      await fsp.rename(staging, oldEntry);
+      const oldRun = join(at.runsDir, 'run-old');
+      await symlink(oldEntry, oldRun, 'dir');
+      await loadWorkflowSource(oldRun, manifest.digest, CONFIG, RECORDED_KEY);
+
+      const sealed = await publish(at, 'run-new', shape);
+      expect(sealed.key).not.toBe(RECORDED_KEY);
+      expect((await entries(at)).sort()).toEqual([RECORDED_KEY, sealed.key].sort());
+      await loadWorkflowSource(oldRun, manifest.digest, CONFIG, RECORDED_KEY);
+    }
+  );
 
   test('an older Archon reads a published capture through the run link', async () => {
     const at = await projectSource();
@@ -264,10 +312,16 @@ describe('one manifest read keys and verifies a capture', () => {
     const read = manifestModule.readManifest;
     return spyOn(manifestModule, 'readManifest').mockImplementationOnce(async root => {
       const manifest = await read(root);
+      // A published manifest is sealed: lift its write bit for the rewrite, then put the
+      // mode back so the tree shape the key reads is unchanged.
+      const file = join(root, 'manifest.json');
+      const { mode } = await fsp.stat(file);
+      await chmod(file, mode | 0o200);
       await writeManifest(root, {
         ...manifest,
         source_config: { ...CONFIG, env_var_names: ['TOKEN'] },
       });
+      await chmod(file, mode);
       return manifest;
     });
   };
@@ -319,22 +373,39 @@ describe('assertRecordedEntry', () => {
     const run = await publish(at, 'run-a');
     await rm(run.runRoot, { recursive: true, force: true });
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceIntegrityError
+      WorkflowSourceGoneError
     );
     expect(await readdir(at.runsDir)).toEqual([]);
+    // Removing the link left the sealed entry whole.
+    await loadWorkflowSource(join(at.storeDir, run.key), run.manifest.digest, CONFIG, run.key);
   });
 
-  test('never reads a same-named copy outside the store', async () => {
+  test('a missing entry is gone, though a same-named copy outside the store remains', async () => {
     const at = await projectSource();
     const run = await publish(at, 'run-a');
     const backup = join(at.root, 'backup', run.key);
     await mkdir(join(at.root, 'backup'), { recursive: true });
+    // A sealed directory cannot move to another parent; lift the seal to stage the copy.
+    await restoreWrite(join(at.storeDir, run.key));
     await fsp.rename(join(at.storeDir, run.key), backup);
     await rm(run.runRoot, { recursive: true, force: true });
     await symlink(backup, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceIntegrityError
+      WorkflowSourceGoneError
     );
+  });
+
+  test('refuses a same-named copy outside the store while the entry is still there', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    const copy = join(at.root, 'backup', run.key);
+    // A copy, so the entry stays in the store and only the link's target differs.
+    await fsp.cp(join(at.storeDir, run.key), copy, { recursive: true });
+    await rm(run.runRoot, { recursive: true, force: true });
+    await symlink(copy, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
+    const refused = await assertRecordedEntry(run.runRoot, run.key).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(WorkflowSourceIntegrityError);
+    expect(refused).not.toBeInstanceOf(WorkflowSourceGoneError);
   });
 
   test('a link at the store key is not the entry, for resume or publication', async () => {
@@ -342,6 +413,7 @@ describe('assertRecordedEntry', () => {
     const run = await publish(at, 'run-a');
     const backup = join(at.root, 'backup', run.key);
     await mkdir(join(at.root, 'backup'), { recursive: true });
+    await restoreWrite(join(at.storeDir, run.key));
     await fsp.rename(join(at.storeDir, run.key), backup);
     await symlink(
       backup,
@@ -366,6 +438,9 @@ describe('withdrawUnreferencedEntries', () => {
     expect(withdrawn).toHaveLength(1);
     expect(await entries(at)).toEqual([kept.key]);
     await loadWorkflowSource(kept.runRoot, kept.manifest.digest, CONFIG);
+    // Withdrawal gives write back, so a plain remove takes the sealed entry.
+    for (const path of withdrawn) await rm(path, { recursive: true });
+    expect(await readdir(at.storeDir)).toEqual([kept.key]);
   });
 
   test('a sweep during a publication keeps the entry the publication chose', async () => {
@@ -389,6 +464,78 @@ describe('withdrawUnreferencedEntries', () => {
     }
     expect(await sweep).toEqual([]);
     await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+  });
+
+  test("a publication during the sweep's link read does not wait for it, and keeps its entry", async () => {
+    const at = await projectSource();
+    const used = await publish(at, 'run-used');
+    const chosen = { files: { 'project/chosen.md': 'x' } };
+    for (const [run, shape] of [
+      ['run-x', chosen],
+      ['run-y', { files: { 'project/unused.md': 'y' } }],
+    ] as const)
+      await rm((await publish(at, run, shape)).runRoot, { recursive: true, force: true });
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    for (let i = 0; i < 200; i++)
+      await symlink(join(at.storeDir, used.key), join(at.runsDir, `run-many-${String(i)}`), kind);
+
+    // The runs directory is already listed when the first link is read, so this sweep never
+    // sees the links published here. A sweep holding the lock would refuse them.
+    const read = fsp.readlink;
+    const published: Awaited<ReturnType<typeof publish>>[] = [];
+    let reads = 0;
+    let readsUnderLock = 0;
+    const paused = spyOn(fsp, 'readlink').mockImplementation((async (path: string) => {
+      if ((await readdir(at.storeDir)).includes('lock')) readsUnderLock++;
+      if (reads++ === 0) {
+        published.push(await publish(at, 'run-existing-entry', chosen));
+        published.push(await publish(at, 'run-new-entry', { files: { 'project/new.md': 'z' } }));
+      }
+      return read(path);
+    }) as typeof fsp.readlink);
+    let withdrawn: string[];
+    try {
+      withdrawn = await withdrawUnreferencedEntries(at);
+    } finally {
+      paused.mockRestore();
+    }
+    expect(reads).toBe(201);
+    expect(readsUnderLock).toBe(0);
+    expect(withdrawn).toHaveLength(1);
+    expect((await entries(at)).sort()).toEqual([used.key, ...published.map(run => run.key)].sort());
+    for (const run of published)
+      await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+  });
+
+  test('a run path linked again during the sweep keeps its new entry', async () => {
+    const at = await projectSource();
+    const other = { files: { 'project/other.md': 'y' } };
+    await publish(at, 'run-a');
+    const freed = await publish(at, 'run-b', other);
+    await rm(freed.runRoot, { recursive: true, force: true });
+
+    const read = fsp.readlink;
+    let again: Awaited<ReturnType<typeof publish>> | undefined;
+    const paused = spyOn(fsp, 'readlink').mockImplementationOnce((async (path: string) => {
+      const target = await read(path);
+      again = await publish(at, 'run-a', other);
+      return target;
+    }) as typeof fsp.readlink);
+    try {
+      expect(await withdrawUnreferencedEntries(at)).toEqual([]);
+    } finally {
+      paused.mockRestore();
+    }
+    expect(again?.key).toBe(freed.key);
+    await loadWorkflowSource(join(at.runsDir, 'run-a'), freed.manifest.digest, CONFIG, freed.key);
+  });
+
+  test('two sweeps at once both finish', async () => {
+    const at = await projectSource();
+    const freed = await publish(at, 'run-a');
+    await rm(freed.runRoot, { recursive: true, force: true });
+    await Promise.all([withdrawUnreferencedEntries(at), withdrawUnreferencedEntries(at)]);
+    expect(await entries(at)).toEqual([]);
   });
 
   test('removes nothing when the run links cannot be read', async () => {

@@ -15,6 +15,9 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
+  getDatabase: () => ({
+    withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
+  }),
   getDialect: () => mockPostgresDialect,
   getDatabaseType: () => databaseType,
 }));
@@ -55,35 +58,31 @@ describe('isolation-environments', () => {
     metadata: {},
   };
 
-  for (const [name, read] of [
-    ['stale', () => findStaleEnvironments()],
-    ['branch', () => findActiveByBranchName('issue-42')],
-    ['active', () => listAllActiveWithCodebase()],
-  ] as const) {
-    test(`${name} joined reader rejects a legacy relative path`, async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          { ...sampleEnv, codebase_name: 'legacy', codebase_default_cwd: 'projects/repo' },
-        ])
-      );
-      await expect(read()).rejects.toBeInstanceOf(InvalidCodebaseDefaultCwdError);
-    });
-  }
-
-  test('an invalid row rejects the entire joined collection', async () => {
+  test('branch lookup rejects a legacy relative path', async () => {
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
-        { ...sampleEnv, codebase_name: 'valid', codebase_default_cwd: resolve('valid') },
-        { ...sampleEnv, id: 'invalid', codebase_name: 'legacy', codebase_default_cwd: './repo' },
+        { ...sampleEnv, codebase_name: 'legacy', codebase_default_cwd: 'projects/repo' },
       ])
     );
-    await expect(listAllActiveWithCodebase()).rejects.toThrow('/register-project "legacy"');
+    await expect(findActiveByBranchName('codebase-456', 'issue-42')).rejects.toBeInstanceOf(
+      InvalidCodebaseDefaultCwdError
+    );
+  });
+
+  test('a relative path in one project does not stop the read over every project', async () => {
+    const env = { ...sampleEnv, codebase_repository_url: null };
+    const rows = [
+      { ...env, codebase_name: 'valid', codebase_default_cwd: resolve('valid') },
+      { ...env, id: 'legacy', codebase_name: 'legacy', codebase_default_cwd: './repo' },
+    ];
+    mockQuery.mockResolvedValueOnce(createQueryResult(rows.map(row => ({ ...row }))));
+    expect(await listAllActiveWithCodebase()).toEqual(rows);
   });
 
   test('branch lookup preserves null and normalizes valid rows', async () => {
     databaseType = 'sqlite';
     mockQuery.mockResolvedValueOnce(createQueryResult([]));
-    expect(await findActiveByBranchName('missing')).toBeNull();
+    expect(await findActiveByBranchName('codebase-456', 'missing')).toBeNull();
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
         {
@@ -94,7 +93,9 @@ describe('isolation-environments', () => {
         },
       ])
     );
-    expect((await findActiveByBranchName('issue-42'))?.metadata).toEqual({ key: 'value' });
+    expect((await findActiveByBranchName('codebase-456', 'issue-42'))?.metadata).toEqual({
+      key: 'value',
+    });
   });
 
   describe('getById', () => {
@@ -377,6 +378,7 @@ describe('isolation-environments', () => {
 
   describe('updateMetadata', () => {
     test('merges metadata with existing', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
       await updateMetadata('env-123', { pr_number: 42 });
@@ -431,20 +433,6 @@ describe('isolation-environments', () => {
       const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(query).toContain('created_by_platform IN ($3)');
       expect(params).toEqual([14, 14, 'cli']);
-    });
-
-    test('returns environments with codebase info', async () => {
-      const mockEnv = {
-        ...sampleEnv,
-        codebase_name: 'myapp',
-        codebase_default_cwd: '/workspace/myapp',
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockEnv]));
-
-      const result = await findStaleEnvironments();
-
-      expect(result).toHaveLength(1);
-      expect(result[0].codebase_default_cwd).toBe('/workspace/myapp');
     });
   });
 

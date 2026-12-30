@@ -110,7 +110,9 @@ beforeEach(async () => {
     (operatorDeps = serverOperatorDeps({
       platforms,
       webAdapter: {} as never,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+      triggerHostId: 'test-host',
+      drainedHostIds: ['test-host'],
       wakes: false,
       appVersion: 'test',
     })),
@@ -212,17 +214,20 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
   expect(handleMessage).toHaveBeenCalledWith(platform, 'thread-1', 'private message', {
     parentConversationId: 'parent',
     threadContext: 'history',
-    isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
     // The chat agent's operation tools run over the server's deps.
     operatorDeps,
-    onRunDetached: expect.any(Function),
+    onRunStarted: expect.any(Function),
   });
-  // A run the message starts, by command or through the assistant, is recorded as started by
-  // it; a later message that continues the run, such as a typed answer, does not replace that.
+  // A run the message starts, by command or through the assistant, is recorded as started by it.
   const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
-  context?.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: Promise.resolve() });
-  context?.onRunDetached?.({ kind: 'continued', runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunStarted?.({
+    receiptId: 'receipt-1',
+    workflowName: 'build',
+    status: 'admitted',
+    runId: 'run-1',
+    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+  });
   expect(triggers.take('run-1')).toBe('message-1');
 });
 
@@ -297,16 +302,7 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
       await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
     ).toEqual({
       status: 'done',
-      result: {
-        kind: 'cooperative',
-        cancelled: true,
-        // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts;
-        // the result always carries the list.
-        cleanupWarnings:
-          process.platform === 'win32'
-            ? []
-            : [expect.stringContaining('untracked background work')],
-      },
+      result: { kind: 'stopping', cleanupWarnings: [], cascadeFailures: 0 },
     });
   } finally {
     await owner.close();
@@ -505,20 +501,31 @@ test('a refused cancel carries an abandon hint exactly when the engine names aba
     await action({ runId: container.id, action: 'cancel', sender: { platformUserId: 'starter' } })
   ).toMatchObject({ status: 'refused', abandonHint: expect.any(String) });
 
-  // An owner in another process that answers but is not detached: no abandon.
-  const foreground = await run();
+  // A listener that does not prove who it is may be the live owner: no abandon.
+  const unproven = await run();
+  let reply = 'not an owner\n';
   const owner = createServer(socket => {
-    socket.on('data', () => socket.end(`${JSON.stringify({ kind: 'unsupported' })}\n`));
+    socket.on('data', () => socket.end(reply));
   });
-  await new Promise<void>(resolve => owner.listen(runLiveOwnerPath(foreground.id), resolve));
+  await new Promise<void>(resolve => owner.listen(runLiveOwnerPath(unproven.id), resolve));
   try {
     const refused = await action({
-      runId: foreground.id,
+      runId: unproven.id,
       action: 'cancel',
       sender: { platformUserId: 'starter' },
     });
     expect(refused).toMatchObject({ status: 'refused' });
     expect(refused).not.toHaveProperty('abandonHint');
+
+    // An owner that answers but is not detached is asked to stop the run instead.
+    reply = `${JSON.stringify({ kind: 'unsupported' })}\n`;
+    expect(
+      await action({ runId: unproven.id, action: 'cancel', sender: { platformUserId: 'starter' } })
+    ).toEqual({
+      status: 'done',
+      result: { kind: 'stopping', cleanupWarnings: [], cascadeFailures: 0 },
+    });
+    expect((await getWorkflowRun(unproven.id))?.metadata.stop_requested).toBeDefined();
   } finally {
     await new Promise(resolve => owner.close(resolve));
   }

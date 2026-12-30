@@ -1,14 +1,16 @@
 // @archon-test-isolated
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { isolationCleanupScheduleConfig } from './isolation-schedule';
-import { workflowRunCommand } from './workflow-run-owned';
+import { readArchonDb } from '../test-support/archon-db';
 
 const trackTempRoot = trackTempRoots();
 const CLI_ENTRY = resolve(import.meta.dir, '..', 'cli.ts');
@@ -62,30 +64,39 @@ function createFixture(): {
 function readEnvironments(
   home: string
 ): { branch_name: string; working_path: string; status: string }[] {
-  const database = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    return database
+  return readArchonDb(home, database =>
+    database
       .query<{ branch_name: string; working_path: string; status: string }, []>(
         'SELECT branch_name, working_path, status FROM remote_agent_isolation_environments'
       )
-      .all();
-  } finally {
-    database.close();
-  }
+      .all()
+  );
 }
 
 describe('isolation cleanup schedule', () => {
   test('one scheduled pass releases a merged worktree and keeps one with uncommitted changes', async () => {
     const fixture = createFixture();
     // The worktrees are setup, so they are made in-process; the scheduled pass is the subject.
+    const added = await captureWorkflowCommand(fixture.home, async host => {
+      const registered = await registerLocalProject(host.records.codebases, {
+        path: fixture.repo,
+        name: 'cleanup',
+      });
+      if (registered.status !== 'registered') throw new Error('project add refused');
+    });
+    if (added.status !== 0) throw new Error(added.output);
+    const env = { ARCHON_HOME: fixture.home, DATABASE_URL: '', WORKFLOW_ID: '' };
     for (const [workflow, branch] of [
       ['land', 'land-branch'],
       ['dirty', 'dirty-branch'],
     ]) {
-      const run = await captureWorkflowCommand(fixture.home, host =>
-        workflowRunCommand(host, fixture.repo, workflow, '', { branchName: branch })
-      );
-      if (run.status !== 0) throw new Error(run.output);
+      const start = await runRoute(env, fixture.repo, route.run, [
+        ...['workflow', 'run', '--workflow', workflow, '--project', 'cleanup'],
+        ...['--branch', branch, '--no-follow'],
+      ]);
+      if (start.exitCode !== 0) throw new Error(start.stderr);
+      for (const ran of await settle(env, fixture.repo))
+        if (ran.exitCode !== 0) throw new Error(ran.stderr);
     }
     const before = readEnvironments(fixture.home);
     expect(before.map(env => [env.branch_name, env.status]).sort()).toEqual([

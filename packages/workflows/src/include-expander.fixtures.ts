@@ -1,4 +1,3 @@
-import { resolvedBodyNodes } from './graph-plan';
 import { dagNodeSchema } from './schemas';
 import type { WorkflowDefinition, WorkflowPack, ResolvedWorkflow, DagNode } from './schemas';
 import {
@@ -69,7 +68,7 @@ export function loopGroupOf(
   node: DagNode | undefined
 ): { nodes: DagNode[]; until_bash?: string } | undefined {
   if (!node || !('loop_group' in node)) return undefined;
-  return { ...node.loop_group, nodes: [...resolvedBodyNodes(node.loop_group)] };
+  return { ...node.loop_group, nodes: [...node.loop_group.nodes] };
 }
 
 export function loopGroupNodes(node: DagNode | undefined): DagNode[] | undefined {

@@ -2,12 +2,23 @@
  * The trigger operations' conformance fixtures: every surface (core called directly, the CLI,
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
  * the same result, or the same refusal, for the same input. The surfaces under test start
- * nothing they write, so a retried start stays `pending` for its host's drain.
+ * nothing they write, so a retried start stays `pending` for its host's drain. The repairs of
+ * a stuck start (`triggerWithdraw`, `triggerRecoverPreparation`) are checked against what the
+ * store then holds.
  */
 import { describe, expect, test } from 'bun:test';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  RESOURCE_START_METADATA_KEY,
+  type PreparedWorkflowLaunch,
+  type ResourceStartRunMetadata,
+} from '@archon/workflows/schemas/resource-start';
 import type { TriggerRetryRefusal } from './trigger-operations';
+import { getDatabase } from '../db/connection';
 
 /** The trigger operations' fixtures, over the install `host` opens. */
 export function triggerConformance(host: ConformanceHost): void {
@@ -33,10 +44,14 @@ export function triggerConformance(host: ConformanceHost): void {
 
     /**
      * A webhook delivery that started binding `build` with inputs mapped from its event, refused
-     * in preparation because no default provider is set.
+     * in preparation because no default provider is set; on item `itemKey` when named, and on none when null.
      */
-    async function refusedDelivery(): Promise<string> {
-      const fired = { ...receipt(), sourceActor: { source: 'github', id: 'octo' } };
+    async function refusedDelivery(itemKey?: string | null): Promise<string> {
+      const fired = {
+        ...receipt(),
+        sourceActor: { source: 'github', id: 'octo' },
+        ...(itemKey === undefined ? {} : { itemKey: itemKey ?? undefined }),
+      };
       await host.store.acceptStartReceipt({
         receipt: fired,
         outcome: 'matched',
@@ -68,15 +83,25 @@ export function triggerConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return fired.id;
     }
 
     /** A source that refused bindings while mapping its event: they recorded no start. */
-    async function refusedWhileMapping(bindingIds: readonly string[]): Promise<string> {
-      const delivered = receipt();
+    async function refusedWhileMapping(
+      bindingIds: readonly string[],
+      message?: { source: string; receivedAt: string }
+    ): Promise<string> {
+      const delivered =
+        message === undefined
+          ? receipt()
+          : {
+              ...receipt(),
+              itemKey: undefined,
+              sourceInstanceId: message.source,
+              receivedAt: message.receivedAt,
+            };
       await host.store.acceptStartReceipt({
         receipt: delivered,
         outcome: 'unmatched',
@@ -86,6 +111,9 @@ export function triggerConformance(host: ConformanceHost): void {
           bindingRevision: null,
           status: 'rejected' as const,
           reason: 'the item mapping named nothing',
+          ...(message === undefined
+            ? {}
+            : { fault: { kind: 'item' as const, field: '/number', problem: 'missing' as const } }),
         })),
       });
       return delivered.id;
@@ -111,8 +139,10 @@ export function triggerConformance(host: ConformanceHost): void {
             status: 'pending',
             error: null,
             retryable: false,
+            refusal: null,
             // Not yet prepared, so admission has decided nothing.
             disposition: null,
+            withdrawn: false,
           },
         ],
       };
@@ -123,6 +153,7 @@ export function triggerConformance(host: ConformanceHost): void {
           retries: refusedId,
           bindingId: 'build',
           replay: false,
+          granted: false,
           bindingRevision: 'r1',
           snapshot: true,
           start,
@@ -195,6 +226,470 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(await call('triggerRetry', { receipt: refusedId, ref: 'stopped:x' })).toEqual(
         refused('input_invalid')
       );
+    });
+
+    /** A launch on the install's project whose captured source is a real directory. */
+    async function launchWithSource(
+      origin?: ResourceStartRunMetadata
+    ): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
+      const id = crypto.randomUUID();
+      const root = join(host.home, 'sources', id);
+      await mkdir(root, { recursive: true });
+      await writeFile(join(root, 'workflow.yaml'), 'frozen');
+      const launch: PreparedWorkflowLaunch = {
+        version: 2,
+        run: {
+          id,
+          workflow_name: 'build',
+          codebase_id: host.codebaseId,
+          user_message: '',
+          metadata: {
+            ...(origin === undefined ? {} : { [RESOURCE_START_METADATA_KEY]: origin }),
+            workflow_source: {
+              version: 1,
+              root,
+              origin: host.home,
+              captured_at: new Date().toISOString(),
+              digest: 'frozen',
+              file_count: 1,
+              byte_count: 6,
+            },
+          },
+        },
+        execution: { cwd: host.home, conversationId: id, isolation: { kind: 'in-place' } },
+      };
+      return { launch, root };
+    }
+
+    const ONE_ROUND = { name: 'grant-rounds', starts: 1 };
+
+    /** Prepare binding `build` of `receiptId` through admission; a run it starts completes. */
+    async function prepare(receiptId: string) {
+      const identity = { receiptId, bindingId: 'build', ownerId: crypto.randomUUID() };
+      if (!(await host.store.claimStartBindingPreparation(identity)))
+        throw new Error('the start was not claimed');
+      const { launch } = await launchWithSource();
+      const result = await host.store.completeStartBindingPreparation({ ...identity, launch });
+      if (result?.status === 'admitted') {
+        await host.store.claimPendingWorkflowRun(result.runId);
+        await host.store.completeWorkflowRun(result.runId, { duration_ms: 1 });
+      }
+      return result;
+    }
+
+    /** A fired start of `build` on item `itemKey` under `ONE_ROUND`, prepared through admission. */
+    async function limitedStart(itemKey: string) {
+      const fired = { ...receipt(), itemKey };
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: 'r1',
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: `grant-${itemKey}`,
+            overlap: 'queue',
+            launch: {
+              cwd: host.home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+            limit: ONE_ROUND,
+          },
+        ],
+      });
+      return { receiptId: fired.id, status: (await prepare(fired.id))?.status };
+    }
+
+    test('a granted retry starts a start refused at its used limit once more, counted as granted', async () => {
+      const itemKey = `grant-${crypto.randomUUID()}`;
+      expect((await limitedStart(itemKey)).status).toBe('admitted');
+      const atLimit = await limitedStart(itemKey);
+      expect(atLimit.status).toBe('refused');
+
+      // Only a refusal at a start limit is granted past one, even one that stops the same item.
+      expect(
+        await call('triggerRetry', { receipt: await refusedDelivery(itemKey), grant: true })
+      ).toEqual(refused('not_grantable'));
+      const granted = await call('triggerRetry', { receipt: atLimit.receiptId, grant: true });
+      expect(granted).toMatchObject({
+        ok: true,
+        result: { retries: atLimit.receiptId, granted: true, replay: false },
+      });
+      if (!granted.ok) throw new Error('the grant was refused');
+      const { receiptId } = granted.result as { receiptId: string };
+      // A second grant of the same refusal writes nothing.
+      expect(await call('triggerRetry', { receipt: atLimit.receiptId, grant: true })).toEqual(
+        refused('not_grantable')
+      );
+
+      const admitted = await prepare(receiptId);
+      if (admitted?.status !== 'admitted') throw new Error('the granted retry was not admitted');
+      const [grant] = (
+        await getDatabase().query<{ request_id: string | null; via: string }>(
+          'SELECT request_id, via FROM remote_agent_start_grants WHERE retry_receipt_id = $1',
+          [receiptId]
+        )
+      ).rows;
+      expect(grant?.request_id).toEqual(expect.any(String));
+      expect(grant?.via).toEqual(expect.any(String));
+      const run = await host.store.getWorkflowRun(admitted.runId);
+      expect((await host.store.readItemStartLimits(run?.item_id ?? '')).limits).toEqual([
+        expect.objectContaining({ name: 'grant-rounds', starts: 1, granted: 1, used: 2, left: 0 }),
+      ]);
+
+      // The grant is used: a plain retry of the next refusal is refused at the limit again.
+      const again = await limitedStart(itemKey);
+      expect(again.status).toBe('refused');
+      const plain = await call('triggerRetry', { receipt: again.receiptId });
+      expect(plain).toMatchObject({ ok: true, result: { granted: false } });
+      if (!plain.ok) throw new Error('the retry was refused');
+      expect(await prepare((plain.result as { receiptId: string }).receiptId)).toMatchObject({
+        status: 'refused',
+      });
+    });
+
+    const grantsOf = async (refusalId: string) =>
+      (
+        await getDatabase().query(
+          'SELECT 1 FROM remote_agent_start_grants WHERE refusal_receipt_id = $1',
+          [refusalId]
+        )
+      ).rows.length;
+
+    test('a grant is refused, writing nothing, while the stage it starts runs on the item', async () => {
+      const itemKey = `grant-held-${crypto.randomUUID()}`;
+      expect((await limitedStart(itemKey)).status).toBe('admitted');
+      const atLimit = await limitedStart(itemKey);
+      expect(atLimit.status).toBe('refused');
+      await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        item_key: itemKey,
+      });
+      expect(await call('triggerRetry', { receipt: atLimit.receiptId, grant: true })).toEqual(
+        refused('not_grantable')
+      );
+      expect(await grantsOf(atLimit.receiptId)).toBe(0);
+    });
+
+    // Who may grant is fixed here, not read from the declaration: a grant raises a limit.
+    if (host.signsIn)
+      test('a signed-in member may not grant a start past its limit, and nothing is written', async () => {
+        const { signedIn } = await import('./operator-permissions.conformance');
+        const itemKey = `grant-member-${crypto.randomUUID()}`;
+        expect((await limitedStart(itemKey)).status).toBe('admitted');
+        const atLimit = await limitedStart(itemKey);
+        expect(
+          await host.callAs(await signedIn(host, 'member'), 'triggerRetry', {
+            receipt: atLimit.receiptId,
+            grant: true,
+          })
+        ).toEqual(refused('not_permitted'));
+        expect(await grantsOf(atLimit.receiptId)).toBe(0);
+      });
+
+    test('withdraw takes an untouched queued start off its queue with its source, and refuses an admitted one', async () => {
+      const resource = `withdraw-${crypto.randomUUID()}`;
+      const [first, second] = [await launchWithSource(), await launchWithSource()];
+      for (const { launch } of [first, second])
+        await host.store.admitResourceStart({
+          resource,
+          capacity: 1,
+          hostId: 'withdraw-host',
+          overlap: 'queue',
+          launch,
+        });
+      const admitted = first.launch.run.id;
+      const queued = second.launch.run.id;
+      expect(await call('triggerWithdraw', { request: admitted })).toEqual({
+        ok: false,
+        refusal: { code: 'not_queued', message: expect.any(String) },
+      });
+      expect(existsSync(first.root)).toBe(true);
+      expect(await call('triggerWithdraw', { request: queued })).toEqual({
+        ok: true,
+        result: { requestId: queued, source: 'released' },
+      });
+      expect((await host.store.getResourceStartRequest(queued))?.status).toBe('withdrawn');
+      expect(existsSync(second.root)).toBe(false);
+      // Withdrawn, it is no longer queued.
+      expect(await call('triggerWithdraw', { request: queued })).toMatchObject({
+        ok: false,
+        refusal: { code: 'not_queued' },
+      });
+    });
+
+    /** Refused as `code`, its message holding each of `says`. */
+    async function withdrawRefused(
+      input: { request: string; binding?: string; sameFault?: true },
+      code: string,
+      fields: object = {},
+      ...says: string[]
+    ): Promise<void> {
+      const outcome = await call('triggerWithdraw', input);
+      expect(outcome).toEqual({
+        ok: false,
+        refusal: { code, message: expect.any(String), ...fields } as TriggerRetryRefusal,
+      });
+      if (!outcome.ok) for (const said of says) expect(outcome.refusal.message).toContain(said);
+    }
+
+    /** A receipt whose starts of the bindings named wait to be prepared on a host nothing drains. */
+    async function waitingStarts(first: string, ...others: string[]): Promise<string> {
+      const fired = receipt();
+      const start = (bindingId: string) => ({
+        bindingId,
+        bindingRevision: null,
+        hostId: 'withdraw-host',
+        runAsUserId: 'operator',
+        resource: `withdraw-${fired.id}`,
+        capacity: 1,
+        overlap: 'queue' as const,
+        launch: {
+          cwd: host.home,
+          workflowName: 'build',
+          inputs: {},
+          isolation: { kind: 'in-place' as const },
+        },
+      });
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [start(first), ...others.map(start)],
+      });
+      return fired.id;
+    }
+
+    test('withdraw says an id names nothing, and nothing more', async () => {
+      const id = crypto.randomUUID();
+      for (const request of [id, 'nonsense'])
+        await withdrawRefused(
+          { request },
+          'unknown_start',
+          {},
+          `No start receipt and no start request has id ${request}.`
+        );
+    });
+
+    test('withdraw leaves a start another process is preparing to it, naming its owner', async () => {
+      const receiptId = await waitingStarts('build');
+      const identity = { receiptId, bindingId: 'build', ownerId: 'preparing-owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      const claimed = await host.store.getStartReceipt(receiptId);
+      await withdrawRefused(
+        { request: receiptId },
+        'preparing',
+        {},
+        'preparing-owner',
+        'archon trigger recover-preparation'
+      );
+      expect(await host.store.getStartReceipt(receiptId)).toEqual(claimed);
+    });
+
+    test('withdraw of a receipt with several waiting starts takes only the binding named', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      await withdrawRefused({ request: receiptId }, 'binding_required', {
+        bindings: ['build', 'review'],
+      });
+      await withdrawRefused(
+        { request: receiptId, binding: 'other' },
+        'unknown_start',
+        {},
+        'build, review'
+      );
+      expect(await call('triggerWithdraw', { request: receiptId, binding: 'review' })).toEqual({
+        ok: true,
+        result: { receiptId, bindingId: 'review', source: 'not_captured', from: 'unprepared' },
+      });
+      expect((await host.store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+        { bindingId: 'build', status: 'pending', withdrawn: false },
+        { bindingId: 'review', status: 'complete', withdrawn: true },
+      ]);
+    });
+
+    /** A start of binding `build` that queued behind a run holding its slot. */
+    async function queuedStart() {
+      const receiptId = await waitingStarts('build');
+      const start = { receiptId, bindingId: 'build' };
+      const [holder, queued] = [await launchWithSource(), await launchWithSource(start)];
+      const slot = { resource: `withdraw-${receiptId}`, capacity: 1, hostId: 'withdraw-host' };
+      await host.store.admitResourceStart({ ...slot, overlap: 'queue', launch: holder.launch });
+      const identity = { ...start, ownerId: 'owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      expect(
+        await host.store.completeStartBindingPreparation({ ...identity, launch: queued.launch })
+      ).toMatchObject({ status: 'queued' });
+      return { start, requestId: queued.launch.run.id, root: queued.root };
+    }
+
+    test('withdraw drops a refused start on no item, keeps its reason and records who did it, and no retry starts it', async () => {
+      const receiptId = await refusedDelivery(null);
+      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+        ok: true,
+        result: { receiptId, bindingId: 'build', source: 'not_captured', from: 'refused' },
+      });
+      const receipts = (await host.store.listStartReceipts()).length;
+      const withdrawn = await host.store.getStartReceipt(receiptId);
+      expect(withdrawn?.bindings).toMatchObject([
+        {
+          status: 'complete',
+          withdrawn: true,
+          error: 'launch_preparation_failed',
+          refusal: { reason: 'no_default_provider' },
+          withdrawal: { via: expect.any(String), at: expect.any(String), fromRun: null },
+        },
+      ]);
+      for (const input of [{ receipt: receiptId }, { receipt: receiptId, binding: 'build' }]) {
+        const retried = await call('triggerRetry', input);
+        expect(retried).toEqual(refused('not_refused'));
+        if (!retried.ok) expect(retried.refusal.message).toContain('was withdrawn');
+      }
+      await withdrawRefused({ request: receiptId }, 'not_queued', {}, 'was already withdrawn');
+      expect(await host.store.listStartReceipts()).toHaveLength(receipts);
+    });
+
+    test('withdraw with sameFault takes every message of the fault up to the one named, and nothing else', async () => {
+      const source = `pager-${crypto.randomUUID()}`;
+      const at = (minute: number) => ({ source, receivedAt: `2026-01-01T00:0${minute}:00.000Z` });
+      await refusedWhileMapping(['alerts'], at(1));
+      const newest = await refusedWhileMapping(['alerts'], at(2));
+      const later = await refusedWhileMapping(['alerts', 'other'], at(3));
+      const input = { request: newest, sameFault: true } as const;
+      expect(await call('triggerWithdraw', input)).toEqual({
+        ok: true,
+        result: {
+          receiptId: newest,
+          bindingId: 'alerts',
+          source: 'not_captured',
+          from: 'refused',
+          messages: 2,
+        },
+      });
+      const listed = (await host.store.listRefusedStarts())
+        .filter(start => start.messages?.source === source)
+        .map(start => [start.receiptId, start.bindingId, start.messages?.count]);
+      expect(listed.sort()).toEqual([
+        [later, 'alerts', 1],
+        [later, 'other', 1],
+      ]);
+      await withdrawRefused(input, 'not_queued');
+      await withdrawRefused({ request: later, sameFault: true }, 'binding_required', {
+        bindings: ['alerts', 'other'],
+      });
+      // A start refused for another reason is left as it was.
+      await withdrawRefused({ request: crypto.randomUUID(), sameFault: true }, 'unknown_start');
+      const other = await refusedDelivery(null);
+      await withdrawRefused({ request: other, sameFault: true }, 'no_message_fault');
+      expect((await host.store.getStartReceipt(other))?.bindings).toMatchObject([
+        { status: 'rejected', withdrawn: false },
+      ]);
+    });
+
+    test('withdraw of a refused start another retried names the retry', async () => {
+      const receiptId = await refusedDelivery();
+      const retried = await call('triggerRetry', { receipt: receiptId });
+      const retry = retried.ok ? (retried.result as { receiptId: string }).receiptId : '';
+      await withdrawRefused(
+        { request: receiptId },
+        'not_queued',
+        {},
+        `retried as receipt ${retry}`
+      );
+    });
+
+    test('withdraw leaves a refused start that stops its item, naming the retry and the item end', async () => {
+      const itemKey = `issue-${crypto.randomUUID()}`;
+      const receiptId = await refusedDelivery(itemKey);
+      const before = await host.store.getStartReceipt(receiptId);
+      await withdrawRefused(
+        { request: receiptId },
+        'stops_item',
+        {},
+        `archon trigger retry --receipt ${receiptId} --binding build`,
+        'archon item end',
+        `--item ${itemKey}`
+      );
+      expect(await host.store.getStartReceipt(receiptId)).toEqual(before);
+      expect((await host.store.listRefusedStarts()).map(start => start.receiptId)).toContain(
+        receiptId
+      );
+    });
+
+    test('withdraw by its receipt takes a start that has queued off its queue', async () => {
+      const { start, requestId, root } = await queuedStart();
+      expect(await call('triggerWithdraw', { request: start.receiptId })).toEqual({
+        ok: true,
+        result: { requestId, source: 'released' },
+      });
+      expect(existsSync(root)).toBe(false);
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
+        { requestStatus: 'withdrawn', withdrawn: true },
+      ]);
+    });
+
+    test('withdraw by its request takes a start a drain sent back to preparation, which still waits', async () => {
+      const { start, requestId } = await queuedStart();
+      expect(
+        await host.store.returnQueuedStartToPreparation({ ...start, requestId })
+      ).not.toBeNull();
+      expect(await call('triggerWithdraw', { request: requestId })).toEqual({
+        ok: true,
+        result: { ...start, source: 'not_captured', from: 'unprepared' },
+      });
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
+        { status: 'complete', withdrawn: true },
+      ]);
+      await withdrawRefused({ request: requestId }, 'not_queued', {}, 'was already withdrawn');
+    });
+
+    test('recover-preparation resets only with yes and the recorded owner', async () => {
+      const fired = receipt();
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: 'r1',
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'pool',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: host.home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
+      });
+      const identity = { receiptId: fired.id, bindingId: 'build', ownerId: 'stopped-owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      const claimed = await host.store.getStartReceipt(fired.id);
+      const input = { receipt: fired.id, binding: 'build', owner: 'stopped-owner' };
+      expect(await call('triggerRecoverPreparation', input)).toMatchObject({
+        ok: false,
+        refusal: { code: 'input_invalid' },
+      });
+      expect(
+        await call('triggerRecoverPreparation', { ...input, owner: 'other', yes: true })
+      ).toEqual({ ok: false, refusal: { code: 'owner_changed', message: expect.any(String) } });
+      expect(await host.store.getStartReceipt(fired.id)).toEqual(claimed);
+      expect(await call('triggerRecoverPreparation', { ...input, yes: true })).toEqual({
+        ok: true,
+        result: { receiptId: fired.id, bindingId: 'build' },
+      });
+      // Pending again, so the next preparer claims it.
+      expect(
+        await host.store.claimStartBindingPreparation({ ...identity, ownerId: 'next-owner' })
+      ).toBe(true);
     });
   });
 }

@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 const ask = (ref: string, project: string): ItemAsk => ({
-  kind: 'attention',
+  kind: 'ask',
   ref,
   project: { key: `acme/${project}`, codebaseId: project, name: project },
   item: { id: `item-${ref}`, projectKey: `acme/${project}`, key: 'issue-1' },
@@ -99,6 +99,7 @@ const web: RunsAttention = {
   itemIds: new Set<string>(),
   refs: new Set<string>(),
   degraded: [],
+  askedAt: 0,
 };
 
 const CARDS =

@@ -316,37 +316,69 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   it('deregisters only the ending node worktrees, not a running sibling', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
-    // `slow` waits until `fast` has added its worktree and its release has deregistered it
-    // (bounded at about 5 s), then checks its own worktree.
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        cwd: repo,
-        artifactsDir,
-        workflow: {
-          name: 'node-scratch-siblings',
-          nodes: [
-            exec(
-              'fast',
-              'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD && touch "$ARTIFACTS_DIR/fast-added"'
-            ),
-            exec(
-              'slow',
-              [
-                'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
-                'count() { git worktree list --porcelain | grep -c "^worktree "; }',
-                'i=0; until [ -e "$ARTIFACTS_DIR/fast-added" ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
-                'i=0; until [ "$(count)" -le 2 ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
-                'n=$(count)',
-                '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
-                'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
-              ].join('\n')
-            ),
-          ],
-        },
-        workflowRun: makeWorkflowRun('node-scratch-siblings'),
-      })
-    );
+    // `slow` adds its worktree before `fast` does, so the two nodes never run Git at the
+    // same time: one `git worktree add` can fail on another's half-written entry. `slow`
+    // checks the registrations once `fast`'s release has ended, which the removal of
+    // `fast`'s scratch directory marks.
+    // A node that fails cannot be relied on to signal it, so the store does: its
+    // `node-failed` file ends the other node's wait.
+    const store = createMockDeps().store;
+    store.createWorkflowEvent.mockImplementation(async event => {
+      if (event.event_type === 'node_failed') {
+        await writeFile(join(artifactsDir, 'node-failed'), '');
+      }
+    });
+    const waitUntil = (condition: string): string =>
+      `until ${condition}; do [ ! -e "$ARTIFACTS_DIR/node-failed" ] || { echo "stopped: the other node failed" >&2; exit 1; }; sleep 0.05; done`;
+    // Release only warns on a failed deregistration; the spy shows Git's error.
+    const warn = mock((_data: unknown, _message?: string): void => undefined);
+    const sharedWarn = mockLogger.warn;
+    mockLogger.warn = warn;
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: repo,
+          artifactsDir,
+          workflow: {
+            name: 'node-scratch-siblings',
+            nodes: [
+              exec(
+                'fast',
+                [
+                  'set -e',
+                  waitUntil('[ -e "$ARTIFACTS_DIR/slow-added" ]'),
+                  'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
+                  'printf %s "$NODE_SCRATCH_DIR" > "$ARTIFACTS_DIR/fast-added"',
+                ].join('\n')
+              ),
+              exec(
+                'slow',
+                [
+                  'set -e',
+                  'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
+                  ': > "$ARTIFACTS_DIR/slow-added"',
+                  waitUntil('[ -s "$ARTIFACTS_DIR/fast-added" ]'),
+                  'fast=$(cat "$ARTIFACTS_DIR/fast-added")',
+                  waitUntil('[ ! -e "$fast" ]'),
+                  'n=$(git worktree list --porcelain | grep -c "^worktree ")',
+                  '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
+                  'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
+                ].join('\n')
+              ),
+            ],
+          },
+          workflowRun: makeWorkflowRun('node-scratch-siblings'),
+        })
+      );
+    } finally {
+      mockLogger.warn = sharedWarn;
+    }
+    const failures = persistedEvents(store)
+      .filter(event => event.event_type === 'node_failed')
+      .map(event => ({ node: event.step_name, error: event.data?.error }));
+    expect(failures).toEqual([]);
+    expect(warn.mock.calls).toEqual([]);
     expect((await readFile(join(artifactsDir, 'slow.txt'), 'utf8')).trim()).toBe('2 present');
     expect(worktreePaths(repo)).toHaveLength(1);
   });

@@ -5,11 +5,12 @@
  * contexts (`approval`, `wait`, `source_release`) can outlive the pause they belonged to,
  * so they cannot answer that question. Failing a run removes the key.
  *
- * `operator` is an operator's pause (`archon workflow pause`), taken at a node boundary.
- * It asks nothing and continues only on an explicit resume.
+ * `operator` is an operator's pause (`archon workflow pause`), taken before the
+ * next node, loop round or list item. It asks nothing and continues only on an explicit resume.
  */
 import { z } from 'zod';
 import { readSourceRelease } from './run-metadata';
+import { runStopRequest } from './run-stop-request';
 import type { WorkflowRun, WorkflowWaitContext } from './workflow-run';
 
 export const PAUSE_CAUSE_METADATA_KEY = 'pause_cause';
@@ -55,8 +56,13 @@ export function isOperatorPaused(
 /**
  * True when a paused run's `approval` and `wait` contexts do not describe its current
  * pause. A source release and an operator pause leave the earlier contexts on the row, so
- * any gate or wait beside them is history, and no reader may answer or continue it.
+ * any gate or wait beside them is history, and no reader may answer or continue it. So is the
+ * wait of a run asked to stop: answering or continuing it would undo the cancel.
  */
 export function pauseContextsAreHistory(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
-  return readSourceRelease(run.metadata) !== undefined || isOperatorPaused(run);
+  return (
+    readSourceRelease(run.metadata) !== undefined ||
+    isOperatorPaused(run) ||
+    runStopRequest(run) !== undefined
+  );
 }

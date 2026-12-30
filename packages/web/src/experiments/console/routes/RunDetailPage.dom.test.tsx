@@ -1,12 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
+import { shortRunId } from '../lib/format';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
+import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
-const { mount } = await installDom();
+const { dom, mount, settle } = await installDom();
 globalThis.ResizeObserver ??= class {
   observe(): void {}
   unobserve(): void {}
@@ -25,8 +27,8 @@ afterEach(async () => {
 
 type RawRun = Parameters<typeof toRun>[0];
 
-/** The page of `raw`, while the install's attention list holds `stuck`. */
-async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+/** Puts the run of `raw` in the cache, as a read of it would. */
+function cacheRun(raw: Partial<RawRun>): void {
   const run = toRun({
     id: 'run-1',
     workflow_name: 'build',
@@ -35,8 +37,27 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
     started_at: '2026-12-07T00:00:00.000Z',
     ...raw,
   });
-  set(K.run('run-1'), { run, events: [], nodes: [], knownPaths: [] });
-  set(K.artifacts('run-1'), []);
+  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
+  set(K.artifacts(run.id), []);
+}
+
+let navigate: NavigateFunction | undefined;
+
+/** Hands the test the router's `navigate`, for a jump the page itself has no link for. */
+function Navigator(): null {
+  navigate = useNavigate();
+  return null;
+}
+
+/** Opens a run already in the cache, on the page that is mounted. */
+async function open(runId: string): Promise<void> {
+  await act(async () => navigate?.(`/console/r/${runId}`));
+  await settle();
+}
+
+/** The page of `raw`, while the install's attention list holds `stuck`. */
+async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+  cacheRun(raw);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
@@ -47,10 +68,12 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
     itemIds: new Set(),
     refs: new Set(),
     degraded: [],
+    askedAt: 0,
   };
   set(K.railAttention, attention);
   const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
+      <Navigator />
       <Routes>
         <Route path="/console/r/:runId" element={<RunDetailPage />} />
       </Routes>
@@ -111,10 +134,10 @@ test('a run an older version paused at a removed gate opens, and asks for repair
   );
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
   expect(root.textContent).not.toMatch(/approve|reject|resume/i);
-  expect(actions(root)).toEqual([]);
+  expect(actions(root)).toEqual(['Cancel']);
 });
 
-test('a parent blocked on sub-runs links each one on its page, and nothing else', async () => {
+test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {
   const root = await page(
     {
       status: 'paused',
@@ -139,6 +162,7 @@ test('a parent blocked on sub-runs links each one on its page, and nothing else'
   );
   const links = [...root.querySelectorAll('[data-sub-run]')].map(link => link.getAttribute('href'));
   expect(links).toEqual(['/console/r/child-one', '/console/r/child-two']);
+  expect(actions(root)).toEqual(['Cancel']);
   expect(root.textContent).toContain('continues by itself when its sub-runs finish');
   expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
   expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
@@ -176,4 +200,374 @@ test('a list that could not be read again does not hide the question the run ask
   await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
   expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
   expect(root.textContent).toContain('Ship it?');
+});
+
+test("a refused cancel stays on its own run's page when the operator opens another run", async () => {
+  set(K.run('child-one'), {
+    run: toRun({
+      id: 'child-one',
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T00:00:00.000Z',
+    }),
+    events: [],
+    nodes: [],
+    knownPaths: [],
+  });
+  set(K.artifacts('child-one'), []);
+  const root = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'fan',
+        childRunIds: ['child-one'],
+      },
+    },
+    []
+  );
+  const message = 'No live owner answered for run run-1.';
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (): Promise<Response> =>
+      Response.json(
+        {
+          error: message,
+          refusal: { code: 'no_owner_answered', message, runId: 'run-1', next: 'abandon' },
+        },
+        { status: 409 }
+      ),
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    const cancel = [...root.querySelectorAll('button')].find(b => b.textContent === 'Cancel');
+    await act(async () => cancel?.click());
+    await settle();
+    expect(root.textContent).toContain(message);
+    expect(actions(root)).toEqual(['Cancel', 'Abandon']);
+
+    const subRun = root.querySelector<HTMLElement>('[data-sub-run="child-one"]');
+    await act(async () => subRun?.click());
+    await settle();
+    expect(root.querySelector('header')?.textContent).toContain(shortRunId('child-one'));
+    expect(root.textContent).not.toContain(message);
+    expect(actions(root)).toEqual(['Cancel']);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
+});
+
+/** A run paused at the question `pauseId`. */
+const asking = (runId: string, pauseId: string, message: string): Partial<RawRun> => ({
+  id: runId,
+  status: 'paused',
+  attention: {
+    kind: 'attention',
+    runId,
+    nodeId: 'review',
+    message,
+    occurrence: pauseId,
+    ref: `${runId}:${pauseId}`,
+    form: 'approval',
+    options: [{ id: 'approve' }, { id: 'reject' }],
+  },
+});
+
+const answerBox = (root: HTMLElement): HTMLTextAreaElement => {
+  const box = root.querySelector('textarea');
+  if (box === null) throw new Error('the page shows no answer box');
+  return box;
+};
+
+async function draft(root: HTMLElement, text: string): Promise<void> {
+  const box = answerBox(root);
+  // React tracks the value through the prototype setter, so typing goes through it.
+  const setValue = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+  await act(async () => {
+    setValue?.call(box, text);
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  expect(answerBox(root).value).toBe(text);
+}
+
+const click = async (root: HTMLElement, label: string): Promise<void> => {
+  const button = [...root.querySelectorAll('button')].find(b => b.textContent === label);
+  if (button === undefined) throw new Error(`the page offers no ${label}`);
+  await act(async () => button.click());
+  await settle();
+};
+
+test("a draft answer to one run's question is not shown on, or sent with, another run's", async () => {
+  cacheRun(asking('run-2', 'p1', 'Delete it?'));
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'draft for run-1');
+
+  await open('run-2');
+  expect(root.textContent).toContain('Delete it?');
+  expect(answerBox(root).value).toBe('');
+
+  const originalFetch = globalThis.fetch;
+  const posted: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).endsWith('/api/attention/answer'))
+        posted.push(JSON.parse(String(init?.body)));
+      return Response.json({ error: 'refused by the test' }, { status: 409 });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    await click(root, 'approve');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  expect(posted).toEqual([{ ref: 'run-2:p1', choose: ['approve'] }]);
+});
+
+test("a draft answer does not carry over to the same run's next question", async () => {
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'draft for p1');
+  await act(async () => cacheRun(asking('run-1', 'p2', 'Delete the branch?')));
+  expect(root.textContent).toContain('Delete the branch?');
+  expect(answerBox(root).value).toBe('');
+});
+
+test('reading the same question again keeps the draft answer', async () => {
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'still typing');
+  await act(async () => cacheRun(asking('run-1', 'p1', 'Ship it?')));
+  expect(answerBox(root).value).toBe('still typing');
+});
+
+test("a refused resume stays on its own stuck run's page", async () => {
+  cacheRun({ id: 'run-2' });
+  const root = await page({}, [stuck({}), stuck({ runId: 'run-2' })]);
+  const message = 'Run run-1 cannot be resumed now.';
+  const runningRun1 = {
+    ...detailFixture,
+    run: { ...detailFixture.run, id: 'run-1', status: 'running' },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    // Only the resume and the read before it are answered: a failed read of the list would hide
+    // that the runs are stuck.
+    (input: RequestInfo | URL): Promise<Response> => {
+      const path = String(input);
+      if (path.endsWith('/resume'))
+        return Promise.resolve(Response.json({ error: message }, { status: 409 }));
+      if (path === '/api/workflows/runs/run-1') return Promise.resolve(Response.json(runningRun1));
+      return new Promise(() => undefined);
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    await click(root, 'Resume');
+    expect(root.textContent).toContain(message);
+    await open('run-2');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  expect(root.querySelector('header')?.textContent).toContain(shortRunId('run-2'));
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  expect(root.textContent).not.toContain(message);
+});
+
+/** Runs `body` with `answer` serving every request and `asked` collecting refused questions. */
+async function askedWith(
+  answer: (path: string) => Response | Promise<Response>,
+  body: (asked: string[]) => Promise<void>
+): Promise<void> {
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  const asked: string[] = [];
+  globalThis.confirm = question => {
+    asked.push(question ?? '');
+    return false;
+  };
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> => answer(String(input)),
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    await body(asked);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
+}
+
+const detailWith = (open_restart: RawRun['open_restart']): Response =>
+  Response.json({
+    ...detailFixture,
+    run: { ...detailFixture.run, status: 'failed', open_restart },
+  });
+
+test("abandon asks with the run's restart as it stands at the click, whatever the page loaded", async () => {
+  const today = 'Abandon the build run? It is cancelled and cannot be resumed.';
+  const receiptId = 'receipt-1';
+  const withdraw = 'archon trigger withdraw --request';
+  // The page reads the run once, before any restart; nothing refreshes it afterwards.
+  const root = await page({ status: 'failed' }, []);
+  let answer = (): Response => detailWith(undefined);
+  await askedWith(
+    () => answer(),
+    async asked => {
+      await click(root, 'Abandon');
+      answer = () =>
+        detailWith({
+          receiptId,
+          status: 'pending',
+          runId: null,
+          withdrawCommand: `${withdraw} receipt-1`,
+        });
+      await click(root, 'Abandon');
+      answer = () =>
+        detailWith({
+          receiptId,
+          status: 'queued',
+          runId: 'run-2',
+          withdrawCommand: `${withdraw} run-2`,
+        });
+      await click(root, 'Abandon');
+      answer = () => detailWith({ receiptId, status: 'admitted', runId: 'run-2' });
+      await click(root, 'Abandon');
+      answer = () => Response.json({ error: 'database is locked' }, { status: 500 });
+      await click(root, 'Abandon');
+      expect(asked.slice(0, 4)).toEqual([
+        today,
+        `${today} Its restart (receipt receipt-1) still waits to start and will run. To drop it: ${withdraw} receipt-1`,
+        `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
+        `${today} Its restart run-2 keeps running.`,
+      ]);
+      // A read that failed never asks as if no restart were open.
+      expect(asked[4]).toStartWith(`${today} The console could not check whether a restart`);
+      expect(asked[4]).toContain('database is locked');
+      expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    }
+  );
+});
+
+test('Resume on a page read before the restart was made starts nothing, and the page then names it', async () => {
+  const root = await page({ status: 'failed' }, []);
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  const paths: string[] = [];
+  await askedWith(
+    path => {
+      paths.push(path);
+      return detailWith({ receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' });
+    },
+    async () => {
+      await click(root, 'Resume');
+      await settle();
+    }
+  );
+  expect(paths).toContain('/api/workflows/runs/run-1');
+  expect(paths).not.toContain('/api/run/resume');
+  expect(root.textContent).toContain('Not resumed: its restart (run-2) was open');
+  expect(root.textContent).toContain('Its restart, run-2, is under way.');
+  expect(actions(root)).toEqual(['Abandon']);
+});
+
+test('Resume starts nothing when the console cannot check for an open restart', async () => {
+  const root = await page({ status: 'failed' }, []);
+  const paths: string[] = [];
+  await askedWith(
+    path => {
+      paths.push(path);
+      return Response.json({ error: 'database is locked' }, { status: 500 });
+    },
+    () => click(root, 'Resume')
+  );
+  expect(paths).toContain('/api/workflows/runs/run-1');
+  expect(paths).not.toContain('/api/run/resume');
+  expect(root.textContent).toContain('Not resumed: the console could not check');
+  expect(root.textContent).toContain('database is locked');
+});
+
+test("a failed run's page offers Resume again by itself once its restart is no longer open", async () => {
+  // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
+  const beats: (() => void)[] = [];
+  const original = globalThis.setInterval;
+  globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
+    if (ms === 30000) beats.push(handler);
+    return original(() => undefined, 2 ** 30);
+  }, original) as typeof setInterval;
+  try {
+    const root = await page(
+      {
+        status: 'failed',
+        open_restart: { receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' },
+      },
+      []
+    );
+    expect(actions(root)).toEqual(['Abandon']);
+    await askedWith(
+      () => detailWith(undefined),
+      async () => {
+        await act(async () => beats.forEach(beat => beat()));
+        await settle();
+      }
+    );
+    expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  } finally {
+    globalThis.setInterval = original;
+  }
+});
+
+test('abandon asks nothing about a run whose page was left before the server answered', async () => {
+  cacheRun({ id: 'run-2', status: 'failed' });
+  const root = await page({ status: 'failed' }, []);
+  let answered: (response: Response) => void = () => undefined;
+  await askedWith(
+    path =>
+      new Promise(resolve => {
+        if (path === '/api/workflows/runs/run-1') answered = resolve;
+      }),
+    async asked => {
+      await click(root, 'Abandon');
+      await open('run-2');
+      answered(detailWith(undefined));
+      await settle();
+      expect(asked).toEqual([]);
+    }
+  );
+});
+
+test("what an abandon left behind stays on an owner-gone run's page once it reads cancelled, until dismissed", async () => {
+  const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
+  const root = await page({}, [stuck({})]);
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  let status: RawRun['status'] = 'running';
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> => {
+      const path = String(input);
+      if (path === '/api/run/abandon') {
+        status = 'cancelled';
+        return Response.json(abandonAnswer({ cascadeFailures: 2, cleanupWarnings: [warning] }));
+      }
+      if (path === '/api/workflows/runs/run-1')
+        return Response.json({ ...detailFixture, run: { ...detailFixture.run, status } });
+      if (path.startsWith('/api/runs/attention'))
+        return Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} });
+      return new Promise(() => undefined);
+    },
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    await click(root, 'Abandon');
+    await settle();
+    expect(root.querySelector('header')?.textContent).toContain('Cancelled');
+    expect(actions(root)).toEqual([]);
+    expect(root.textContent).toContain('2 sub-run(s) could not be stopped');
+    expect(root.textContent).toContain(warning);
+    await click(root, 'Dismiss');
+    expect(root.textContent).not.toContain(warning);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
 });

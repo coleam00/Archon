@@ -3,6 +3,7 @@ import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import {
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   ghTokenKeysForHost,
 } from '@archon/paths/github-token-env';
@@ -10,6 +11,7 @@ import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote'
 import { delimiter, join } from 'path';
 import { removeArtifactFile } from './artifact-writes';
 import {
+  type GitHubAppInstallations,
   LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   type WorkflowDeps,
   type WorkflowEnvironment,
@@ -20,14 +22,16 @@ import {
   credentialRefusal,
   effectiveDbCredentialValues,
   StoredCredentialDeliveryError,
-  type InconclusiveCredentialCheck,
-  type RunCredentialRequirement,
+  type PreparedRunAiConfiguration,
 } from './run-preflight';
-import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
+import {
+  GITHUB_TOKEN_KEYS,
+  resolveGithubTokenOverrides,
+  type UserGithubIdentity,
+} from './utils/github-token-policy';
 import {
   type GitHubTokenProject,
   formatGitCredential,
-  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   hashGitCredentialSecret,
   newGitCredential,
@@ -77,12 +81,10 @@ function githubAppRepository(
   return { owner, repo };
 }
 
-type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
-
 export type WorkflowGithubDeps = Pick<
   WorkflowDeps,
-  'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
-> & { githubApp?: GithubApp; store: Pick<WorkflowDeps['store'], 'getCodebase'> };
+  'githubApp' | 'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
+> & { store: Pick<WorkflowDeps['store'], 'getCodebase'> };
 
 type WorkflowGithubCodebaseRecord = NonNullable<
   Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
@@ -91,7 +93,10 @@ type WorkflowGithubCodebaseRecord = NonNullable<
 /** A codebase id, or the record fields that name its GitHub project (`githubAppProject`). */
 type WorkflowGithubCodebase =
   | string
-  | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
+  | Pick<
+      WorkflowGithubCodebaseRecord,
+      'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+    >;
 
 /**
  * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
@@ -103,6 +108,36 @@ type WorkflowGithubCodebase =
  */
 export type UnselectedGitHubGit = 'inherit' | 'refuse';
 
+/**
+ * The run's GitHub identity: its user's token or scrub, else the App's installation token for
+ * the project. The user comes first because either answer replaces the App token: an App that
+ * is down, or not installed on the repository, must not stop a run that does not use it. An
+ * App the run does need still fails it. `envVars` is what the run's env already sets.
+ */
+export async function resolveRunGithubIdentity(
+  deps: WorkflowGithubDeps,
+  codebase: WorkflowGithubCodebase | undefined,
+  userId: string | undefined,
+  envVars: Record<string, string> | undefined,
+  options: { unselectedGitHubGit: UnselectedGitHubGit }
+): Promise<{
+  user: UserGithubIdentity['kind'];
+  env: Record<string, string>;
+  protectedKeys: string[];
+}> {
+  const user = await resolveUserGithubEnvForWorkflow(deps, userId);
+  const bot =
+    user.kind === 'none'
+      ? await resolveAppGithubEnv(deps, codebase, envVars, options.unselectedGitHubGit)
+      : { env: {}, protectedKeys: [] };
+  return {
+    user: user.kind,
+    env: { ...bot.env, ...user.env },
+    protectedKeys: [...bot.protectedKeys, ...user.protectedKeys],
+  };
+}
+
+/** {@link resolveRunGithubIdentity} layered over `environment`. */
 export async function resolveWorkflowGithubEnvironment(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined,
@@ -110,39 +145,42 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
-  // Only App mode reads the codebase: the App token and Archon's helper need it.
-  const record = !deps.githubApp
-    ? undefined
-    : typeof codebase === 'string'
-      ? ((await deps.store.getCodebase(codebase)) ?? undefined)
-      : codebase;
-  const installation = await resolveAppInstallationForWorkflow(deps, record);
-  const bot: Record<string, string> = installation ? appTokenEnv(installation) : {};
-  const { env: user, protectedKeys: userProtectedKeys } = await resolveUserGithubEnvForWorkflow(
+  const identity = await resolveRunGithubIdentity(
     deps,
-    userId
+    codebase,
+    userId,
+    environment.envVars,
+    options
   );
-  // The bot's identity applies unless a per-user token or scrub replaced it.
-  const botIdentity = user.GH_TOKEN === undefined;
-  // Only the App token is refreshed.
-  const ghShim =
-    installation && botIdentity
-      ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
-      : {};
-  const helper = botIdentity
-    ? archonHelperEnv(deps, record, installation, environment.envVars, options.unselectedGitHubGit)
-    : {};
   return {
     ...environment,
-    envVars: { ...environment.envVars, ...bot, ...ghShim, ...helper, ...user },
+    envVars: { ...environment.envVars, ...identity.env },
     protectedEnvKeys: [
-      ...new Set([
-        ...(environment.protectedEnvKeys ?? []),
-        ...Object.keys(bot),
-        ...Object.keys(helper),
-        ...userProtectedKeys,
-      ]),
+      ...new Set([...(environment.protectedEnvKeys ?? []), ...identity.protectedKeys]),
     ],
+  };
+}
+
+/** The App's identity for a run: its token, the `gh` shim that refreshes it, and git's helper. */
+async function resolveAppGithubEnv(
+  deps: WorkflowGithubDeps,
+  codebase: WorkflowGithubCodebase | undefined,
+  envVars: Record<string, string> | undefined,
+  unselected: UnselectedGitHubGit
+): Promise<{ env: Record<string, string>; protectedKeys: string[] }> {
+  const app = deps.githubApp?.();
+  if (!app) return { env: {}, protectedKeys: [] };
+  const record =
+    typeof codebase === 'string'
+      ? ((await deps.store.getCodebase(codebase)) ?? undefined)
+      : codebase;
+  const installation = await resolveAppInstallationForWorkflow(app, record);
+  const token = installation ? appTokenEnv(installation) : {};
+  const ghShim = installation ? resolveGithubCliShimEnv(installation, envVars?.PATH) : {};
+  const helper = archonHelperEnv(app, record, installation, envVars, unselected);
+  return {
+    env: { ...token, ...ghShim, ...helper },
+    protectedKeys: [...Object.keys(token), ...Object.keys(helper)],
   };
 }
 
@@ -159,14 +197,12 @@ export async function resolveWorkflowGithubEnvironment(
  * process of the user can read it.
  */
 function archonHelperEnv(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations,
   record: Exclude<WorkflowGithubCodebase, string> | undefined,
   installation: AppInstallation | undefined,
   envVars: Record<string, string> | undefined,
   unselected: UnselectedGitHubGit
 ): Record<string, string> {
-  const app = deps.githubApp;
-  if (!app) return {};
   const selected =
     installation !== undefined ||
     (record !== undefined && githubAppProject(record)?.kind === 'folder');
@@ -178,7 +214,7 @@ interface AppInstallation {
   token: string;
   repo: string;
   remote: string;
-  app: GithubApp;
+  app: GitHubAppInstallations;
   github: GitHubHost;
 }
 
@@ -202,7 +238,10 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * so they agree on a run's project.
  */
 export function githubAppProject(
-  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
+  codebase: Pick<
+    WorkflowGithubCodebaseRecord,
+    'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+  >,
   github: GitHubHost = resolveGitHubHost()
 ): GitHubTokenProject | null {
   // The folder key is the project's storage key, so config and storage name it alike.
@@ -215,11 +254,10 @@ export function githubAppProject(
 }
 
 async function resolveAppInstallationForWorkflow(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations,
   record: Exclude<WorkflowGithubCodebase, string> | undefined
 ): Promise<AppInstallation | undefined> {
-  const app = deps.githubApp;
-  if (!record?.repository_url || !app) return undefined;
+  if (!record?.repository_url) return undefined;
   const github = resolveGitHubHost();
   const parsed = githubAppRepository(record.repository_url, github);
   if (!parsed) return undefined;
@@ -268,16 +306,15 @@ function resolveGithubCliShimEnv(
 }
 
 /**
- * A user's GitHub identity overrides (see {@link resolveGithubTokenOverrides}): their token
- * and git helper, the scrub when they have none, or `{}` with per-user GitHub off or no
- * user. A token lookup that fails resolves as no token, so it scrubs.
+ * A user's GitHub identity (see {@link resolveGithubTokenOverrides}). A token lookup that
+ * fails resolves as no token, so it scrubs.
  */
-export async function resolveUserGithubIdentityEnv(
+export async function resolveUserGithubIdentity(
   deps: Pick<WorkflowDeps, 'isPerUserGitHubEnabled' | 'getUserGithubToken'>,
   userId: string | undefined
-): Promise<Record<string, string>> {
+): Promise<UserGithubIdentity> {
   const perUserEnabled = deps.isPerUserGitHubEnabled?.() ?? false;
-  if (!perUserEnabled) return {};
+  if (!perUserEnabled) return { kind: 'none', env: {} };
   let userToken: string | undefined;
   if (userId && deps.getUserGithubToken) {
     try {
@@ -293,16 +330,16 @@ export async function resolveUserGithubIdentityEnv(
  * Resolve per-user GitHub credentials and commit author for a run. When per-user mode is on
  * and the run has an originating user, this routes `gh`/`git push` through the
  * user's personal token — or scrubs the org/bot token when they haven't
- * connected (see {@link resolveGithubTokenOverrides}). Returns {} (no opinion)
+ * connected (see {@link resolveGithubTokenOverrides}). Its env is {} (no opinion)
  * for server-initiated runs and solo installs, leaving the bot env untouched.
  */
 async function resolveUserGithubEnvForWorkflow(
   deps: WorkflowGithubDeps,
   userId: string | undefined
-): Promise<{ env: Record<string, string>; protectedKeys: string[] }> {
+): Promise<UserGithubIdentity & { protectedKeys: string[] }> {
   const perUserEnabled = deps.isPerUserGitHubEnabled?.() ?? false;
-  if (!perUserEnabled) return { env: {}, protectedKeys: [] };
-  const env = await resolveUserGithubIdentityEnv(deps, userId);
+  if (!perUserEnabled) return { kind: 'none', env: {}, protectedKeys: [] };
+  const { kind, env } = await resolveUserGithubIdentity(deps, userId);
   // GH_CONFIG_DIR and GIT_CONFIG_PARAMETERS redirect config (the scrub's, or a connected
   // user's git helper, which reads GH_TOKEN at run time); they are not secrets.
   // Protecting them would redact their values from every node's output.
@@ -315,7 +352,7 @@ async function resolveUserGithubEnvForWorkflow(
       protectedKeys.push('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL');
     }
   }
-  return { env, protectedKeys };
+  return { kind, env, protectedKeys };
 }
 
 /**
@@ -341,29 +378,35 @@ async function removeEach(paths: readonly string[]): Promise<void> {
 }
 
 /**
- * Resolve per-user AI-provider credentials (Phase 2) for a run's AI-node providers:
- * what each provider's requests carry, and exact credential values for failure-path
- * redaction. Nothing is written to disk. Returns an empty delivery when no userId is
- * present, the deps adapter is absent, or preflight connected no vendor. Delivery
- * failures stop execution rather than falling back to ambient credentials.
+ * Deliver the stored credentials this execution selected (`prepared.credentialSources`) to
+ * the run's AI-node providers: what each provider's requests carry, and exact credential
+ * values for failure-path redaction. Nothing is written to disk. Delivers by name and never
+ * selects again, so the run spends what preflight chose at this start or resume. A named
+ * credential that vanished or cannot be used refuses the run rather than letting a provider
+ * fall back to another account.
  */
-export async function resolveUserProviderCredentialsForWorkflow(
-  deps: Pick<WorkflowDeps, 'getUserProviderCredentials'>,
-  userId: string | undefined,
-  requirements: readonly RunCredentialRequirement[],
-  connectedVendors: ReadonlySet<string>
-): Promise<UserProviderDelivery> {
-  if (!userId || !deps.getUserProviderCredentials) return NO_DELIVERY;
-  // Preflight selects only consumed credentials; delivery must not resolve other vendors.
-  const vendors = [...connectedVendors];
-  if (vendors.length === 0) return NO_DELIVERY;
-  let resolved: UserProviderDelivery;
+export async function deliverRunProviderCredentials(
+  deps: Pick<WorkflowDeps, 'deliverRunCredentials'>,
+  prepared: Pick<PreparedRunAiConfiguration, 'requirements' | 'credentialSources'>
+): Promise<RunCredentialDelivery> {
+  const selected = new Map<string, string>();
+  for (const source of prepared.credentialSources) {
+    if (source.source === 'archon') selected.set(source.vendor, source.name);
+  }
+  if (selected.size === 0) return NO_DELIVERY;
+  // Skipping delivery would let the provider spend its own login instead of the selection.
+  const deliver = deps.deliverRunCredentials;
+  if (!deliver) throw new Error('This host selected stored credentials it cannot deliver');
+  let resolved: RunCredentialDelivery;
   try {
-    const destinations = [...new Set(requirements.map(requirement => requirement.provider))];
-    resolved = await deps.getUserProviderCredentials(userId, destinations, vendors, vendors);
+    const destinations = [...new Set(prepared.requirements.map(r => r.provider))];
+    resolved = await deliver(
+      [...selected].map(([vendor, name]) => ({ vendor, name })),
+      destinations
+    );
   } catch (error) {
     if (error instanceof StoredCredentialDeliveryError) {
-      const requirement = requirements.find(r => r.vendor === error.vendor);
+      const requirement = prepared.requirements.find(r => r.vendor === error.vendor);
       // Delivery refreshes again at execution start; anything short of usable refuses.
       if (requirement) throw credentialRefusal(requirement, error.status);
     }
@@ -377,31 +420,35 @@ export async function resolveUserProviderCredentialsForWorkflow(
     vendors: delivery.userCredentials.map(credential => credential.vendor),
   }));
   if (delivered.length > 0) {
-    getLog().debug({ userId, delivered }, 'workflow.user_provider_credentials_delivered');
+    getLog().debug({ delivered }, 'workflow.provider_credentials_delivered');
   }
   return resolved;
 }
 
-type UserProviderDelivery = Awaited<
-  ReturnType<NonNullable<WorkflowDeps['getUserProviderCredentials']>>
+type RunCredentialDelivery = Awaited<
+  ReturnType<NonNullable<WorkflowDeps['deliverRunCredentials']>>
 >;
-const NO_DELIVERY: UserProviderDelivery = { providers: {}, protectedValues: [] };
+const NO_DELIVERY: RunCredentialDelivery = { providers: {}, protectedValues: [] };
 
 /**
- * Layer the run's GitHub and per-user AI-provider credentials onto its prepared config.
+ * Layer the run's GitHub and AI-provider credentials onto its prepared config.
  * The environment stays fixed for this execution; resumed segments resolve again through
  * the provider's refresh cache. Runs inside the run's failure boundary, after the
  * artifacts directory exists: credential files older builds wrote there (Pi's and Codex's
  * `auth.json`) are cleared first, so a run resumed by this build leaves no stale secret
  * readable.
  *
- * The user's provider credentials go to `config.providerCredentials`, never to
+ * The selected stored credentials go to `config.providerCredentials`, never to
  * `config.envVars`: each provider's AI-node requests carry its own delivery, laid over the
- * run env so the originating user's keys win, and no shell, script or other provider sees
- * it. The no-key path leaves the config byte-for-byte unchanged.
+ * run env so the selected credential wins, and no shell, script or other provider sees it.
+ * The no-key path leaves the config byte-for-byte unchanged.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
- * `credential_check_inconclusive` event carrying the check's evidence.
+ * `credential_check_inconclusive` event carrying the check's evidence. A model listing that
+ * could not be read, so efforts went unchecked, is recorded as `model_effort_check_inconclusive`.
+ * Each invocation (start
+ * and every resume) records which credential every provider spends as a
+ * `run_credential_sources` event, once delivery succeeds.
  */
 export async function layerRunCredentials(
   deps: WorkflowDeps,
@@ -418,7 +465,9 @@ export async function layerRunCredentials(
     })
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
-  const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
+  const gitCredential = deps.githubApp?.()
+    ? await bindRunGitCredential(deps, run.runId)
+    : undefined;
   if (gitCredential !== undefined) {
     config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
@@ -426,21 +475,34 @@ export async function layerRunCredentials(
 
   const { providers, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
-    const inconclusive = await assertRunCredentials(deps, prepared, {
+    const notes = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
       execContext: dispatch.execution.execContext,
     });
-    const delivered = await resolveUserProviderCredentialsForWorkflow(
-      deps,
-      executionUserId,
-      prepared.requirements,
-      prepared.connectedVendors
-    );
+    const delivered = await deliverRunProviderCredentials(deps, prepared);
     // Recorded only once delivery succeeds: the event tells the operator the run started.
-    for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
+    for (const check of notes.credentials) {
+      await recordPreflightNote(deps, run.runId, 'credential_check_inconclusive', { ...check });
+    }
+    for (const listing of notes.modelListings) {
+      await recordPreflightNote(deps, run.runId, 'model_effort_check_inconclusive', {
+        ...listing,
+      });
+    }
+    // Unlike the inconclusive check, this write is not best-effort: a failure propagates
+    // through the run's failure boundary, so no node runs without a record of which
+    // credential it spends.
+    if (prepared.credentialSources.length > 0) {
+      await deps.store.persistWorkflowEvent({
+        workflow_run_id: run.runId,
+        event_type: 'run_credential_sources',
+        data: { credentials: prepared.credentialSources },
+      });
+    }
     return delivered;
   });
   if (Object.keys(providers).length > 0) config.providerCredentials = providers;
+  config.credentialSources = prepared.credentialSources;
   if (protectedEnvKeys.size > 0) {
     config.protectedEnvKeys = [...protectedEnvKeys];
   }
@@ -470,20 +532,18 @@ async function bindRunGitCredential(deps: WorkflowDeps, runId: string): Promise<
   return formatGitCredential(credential);
 }
 
-async function recordInconclusiveCheck(
+/** Best-effort: the run started either way, and the warning is in the log too. */
+async function recordPreflightNote(
   deps: WorkflowDeps,
   runId: string,
-  check: InconclusiveCredentialCheck
+  eventType: 'credential_check_inconclusive' | 'model_effort_check_inconclusive',
+  data: Record<string, unknown>
 ): Promise<void> {
   try {
-    await deps.store.createWorkflowEvent({
-      workflow_run_id: runId,
-      event_type: 'credential_check_inconclusive',
-      data: { ...check },
-    });
+    await deps.store.createWorkflowEvent({ workflow_run_id: runId, event_type: eventType, data });
   } catch (err) {
     getLog().error(
-      { err: err as Error, workflowRunId: runId, eventType: 'credential_check_inconclusive' },
+      { err: err as Error, workflowRunId: runId, eventType },
       'workflow_event_persist_failed'
     );
   }

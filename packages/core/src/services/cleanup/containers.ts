@@ -6,6 +6,7 @@ import {
   retainsWorkspace,
   unknownPlatformReason,
 } from '../../platforms/registry';
+import * as holdsDb from '../../db/holds';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as workflowDb from '../../db/workflows';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
@@ -157,7 +158,11 @@ export async function reapContainerEnvironments(
 
 async function releaseContainerRunImages(envId: string, backend: ContainerBackend): Promise<void> {
   const runIds = await workflowDb.getRunIdsByIsolationEnvId(envId);
-  const release = createRunResourceRelease({ getWorkflowRun: workflowDb.getWorkflowRun });
+  const release = createRunResourceRelease({
+    getWorkflowRun: workflowDb.getWorkflowRun,
+    getRunAncestry: workflowDb.getRunAncestry,
+    listHolds: holdsDb.listHolds,
+  });
   const errors: unknown[] = [];
   for (const runId of runIds) {
     try {

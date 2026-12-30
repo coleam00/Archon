@@ -1,15 +1,19 @@
 /**
  * The item end operation's conformance fixtures: every surface (core called directly, the CLI,
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return the
- * same result, or the same refusal, for the same input. An end must name who ends it, so a
- * case that records one runs where the operator can name itself (`callNamed`) or an admin can
- * sign in (`callAs`). Who may end an item is the table's admin check, proven for every admin
+ * same result, or the same refusal, for the same input. An end records who ends it when the
+ * caller is named, so a case that records one runs where the operator can name itself
+ * (`callNamed`) or an admin can sign in (`callAs`). Who may end an item is the table's admin check, proven for every admin
  * entry by `operator-permissions.conformance`. That a refused start shows again once the item
  * reopens is `refusedStartItems`' unit test: a step that opens the item here also clears it.
  */
 import { describe, expect, test } from 'bun:test';
 import { refusedStartRef } from '@archon/workflows/attention-item-refs';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 
 export function itemEndConformance(host: ConformanceHost): void {
   describe('item end operation', () => {
@@ -33,6 +37,22 @@ export function itemEndConformance(host: ConformanceHost): void {
         item_key: key,
       });
       await host.store.failWorkflowRun(run.id, 'failed');
+      return run.item_id ?? '';
+    }
+    /**
+     * A step on item `key` of the conformance project that completed recording no stop, as a
+     * binary from before stops were recorded did: nothing on it is live and attention lists no
+     * stop of it, so a refused start on it is its own entry rather than on that stop.
+     */
+    async function quietStep(key: string): Promise<string> {
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        item_key: key,
+      });
+      await host.store.claimPendingWorkflowRun(run.id);
+      await host.store.completeWorkflowRun(run.id, { duration_ms: 1 });
       return run.item_id ?? '';
     }
     /** A binding start on item `key`, refused in preparation; its attention ref. */
@@ -74,7 +94,6 @@ export function itemEndConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return refusedStartRef(id, 'build');
@@ -86,7 +105,8 @@ export function itemEndConformance(host: ConformanceHost): void {
       return (outcome.result as { open: string[] }).open;
     }
 
-    test('an end that names nobody is refused, and none is written', async () => {
+    test('an end by the operator unnamed holds and records the install operator', async () => {
+      const by = { declared: CONFORMANCE_OPERATOR };
       const itemId = await failedStep('end-nobody');
       expect(
         await host.call('itemEnd', {
@@ -94,8 +114,8 @@ export function itemEndConformance(host: ConformanceHost): void {
           item: 'end-nobody',
           reason: 'Nothing more.',
         })
-      ).toEqual(refused('unattributed'));
-      expect(await host.store.getHoldingItemEnd(itemId)).toBeNull();
+      ).toMatchObject({ ok: true, result: { end: { by } } });
+      expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({ by });
     });
 
     // Where the operator can name itself, it ends as that name; else an admin signs in.
@@ -113,8 +133,8 @@ export function itemEndConformance(host: ConformanceHost): void {
 
     test("an end holds, and takes the item's refused starts out of attention, not another item's", async () => {
       const key = await projectKey();
-      const itemId = await failedStep('end-refused');
-      await failedStep('end-other');
+      const itemId = await quietStep('end-refused');
+      await quietStep('end-other');
       const ref = await refusedStart('end-refused');
       const other = await refusedStart('end-other');
       expect(await openRefs()).toEqual(expect.arrayContaining([ref, other]));

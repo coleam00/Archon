@@ -37,7 +37,7 @@ export type GitError =
   | { code: 'unknown'; message: string };
 
 /** Workspace sync mode */
-export type WorkspaceSyncMode = 'fast-forward' | 'fetch-only' | 'reset';
+export type WorkspaceSyncMode = 'fast-forward' | 'fetch-only';
 
 /** Local branch state relative to origin/<branch> */
 export type WorkspaceSyncState = 'in_sync' | 'behind' | 'ahead' | 'diverged' | 'dirty';

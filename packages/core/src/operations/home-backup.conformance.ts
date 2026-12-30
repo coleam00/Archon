@@ -140,4 +140,47 @@ export function homeBackupConformance(host: ConformanceHost): void {
       }
     });
   });
+
+  // Refusals only, as for restore: this suite's own connection holds the store.
+  describe('compact refusals', () => {
+    const { call } = host;
+
+    test('refuses while a server holds the store, naming the server, then the runs its store records', async () => {
+      writeServerRecord(
+        {
+          pid: process.pid,
+          port: 3090,
+          host: '127.0.0.1',
+          version: 'conformance',
+          startedAt: new Date().toISOString(),
+          storeId: 'conformance',
+        },
+        host.home
+      );
+      try {
+        expect(await call('backupCompact', {})).toMatchObject({
+          ok: false,
+          refusal: { code: 'server_running', pid: process.pid, port: 3090 },
+        });
+      } finally {
+        removeServerRecord(process.pid, host.home);
+      }
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'compact-conformance',
+        user_message: '',
+      });
+      try {
+        const outcome = await call('backupCompact', {});
+        expect(outcome.ok).toBe(false);
+        expect(!outcome.ok && outcome.refusal).toMatchObject({
+          code: 'runs_live',
+          runs: expect.arrayContaining([{ runId: run.id, state: 'live' }]),
+        });
+        expect((await host.store.getWorkflowRun(run.id))?.status).toBe('pending');
+      } finally {
+        await host.store.claimPendingWorkflowRun(run.id);
+        await host.store.completeWorkflowRun(run.id, { duration_ms: 1 });
+      }
+    });
+  });
 }

@@ -28,17 +28,16 @@ import { pathBytes } from '@archon/paths/path-bytes';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { loadRetentionDays } from '../../config/retention-config';
 import type { ArchonStoreKind } from '@archon/paths';
+import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import {
   containment,
   findOrphanRunFiles,
   linksOutOfWorkspace,
   runStorageRoot,
   workspaceProjects,
-  type LinkedPath,
-  type OrphanRunFiles,
-  type RunFileKind,
 } from './run-files';
-import { runRetentionPass, type RetentionReport } from './run-retention';
+import type { LinkedPath, OrphanRunFiles, RetentionReport, RunFileKind } from './reports';
+import { runRetentionPass } from './run-retention';
 import type { StoreInspection, StoreStorage } from './store-inspection';
 
 /** The kinds of file a project holds: the three kinds of run file, worktrees, and the rest. */
@@ -74,6 +73,8 @@ export interface HomeProject {
   root: string;
   /** `owner/repo`, `_folder/<slug>` or `@cwd/<name>`. */
   key: string;
+  /** The registered project that has the key now; null when none does. */
+  project: RegisteredProject | null;
   total: number;
   categories: Record<HomeCategory, CategoryBytes>;
   /** Runs the next pass would clear whole. */
@@ -299,9 +300,11 @@ async function reportProject(
   }
   for (const linked of orphans?.linked ?? [])
     if (!project.outside.some(entry => entry.path === linked.path)) project.outside.push(linked);
+  const key = projectKeyForStorageRoot(root);
   return {
     root,
-    key: projectKeyForStorageRoot(root),
+    key,
+    project: await store.getProjectByKey(key),
     total: project.total,
     categories,
     eligibleRuns: eligible?.runs ?? 0,

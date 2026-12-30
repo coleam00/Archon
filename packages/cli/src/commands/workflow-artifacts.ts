@@ -1,11 +1,14 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isPathInside } from '@archon/paths';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
-import { getLog, resolveRunIdArg } from './workflow-shared';
+import { getLog } from './workflow-shared';
+import { describeWaitingStart } from './queued-start-text';
+import { missingRunLines, readRunTarget } from './run-target';
+import type { PlainExit } from '../utils/exit-codes';
 
 interface ArtifactsOptions {
   json?: boolean;
@@ -25,10 +28,10 @@ async function fail(json: boolean | undefined, error: string, runId?: string): P
  * `args` are the positionals after `artifacts`.
  */
 export async function workflowArtifactsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   args: string[],
   opts: ArtifactsOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const [runId, path] = args;
   if (!runId || args.length > 2) {
     return fail(opts.json, 'Usage: archon workflow artifacts <run-id> [path] [--json]');
@@ -41,17 +44,21 @@ export async function workflowArtifactsCommand(
 }
 
 async function resolveArtifactsRun(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   opts: ArtifactsOptions
-): Promise<{ run: WorkflowRun; artifactsDir: string } | number> {
+): Promise<{ run: WorkflowRun; artifactsDir: string } | PlainExit> {
   let run: WorkflowRun | null = null;
   let artifactsDir: string | null;
   try {
-    run = await host.deps.store.getWorkflowRun(
-      await resolveRunIdArg(host, runId, opts.cwd, 'refuse-outside-project')
-    );
-    if (!run) return fail(opts.json, `Workflow run not found: ${runId}`, runId);
+    const target = await readRunTarget(host, runId, opts.cwd);
+    if (target.kind === 'missing')
+      return fail(opts.json, missingRunLines(runId, target).join('\n'), runId);
+    if (target.kind !== 'run') {
+      const { lines } = await describeWaitingStart(host.deps.store, target);
+      return fail(opts.json, lines.join('\n'), runId);
+    }
+    run = target.run;
     artifactsDir = await resolveRunArtifactsDir(host, run);
   } catch (error) {
     const id = run?.id ?? runId;
@@ -73,7 +80,7 @@ async function listArtifacts(
   run: WorkflowRun,
   artifactsDir: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const { files, omitted } = listArtifactFiles(artifactsDir, Number.POSITIVE_INFINITY);
   if (json) {
     await writeJsonLine({
@@ -103,7 +110,7 @@ async function readArtifact(
   artifactsDir: string,
   path: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const bytes = await readContainedFile(run, artifactsDir, path, json);
   if (typeof bytes === 'number') return bytes;
   if (!json) {
@@ -129,7 +136,7 @@ async function readContainedFile(
   artifactsDir: string,
   path: string,
   json: boolean | undefined
-): Promise<Buffer | number> {
+): Promise<Buffer | PlainExit> {
   // One realpath containment check covers `..`, absolute-looking input and
   // symlinks that point out of the run's directory.
   try {

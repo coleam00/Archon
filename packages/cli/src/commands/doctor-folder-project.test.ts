@@ -135,7 +135,7 @@ describe('checkFolderProject on the configured store', () => {
       default_cwd: await canonicalPath(path),
       kind: 'folder',
     });
-    return async () => codebases.listCodebases();
+    return async () => codebases.listCodebaseClaims();
   }
 
   it('names the folder project registered in the store', async () => {

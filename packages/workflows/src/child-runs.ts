@@ -46,12 +46,15 @@ import {
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
+  preparedPackSettings,
   preparedSourceConfigRoot,
+  recordedPackSettings,
   runProjectConfigRoot,
+  type FrozenPackSettings,
   type InstalledPacksRoot,
 } from './workflow-source';
 import { withChildDefinitions } from './workflow-source/child-definitions';
-import type { BaseRunDefinitions } from './schemas/run-metadata';
+import type { BaseRunDefinitions } from './schemas/run-definitions';
 
 /** Depth cap on the `workflow:` sub-run tree (D9). A node nested deeper fails fast. */
 const CHILD_WORKFLOW_DEPTH_CAP = 5;
@@ -225,6 +228,8 @@ interface ParentSource {
   readonly installedFrom: InstalledPacksRoot | undefined;
   /** Set when the parent's definitions came from the base branch: `root` is its capture. */
   readonly base: { definitions: BaseRunDefinitions; commandFolder: string | undefined } | undefined;
+  /** The settings the parent's capture holds, which its child is judged by too. */
+  readonly packSettings: FrozenPackSettings | undefined;
 }
 
 // A `workflow:` child freezes its own source AT ITS OWN START, from the parent's
@@ -237,20 +242,25 @@ interface ParentSource {
 // A parent whose definitions came from the base branch has no single authoring directory:
 // its child starts from the parent's captured definitions with the parent's execution
 // checkout changes laid on top, so a child written or fixed there is still the one run.
+// Pack settings are not laid that way: a run that edits its project's settings file must not
+// change the rules its child runs under, so the child freezes the parent's captured ones.
 async function readParentSource({ args }: ChildLaunch): Promise<ParentSource> {
   try {
     const installedFrom = await resolveChildInstalledPacks(args.parentRun.metadata);
     const base = await resolveChildBaseDefinitions(args.parentRun.metadata);
+    const packSettings = recordedPackSettings(args.parentRun.metadata);
     if (base)
       return {
         root: base.projectRoot,
         installedFrom,
         base: { definitions: base.definitions, commandFolder: base.commandFolder },
+        packSettings,
       };
     return {
       root: await resolveChildDiscoveryRoot(args.parentRun.metadata),
       installedFrom,
       base: undefined,
+      packSettings,
     };
   } catch (err) {
     throw parentSourceUnreadable(args.cwd, err);
@@ -273,13 +283,16 @@ async function captureChildSource(
   owner: CapturedSourceOwner
 ): Promise<ChildPhase<PreparedWorkflowSource>> {
   const sourceRoot = parentSource.root ?? args.cwd;
-  const installed =
-    parentSource.installedFrom !== undefined ? { installedFrom: parentSource.installedFrom } : {};
+  const { installedFrom, packSettings } = parentSource;
+  const inherited = {
+    ...(installedFrom !== undefined ? { installedFrom } : {}),
+    ...(packSettings !== undefined ? { packSettings } : {}),
+  };
   try {
     const { base } = parentSource;
     const childSource =
       base === undefined || parentSource.root === undefined
-        ? await prepareWorkflowSource(deps, { sourceRoot, ...installed })
+        ? await prepareWorkflowSource(deps, { sourceRoot, ...inherited })
         : await withChildDefinitions(
             {
               parentProject: parentSource.root,
@@ -295,7 +308,7 @@ async function captureChildSource(
                 origin: args.cwd,
                 includeProjectConfig: true,
                 definitions: composed.definitions,
-                ...installed,
+                ...inherited,
               })
           );
     owner.hold(childSource);
@@ -335,7 +348,6 @@ async function resolveChildWorkflow(
     const { workflows, errors } = await discoverWorkflowsWithConfig(
       args.cwd,
       deps.loadConfig,
-      deps.providers,
       childSource.roots
     );
     const resolved = resolveWorkflowName(
@@ -393,7 +405,7 @@ async function guardChildAncestry(
 // child run row exists: a contract violation must never leave an orphan worktree
 // or a doomed child row behind.
 function resolveChildInputs(
-  { nodeId, inputs }: RunChildWorkflowArgs,
+  { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
 ): ChildPhase<Record<string, JsonValue> | undefined> {
   try {
@@ -401,7 +413,9 @@ function resolveChildInputs(
       inputs ?? {},
       childWorkflow,
       `Node '${nodeId}'`,
-      `sub-run workflow '${childWorkflow.name}'`
+      `sub-run workflow '${childWorkflow.name}'`,
+      // A fan-out item is always the child's message, also when `fan_out.as` names its input.
+      { text: input, implied: childIndex !== undefined }
     );
     return proceed(Object.keys(resolved).length > 0 ? resolved : undefined);
   } catch (err) {
@@ -440,7 +454,7 @@ async function prepareChildAiConfiguration(
     // A child run executes on the host; it does not inherit a parent's container.
     const checkedInputs = await assertRunForgeAccess(deps, childWorkflow, childPrepared, {
       cwd: configCwd,
-      settingsCwd: configCwd,
+      settings: preparedPackSettings(childSource, configCwd),
       codebaseId: args.codebaseId,
       supplied: inputs,
     });
@@ -648,7 +662,9 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
       ...inheritedChildOptions(launch, plan.source),
       ...(runConfig ? { runConfig } : {}),
       resolvedBaseBranch: childBaseBranch(isolationEnv, parentBaseBranch),
-      ...(isolationEnv ? { worktreeEnvId: isolationEnv.envId } : {}),
+      ...(isolationEnv
+        ? { worktreeEnvId: isolationEnv.envId, creationWarnings: isolationEnv.creationWarnings }
+        : {}),
       ...(isolationEnv?.cutFromCommit !== undefined
         ? { cutFromCommit: isolationEnv.cutFromCommit }
         : {}),
@@ -736,27 +752,22 @@ async function executeChildRun(
   } catch (err) {
     if (isWorkflowExecutionInterruption(err)) throw err;
 
-    // Ordinary setup/read-back failures become failed child outcomes after cleanup.
-    // Lifecycle interruptions escape: compensation cannot establish a terminal outcome.
+    // Ordinary setup/read-back failures fail the child's node. Lifecycle interruptions
+    // escape: compensation cannot establish a terminal outcome.
     //
-    // Wedge guard (symmetric to continueBlockedRun's post-CAS handler): a throw in
-    // executeWorkflow's EARLY setup (config load, getCodebaseEnvVars, token
-    // resolution) fires BEFORE the status→running flip and BEFORE its own catch-all,
-    // stranding the pre-created child at 'pending' (or 'running' on a later window) —
-    // a non-terminal row that holds its checkout. `cancelWorkflowRun` (NOT
-    // failWorkflowRun, whose `WHERE status='running'` would miss the 'pending' case)
-    // flips any non-terminal child to 'cancelled' and no-ops on a child that reached
-    // completed/cancelled on its own.
+    // Wedge guard: a throw in executeWorkflow's early setup (config load, token
+    // resolution) fires before the child is claimed and before the executor's own
+    // failure handling, stranding the pre-created child at 'pending', a non-terminal
+    // row that holds its checkout. Fail it here with its own reason, so a resumed parent
+    // re-drives a failed child as it would any other. A child that left 'pending' was
+    // claimed, and the executor that claimed it already failed it with its own error;
+    // otherwise it settled (a read-back failure can follow a pause). Either way
+    // `pendingOnly` leaves it alone.
+    const reason = (err as Error).message;
     await requireTerminalStatusWrite(
-      deps.store.cancelWorkflowRun(start.runId, { cancel_reason: 'precondition_failed' }),
-      {
-        workflowRunId: start.runId,
-        site: 'executor.child_setup_cancel',
-      }
+      deps.store.failWorkflowRun(start.runId, reason, { pendingOnly: true }),
+      { workflowRunId: start.runId, site: 'executor.child_setup_failed' }
     );
-    return failedOutcome(
-      `Sub-run '${childWorkflowName}' errored: ${(err as Error).message}`,
-      start.runId
-    );
+    return failedOutcome(`Sub-run '${childWorkflowName}' errored: ${reason}`, start.runId);
   }
 }

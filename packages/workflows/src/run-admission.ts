@@ -37,12 +37,13 @@ import {
   type WorkflowRunOrigin,
 } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { refusePendingStart } from './start-refusal';
+import { pendingStartRefusal } from './start-refusal';
 import {
   checkoutHold,
   holdWorkflowResource,
   heldByHolds,
   itemHold,
+  leaveStartUnresolved,
   refuseStart,
   type StartHold,
   type TurnAttempt,
@@ -78,6 +79,14 @@ export interface AdmittedRun {
   checkoutExclusive: boolean;
 }
 
+/** The execution claim this process holds on run `runId`, with its token. */
+export interface HeldClaim {
+  runId: string;
+  claim: string | null;
+}
+/** Records a claim this process now holds. */
+export type RecordClaim = (held: HeldClaim) => void;
+
 /**
  * Give this process the run it will execute: create the row, or claim and stamp the one a
  * caller supplied. The store's claim or resume decided its checkout. The caller decides whether to
@@ -93,7 +102,8 @@ export async function admitWorkflowRun(
   userMessage: string,
   origin: WorkflowRunOrigin | undefined,
   opts: ExecuteWorkflowOptions,
-  dispatch: RunDispatch
+  dispatch: RunDispatch,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<AdmittedRun>> {
   const { preCreatedRun, priorCompletedNodes } = opts;
   const execContext = opts.execContext ?? { kind: 'host' };
@@ -135,7 +145,8 @@ export async function admitWorkflowRun(
       workflowRun,
       execContext,
       opts,
-      dispatch
+      dispatch,
+      recordClaim
     );
     if (started.stopped) return started;
     ({ workflowRun, checkoutBaselineSample, checkoutShared } = started.value);
@@ -170,7 +181,8 @@ async function startFreshRun(
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   opts: ExecuteWorkflowOptions,
-  dispatch: RunDispatch
+  dispatch: RunDispatch,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<StartedRun>> {
   const notStarted = await refuseRunBeforeClaim(
     deps,
@@ -189,7 +201,8 @@ async function startFreshRun(
     workflow,
     workflowRun,
     execContext,
-    opts
+    opts,
+    recordClaim
   );
   if (claimed.stopped) return claimed;
   let run = workflowRun;
@@ -312,10 +325,7 @@ async function createWorkflowRunRow(
   }
 }
 
-/**
- * Refuse a pending row before the claim, for every reason `refusePendingStart` decides,
- * and tell the conversation why.
- */
+/** Refuse a pending row before the claim, for every reason `pendingStartRefusal` decides. */
 async function refuseRunBeforeClaim(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
@@ -324,10 +334,9 @@ async function refuseRunBeforeClaim(
   workflowRun: WorkflowRun,
   startInputs: RunDispatch['startInputs']
 ): Promise<WorkflowExecutionResult | undefined> {
-  const reason = await refusePendingStart(deps, workflow, workflowRun, startInputs);
+  const reason = pendingStartRefusal(workflow, workflowRun, startInputs);
   if (reason === undefined) return undefined;
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${reason}`);
-  return { success: false, workflowRunId: workflowRun.id, error: reason };
+  return refuseStart(deps, platform, conversationId, workflowRun, reason);
 }
 
 /**
@@ -349,7 +358,8 @@ async function claimPendingRun(
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
-  { onExecutionClaimed, noWait, callerRunId }: ExecuteWorkflowOptions
+  { noWait, callerRunId }: ExecuteWorkflowOptions,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
   // Decided before any wait: a run that recorded another checkout can never start here.
   const at = await resolveCheckoutPath(deps.store, cwd, workflowRun.working_path);
@@ -409,20 +419,13 @@ async function claimPendingRun(
   if ('error' in claim) {
     const error = claim.error;
     getLog().error({ err: error, workflowRunId: workflowRun.id }, 'workflow.pending_claim_failed');
-    // A lost connection may hide a committed claim. Do not release ownership or
-    // write a terminal state when this process cannot confirm the transition.
-    await sendCriticalMessage(
-      platform,
-      conversationId,
-      `Unable to confirm execution ownership for workflow run '${workflowRun.id}'. Please inspect the run before retrying.`
-    );
+    // A lost connection may hide a committed claim.
     return {
       stopped: true,
-      result: {
-        success: false,
-        workflowRunId: workflowRun.id,
+      result: await leaveStartUnresolved(platform, conversationId, workflowRun.id, {
+        message: `Unable to confirm execution ownership for workflow run '${workflowRun.id}'. Please inspect the run before retrying.`,
         error: 'Unable to confirm workflow execution claim; inspect the run before retrying',
-      },
+      }),
     };
   }
   const claimed = claim.run;
@@ -438,7 +441,7 @@ async function claimPendingRun(
       },
     };
   }
-  onExecutionClaimed?.(executionClaim(claimed.metadata));
+  recordClaim({ runId: workflowRun.id, claim: executionClaim(claimed.metadata) });
   workflowRun.status = claimed.status;
   workflowRun.working_path = claimed.working_path;
   workflowRun.started_at = claimed.started_at;
@@ -458,19 +461,29 @@ async function claimPendingRun(
 
 /**
  * Whether the checkout `held` names is still held against this start: its holder is live and
- * the start still pending. Read without a lock; anything else sends the start back to the claim,
- * which decides under the lock.
+ * the start still pending. Read without a lock; anything else, a failed read included, sends the
+ * start back to the claim, which decides under the lock. A store still unreachable there leaves
+ * the claim unconfirmed, and a start cancelled meanwhile is no longer pending to it, so nothing
+ * here writes a terminal status.
  */
 async function checkoutStillHeld(
   deps: WorkflowDeps,
   runId: string,
   held: { holderRunId: string }
 ): Promise<boolean> {
-  const [own, holder] = await Promise.all([
-    deps.store.getWorkflowRunStatus(runId),
-    deps.store.getWorkflowRunStatus(held.holderRunId),
-  ]);
-  return own === 'pending' && holder !== null && !isTerminalRunStatus(holder);
+  try {
+    const [own, holder] = await Promise.all([
+      deps.store.getWorkflowRunStatus(runId),
+      deps.store.getWorkflowRunStatus(held.holderRunId),
+    ]);
+    return own === 'pending' && holder !== null && !isTerminalRunStatus(holder);
+  } catch (error) {
+    getLog().warn(
+      { err: error, workflowRunId: runId, holderRunId: held.holderRunId },
+      'workflow.checkout_hold_read_failed'
+    );
+    return false;
+  }
 }
 
 /**
@@ -515,9 +528,9 @@ async function heldCheckoutTurn(
   const refuse = (refusal: string, message?: string) =>
     refuseStart(deps, platform, conversationId, workflowRun, refusal, hold.heldBy, message);
   if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
-  // A `workflow:` sub-run is not a hand start: its node fails naming the holder, because the
-  // holder may be what the sub-run's own run waits on (two read-only parents each starting a
-  // writing child, or a sibling paused at a wait).
+  // A `workflow:` sub-run is not a hand start: its node fails with this refusal, which names the
+  // holder, because the holder may be what the sub-run's own run waits on (two read-only parents
+  // each starting a writing child, or a sibling paused at a wait).
   if (workflowRun.parent_run_id !== null) return { done: await refuse(hold.refusal, hold.message) };
   return { held: hold };
 }
@@ -526,7 +539,7 @@ async function heldCheckoutTurn(
 function waitsForCallerRefusal(holderRunId: string): string {
   return (
     `Run ${holderRunId}, which this start was made from or belongs to, holds this checkout, so the start would wait for itself. ` +
-    'Use a `workflow:` node, start it with --detach, or run it in a separate worktree.'
+    'Use a `workflow:` node, start it with --no-follow, or run it in a separate worktree.'
   );
 }
 

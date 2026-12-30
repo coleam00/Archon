@@ -4,6 +4,9 @@
  */
 import type { WorkflowPack } from './schemas/pack-settings';
 
+/** Where a project keeps its packs' settings files, relative to the project root. */
+export const PACK_SETTINGS_DIR = '.archon/packs';
+
 /** An installed pack's key, and the settings key of any pack published as `<owner>/<name>`. */
 export function installedPackKey(owner: string, name: string): string {
   return `${owner}.${name}`;

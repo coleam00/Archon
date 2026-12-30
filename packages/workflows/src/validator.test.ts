@@ -1,5 +1,9 @@
 // @archon-test-isolated
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NO_PROVIDER_INSTALLED_MESSAGE,
+  NoDefaultProviderError,
+  type ProviderRegistry,
+} from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
@@ -27,13 +31,15 @@ import {
   validateCommand,
   discoverAvailableCommands,
   scriptRuntimesOf,
+  workflowTargetIssues,
 } from './validator';
-import type { WorkflowDefinition, DagNode } from './schemas';
+import type { WorkflowDefinition, AgentNode, DagNode, ResolvedWorkflow } from './schemas';
+import { resolveWorkflow } from './graph-plan';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
 import { collapseWorkflowScope } from './include/workflow-scope';
 import { assertRunCapabilities, walkProviderInvokingNodes } from './dag/capability-preflight';
-import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
+import { makeTestResolvedWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { formatPackagedResourceReference } from './packaged-workflow';
 import { writeFakeBundle } from './test-fake-bundle';
@@ -94,14 +100,16 @@ function makeWorkflow(
   nodes: WorkflowDefinition['nodes'],
   provider?: string,
   scope?: Partial<WorkflowDefinition>
-): WorkflowDefinition {
-  return collapseWorkflowScope({
-    name,
-    description: 'test workflow',
-    nodes,
-    ...(provider && { provider }),
-    ...scope,
-  });
+): ResolvedWorkflow {
+  return resolveWorkflow(
+    collapseWorkflowScope({
+      name,
+      description: 'test workflow',
+      nodes,
+      ...(provider && { provider }),
+      ...scope,
+    })
+  );
 }
 
 async function createCommandFile(name: string, content = '# Do something'): Promise<void> {
@@ -136,7 +144,7 @@ describe('validateWorkflowResources — command nodes', () => {
       { source: 'project', pack: 'team-pack', workflow: 'release' },
       'publish'
     );
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
         { id: 'repeat', loop: { command: 'turn', until_bash: 'true', max_iterations: 1 } },
@@ -241,6 +249,70 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
   });
 });
 
+describe('workflowTargetIssues', () => {
+  const starting = (name: string, ...targets: string[]): ResolvedWorkflow =>
+    makeTestResolvedWorkflow({
+      name,
+      nodes: targets.map(target => ({ id: `run-${target}`, workflow: target })),
+    });
+  const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
+    Object.fromEntries(
+      [...workflowTargetIssues(workflows)].map(([name, issues]) => [
+        name,
+        issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
+      ])
+    );
+
+  test('names the path by which a workflow starts itself', () => {
+    expect(messages(starting('self', 'self'))).toEqual({
+      self: ["error run-self: starts itself through workflow: 'self' -> 'self'"],
+    });
+    expect(messages(starting('a', 'b'), starting('b', 'a'))).toEqual({
+      a: ["error run-b: starts itself through workflow: 'a' -> 'b' -> 'a'"],
+      b: ["error run-a: starts itself through workflow: 'b' -> 'a' -> 'b'"],
+    });
+  });
+
+  test('does not report a workflow that only leads into a cycle, or a target that does not exist', () => {
+    expect(Object.keys(messages(starting('entry', 'a', 'unwritten'), starting('a', 'a')))).toEqual([
+      'a',
+    ]);
+  });
+});
+
+describe('validateWorkflowResources — variables in a wait question', () => {
+  test('warns about each variable a question or a label keeps literal, and no other text', async () => {
+    const workflow = makeTestResolvedWorkflow({
+      name: 'asks',
+      nodes: [
+        { id: 'BASE_BRANCH', bash: 'echo main' },
+        {
+          id: 'ask',
+          depends_on: ['BASE_BRANCH'],
+          wait: {
+            attention:
+              'Run $WORKFLOW_ID, files $ARTIFACTS_DIR and $STATE_DIR, onto $BASE_BRANCH.output for $ARGUMENTS? $DOCS_DIRECTORY',
+            labels: { branch: '$BASE_BRANCH' },
+          },
+        },
+        { id: 'signal', wait: { event: 'done:$BASE_BRANCH', deadline_ms: 1000 } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.map(({ level, nodeId, field, message }) => [
+        level,
+        nodeId,
+        field,
+        message.split(' ')[0],
+      ])
+    ).toEqual([
+      ['warning', 'ask', 'wait.attention', '$ARGUMENTS'],
+      ['warning', 'ask', 'wait.labels', '$BASE_BRANCH'],
+    ]);
+  });
+});
+
 // =============================================================================
 // validateWorkflowResources — portable model refs
 // =============================================================================
@@ -248,12 +320,14 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
 describe('validateWorkflowResources — portable model refs', () => {
   test('bundled workflow rejects top-level @custom model ref', async () => {
     await createCommandFile('my-command');
-    const workflow = {
-      ...makeWorkflow('test', [
-        { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-command' } } as DagNode,
-      ]),
-      model: '@custom',
-    } as WorkflowDefinition;
+    const workflow = makeWorkflow(
+      'test',
+      [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-command' } } as DagNode],
+      undefined,
+      {
+        model: '@custom',
+      }
+    );
 
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
       workflowSource: 'bundled',
@@ -303,12 +377,14 @@ describe('validateWorkflowResources — portable model refs', () => {
 
   test('rejects invalid tier config during workflow validation', async () => {
     await createCommandFile('my-command');
-    const workflow = {
-      ...makeWorkflow('test', [
-        { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-command' } } as DagNode,
-      ]),
-      model: 'tiny',
-    } as WorkflowDefinition;
+    const workflow = makeWorkflow(
+      'test',
+      [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-command' } } as DagNode],
+      undefined,
+      {
+        model: 'tiny',
+      }
+    );
 
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
       workflowSource: 'project',
@@ -324,8 +400,9 @@ describe('validateWorkflowResources — portable model refs', () => {
 
   test('bundled workflow accepts tiers and literal models with a configured default', async () => {
     await createCommandFile('my-command');
-    const workflow = {
-      ...makeWorkflow('test', [
+    const workflow = makeWorkflow(
+      'test',
+      [
         {
           id: 'step1',
           kind: 'agent',
@@ -338,9 +415,12 @@ describe('validateWorkflowResources — portable model refs', () => {
           source: { kind: 'command', name: 'my-command' },
           model: 'gpt-5.5',
         } as DagNode,
-      ]),
-      model: 'large',
-    } as WorkflowDefinition;
+      ],
+      undefined,
+      {
+        model: 'large',
+      }
+    );
 
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
       workflowSource: 'bundled',
@@ -352,17 +432,21 @@ describe('validateWorkflowResources — portable model refs', () => {
 
   test('bundled workflow accepts a model preference list that ends in a tier', async () => {
     await createCommandFile('my-command');
-    const workflow = {
-      ...makeWorkflow('test', [
+    const workflow = makeWorkflow(
+      'test',
+      [
         {
           id: 'step1',
           kind: 'agent',
           source: { kind: 'command', name: 'my-command' },
           model: ['@review-seams', '@reviewer', 'medium'],
         } as DagNode,
-      ]),
-      model: ['@implementer', 'large'],
-    } as WorkflowDefinition;
+      ],
+      undefined,
+      {
+        model: ['@implementer', 'large'],
+      }
+    );
 
     // No alias configured anywhere: the list lands on its tier, so it is portable.
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
@@ -484,7 +568,6 @@ nodes:
     );
     await writeFile(join(yamlDir, 'servers.json'), '{"homeServer":{"command":"example"}}');
     const catalog = await discoverWorkflows(tmpDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(catalog.errors).toEqual([]);
@@ -580,7 +663,7 @@ nodes:
       expect(issues.filter(i => i.field === 'mcp')).toEqual([
         expect.objectContaining({ level: 'error', message: expect.stringContaining(reason) }),
       ]);
-      await expect(loadMcpConfig(mcpPath, tmpDir)).rejects.toThrow(reason);
+      await expect(loadMcpConfig(mcpPath, tmpDir, {})).rejects.toThrow(reason);
     }
   });
 
@@ -774,7 +857,7 @@ describe('validateWorkflowResources — script nodes', () => {
     const scriptsDir = join(tmpDir, '.archon', 'scripts');
     await mkdir(scriptsDir, { recursive: true });
     await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [{ id: 'run', script: 'check', runtime: 'uv' }],
     });
@@ -801,7 +884,7 @@ describe('validateWorkflowResources — script nodes', () => {
     await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
     await writeFile(join(scriptsDir, 'unrelated.ts'), '');
     await writeFile(join(scriptsDir, 'unrelated.py'), '');
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
         { id: 'run', script: 'check', runtime: 'bun' },
@@ -823,7 +906,7 @@ describe('validateWorkflowResources — script nodes', () => {
     await mkdir(scriptsDir, { recursive: true });
     await writeFile(join(scriptsDir, 'check.ts'), '');
     await writeFile(join(scriptsDir, 'check.py'), '');
-    const workflow = makeTestWorkflow({ name: 'test', nodes: [node] });
+    const workflow = makeTestResolvedWorkflow({ name: 'test', nodes: [node] });
     await expect(validateWorkflowResources(workflow, tmpDir, providerRegistry)).rejects.toThrow();
   });
 
@@ -831,7 +914,7 @@ describe('validateWorkflowResources — script nodes', () => {
     const scriptsDir = join(tmpDir, '.archon', 'scripts');
     await mkdir(scriptsDir, { recursive: true });
     await writeFile(join(scriptsDir, 'check.ts'), '');
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
         { id: 'run', script: 'check', runtime: 'bun' },
@@ -858,7 +941,7 @@ describe('validateWorkflowResources — script nodes', () => {
         { source: 'project', pack: 'team-pack', workflow: owner },
         name
       );
-      const workflow = makeTestWorkflow({
+      const workflow = makeTestResolvedWorkflow({
         name: 'test',
         nodes: [{ id: 'run', script, runtime: 'bun' }],
       });
@@ -875,7 +958,7 @@ describe('validateWorkflowResources — script nodes', () => {
     await mkdir(binDir);
     await writeFile(bunStub, '#!/bin/sh\nexit 0\n');
     await chmod(bunStub, 0o755);
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
     });
@@ -888,9 +971,41 @@ describe('validateWorkflowResources — script nodes', () => {
   });
 });
 
+describe('workflowTargetIssues: a child start that would be refused', () => {
+  const child = makeTestResolvedWorkflow({
+    name: 'fix',
+    inputs: { task: { required: true, from: 'message' } },
+  });
+  test.each([
+    [{}, true],
+    [{ input: '  ' }, true],
+    [{ with: { task: ' ' } }, true],
+    [{ input: '$plan.output' }, false],
+    [{ with: { task: '$plan.output' } }, false],
+    [{ fan_out: { items: '$plan.output' } }, false],
+    [{ fan_out: { items: '$plan.output', as: 'task' } }, false],
+    [{ workflow: 'not-found' }, false],
+  ])('a child that needs a message, started with %p, is a warning: %p', (fields, warned) => {
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: 'fix', ...fields });
+    const issues =
+      workflowTargetIssues([makeWorkflow('parent', [node]), child]).get('parent') ?? [];
+    expect(issues).toEqual(
+      warned
+        ? [
+            expect.objectContaining({
+              level: 'warning',
+              nodeId: 'sub',
+              message: expect.stringContaining("Workflow 'fix' needs a message."),
+            }),
+          ]
+        : []
+    );
+  });
+});
+
 describe('scriptRuntimesOf', () => {
   test('collects each runtime once, through loop_group bodies, and skips bash', () => {
-    const workflow = makeTestWorkflow({
+    const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
         { id: 'a', script: 'console.log(1)', runtime: 'bun' },
@@ -908,13 +1023,15 @@ describe('scriptRuntimesOf', () => {
     });
     expect([...scriptRuntimesOf(workflow)]).toEqual(['bun', 'uv']);
     expect(
-      scriptRuntimesOf(makeTestWorkflow({ name: 'bash', nodes: [{ id: 'sh', bash: 'echo' }] })).size
+      scriptRuntimesOf(
+        makeTestResolvedWorkflow({ name: 'bash', nodes: [{ id: 'sh', bash: 'echo' }] })
+      ).size
     ).toBe(0);
   });
 });
 
 // =============================================================================
-// validateWorkflowResources — inline agents capability warning
+// validateWorkflowResources — inline agents capability
 // =============================================================================
 
 describe('validateWorkflowResources — agents capability', () => {
@@ -922,7 +1039,7 @@ describe('validateWorkflowResources — agents capability', () => {
     'brief-gen': { description: 'd', prompt: 'p' },
   };
 
-  test('warns when provider does not support inline agents (codex)', async () => {
+  test('fails when provider does not support inline agents (codex)', async () => {
     const workflow = makeWorkflow(
       'test',
       [
@@ -936,9 +1053,46 @@ describe('validateWorkflowResources — agents capability', () => {
       'codex'
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
-    expect(warning).toBeDefined();
-    expect(warning!.message).toContain("codex doesn't support it");
+    const error = issues.find(i => i.level === 'error' && i.field === 'agents');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain("Node 'step1' (provider 'codex') names agents");
+  });
+});
+
+// =============================================================================
+// validateWorkflowResources — tool restrictions capability
+// =============================================================================
+
+describe('validateWorkflowResources — tool restrictions capability', () => {
+  const nodeWith = (fields: Pick<AgentNode, 'allowed_tools' | 'denied_tools'>): AgentNode => ({
+    id: 'step1',
+    kind: 'agent',
+    source: { kind: 'inline', prompt: 'p' },
+    ...fields,
+  });
+
+  test('fails when the provider cannot apply a tool restriction (codex)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const error = issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain(
+      "Node 'step1' (provider 'codex') names allowed_tools/denied_tools"
+    );
+  });
+
+  test('fails on denied_tools alone', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ denied_tools: ['Bash'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools')
+    ).toBeDefined();
+  });
+
+  test('no tool-restriction issue when the provider applies them (claude)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'claude');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.find(i => i.field === 'allowed_tools/denied_tools')).toBeUndefined();
   });
 });
 
@@ -1249,7 +1403,7 @@ describe('validateWorkflowResources — skills search roots', () => {
     await writeFile(join(dir, 'SKILL.md'), `# ${name}\n`);
   }
 
-  function skillsWorkflow(skillName: string): WorkflowDefinition {
+  function skillsWorkflow(skillName: string): ResolvedWorkflow {
     return makeWorkflow(
       'test',
       [
@@ -1497,7 +1651,7 @@ describe('validateWorkflowResources — skills search roots', () => {
         level: 'error',
         nodeId: 'step1',
         field: 'maxBudgetUsd',
-        message: expect.stringContaining("(provider 'codex') names costControl"),
+        message: expect.stringContaining("(provider 'codex') names maxBudgetUsd"),
         hint: expect.stringContaining('budget.max_spend_usd'),
       }),
     ]);
@@ -1580,7 +1734,7 @@ describe('validateWorkflowResources — skills search roots', () => {
       await writeFile(join(dir, name, 'SKILL.md'), `# ${name}\n`);
     }
 
-    function stubWorkflow(skillName: string): WorkflowDefinition {
+    function stubWorkflow(skillName: string): ResolvedWorkflow {
       return makeWorkflow(
         'test',
         [
@@ -1952,7 +2106,7 @@ describe('validateWorkflowResources — provider resolution', () => {
     return issues.filter(issue => issue.level === 'error' && issue.field === 'provider');
   }
 
-  function resolutionScope(workflow: WorkflowDefinition) {
+  function resolutionScope(workflow: ResolvedWorkflow) {
     const assistant = undefined;
     const models = assistantModelDefaults({ assistants: {} });
     const aiProfile = buildAiProfile(assistant, { repoTiers: undefined, repoAliases: undefined });
@@ -1966,7 +2120,7 @@ describe('validateWorkflowResources — provider resolution', () => {
   test('an unqualified prompt with no default fails the same way resolveNodeModel does', async () => {
     const workflow = makeWorkflow('test', [prompt('draft')]);
     const draft = workflow.nodes[0];
-    if (draft === undefined || draft.kind === 'include') throw new Error('expected draft');
+    if (draft === undefined) throw new Error('expected draft');
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const { models, aiProfile, scope } = resolutionScope(workflow);
 
@@ -1988,7 +2142,7 @@ describe('validateWorkflowResources — provider resolution', () => {
     const [withoutProviders] = providerIssues(
       await validateWorkflowResources(workflow, tmpDir, none)
     );
-    expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
+    expect(withoutProviders?.message).toBe(NO_PROVIDER_INSTALLED_MESSAGE);
   });
 
   test('an install model that does not resolve is refused with the message chat gives', async () => {
@@ -2105,14 +2259,18 @@ describe('validateWorkflowResources — provider resolution', () => {
   });
 
   test('a workflow-level tier without a default does not escape validation', async () => {
-    const workflow = {
-      ...makeWorkflow('test', [
+    const workflow = makeWorkflow(
+      'test',
+      [
         prompt('draft'),
         prompt('named', { provider: 'claude' }),
         dagNodeSchema.parse({ id: 'shell', bash: 'true' }),
-      ]),
-      model: 'medium',
-    } as WorkflowDefinition;
+      ],
+      undefined,
+      {
+        model: 'medium',
+      }
+    );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
 
     expect(issues.filter(issue => issue.field === 'model')).toHaveLength(1);
@@ -2263,14 +2421,12 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   };
   const validate = (nodes: Record<string, unknown>[], extra: Partial<WorkflowDefinition> = {}) =>
     validateWorkflowResources(
-      {
-        ...makeWorkflow(
-          'test',
-          nodes.map(node => dagNodeSchema.parse(node)),
-          'claude'
-        ),
-        ...extra,
-      },
+      makeWorkflow(
+        'test',
+        nodes.map(node => dagNodeSchema.parse(node)),
+        'claude',
+        extra
+      ),
       tmpDir,
       registry,
       { aliases }
@@ -2299,7 +2455,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     for (const [file, lines] of Object.entries(files)) {
       await writeFile(join(dir, file), lines.join('\n'));
     }
-    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
+    const catalog = await discoverWorkflows(tmpDir, { loadDefaults: false });
     const found = catalog.workflows.find(entry => entry.workflow.name === name);
     if (!found) throw new Error(`${name} not discovered: ${JSON.stringify(catalog.errors)}`);
     return found.workflow;

@@ -1,14 +1,14 @@
+import { INPUT_ENV_PREFIX } from '@archon/paths/credential-redaction';
 import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
 import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
+import { sessionInputNames, type DeclaredInputs } from './workflow-inputs';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
 import { visitNodeTemplateSlots } from './template-walker';
-
-const INPUT_ENV_PREFIX = inputEnvKey('');
 
 export interface ExecInputValidationTarget {
   readonly node: ExecNode;
@@ -37,6 +37,8 @@ export interface EnvironmentRead {
   name: string;
   offset: number;
   line: number;
+  /** `input` for `archon:script`'s `input('<name>')`, `env` for a direct environment read. */
+  via: 'env' | 'input';
 }
 
 export function collectExecInputValidationTargets(
@@ -109,11 +111,16 @@ function describeUnavailableEnvironmentRead(
   );
 }
 
+function sessionInputEnvironment(inputs: DeclaredInputs): ReadonlyMap<string, string> {
+  return new Map([...sessionInputNames(inputs)].map(name => [inputEnvKey(name), name]));
+}
+
 function validateTargetEnvironmentReads(
   workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
   target: ExecInputValidationTarget,
   source: ExecInputSource,
   declaredInputs: readonly string[],
+  sessionEnv: ReadonlyMap<string, string>,
   configuredEnvNames: ReadonlySet<string>
 ): ExecInputValidationResult {
   const errors: string[] = [];
@@ -123,6 +130,13 @@ function validateTargetEnvironmentReads(
   for (const name of availableNames) availableEnv.add(inputEnvKey(name));
 
   for (const read of scanEnvironmentReads(source.text, source.runtime)) {
+    const session = sessionEnv.get(read.name);
+    if (session !== undefined) {
+      errors.push(
+        `Node '${target.node.id}' reads '${read.name}' in ${source.label}, but '${session}' is a session input and cannot be read as a value`
+      );
+      continue;
+    }
     if (availableEnv.has(read.name)) continue;
     const isInputsRead = read.name.startsWith(INPUT_ENV_PREFIX);
     if (isInputsRead && workflow.inputs === undefined) continue;
@@ -151,12 +165,13 @@ export function validateExecInputTargets(
   // A pack setting reaches every node of the pack's workflows as an input when the
   // workflow runs directly. Included from another pack, the block reads only what its
   // includer passes: `findUnpassedPackSettingReads` checks that at include expansion.
+  const sessionEnv = sessionInputEnvironment(workflow.inputs);
   const declaredInputs = [
     ...new Set([
       ...Object.keys(workflow.inputs ?? {}),
       ...Object.keys(workflow.pack?.settings ?? {}),
     ]),
-  ];
+  ].filter(name => !sessionEnv.has(inputEnvKey(name)));
 
   for (const target of targets) {
     const source = resolveSource(target);
@@ -167,6 +182,7 @@ export function validateExecInputTargets(
       target,
       source,
       declaredInputs,
+      sessionEnv,
       configuredEnvNames
     );
     errors.push(...result.errors);
@@ -180,12 +196,30 @@ export function validateInlineExecInputs(
   workflow: WorkflowDefinition,
   configuredEnvNames?: ReadonlySet<string>
 ): ExecInputValidationResult {
-  return validateExecInputTargets(
+  const result = validateExecInputTargets(
     workflow,
     collectExecInputValidationTargets(workflow),
     inlineExecInputSource,
     configuredEnvNames
   );
+  const sessionsByEnv = sessionInputEnvironment(workflow.inputs);
+  if (sessionsByEnv.size === 0) return result;
+  const errors = [...result.errors];
+  for (const node of workflow.nodes) {
+    if (isIncludeDirective(node)) continue;
+    visitNodeTemplateSlots(node, slot => {
+      if (slot.name !== 'loop.until_bash' && slot.name !== 'loop_group.until_bash') return;
+      for (const read of scanEnvironmentReads(slot.value, 'sh')) {
+        const session = sessionsByEnv.get(read.name);
+        if (session !== undefined) {
+          errors.push(
+            `Node '${slot.owner.id}' reads '${read.name}' in ${slot.path}, but '${session}' is a session input and cannot be read as a value`
+          );
+        }
+      }
+    });
+  }
+  return { ...result, errors };
 }
 
 /** A raw `INPUTS_<NAME>` read of a pack setting that nothing passes to the included node. */
@@ -325,22 +359,27 @@ function execSlotSource(
 /**
  * The environment variables `source` reads, in order. A Python or Bun body is scanned for
  * every name it reads; a shell body only for the input variables, since a shell reads
- * ambient variables everywhere.
+ * ambient variables everywhere, or only for `shellKeys` when given.
  */
-function scanEnvironmentReads(
+export function scanEnvironmentReads(
   source: string,
-  runtime: ExecNode['runtime']
+  runtime: ExecNode['runtime'],
+  shellKeys?: readonly string[]
 ): readonly EnvironmentRead[] {
-  const shellNames = `${INPUT_ENV_PREFIX}[A-Z0-9_]+`;
-  const matches: { name: string; offset: number }[] = [];
+  const shellNames =
+    shellKeys === undefined
+      ? `${INPUT_ENV_PREFIX}[A-Z0-9_]+`
+      : `(?:${shellKeys.map(key => key.replace(/[^A-Za-z0-9_]/g, '\\$&')).join('|')})`;
+  const matches: Omit<EnvironmentRead, 'line'>[] = [];
   const collect = (
     pattern: RegExp,
     nameIndex: number,
-    envName: (name: string) => string = name => name
+    envName: (name: string) => string = name => name,
+    via: EnvironmentRead['via'] = 'env'
   ): void => {
     for (const match of source.matchAll(pattern)) {
       const name = match[nameIndex];
-      if (name !== undefined) matches.push({ name: envName(name), offset: match.index });
+      if (name !== undefined) matches.push({ name: envName(name), offset: match.index, via });
     }
   };
 
@@ -353,10 +392,11 @@ function scanEnvironmentReads(
     // `input('<name>')` from `archon:script` reads the same variable. Only a literal name
     // can be checked: a computed one is the script's own lookup, like `process.env[key]`.
     if (/(["'])archon:script\1/.test(source))
-      collect(/(?<![\w.$])input\s*\(\s*(["'])([A-Za-z0-9_-]+)\1\s*\)/g, 2, inputEnvKey);
+      collect(/(?<![\w.$])input\s*\(\s*(["'])([A-Za-z0-9_-]+)\1\s*\)/g, 2, inputEnvKey, 'input');
   } else {
-    // `${NAME}` and every operator form (`${NAME:-x}`, `${NAME?}`) read the variable.
-    collect(new RegExp(`\\$\\{(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
+    // `${NAME}`, its length `${#NAME}` and every operator form (`${NAME:-x}`, `${NAME?}`)
+    // read the variable.
+    collect(new RegExp(`\\$\\{#?(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
     collect(new RegExp(`\\$(${shellNames})\\b`, 'g'), 1);
   }
 
@@ -365,7 +405,7 @@ function scanEnvironmentReads(
   const reads: EnvironmentRead[] = [];
   for (const match of matches) {
     const line = countLinesThrough(source, match.offset);
-    const key = `${match.name}\u0000${String(line)}`;
+    const key = `${match.name}\u0000${String(line)}\u0000${match.via}`;
     if (seen.has(key)) continue;
     seen.add(key);
     reads.push({ ...match, line });

@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { delimiter } from 'node:path';
 import { installArchonCliShim } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
-import { hostCliEnvironment } from './exec-environment';
+import {
+  buildAiNodeEnvironment,
+  hostCliEnvironment,
+  type NodeExecutionIdentity,
+} from './exec-environment';
 
 const host = { kind: 'host' } as const;
 
@@ -19,9 +23,10 @@ describe('hostCliEnvironment', () => {
     process.env.PATH = saved.path;
   });
 
-  it('gives a container an empty command and no PATH', () => {
+  it('gives a container an empty command, no PATH, and telemetry off', () => {
     expect(hostCliEnvironment({ kind: 'container', containerId: 'c' }, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: '',
+      ARCHON_TELEMETRY_PARENT_OFF: '1',
     });
   });
 
@@ -31,6 +36,7 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, { PATH: '/project/bin' })).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       ARCHON_HOME: process.env.ARCHON_HOME ?? '',
+      ARCHON_DOCKER: 'false',
       PATH: shim + delimiter + '/project/bin',
     });
     // With no node PATH, the process's own is used, under the key the process spells it with
@@ -50,6 +56,7 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, {})).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       ARCHON_HOME: process.env.ARCHON_HOME ?? '',
+      ARCHON_DOCKER: 'false',
       PATH: installArchonCliShim(command),
     });
   });
@@ -66,11 +73,35 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: '',
       ARCHON_HOME: home,
+      ARCHON_DOCKER: 'false',
     });
     process.env.ARCHON_CLI_COMMAND = 'not json';
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: 'not json',
       ARCHON_HOME: home,
+      ARCHON_DOCKER: 'false',
     });
+  });
+});
+
+describe('buildAiNodeEnvironment', () => {
+  const execution: NodeExecutionIdentity = {
+    runId: 'run-1',
+    path: 'review',
+    invocation: { id: 'inv-1', startedAt: '2026-12-10T10:00:00Z', loopPath: [] },
+    attempt: { id: 'attempt-1', startedAt: '2026-12-10T10:00:00Z' },
+  };
+
+  it("hands the provider the run's artifacts directory beside its identity", () => {
+    const env = buildAiNodeEnvironment(
+      execution,
+      '/archon/artifacts/runs/run-1',
+      { ARCHON_CLI_COMMAND: '' },
+      { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/archon', ARCHON_DOCKER: 'false' }
+    );
+    expect(env.WORKFLOW_ID).toBe('run-1');
+    expect(env.ARTIFACTS_DIR).toBe('/archon/artifacts/runs/run-1');
+    expect(JSON.parse(env.ARCHON_NODE_EXECUTION)).toMatchObject({ runId: 'run-1', path: 'review' });
+    expect(env.ARCHON_CLI_COMMAND).toBe('');
   });
 });

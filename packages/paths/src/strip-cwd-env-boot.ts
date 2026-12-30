@@ -7,8 +7,13 @@
  *    (see `refuseCheckoutInstallKeys`). This comes first: once it passes, no checkout file
  *    names an install key, so Bun's autoload cannot have set one and the strip below cannot
  *    delete an exported one.
- * 2. Strips every key named in CWD .env files, regardless of source. Detached children then
- *    get Archon's install-context keys back (see stripCwdEnv).
+ * 2. Strips every key named in CWD .env files, regardless of source, except the install-only
+ *    keys, which it leaves to the install env, and the telemetry keys, which it
+ *    removes only when the value may come from those files or the same files in a directory
+ *    above (see stripCwdEnv).
+ * 3. Refuses to start when Bun may have autoloaded those CWD files and they name an
+ *    install-only key (see `refuseAutoloadedInstallKeys`): the value in the process may then
+ *    be the target repo's rather than the operator's export.
  *
  * Imports no logger, directly or indirectly: the logger reads LOG_LEVEL when it loads.
  *
@@ -17,7 +22,7 @@
  * import '@archon/paths/strip-cwd-env-boot';
  */
 import { BUNDLED_IS_BINARY } from './bundled-build';
-import { refuseCheckoutInstallKeys } from './install-only-keys';
+import { refuseAutoloadedInstallKeys, refuseCheckoutInstallKeys } from './install-only-keys';
 import { getSourceRepoRoot } from './source-root';
 import { type CwdEnvStrip, stripCwdEnv } from './strip-cwd-env';
 
@@ -25,3 +30,5 @@ if (!BUNDLED_IS_BINARY) refuseCheckoutInstallKeys(getSourceRepoRoot());
 
 /** What the boot strip removed in this process; `archon doctor` shows it. */
 export const cwdEnvStrip: CwdEnvStrip = stripCwdEnv();
+
+refuseAutoloadedInstallKeys(cwdEnvStrip);

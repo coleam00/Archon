@@ -97,6 +97,7 @@ describe('workflow_started configuration snapshot', () => {
       store,
       cwd: '/tmp/container',
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext: { kind: 'container', containerId: 'container-1' },
         container: { envId: 'env', writeBack: 'approve', backend: containerBackend() },
         isolationContext: { branchName: 'feature/snapshot' },

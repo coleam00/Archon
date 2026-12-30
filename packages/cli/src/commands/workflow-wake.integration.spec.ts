@@ -9,13 +9,13 @@
  * SQLite. Only `wake --watch` keeps a process: its recurring passes and its SIGTERM handling are the proof.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +44,7 @@ import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const roots: string[] = [];
 const children = new Set<Bun.Subprocess>();
@@ -72,16 +73,8 @@ interface RunRow {
 const HOST_ENV = { TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32) };
 const FROZEN = 'frozen-original-input-original-config\n';
 
-/** Read-only handle that waits out a lock held by a live writer instead of throwing SQLITE_BUSY. */
-function openReadOnly(databasePath: string): Database {
-  const database = new Database(databasePath, { readonly: true });
-  database.run('PRAGMA busy_timeout = 5000');
-  return database;
-}
-
 function row(f: Fixture): RunRow {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     const run = db
       .query<RunRow, []>(
         'SELECT * FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
@@ -89,9 +82,7 @@ function row(f: Fixture): RunRow {
       .get();
     if (!run) throw new Error('no run');
     return run;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /** Run one command in this process with a fresh CLI host, capturing its `--json` documents. */
@@ -128,14 +119,11 @@ async function wake(f: Fixture): Promise<{ exitCode: number; doc: Record<string,
 }
 
 function setMetadata(f: Fixture, path: string, value: string): void {
-  const db = new Database(join(f.home, 'archon.db'));
-  try {
+  writeArchonDb(f.home, db =>
     db.run(`UPDATE remote_agent_workflow_runs SET metadata = json_set(metadata, '${path}', ?)`, [
       value,
-    ]);
-  } finally {
-    db.close();
-  }
+    ])
+  );
 }
 
 /** Make the paused wait due now, instead of sleeping until its recorded deadline. */
@@ -172,12 +160,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
     );
     const deps = createWorkflowDeps();
     const source = await prepareWorkflowSource(deps, { sourceRoot: project });
-    const discovery = await discoverWorkflowsWithConfig(
-      project,
-      loadConfig,
-      deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'cold')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
     // The seed's owner closes before any continuation, as the seeding process exiting did.
@@ -215,6 +198,7 @@ function metadata(f: Fixture): {
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   workflow_source: { root: string };
+  stop_reason?: { reason: string };
 } {
   return JSON.parse(row(f).metadata) as ReturnType<typeof metadata>;
 }
@@ -255,8 +239,7 @@ function pastRetry(f: Fixture): void {
 
 /** The structured output node `nodeId` of the fixture's run completed with. */
 function nodeOutput(f: Fixture, nodeId: string): unknown {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     const data = db
       .query<{ data: string }, [string]>(
         "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = ? ORDER BY created_at DESC LIMIT 1"
@@ -265,14 +248,11 @@ function nodeOutput(f: Fixture, nodeId: string): unknown {
     if (data === undefined) return undefined;
     const { node_output: output } = JSON.parse(data) as { node_output?: unknown };
     return typeof output === 'string' ? (JSON.parse(output) as unknown) : output;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 function events(f: Fixture, type: string): number {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     return (
       db
         .query<{ count: number }, [string]>(
@@ -280,9 +260,54 @@ function events(f: Fixture, type: string): number {
         )
         .get(type)?.count ?? 0
     );
-  } finally {
-    db.close();
-  }
+  });
+}
+
+/** Start `workflow wake --watch` on the fixture: its process, its stderr and its next pass report. */
+function startWatch(f: Fixture) {
+  const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
+    cwd: f.root,
+    env: {
+      ...process.env,
+      ...HOST_ENV,
+      ARCHON_HOME: f.home,
+      DATABASE_URL: '',
+      ARCHON_TELEMETRY_DISABLED: '1',
+      LOG_LEVEL: 'silent',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  children.add(child);
+  const stderr = new Response(child.stderr).text();
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const readPass = async (): Promise<{ accepted: number }> => {
+    while (!pending.includes('\n')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
+      pending += decoder.decode(chunk.value, { stream: true });
+    }
+    const end = pending.indexOf('\n');
+    const line = pending.slice(0, end);
+    pending = pending.slice(end + 1);
+    const parsed: Record<string, unknown> = JSON.parse(line);
+    // The watch writes other reports beside its passes (retention, engine unknown,
+    // observe); only a pass report carries a numeric `accepted`.
+    const { accepted } = parsed;
+    return typeof accepted === 'number' ? { accepted } : readPass();
+  };
+  return { child, stderr, readPass };
+}
+
+/** End the watch as an operator does; only POSIX can prove the handler exits cleanly. */
+async function stopWatch({ child }: ReturnType<typeof startWatch>): Promise<void> {
+  child.kill('SIGTERM');
+  const exitCode = await child.exited;
+  // Windows has no catchable SIGTERM: Bun terminates the child outright (143).
+  if (process.platform !== 'win32') expect(exitCode).toBe(0);
+  children.delete(child);
 }
 
 describe('cold CLI continuation host', () => {
@@ -381,6 +406,52 @@ describe('cold CLI continuation host', () => {
       expect(row(f).status).toBe('completed');
     }, 30_000);
   }
+
+  // The link is the run's one reference to its shared store entry and is never recreated, so
+  // a resume that finds either gone fails the run rather than leave it paused.
+  test('a resume by hand fails a run whose source link is gone, and says why', async () => {
+    const f = await seed('    wait:\n      duration_ms: 60000');
+    const { id } = row(f);
+    const link = metadata(f).workflow_source.root;
+    rmSync(link);
+
+    const resumed = await command(f, host =>
+      operatorOperationCommand(host, 'runResume', { run: id }, true, process.env)
+    );
+
+    expect(resumed.exitCode).toBe(2);
+    expect(resumed.docs).toMatchObject([
+      {
+        ok: false,
+        refusal: {
+          code: 'source_unavailable',
+          final: true,
+          message: expect.stringContaining(
+            `link to its stored workflow source, ${link}, is missing`
+          ),
+          restartCommand: `archon workflow restart --run ${id}`,
+        },
+      },
+    ]);
+    expect(row(f).status).toBe('failed');
+    expect(metadata(f).stop_reason).toEqual({ reason: 'source_unavailable' });
+  }, 30_000);
+
+  test('a wake fails a due run whose stored source entry is gone at once, and never lists it again', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const entry = realpathSync(metadata(f).workflow_source.root);
+    // Within its own parent: a sealed directory cannot move to another one.
+    renameSync(entry, `${entry}-away`);
+
+    expect((await wake(f)).doc.outcomes).toMatchObject([
+      { kind: 'failed', error: expect.stringContaining(`${entry} is missing`) },
+    ]);
+    expect(row(f).status).toBe('failed');
+    expect(metadata(f).stop_reason).toEqual({ reason: 'source_unavailable' });
+    expect(metadata(f).continuation_given_up).toBeUndefined();
+    expect((await wake(f)).doc.outcomes).toEqual([]);
+  }, 30_000);
 
   for (const { form, options, refused, choose, reads, recorded } of [
     {
@@ -533,37 +604,8 @@ describe('cold CLI continuation host', () => {
     // only after that report. Admitting it therefore needs a later pass after the idle
     // sleep, and the SIGTERM afterwards lands while the watch idles again.
     const f = await seed('    wait:\n      duration_ms: 3600000');
-    const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
-      cwd: f.root,
-      env: {
-        ...process.env,
-        ...HOST_ENV,
-        ARCHON_HOME: f.home,
-        DATABASE_URL: '',
-        ARCHON_TELEMETRY_DISABLED: '1',
-        LOG_LEVEL: 'silent',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    children.add(child);
-    const stderr = new Response(child.stderr).text();
-    const reader = child.stdout.getReader();
-    const decoder = new TextDecoder();
-    let pending = '';
-    const readPass = async (): Promise<{ accepted: number }> => {
-      while (!pending.includes('\n')) {
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
-        pending += decoder.decode(chunk.value, { stream: true });
-      }
-      const end = pending.indexOf('\n');
-      const line = pending.slice(0, end);
-      pending = pending.slice(end + 1);
-      const parsed = JSON.parse(line) as { accepted: number; action?: string };
-      // The watch's run-file retention loop reports beside the wake passes; skip it.
-      return parsed.action === 'retention' ? readPass() : parsed;
-    };
+    const watch = startWatch(f);
+    const { readPass, stderr } = watch;
     expect(await readPass()).toMatchObject({ accepted: 0 });
     makeDue(f);
     // Observe the report before SIGTERM, which terminates outright on Windows.
@@ -571,13 +613,34 @@ describe('cold CLI continuation host', () => {
     while (pass.accepted === 0) pass = await readPass();
     expect(pass.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
-    child.kill('SIGTERM');
-    const exitCode = await child.exited;
-    // Windows has no catchable SIGTERM: Bun terminates the child outright (143), so only
-    // POSIX can prove the handler drains and exits cleanly.
-    if (process.platform !== 'win32') expect(exitCode).toBe(0);
-    children.delete(child);
+    await stopWatch(watch);
     expect(await stderr).not.toContain('fatal');
     expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
   }, 30_000);
+
+  test('watch expires a question nobody answered, once, and the run takes the expired route', async () => {
+    const f = await seed(
+      '    wait:\n      attention: Ship it?\n      form: approval\n      deadline_ms: 3000',
+      `  - id: second\n    depends_on: [first]\n    when: "$first.output.decision == 'expired'"\n    bash: echo reminded >> reminded\n`
+    );
+    const watch = startWatch(f);
+    let accepted = 0;
+    while (accepted === 0) accepted = (await watch.readPass()).accepted;
+    // A later pass finds nothing left to expire.
+    expect((await watch.readPass()).accepted).toBe(0);
+    await stopWatch(watch);
+    expect(row(f).status).toBe('completed');
+    expect(readFileSync(join(f.project, 'reminded'), 'utf8')).toBe('reminded\n');
+    const answers = readArchonDb(f.home, db =>
+      db
+        .query<{ data: string }, []>(
+          "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'wait_answered'"
+        )
+        .all()
+    );
+    expect(answers.map(({ data }) => JSON.parse(data) as unknown)).toEqual([
+      { via: 'engine', occurrence: expect.any(String), answer: { decision: 'expired', text: '' } },
+    ]);
+    expect(events(f, 'wait_expired')).toBe(1);
+  }, 60_000);
 });

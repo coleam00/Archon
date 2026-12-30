@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { buildInstanceSnapshots } from '../../../fan-out-identity';
-import { limitFailureProvider, readNodeRecordEvent } from '../../../node-record-reader';
+import { limitFailure, readNodeRecordEvent } from '../../../node-record-reader';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { workflowRunStatusSchema } from '../../../schemas/workflow-run';
@@ -862,11 +862,7 @@ ${
         .filter(event => event.event_type === 'node_failed')
         .map(event => ({ step_name: event.step_name ?? null, data: event.data ?? {} }));
       expect(
-        limitFailureProvider(
-          new Map([['compose-quota-run', failedRecords]]),
-          'compose-quota-run',
-          'fan'
-        )
+        limitFailure(new Map([['compose-quota-run', failedRecords]]), 'compose-quota-run', 'fan')
       ).toBeUndefined();
     }
   );

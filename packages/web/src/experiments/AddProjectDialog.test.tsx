@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BaseBranchInspection } from './console/skills/projects';
-import type { Project } from './console/primitives/project';
+import type { AddedProject } from './console/skills/projects';
 
 const states: unknown[] = [];
 let cursor = 0;
@@ -32,10 +32,10 @@ const inspect = mock(
     reason: null,
   })
 );
-const addUrl = mock(async (): Promise<Project> => {
+const addUrl = mock(async (): Promise<AddedProject> => {
   throw new Error('stop after submission');
 });
-const addPath = mock(async (): Promise<Project> => {
+const addPath = mock(async (): Promise<AddedProject> => {
   throw new Error('stop after submission');
 });
 mock.module('./console/skills', () => ({
@@ -45,6 +45,8 @@ mock.module('./console/skills', () => ({
   getMetrics: mock(),
   getMetricViews: mock(),
   getProjectForge: mock(),
+  listPlugins: mock(),
+  listMarketplace: mock(),
   answerAttentionItem: mock(),
   endTurnRequest: mock(),
   pauseRun: mock(),
@@ -52,6 +54,7 @@ mock.module('./console/skills', () => ({
   cancelConversation: mock(),
   checkAgentCredential: mock(),
   listProviderModels: mock(),
+  getWhoami: mock(),
 }));
 const addProjectDialogComponent = (await import('./console/components/AddProjectDialog'))
   .AddProjectDialog;

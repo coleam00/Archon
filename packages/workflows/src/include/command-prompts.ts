@@ -1,7 +1,6 @@
 import { INPUTS_SCOPE } from '../reference-scopes';
 import type { AgentNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
 import { isAgentNode, isLoopGroupNode, isLoopNode } from '../schemas';
-import { resolvedBodyNodes } from '../graph-plan';
 import {
   COMPILED_LOOP_COMMAND,
   attachComposedBindings,
@@ -71,7 +70,7 @@ export function materializeBlockCommandPrompts(
   }
 
   if (isLoopGroupNode(node)) {
-    const bodyNodes = resolvedBodyNodes(node.loop_group);
+    const bodyNodes = node.loop_group.nodes;
     const bodyIds = new Set(bodyNodes.map(body => body.id));
     const bodyEnclosingIds = new Set([...enclosingIds, ...currentIds]);
     return {

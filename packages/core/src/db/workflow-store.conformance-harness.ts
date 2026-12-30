@@ -26,6 +26,9 @@ const reports: string[] = [];
 mock.module('@archon/paths', () => ({
   ...paths,
   isTelemetryDisabled: (): boolean => false,
+  // Mocking the check above turns it off for the real capture too, whose upload the network guard
+  // then refuses ten seconds later, in whatever test is running.
+  captureWorkflowInvoked: (): void => undefined,
   captureWorkflowTerminal: (properties: WorkflowTerminalProperties): void => {
     if (properties.runId === undefined) throw new Error('Missing terminal run ID');
     reports.push(properties.runId);
@@ -112,6 +115,12 @@ export async function makeSqlConformanceHarness(
         JSON.stringify(wait),
       ]);
     },
+    damageStartBinding: async (receiptId, bindingId): Promise<void> => {
+      await db.query(
+        "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1 AND binding_id = $2",
+        [receiptId, bindingId]
+      );
+    },
     terminalReports: (): string[] => [...reports],
     close: async (): Promise<void> => {
       if (home) {
@@ -157,7 +166,7 @@ export function describeSqlStatusReadConformance(
                 answeredVia: 'cli',
                 answeredAt: '2026-01-01T00:05:00.000Z',
               }),
-            unchanged: { answered: false },
+            unchanged: { answered: false as const },
           },
           {
             write: () =>
@@ -470,7 +479,7 @@ export function describeSqlStatusReadConformance(
       expect((await run(CONFORMANCE_CODEBASE_ID)).item_id).toBeNull();
 
       const project = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const listed = await store.getItemRuns(project, 'a');
@@ -494,7 +503,7 @@ export function describeSqlStatusReadConformance(
       );
       expect(items.rows.map(row => row.item).sort()).toEqual([
         `a in ${project}`,
-        `a in ${projectKeyForCodebase({ name: 'other', default_cwd: '/other' }, '')}`,
+        `a in ${projectKeyForCodebase({ name: 'other', default_cwd: '/other', storage_key: null }, '')}`,
         `b in ${project}`,
         `c in ${project}`,
       ]);
@@ -748,7 +757,7 @@ export function describeSqlStatusReadConformance(
           id,
         ]);
       const project = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const read = await store.getItemRuns(project, 'tree');
@@ -769,10 +778,15 @@ export function describeSqlStatusReadConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'triage-agent' }, fromRun: null };
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'triage-agent' },
+        byProof: 'declared' as const,
+        fromRun: null,
+      };
       // Nothing has named the key: the ruling writes the item, which has no run.
       const before = Date.now();
       const text = 'leave the chat readers for a follow-up';
@@ -786,6 +800,7 @@ export function describeSqlStatusReadConformance(
         text: 'leave the chat readers for a follow-up',
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
         withdrawn: null,
       });
@@ -799,6 +814,7 @@ export function describeSqlStatusReadConformance(
         text: 'do not accept an empty outcome',
         via: 'api',
         by: { userId: 'user-1' },
+        byProof: null,
         fromRun: { runId: 'run-1', nodePath: 'review' },
       });
 
@@ -806,6 +822,7 @@ export function describeSqlStatusReadConformance(
         rulingId: first.id,
         via: 'api',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       expect(withdrawnFrom).toEqual(written.item);
@@ -830,6 +847,7 @@ export function describeSqlStatusReadConformance(
       expect(listed[0]).toMatchObject({ at: first.at });
       expect(second).toMatchObject({
         by: { userId: 'user-1' },
+        byProof: null,
         fromRun: { runId: 'run-1', nodePath: 'review' },
       });
 
@@ -852,10 +870,10 @@ export function describeSqlStatusReadConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
-      const act = { via: 'cli', by: null, fromRun: null } as const;
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
       const rule = async (text: string) =>
         (await store.recordItemRuling({ projectKey, key: 'tie', text, ...act })).ruling;
       const first = await rule('one');
@@ -882,7 +900,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const at = async (key: string, workflow: string, started: string, parent?: string) => {
@@ -933,7 +951,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const report = {

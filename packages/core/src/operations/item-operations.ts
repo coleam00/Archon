@@ -13,15 +13,16 @@ import { itemPrioritySchema } from '@archon/workflows/schemas/item-priority';
 import { itemTitleSchema, workflowItemSchema } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
+import { itemOrderEntries } from './item-order-operation';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
-  resolveItemProject,
+  projectTargetRefusals,
+  resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
@@ -44,11 +45,9 @@ export const itemRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may write an item',
-    unknown: 'No project matches the target',
-    invalid: 'The project name is shared by several projects, or the input is not valid',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
   },
 });
 
@@ -58,20 +57,14 @@ export const itemPriorityWithdrawRefusals = refusalSet({
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
-    /** The project has no item under the key; a clear never creates one. */
+    /** A clear never creates an item. */
     unknownItemRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may withdraw an item priority',
-    unknown: 'No project, or no item in it, matches the target',
-    invalid: 'The project name is shared by several projects, or the input is not an item target',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
   },
 });
 
@@ -84,7 +77,7 @@ const itemTitleSet = operation(operatorDeclarations.itemTitleSet, {
   result: z.object({ item: workflowItemSchema }),
   refusals: { set: itemRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input) => {
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemRefusals.refuse(project.refusal);
     const item = await deps.items.store.recordItemTitle({
       projectKey: project.project.key,
@@ -100,7 +93,7 @@ const itemPrioritySet = operation(operatorDeclarations.itemPrioritySet, {
   result: z.object({ item: itemRefSchema, priority: itemPrioritySchema }),
   refusals: { set: itemRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input) => {
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemRefusals.refuse(project.refusal);
     const item = { projectKey: project.project.key, key: input.item };
     const priority = await deps.items.store.setItemPriority(item);
@@ -117,7 +110,7 @@ const itemPriorityWithdraw = operation(operatorDeclarations.itemPriorityWithdraw
     codes: ['unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input) => {
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemPriorityWithdrawRefusals.refuse(project.refusal);
     const item = { projectKey: project.project.key, key: input.item };
     const withdrawn = await deps.items.store.withdrawItemPriority(item);
@@ -129,6 +122,7 @@ const itemPriorityWithdraw = operation(operatorDeclarations.itemPriorityWithdraw
 
 /** The item title and priority operations; each is an entry on the operator table. */
 export const itemOperationEntries = {
+  ...itemOrderEntries,
   itemTitleSet,
   itemPrioritySet,
   itemPriorityWithdraw,

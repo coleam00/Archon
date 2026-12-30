@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   cpSync,
   existsSync,
@@ -24,6 +23,7 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { homeBackupScheduleTarget } from './home-backup-schedule';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const trackTempRoot = trackTempRoots();
 const CLI_ENTRY = resolve(import.meta.dir, '..', 'cli.ts');
@@ -49,11 +49,11 @@ function createFixture() {
   const user = join(root, 'user');
   mkdirSync(home);
   mkdirSync(user);
-  const db = new Database(join(home, 'archon.db'));
-  db.run('CREATE TABLE runs (id TEXT /*nullable*/)');
-  db.run("INSERT INTO runs VALUES ('committed')");
-  db.run('INSERT INTO runs VALUES (NULL)');
-  db.close();
+  writeArchonDb(home, db => {
+    db.run('CREATE TABLE runs (id TEXT /*nullable*/)');
+    db.run("INSERT INTO runs VALUES ('committed')");
+    db.run('INSERT INTO runs VALUES (NULL)');
+  });
   const state = join(root, 'scheduler');
   mkdirSync(state);
   writeFileSync(join(home, '.env'), `ANTHROPIC_API_KEY=${SECRET}\n`);

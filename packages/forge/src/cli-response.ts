@@ -5,6 +5,7 @@ import {
   forgeResponseSchema,
   pluginIdentitySchema,
   pluginMetadataSchema,
+  textMaskedSchema,
 } from './operations';
 
 export const cliForgeMetadataRequestSchema = z.object({
@@ -46,6 +47,9 @@ const cliForgeCheckSchema = z.object({
 
 const [success, failure] = forgeResponseSchema.options;
 const credential = { credentialSource: z.string().min(1).optional() };
+// A write's text held a secret, which `[REDACTED]` replaced before the plugin got the request.
+// Also on a failure: the forge may hold the masked text of a write that did not verify.
+const masked = { textMasked: textMaskedSchema.optional() };
 
 /**
  * What the host recorded on the run's item for a `pr.merge` from a run on an item: on the
@@ -70,6 +74,7 @@ export type CliForgeItemRecord = z.infer<typeof cliForgeItemRecordSchema>;
 export const cliForgeResponseSchema = z.discriminatedUnion('ok', [
   success.extend({
     ...credential,
+    ...masked,
     itemRecord: cliForgeItemRecordSchema.optional(),
     // For an applied body write: whether the forge stored the requested body or rewrote it.
     // `bodyDigest` in the result is always the stored body's.
@@ -82,10 +87,12 @@ export const cliForgeResponseSchema = z.discriminatedUnion('ok', [
   }),
   failure.extend({
     ...credential,
+    ...masked,
     itemRecord: cliForgeItemRecordSchema.optional(),
-    // `forge check` only: the named capabilities the plugin does not advertise, and the
-    // operator's next step, from the plugin when it states one.
+    // `forge check` only: the named capabilities the plugin does not advertise.
     unsupported: z.array(z.string().min(1)).optional(),
+    // The operator's next step for a refused `forge check` or an operation refused as
+    // `no_credential`, from the plugin when it states one.
     remedy: z.string().min(1).optional(),
   }),
 ]);

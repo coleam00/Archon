@@ -1,11 +1,13 @@
 ---
 title: Write a forge plugin
-description: Connect Archon to another forge with a plugin built on the public forge contract, from an empty directory to a published release.
+description: Read this when you write a plugin that connects Archon to a forge other than GitHub.
+sidebar:
+  order: 3
 ---
 
 A forge plugin lets `archon forge` and the workflows that call it work with a forge other than GitHub. It is an executable that Archon starts once per operation. This guide builds a small one for an invented product, Example Forge, checks it with the conformance suite, loads it into Archon and publishes it.
 
-You need [Bun](https://bun.sh) and Git. The contract is TypeScript, but the protocol is JSON over stdin and stdout, so a plugin can be written in any language. See the [executable protocol](/reference/forge/#executable-protocol).
+You need [Bun](https://bun.sh) and Git. The contract is TypeScript, but the protocol is JSON over stdin and stdout, so a plugin can be written in any language. See the [executable protocol](#executable-protocol).
 
 The maintained GitHub plugin is the full-size example. Start at [`plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts) for the process and [`operations.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/operations.ts) for its metadata and dispatch.
 
@@ -20,7 +22,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
 | Whether to retry | The host repeats a read that fails with `unavailable`. For a workflow node's call it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
-| Timeouts, audit records and token redaction | The host applies them to every operation. |
+| Timeouts, audit records and token redaction | The host applies them to every operation. It also [masks secrets in the text of a write](/reference/forge/) before your plugin gets it. |
 
 Your plugin reads remotes, calls the forge's API, and reports what happened.
 
@@ -94,10 +96,10 @@ export const metadata = {
 } satisfies PluginMetadata;
 ```
 
-- `name` must match the executable: `archon-forge-example` must report `example`.
+- `name` must match the executable: `archon-forge-example` must report `example`. A name is lowercase letters and digits, in words joined by single hyphens (`gitlab`, `my-forge`). Discovery skips an `archon-forge-` executable whose name breaks this rule, such as `archon-forge-my_forge` or `archon-forge-gl-`, and says why on stderr. On Windows the executable also ends in `.exe`.
 - `forge` names the product. Two plugins for the same product can share it.
-- `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#plugin-configuration). Two plugins that claim one host fail discovery.
-- `capabilities` lists the operations you implement, and nothing else. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
+- `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#github-enterprise-and-other-hosts). Two plugins that claim one host fail discovery.
+- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
 - `token_env` names the variables that can hold the credential, in the order the host tries them.
 
 `pluginMetadataSchema` in the same file describes the optional fields.
@@ -195,7 +197,9 @@ export class Api {
 
 If your forge reports a rate limit with another status, such as a 403 with a `retry-after` header, map that to `rate_limited` too.
 
-The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables and `ARCHON_FORGE_TOKEN`, and no other part of Archon's environment. If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
+The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables, `ARCHON_FORGE_TOKEN` and, for some reads, `ARCHON_FORGE_CACHE_DIR`, and no other part of Archon's environment. (A plugin whose metadata says `forge: "github"` also gets `GITHUB_URL`.) If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
+
+`ARCHON_FORGE_CACHE_DIR` names a directory of your plugin's own, which may not exist yet. The host sets it on the reads that poll for changes. A read that gets it may keep its answers there and reuse one, but only when the forge confirms in that same read that the answer is still current, such as with a `304` to an ETag. Never reuse an answer by its age or for another credential, and never write the token there. Remove entries you no longer use. A plugin that ignores the variable is correct; it only spends more of the forge's quota.
 
 ## Implement the operations
 
@@ -425,7 +429,7 @@ A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have 
 
 ## Serve the process
 
-Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials.
+Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials: the host prints up to 1,000 characters of them on its own stderr, also when the operation succeeded, so write nothing there when all is well. An installed wake job discards its stderr, so return anything a caller must act on as a structured failure.
 
 ```ts title="src/main.ts"
 #!/usr/bin/env bun
@@ -571,9 +575,22 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
+
+## Executable protocol
+
+The schemas in `@archon/forge/operations` are the authority. These are the rules a schema cannot show, for a plugin in any language:
+
+- **Calls.** Archon runs `PLUGIN metadata` first, then `PLUGIN op <operation>` for each call. The request is one JSON document on stdin, the response one on stdout, in UTF-8. Diagnostics go to stderr. The protocol version is the integer 1.
+- **Exit codes.** Exit 0 with a success response, exit 1 with a structured error. Anything else, malformed JSON, or an answer for another operation or target is a protocol failure.
+- **Failed writes.** State the outcome under `mutation`. A write that failed without one, or whose result does not answer the request, becomes `outcome_unknown`.
+- **Digests.** `bodyDigest` is the sha256 hex digest of the body the forge stored, read back after the write. It may differ from what was sent.
+- **Aliases.** `remoteAliases` maps another `host[:port]` of a remote to its repository host, such as `ssh.github.com:443` to `github.com`. The same plugin must serve the canonical host, and aliases do not chain. An alias another plugin claims fails discovery.
+- **Remedies.** `remedies` holds the text an operator sees for `unsupported_op` and `no_credential`.
+- **Icon.** `display.icon` is an SVG in base64, at most 16,384 characters. It is drawn in one colour.
+- **Limits.** Output is limited to 16 MiB. On a timeout Archon ends the whole process tree. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
 
 ## Load it into Archon
 
@@ -611,7 +628,33 @@ Put `archon-plugin.json` at the root of a public GitHub repository:
 }
 ```
 
-Then [build and release the executable](/guides/publishing-plugins/#build-and-release-an-executable).
+Give an executable plugin a repository of its own. Without a tag, `archon plugin add` takes the latest release of the whole repository, and a release of another package there has no executable for your plugin.
+
+### Build and release the executable
+
+These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
+
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`. `archon plugin add` reads `archon-plugin.json` from the tagged commit, so build and release that same commit.
+
+Compile one executable for each platform you support, in CI: the macOS ones on a macOS runner, the others on Linux. This builds the Linux x64 one:
+
+```sh
+bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
+```
+
+An asset is named `<executable>-<os>-<arch>`, with `linux`, `darwin` or `windows` and `x64` or `arm64`, and `.exe` at the end on Windows. Change `--target` to match, such as `bun-darwin-arm64`. The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in the directory it starts in.
+
+Write the checksums and create the release from the commit you built:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
+```
+
+`archon plugin check owner/repo` says which platforms can install it. Add the repository topic `archon-plugin` to be listed on [archon.diy/plugins](https://archon.diy/plugins/).
+
+### Install the release
 
 Remove the `forge.plugins` entry before you install the release. Archon refuses two plugins with the same name.
 

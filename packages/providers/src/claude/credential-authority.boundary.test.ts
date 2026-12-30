@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { buildRequestSubprocessEnv, ClaudeProvider } from './provider';
+import { claudeEnvCredential } from './credential-env';
 import { resolveBundledClaudeBinary } from './plugins';
 
 const cloudSelectors = [
@@ -89,6 +90,40 @@ for (const credential of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'] as con
     testTimeout(30_000)
   );
 }
+
+test(
+  'Claude Code uses ANTHROPIC_API_KEY over CLAUDE_CODE_OAUTH_TOKEN, as claudeEnvCredential says',
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'claude-env-precedence-'));
+    try {
+      const binary = resolveBundledClaudeBinary();
+      if (!binary) throw new Error('Missing bundled Claude');
+      const env = buildRequestSubprocessEnv({
+        env: {
+          CLAUDE_CONFIG_DIR: dir,
+          ANTHROPIC_API_KEY: 'native-key',
+          CLAUDE_CODE_OAUTH_TOKEN: 'native-token',
+          ANTHROPIC_AUTH_TOKEN: '',
+          ...Object.fromEntries(cloudSelectors.map(selector => [selector, '0'])),
+        },
+      });
+      expect(claudeEnvCredential(env)).toBe('ANTHROPIC_API_KEY');
+      const child = Bun.spawn([binary, 'auth', 'status', '--json'], {
+        cwd: dir,
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const output = (await new Response(child.stdout).json()) as { authMethod: string };
+      expect(await child.exited).toBe(0);
+      expect(output.authMethod).toBe('api_key');
+    } finally {
+      await removeTempTree(dir);
+    }
+  },
+  testTimeout(30_000)
+);
+
 test('unrelated protection keeps native credential precedence', () => {
   const env = buildRequestSubprocessEnv({
     env: { ANTHROPIC_API_KEY: 'native-key', CLAUDE_CODE_OAUTH_TOKEN: 'native-token' },
@@ -99,7 +134,7 @@ test('unrelated protection keeps native credential precedence', () => {
 });
 
 for (const protectedKey of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) {
-  test(`protected native ${protectedKey} does not imply per-user delivery`, () => {
+  test(`protected native ${protectedKey} does not imply a stored-credential delivery`, () => {
     const env = buildRequestSubprocessEnv({
       env: {
         ANTHROPIC_API_KEY: 'native-key',
@@ -167,24 +202,29 @@ for (const credential of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) {
             '--settings',
             JSON.stringify({ apiKeyHelper: '' }),
           ],
-          { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' }
-        );
-        const timeout = setTimeout(() => child.kill(), 15_000);
-        try {
-          const output = await Promise.all([
-            new Response(child.stdout).text(),
-            new Response(child.stderr).text(),
-            child.exited,
-          ]);
-          expect(headers.length, JSON.stringify(output)).toBeGreaterThan(0);
-          for (const header of headers) {
-            expect(header.get('authorization') ?? '').not.toContain('AWS4-HMAC-SHA256');
-            if (credential === 'ANTHROPIC_API_KEY')
-              expect(header.get('x-api-key')).toBe('user-credential');
-            else expect(header.get('authorization')).toBe('Bearer user-credential');
+          {
+            cwd: dir,
+            env,
+            stdout: 'pipe',
+            stderr: 'pipe',
+            // Claude can hang on exit, after its requests are sent, when macOS file events
+            // (fseventsd) are stuck. SIGTERM does not end it then, and the requests already
+            // captured are what this test checks.
+            timeout: 15_000,
+            killSignal: 'SIGKILL',
           }
-        } finally {
-          clearTimeout(timeout);
+        );
+        const output = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        expect(headers.length, JSON.stringify(output)).toBeGreaterThan(0);
+        for (const header of headers) {
+          expect(header.get('authorization') ?? '').not.toContain('AWS4-HMAC-SHA256');
+          if (credential === 'ANTHROPIC_API_KEY')
+            expect(header.get('x-api-key')).toBe('user-credential');
+          else expect(header.get('authorization')).toBe('Bearer user-credential');
         }
       } finally {
         await server.stop(true);

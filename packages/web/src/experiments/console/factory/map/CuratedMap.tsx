@@ -7,7 +7,7 @@ import type { FactoryStage } from '../lib/stage-steps';
 import { stageModalLink } from '../lib/views';
 import { GraphSkeleton } from '../GraphSkeleton';
 import type { MapStructure } from '../map-structure';
-import { ReadFailure } from '../ReadFailure';
+import { ReadFailure } from '../../components/ReadFailure';
 import { MapArrows } from './MapArrows';
 import { MapCard } from './MapCard';
 import { MapDetails } from './MapDetails';

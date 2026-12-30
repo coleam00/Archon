@@ -3,7 +3,7 @@
 // then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
-import type { RetentionReport } from './run-retention';
+import type { RetentionReport } from './reports';
 import type { PrLookup } from '@archon/isolation';
 import {
   getLastCommitDate,
@@ -17,6 +17,7 @@ import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registr
 import * as isolationEnvDb from '../../db/isolation-environments';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
+import { assertAbsoluteDefaultCwd } from '../../utils/codebase-path';
 import {
   judgeBranchForRemoval,
   NO_MERGE_REMOTE_REASON,
@@ -104,6 +105,9 @@ export async function sweepScheduledEnvironment(
     sweep.report.skipped.push({ id: env.id, reason });
     return;
   }
+
+  // Before anything reads the project's checkout or retires a record whose worktree is missing.
+  assertAbsoluteDefaultCwd(env.codebase_default_cwd, env.codebase_name);
 
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
   if (!pathExists && (await sweepMissingPath(env, sweep))) return;
@@ -224,7 +228,7 @@ async function sweepMerged(
   }
 
   const mergedResult = await removeEnvironment(env, {
-    deleteRemoteBranch: true,
+    deleteLocalBranch: true,
     release: check.release,
     removeUntouchedCopies: check.removeUntouchedCopies,
   });

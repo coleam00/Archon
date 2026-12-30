@@ -4,13 +4,12 @@ import {
   loadDeviceFlowConfig,
   startDeviceFlow,
   pollDeviceFlowOnce,
-  persistGithubConnection,
   DeviceFlowError,
   GithubIdentityConflictError,
   getUserGithubTokenRecord,
-  deleteUserGithubToken,
 } from '@archon/core';
 import { isWebAuthEnabled, getSignupMode } from '../auth';
+import { routeWriters } from '../services/route-writers';
 import {
   apiError,
   getLog,
@@ -19,6 +18,7 @@ import {
   openApiRouteRegistrar,
   WEB_AUTH_REQUIRED,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { requireWebUser } from './api-request-auth';
 import { mapDeviceFlowErrorToPollStatus } from './auth-poll-status';
 import {
@@ -46,6 +46,7 @@ const authStatusRoute = createRoute({
 const githubDeviceStartRoute = createRoute({
   method: 'post',
   path: '/api/auth/github/device/start',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Start the GitHub device flow for the current web user',
   responses: {
@@ -61,6 +62,7 @@ const githubDeviceStartRoute = createRoute({
 const githubDevicePollRoute = createRoute({
   method: 'post',
   path: '/api/auth/github/device/poll',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Poll the GitHub device flow once for the current web user',
   request: {
@@ -93,6 +95,7 @@ const githubConnectionStatusRoute = createRoute({
 const githubDisconnectRoute = createRoute({
   method: 'delete',
   path: '/api/auth/github',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Disconnect the current web user’s GitHub identity',
   responses: {
@@ -158,7 +161,7 @@ export function registerAuthRoutes(app: OpenAPIHono): void {
         return c.json({ status: mapDeviceFlowErrorToPollStatus(result.code), detail: result.code });
       }
       // authorized
-      const { githubLogin } = await persistGithubConnection(web.userId, result.token);
+      const { githubLogin } = await routeWriters.persistGithubConnection(web.userId, result.token);
       return c.json({ status: 'connected' as const, githubLogin });
     } catch (err) {
       if (err instanceof GithubIdentityConflictError) {
@@ -191,7 +194,7 @@ export function registerAuthRoutes(app: OpenAPIHono): void {
     const web = await requireWebUser(c);
     if ('error' in web) return web.error;
     try {
-      await deleteUserGithubToken(web.userId);
+      await routeWriters.deleteUserGithubToken(web.userId);
       return c.json({ success: true });
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.github_disconnect_failed');

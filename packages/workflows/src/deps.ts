@@ -1,5 +1,6 @@
 import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
+import type { RunCredentialSource } from './run-preflight';
 /**
  * Workflow dependency injection types.
  *
@@ -34,6 +35,7 @@ import type {
   ProviderChunk,
   ProviderEvent,
   ProviderDefaultsMap,
+  ProviderModelCatalog,
   UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
@@ -117,6 +119,13 @@ export interface IWorkflowPlatform {
    * the core command handler parses. Slack overrides it with its `/archon-workflow`.
    */
   formatWorkflowChatCommand?(command: string): string;
+  /**
+   * Optional: how an operator chooses the project, as whole sentences, on a surface where every
+   * message opens a new conversation, so neither a reply nor `/setproject` can choose it.
+   * Replies to any message and the assistant's prompt show it, so it cannot refer to "this" command.
+   * Absent means the conversation persists and both work.
+   */
+  readonly projectChoice?: string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
 }
@@ -124,7 +133,7 @@ export interface IWorkflowPlatform {
 /** The part of a surface that decides how an operator types a workflow command there. */
 export type WorkflowCommandSurface = Pick<
   IWorkflowPlatform,
-  'formatWorkflowCommand' | 'formatWorkflowChatCommand'
+  'formatWorkflowCommand' | 'formatWorkflowChatCommand' | 'projectChoice'
 >;
 
 /**
@@ -143,7 +152,7 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  */
 export function spellRunCommand(
   surface: WorkflowCommandSurface,
-  verb: 'cancel' | 'abandon' | 'resume' | 'restart',
+  verb: 'cancel' | 'abandon' | 'resume' | 'restart' | 'end-turn' | 'release-container',
   runId: string
 ): string {
   return spellWorkflowCommand(surface, `${verb} --run ${runId}`);
@@ -159,6 +168,17 @@ export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, comman
 }
 
 /**
+ * Say how to choose the project for the chat command `/workflow <command>`, which was sent in a
+ * conversation that has none.
+ */
+export function spellProjectChoice(surface: WorkflowCommandSurface, command: string): string {
+  return (
+    surface.projectChoice ??
+    `Reply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowChatCommand(surface, command)}`
+  );
+}
+
+/**
  * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
  * renderers, and every other surface that prints a CLI command (the attention text the
  * server serves) share this one spelling rather than each restating it.
@@ -167,6 +187,11 @@ export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
   // `archon chat` takes chat commands in the chat grammar.
   formatWorkflowChatCommand: command => `/workflow ${command}`,
+  projectChoice:
+    'Each `archon chat` call is a new conversation, so name the project on the call that needs it: ' +
+    '`archon chat --project <id|name|key> "<message>"`. ' +
+    '`archon project list` shows the registered projects, and ' +
+    '`archon project add --path <dir>` registers one.',
 };
 
 /**
@@ -210,6 +235,12 @@ export interface WorkflowConfig {
    * node, script tool or other provider gets them.
    */
   providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
+  /**
+   * Which credential each provider spends for each vendor in this execution, as preflight
+   * chose it at this start or resume (`assertRunCredentials`). A node records its own in its
+   * binding, so a usage limit names the credential that ran out.
+   */
+  credentialSources?: readonly RunCredentialSource[];
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
@@ -253,11 +284,22 @@ export type AgentProviderFactory = (provider: string) => IAgentProvider;
 // WorkflowDeps — the single injection point
 // ---------------------------------------------------------------------------
 
-/** Stored metadata is safe to inspect before resolving health, which may decrypt or refresh. */
-export interface StoredProviderCredential {
-  kind: StoredCredentialKind;
-  getStatus: () => Promise<CredentialStatus>;
-}
+/**
+ * The credential a run spends for one vendor, chosen when it starts or resumes: a stored
+ * credential by name (its project's default, else the install's), the provider's native
+ * login when the install stores none for the vendor, or a refusal naming what is missing.
+ * Stored metadata is safe to inspect before resolving health, which may decrypt or refresh.
+ */
+export type RunCredentialSelection =
+  | {
+      state: 'stored';
+      name: string;
+      scope: 'project' | 'install';
+      kind: StoredCredentialKind;
+      getStatus: () => Promise<CredentialStatus>;
+    }
+  | { state: 'native' }
+  | { state: 'refused'; message: string };
 
 export type ReleaseVerificationImages = (runId: string, containerEnvId: string) => Promise<void>;
 
@@ -307,6 +349,26 @@ export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];
   linked: readonly LinkedRunEndedStart[];
   unread: readonly TriggerFileReport[];
+}
+
+/** What a run gets from the process's GitHub App. */
+export interface GitHubAppInstallations {
+  /**
+   * Resolve an installation token for (owner, repo), limited to the repositories the
+   * install config lets that project reach, refreshed transparently from the cache.
+   * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
+   * authenticate. Must throw on resolution failure so
+   * execution fails before a node can use another credential.
+   */
+  resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
+  /**
+   * Install the `gh` shim that fetches a current installation token per call
+   * from the server's loopback endpoint; returns the directory to put first
+   * on PATH. Throws when installation fails.
+   */
+  installCliShim: () => string;
+  /** Install Archon's git credential helper script; returns its path. Throws on failure. */
+  installCredentialHelper: () => string;
 }
 
 export interface WorkflowDeps {
@@ -387,28 +449,11 @@ export interface WorkflowDeps {
     defaults: ProviderDefaults
   ) => ProviderDefaults;
   /**
-   * Optional: GitHub App mode. Absent in PAT mode / when not configured: the
-   * subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`
-   * (the legacy behaviour), so solo installs see zero functional change.
+   * GitHub App mode, looked up when a run needs it: the App can be registered after a host
+   * builds its deps, so do not keep the answer beyond the run that asked. Undefined in PAT
+   * mode, where the subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`.
    */
-  githubApp?: {
-    /**
-     * Resolve an installation token for (owner, repo), limited to the repositories the
-     * install config lets that project reach, refreshed transparently from the cache.
-     * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
-     * authenticate. Must throw on resolution failure so
-     * execution fails before a node can use another credential.
-     */
-    resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
-    /**
-     * Install the `gh` shim that fetches a current installation token per call
-     * from the server's loopback endpoint; returns the directory to put first
-     * on PATH. Throws when installation fails.
-     */
-    installCliShim: () => string;
-    /** Install Archon's git credential helper script; returns its path. Throws on failure. */
-    installCredentialHelper: () => string;
-  };
+  githubApp?: () => GitHubAppInstallations | undefined;
   /**
    * Optional: resolve the originating user's personal GitHub token (decrypted,
    * refreshed on read). Used by the per-user token policy to route a run's
@@ -425,37 +470,47 @@ export interface WorkflowDeps {
    * token policy is a no-op and subprocesses keep inheriting `process.env`.
    */
   isPerUserGitHubEnabled?: () => boolean;
-  /** Where stored per-user credentials live; `files` uses only native provider authentication. */
+  /** Where stored credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
   /**
-   * The user's stored credential for `vendor`, or `undefined` when none is stored.
-   * A host without this port holds no stored credentials; preflight leaves its
-   * providers to authenticate natively.
+   * The credential the run's project (`codebaseId`; none: the install) spends for `vendor`.
+   * A host without this port holds no stored credentials; preflight leaves its providers to
+   * authenticate natively. The run's user never takes part in the choice.
    */
-  getUserProviderCredential?: (
-    userId: string,
+  selectRunCredential?: (
+    codebaseId: string | undefined,
     vendor: string
-  ) => Promise<StoredProviderCredential | undefined>;
+  ) => Promise<RunCredentialSelection>;
   /**
-   * Optional: resolve the required connected provider credentials into what each of
-   * the run's AI-node providers (`destinations`) receives, plus the decrypted values
-   * that must be scrubbed from subprocess failures. Called once per run from
-   * `executeWorkflow`. Implementations own the delivery map; the engine hands each
-   * `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
+   * Resolve exactly the stored credentials `selected` names into what each of the run's
+   * AI-node providers (`destinations`) receives, plus the decrypted values that must be
+   * scrubbed from subprocess failures. Called once per execution from `executeWorkflow`,
+   * after preflight selected them. Implementations own the delivery map; the engine hands
+   * each `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
    * never to the run's shared env. Nothing is written to disk.
    *
-   * Vendors selected as connected during preflight must remain connected at
-   * delivery. Failures must throw to prevent fallback to another account.
+   * A named credential that vanished or cannot be used throws
+   * `StoredCredentialDeliveryError`, so the run never falls back to another account.
    */
-  getUserProviderCredentials?: (
-    userId: string,
-    destinations: readonly string[],
-    vendors: readonly string[],
-    connectedVendors: readonly string[]
+  deliverRunCredentials?: (
+    selected: readonly { vendor: string; name: string }[],
+    destinations: readonly string[]
   ) => Promise<{
     providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
+  /**
+   * The provider's model listing for exactly the stored credentials preflight chose for it
+   * (`{ vendor, name }`; empty: the provider's native login and the host env). The host
+   * caches it, so a run start does not ask the provider every time, and caps how long a
+   * start waits: a listing that does not answer in time is `failed`, so the run starts
+   * unchecked and records the miss. Absent: the host cannot list, and preflight does not
+   * check efforts against the listed models.
+   */
+  listRunModels?: (
+    provider: string,
+    credentials: readonly { vendor: string; name: string }[]
+  ) => Promise<ProviderModelCatalog>;
   /**
    * Optional: resolve the originating user's personal AI preferences (model
    * tiers, `@custom` aliases, default assistant) from the DB. Folded into

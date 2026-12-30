@@ -1,11 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HandOffUncertainError, type StartedExecutor } from '@archon/core/workflows/start-executor';
-import { resolveUserGithubIdentityEnv } from '@archon/workflows/run-credential-env';
-import { cliProgramArguments } from './cli-program-arguments';
+import { resolveUserGithubIdentity } from '@archon/workflows/run-credential-env';
 import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
@@ -27,7 +27,7 @@ import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escap
  * is not read as a PAT next to App credentials. GITHUB_TOKEN is emptied so a spawner's
  * own token cannot reach the run. Nodes set both keys for themselves.
  *
- * `program` is the Archon that executes the start: this process's own by default. `archon
+ * `program` is the Archon that executes the start: this install's CLI by default. `archon
  * update` passes the CLI it updated, so a start it releases runs the new code even where the
  * upgrade removed the file this process was started from (Homebrew deletes the old keg).
  */
@@ -39,14 +39,14 @@ export async function spawnAdmitted(
   },
   requestId: string,
   hostId: string,
-  program: readonly [string, ...string[]] = cliProgramArguments()
+  program: readonly [string, ...string[]] = archonCliInvocation()
 ): Promise<StartedExecutor | null> {
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status !== 'admitted') throw new Error('The admitted start request is unavailable.');
-  const identity = await resolveUserGithubIdentityEnv(host.deps, request.launch.run.origin?.userId);
+  const identity = await resolveUserGithubIdentity(host.deps, request.launch.run.origin?.userId);
   const identityHandoff =
-    Object.keys(identity).length > 0
-      ? { ...identity, GITHUB_TOKEN: '', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }
+    identity.kind !== 'none'
+      ? { ...identity.env, GITHUB_TOKEN: '', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }
       : {};
   const logDirectory = join(getArchonHome(), 'logs');
   await mkdir(logDirectory, { recursive: true });
@@ -56,7 +56,7 @@ export async function spawnAdmitted(
     // run's owner and must not end with the run that started it.
     pid = await startTriggerExecutor(
       {
-        args: ['trigger', 'execute', requestId, '--host', hostId],
+        command: { kind: 'execute', requestId, hostId },
         cwd: request.launch.execution.cwd,
         env: { ...detachedChildEnv(true), ...identityHandoff },
         log: join(logDirectory, `trigger-run-${requestId}.log`),

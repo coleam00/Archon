@@ -2,7 +2,8 @@
  * An item's change (`remote_agent_item_changes`): the forge's identity of the change
  * proposed for the item, such as a pull request URL, one row per item. Recording again
  * replaces the row, so a new pull request on the item takes the old one's place. The engine
- * never parses it; a run's end hands it to the forge to read the change's merge.
+ * never parses it; a run's end, and a pass for an item another one waits for, hand it to the
+ * forge to read the change's merge.
  */
 import {
   itemChangeSchema,
@@ -10,9 +11,11 @@ import {
   type ItemChangeDegraded,
   type ItemChangeReport,
 } from '@archon/workflows/schemas/item-change';
+import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, pool } from './connection';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
+import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 
@@ -38,7 +41,7 @@ function changeRead(row: ChangeRow): ItemChange | ItemChangeDegraded {
   return { type: 'degraded', reason: 'change_unreadable', itemId: row.item_id };
 }
 
-async function readChange(
+export async function readChange(
   query: TransactionQuery,
   itemId: string
 ): Promise<ItemChange | ItemChangeDegraded | null> {
@@ -48,6 +51,32 @@ async function readChange(
   );
   const row = result.rows[0];
   return row ? changeRead(row) : null;
+}
+
+/** The items one of `changes` is the recorded change of. */
+export async function itemsOfChange(
+  query: TransactionQuery,
+  changes: readonly string[]
+): Promise<WorkflowItem[]> {
+  const params: unknown[] = [];
+  const found = await query<{
+    id: string;
+    project_key: string;
+    key: string;
+    title: string | null;
+  }>(
+    `SELECT CAST(i.id AS TEXT) AS id, i.project_key, i.key, i.title
+       FROM remote_agent_item_changes c JOIN remote_agent_items i ON i.id = c.item_id
+      WHERE c.change IN (${sqlInList(params, changes)})
+      ORDER BY i.project_key, i.key`,
+    params
+  );
+  return found.rows.map(({ id, project_key: projectKey, key, title }) => ({
+    id,
+    projectKey,
+    key,
+    title,
+  }));
 }
 
 export function getItemChange(itemId: string): Promise<ItemChange | ItemChangeDegraded | null> {

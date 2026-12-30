@@ -1,9 +1,14 @@
 /** The GitHub REST boundary shared by this plugin's read and write operations. */
 
 import { z } from 'zod';
-import type { ForgeError } from '@archon/forge/operations';
+import type { ForgeError, ForgeRequest, ForgeResponse } from '@archon/forge/operations';
 import { parseRemoteUrl, type RepoRef } from '@archon/forge';
 import { parseGitHubHost, resolveGitHubHost, type GitHubHost } from '@archon/git';
+
+export const githubRemoteAliases: ReadonlyMap<string, string> = new Map([
+  ['ssh.github.com', 'github.com'],
+  ['ssh.github.com:443', 'github.com'],
+]);
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -128,23 +133,75 @@ export async function githubRequest(
   }
 }
 
+// REST `permissions` describe the role of the token's user on the repository; absent for some
+// tokens, in which case the write answers for the permission.
 const repositorySchema = z.object({
   html_url: z.url(),
-  // Absent for some tokens; the write then answers for the permission.
   permissions: z.object({ push: z.boolean() }).optional(),
 });
 
+const viewerPermissionSchema = z.object({
+  repository: z.object({ viewerPermission: z.string().nullable() }).nullable(),
+});
+
 /**
- * The repository as the token sees it. `permissions.push` is false when GitHub says the token
+ * The repository as the token sees it. `pushes` is false only when GitHub says the token's user
  * cannot push, which matters before a write GitHub would otherwise accept and quietly cut down.
+ * It is undefined when GitHub gives no user role for the token and the write answers instead.
+ *
+ * A GitHub App installation token has no user: REST reports every `permissions` flag false for
+ * it, and GraphQL `viewerPermission` is documented null when authenticated as a GitHub App. The
+ * App's own granted permissions then decide the write, so a REST `push: false` is confirmed
+ * against `viewerPermission` before it refuses.
  */
 export async function readRepository(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef
-): Promise<z.infer<typeof repositorySchema>> {
+): Promise<{ html_url: string; pushes: boolean | undefined }> {
   const { root, path } = location(repo);
-  return repositorySchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`));
+  const { html_url, permissions } = repositorySchema.parse(
+    await githubRequest(fetchImpl, token, `${root}/repos/${path}`)
+  );
+  if (permissions?.push !== false) return { html_url, pushes: permissions?.push };
+  const { owner, repo: name } = githubRepository(repo);
+  const viewer = viewerPermissionSchema.parse(
+    await githubGraphql(
+      fetchImpl,
+      token,
+      repo,
+      'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){viewerPermission}}',
+      { owner, name }
+    )
+  ).repository;
+  return { html_url, pushes: viewer?.viewerPermission === null ? undefined : false };
+}
+
+const repositoryNameSchema = z.object({ full_name: z.string().min(1) });
+
+/**
+ * The `owner/repo` GitHub gives the repository now. GitHub redirects the old address of a
+ * renamed or transferred repository and `fetch` follows it, so this can differ from the path
+ * asked for, also in letter case alone.
+ */
+export async function currentRepositoryPath(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef
+): Promise<string> {
+  const { root, path } = location(repo);
+  return repositoryNameSchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`))
+    .full_name;
+}
+
+export async function handleGithubRepoIdentity(
+  request: Extract<ForgeRequest, { op: 'repo.identity' }>,
+  fetchImpl: Fetch,
+  token: string
+): Promise<ForgeResponse> {
+  const { operationId, op, repo } = request;
+  const current_path = await currentRepositoryPath(fetchImpl, token, repo);
+  return { operationId, ok: true, result: { op, value: { repo, current_path } } };
 }
 
 export async function githubPages<T>(
@@ -272,21 +329,25 @@ function parseUrlRemote(value: string): RepoRef | null {
     repositoryPath(decodedPath) &&
     repositoryPath(decodeURIComponent(url.pathname));
   if (!repository) return null;
-  return { host, path: `${repository.owner}/${repository.repo}` };
+  return {
+    host: githubRemoteAliases.get(host) ?? host,
+    path: `${repository.owner}/${repository.repo}`,
+  };
 }
 
 export function parseRemote(remote: string | null): RepoRef | null {
   if (!remote?.trim()) return null;
   const value = remote.trim();
   if (value.includes('://')) return parseUrlRemote(value);
-
-  // Git's SCP-like SSH form has no URL scheme. Its optional user is transport identity,
-  // not an HTTP credential, and is deliberately discarded at this normalization boundary.
   const match = /^(?:[^@/:\s]+@)?([^/:\s]+):(.+)$/.exec(value);
   if (!match) return null;
   const repository = repositoryPath(match[2]);
   if (!repository) return null;
-  return { host: match[1].toLowerCase(), path: `${repository.owner}/${repository.repo}` };
+  const host = match[1].toLowerCase();
+  return {
+    host: githubRemoteAliases.get(host) ?? host,
+    path: `${repository.owner}/${repository.repo}`,
+  };
 }
 
 /**

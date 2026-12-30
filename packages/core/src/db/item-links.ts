@@ -16,7 +16,7 @@ import {
   type ItemLinkRead,
 } from '@archon/workflows/schemas/item-link';
 import { getDatabase, getDatabaseType, pool } from './connection';
-import { actColumns, actRead, type ActColumns } from './item-act';
+import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
 import { getLog } from './workflow-run-shared';
@@ -35,6 +35,7 @@ interface LinkRow extends ActColumns {
   ended_at: string | Date | null;
   ended_by_declared: string | null;
   ended_by_user_id: string | null;
+  ended_by_proof: string | null;
   ended_via: string | null;
   ended_from_run_id: string | null;
   ended_from_node_path: string | null;
@@ -63,6 +64,7 @@ function linkRead(row: LinkRow): ItemLinkRead {
         : actRead({
             by_declared: row.ended_by_declared,
             by_user_id: row.ended_by_user_id,
+            by_proof: row.ended_by_proof,
             // Set with ended_at, by a CHECK; a missing value fails the parse below.
             via: row.ended_via ?? '',
             from_run_id: row.ended_from_run_id,
@@ -94,11 +96,17 @@ const LINKS_SELECT = linksSelect();
  * (`idx_item_links_active`, `idx_item_links_active_to`), so an item's ended link history
  * costs it nothing.
  */
-export async function listItemLinks(
+export function listItemLinks(itemId: string, filter?: { active: true }): Promise<ItemLinkRead[]> {
+  return readItemLinks(pool.query, itemId, filter);
+}
+
+/** `listItemLinks` through `query`, so a caller's transaction can read it. */
+export async function readItemLinks(
+  query: TransactionQuery,
   itemId: string,
   filter?: { active: true }
 ): Promise<ItemLinkRead[]> {
-  const result = await pool.query<LinkRow>(listItemLinksSql(filter), [itemId]);
+  const result = await query<LinkRow>(listItemLinksSql(filter), [itemId]);
   return result.rows.map(linkRead);
 }
 
@@ -146,10 +154,8 @@ export async function recordItemLink(
     // conflicted with it and the select that looks for it; then the insert is tried again.
     for (let attempt = 0; attempt < 2; attempt++) {
       const inserted = await query<{ id: string }>(
-        `INSERT INTO remote_agent_item_links
-           (from_item_id, to_item_id, kind, by_declared, by_user_id, via, from_run_id,
-            from_node_path, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO remote_agent_item_links (from_item_id, to_item_id, kind, ${ACT_COLUMNS})
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (from_item_id, to_item_id, kind) WHERE ended_at IS NULL DO NOTHING
          RETURNING id`,
         [fromId, toId, input.kind, ...actColumns(input)]
@@ -187,7 +193,8 @@ export async function withdrawItemLink(
     // `ended_at IS NULL` decides a race between two ends: the loser updates nothing.
     const updated = await query(
       `UPDATE remote_agent_item_links SET ended_by_declared = $2, ended_by_user_id = $3,
-         ended_via = $4, ended_from_run_id = $5, ended_from_node_path = $6, ended_at = $7
+         ended_by_proof = $4, ended_via = $5, ended_from_run_id = $6, ended_from_node_path = $7,
+         ended_at = $8
        WHERE id = $1 AND ended_at IS NULL`,
       [input.linkId, ...actColumns(input)]
     );

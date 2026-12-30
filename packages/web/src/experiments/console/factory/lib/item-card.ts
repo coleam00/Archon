@@ -315,7 +315,9 @@ function prOf(
   const url = named?.facts.change ?? read.merged?.change ?? null;
   if (url === null) return null;
   const run = named === undefined ? null : named.run.id;
-  const answer = forge?.changes.find(change => change.run === run && change.url === url);
+  // By run alone: the forge answer's URL is masked for display and is no identity, and a
+  // board asks one change per run.
+  const answer = forge?.changes.find(change => change.run === run);
   return { url, number: answer?.number ?? null, run };
 }
 

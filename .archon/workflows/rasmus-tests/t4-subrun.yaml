@@ -10,7 +10,7 @@ description: |
   Deliberately trivial. If this fails, the sub-run mechanism is what failed — there
   is nothing else in the graph to blame.
 
-  Usage: archon workflow run t4-subrun "<issue-number>"
+  Usage: archon workflow run --workflow t4-subrun --project <project> --message "<issue-number>"
 model: '@mini'
 
 nodes:

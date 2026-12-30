@@ -2,9 +2,6 @@ import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
   getUserAiPrefs,
   getUserAiPrefsWithProblems,
-  setUserTiers,
-  setUserAliases,
-  setUserDefault,
   type UserTiersPatch,
   type UserAliasesPatch,
 } from '@archon/core/db/user-ai-prefs-store';
@@ -12,6 +9,7 @@ import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
 import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
+import { routeWriters } from '../services/route-writers';
 import { requireWebUser } from './api-request-auth';
 import {
   apiError,
@@ -20,6 +18,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import {
   updatedUserAiPrefsResponseSchema,
   userAiPrefsResponseSchema,
@@ -49,6 +48,7 @@ const userAiPrefsGetRoute = createRoute({
 const userAiPrefsTiersRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/tiers',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Update the current web user’s model-tier presets (per-key merge; null unsets)',
   request: {
@@ -71,6 +71,7 @@ const userAiPrefsTiersRoute = createRoute({
 const userAiPrefsAliasesRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/aliases',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Update the current web user’s @custom aliases (per-key merge; null unsets)',
   request: {
@@ -93,6 +94,7 @@ const userAiPrefsAliasesRoute = createRoute({
 const userAiPrefsDefaultRoute = createRoute({
   method: 'patch',
   path: '/api/auth/me/ai-prefs/default',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary:
     'Set (or clear with null) the current web user’s default assistant + default chat model (written atomically; omitted model clears any pin)',
@@ -148,7 +150,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[tier] = toCleanEntry(entry);
     }
     try {
-      const dropped = await setUserTiers(web.userId, patch);
+      const dropped = await routeWriters.setUserTiers(web.userId, patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
@@ -175,7 +177,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[name] = toCleanEntry(entry);
     }
     try {
-      const dropped = await setUserAliases(web.userId, patch);
+      const dropped = await routeWriters.setUserAliases(web.userId, patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
@@ -200,7 +202,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     try {
       // Atomic write: provider + model always land together — an omitted
       // model clears any previous pin so it can't ride a provider switch.
-      await setUserDefault(web.userId, provider, model ?? null);
+      await routeWriters.setUserDefault(web.userId, provider, model ?? null);
       return c.json(await getUserAiPrefs(web.userId));
     } catch (err) {
       getLog().error(

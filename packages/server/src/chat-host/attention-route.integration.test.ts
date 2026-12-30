@@ -172,10 +172,20 @@ test(
             message: 'Ship it?',
             form: 'select',
             options: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
-            answerLines: [
-              `Ship (ship): \`archon workflow answer --ref ${reviewing}:first --choose ship [--text <text>]\``,
-              `rework: \`archon workflow answer --ref ${reviewing}:first --choose rework [--text <text>]\``,
-            ],
+            cliAnswer: {
+              command: `archon workflow answer --ref ${reviewing}:first`,
+              see: `archon workflow attention ${reviewing}`,
+              choices: [
+                {
+                  label: 'Ship (ship)',
+                  command: `archon workflow answer --ref ${reviewing}:first --choose ship [--text <text>]`,
+                },
+                {
+                  label: 'rework',
+                  command: `archon workflow answer --ref ${reviewing}:first --choose rework [--text <text>]`,
+                },
+              ],
+            },
           },
           {
             type: 'attention',
@@ -187,10 +197,20 @@ test(
             message: 'Pick a base',
             form: 'select',
             options: [{ id: 'use-main' }, { id: 'use-dev', label: 'Dev' }],
-            answerLines: [
-              `use-main: \`archon workflow answer --ref ${waiting}:w1 --choose use-main [--text <text>]\``,
-              `Dev (use-dev): \`archon workflow answer --ref ${waiting}:w1 --choose use-dev [--text <text>]\``,
-            ],
+            cliAnswer: {
+              command: `archon workflow answer --ref ${waiting}:w1`,
+              see: `archon workflow attention ${waiting}`,
+              choices: [
+                {
+                  label: 'use-main',
+                  command: `archon workflow answer --ref ${waiting}:w1 --choose use-main [--text <text>]`,
+                },
+                {
+                  label: 'Dev (use-dev)',
+                  command: `archon workflow answer --ref ${waiting}:w1 --choose use-dev [--text <text>]`,
+                },
+              ],
+            },
           },
         ])
       );

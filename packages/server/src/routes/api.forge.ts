@@ -25,12 +25,17 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import {
+  admitChange,
+  admitIssue,
   CHANGES_KEPT,
+  changeKey,
   type ForgeAnswerFile,
   ISSUES_KEPT,
   issueKey,
   type Kept,
+  type KeptChange,
   keepBounded,
+  urlKey,
 } from './forge-answer-file';
 
 /** The most issues, and the most changes, one request asks about. */
@@ -67,6 +72,8 @@ export const forgeSubjectsResponseSchema = z
         url: z.string().nullable(),
         /** The forge is still being asked; read again shortly. Never cached. */
         pending: z.boolean(),
+        /** Why the forge could not read the issue. Absent otherwise. */
+        reason: z.string().optional(),
       })
     ),
     /**
@@ -76,7 +83,10 @@ export const forgeSubjectsResponseSchema = z
     changes: z.array(
       z.object({
         run: z.string(),
-        /** The change's URL; null only while the forge has not named the pull request. */
+        /**
+         * The change's URL as it may be shown (credentials and query masked); null only while
+         * the forge has not named the pull request. Match an answer to its change by `run`.
+         */
         url: z.string().nullable(),
         merged: mergedSchema,
         mergedAt: z.string().nullable(),
@@ -97,7 +107,7 @@ const getForgeSubjectsRoute = createRoute({
   tags: ['Workflows'],
   summary: "What the project's forge says of some issues and delivered changes",
   description:
-    "Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.",
+    "Each issue's title, state and URL (null, with a `reason`, for an issue the forge could not read), and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.",
   request: { query: forgeSubjectsQuerySchema },
   responses: {
     200: {
@@ -268,7 +278,7 @@ type ShownAnswer = Omit<ChangeAnswer, 'run'>;
  * lookup in flight per change, a merged answer kept, any other for `CHANGE_TTL_MS` and served
  * stale while it refreshes. A cold lookup slower than the wait answers `pending` for that
  * request only; a lookup that failed answers `unknown` and is cached like any other. A change
- * at a URL is keyed by its project's remote (without credentials) and the URL, so an answer
+ * at a URL is keyed by a digest of its project's exact remote and the exact URL, so an answer
  * kept for one project is never served to another, whose lookup is scoped to its own
  * repository; a run that named no URL is keyed by that run, so two such items never share an
  * answer. The URL is the run's, else the forge's (the record's, when recorded); the
@@ -276,7 +286,7 @@ type ShownAnswer = Omit<ChangeAnswer, 'run'>;
  */
 export function changeStateCache(
   deps: Pick<ForgeRouteDeps, 'changeMergeState' | 'waitMs' | 'now'>,
-  keeping: Keeping<ChangeMergeState> = {}
+  keeping: Keeping<KeptChange> = {}
 ): (
   change: Change,
   branches: () => Promise<readonly string[]>,
@@ -287,16 +297,14 @@ export function changeStateCache(
   const waitMs = deps.waitMs ?? WAIT_MS;
   const lookups = limiter(CHANGE_LOOKUPS);
   const keyOf = (change: Change, remote: string | null): string =>
-    change.kind === 'url'
-      ? `${maskRemoteCredentials(remote ?? '')}|${change.url}`
-      : `run:${change.run}`;
+    change.kind === 'url' ? changeKey(remote, change.url) : `run:${change.run}`;
   const answers = keyedOnce(
     (
-      key: string,
+      _key: string,
       change: Change,
       branches: () => Promise<readonly string[]>,
       remote: string | null
-    ): Promise<ChangeMergeState> => {
+    ): Promise<KeptChange> => {
       const asked: ChangeLookup =
         change.kind === 'url' ? { ...change, remote } : { kind: 'branch', remote };
       return lookups(() => deps.changeMergeState(asked, branches))
@@ -309,9 +317,20 @@ export function changeStateCache(
             reason: (error as Error).message,
           })
         )
-        .then(answer => {
+        .then(found => {
+          // The identity is the forge's exact URL; what is kept of it is admitted.
+          const addresses = remote === null ? [] : [remote];
+          if (change.kind === 'url') addresses.push(change.url);
+          const answer = { ...admitChange(found, addresses), urlKey: urlKey(found.url) };
           if (answer.merged === 'unknown')
-            getLog().warn({ change: key, reason: answer.reason }, 'forge_change_state_unknown');
+            getLog().warn(
+              {
+                remote: maskRemoteCredentials(remote ?? ''),
+                change: change.kind === 'url' ? maskRemoteCredentials(change.url) : change.run,
+                reason: answer.reason,
+              },
+              'forge_change_state_unknown'
+            );
           return answer;
         });
     },
@@ -323,7 +342,7 @@ export function changeStateCache(
     change: Change,
     branches: () => Promise<readonly string[]>,
     remote: string | null
-  ): Promise<ChangeMergeState> => answers.refresh(keyOf(change, remote), change, branches, remote);
+  ): Promise<KeptChange> => answers.refresh(keyOf(change, remote), change, branches, remote);
   const shown = (answer: ShownAnswer, change: Change): ShownAnswer => {
     const why =
       answer.merged === 'unknown' && answer.reason !== undefined ? { reason: answer.reason } : {};
@@ -359,7 +378,11 @@ export function changeStateCache(
       void lookup(change, branches, remote);
       return answer;
     }
-    return known.value.url === answer.url ? { ...answer, number: known.value.number } : answer;
+    // Compared by the exact URL's digest: the kept URL is masked, and a mask can hide the
+    // part (a query) that tells two changes apart. `answer.url` is `recorded.change` here.
+    return known.value.urlKey === urlKey(recorded.change)
+      ? { ...answer, number: known.value.number }
+      : answer;
   };
   return async (change, branches, remote, recorded) => {
     // A recorded merge answers only for the change it names, compared whole: the item may
@@ -395,10 +418,19 @@ function issueCache(
   const lookups = limiter(ISSUE_LOOKUPS);
   const refreshes = limiter(ISSUE_REFRESHES);
   const answers = keyedOnce(
-    (key: string, number: number, remote: string | null, stale: boolean): Promise<WorkItemAnswer> =>
-      (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(answer => {
+    (
+      _key: string,
+      number: number,
+      remote: string | null,
+      stale: boolean
+    ): Promise<WorkItemAnswer> =>
+      (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(found => {
+        const answer = admitIssue(found, remote === null ? [] : [remote]);
         if ('unknown' in answer)
-          getLog().warn({ issue: key, reason: answer.unknown }, 'forge_issue_unknown');
+          getLog().warn(
+            { remote: maskRemoteCredentials(remote ?? ''), issue: number, reason: answer.unknown },
+            'forge_issue_unknown'
+          );
         return answer;
       }),
     now,
@@ -407,11 +439,18 @@ function issueCache(
   );
   const shown = (answer: WorkItemAnswer): IssueAnswer =>
     'unknown' in answer
-      ? { number: answer.number, title: null, state: null, url: null, pending: false }
+      ? {
+          number: answer.number,
+          title: null,
+          state: null,
+          url: null,
+          pending: false,
+          reason: answer.unknown,
+        }
       : { ...answer, pending: false };
   return async (number, remote) => {
     // The remote is as registration stored it, which can carry HTTPS credentials in its
-    // userinfo; the key is logged and written to the answer file, so it never holds them.
+    // userinfo; the key is a digest of it, so the answer file never holds them.
     const key = issueKey(remote, number);
     const known = answers.known(key);
     if (known !== undefined) {
@@ -530,7 +569,11 @@ export function registerForgeRoutes(app: OpenAPIHono, deps: ForgeRouteDeps): voi
       ]);
       return c.json({
         issues: issueAnswers,
-        changes: changes.filter((answer): answer is ChangeAnswer => answer !== null),
+        // Issues come only from the admitted cache. A change answer also echoes URLs no cache
+        // admitted (the caller's own, a recorded merge's), so every one is admitted here.
+        changes: changes
+          .filter((answer): answer is ChangeAnswer => answer !== null)
+          .map(answer => admitChange(answer, remote === null ? [] : [remote])),
       });
     } catch (error) {
       getLog().error({ err: error, codebaseId: query.codebaseId }, 'forge_subjects_read_failed');

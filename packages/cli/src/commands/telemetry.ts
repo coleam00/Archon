@@ -15,6 +15,7 @@ import {
   captureWorkflowNoMatch,
   type TelemetryStatus,
 } from '@archon/paths';
+import type { PlainExit } from '../utils/exit-codes';
 
 function formatStatus(status: TelemetryStatus): string {
   const lines: string[] = [];
@@ -26,6 +27,12 @@ function formatStatus(status: TelemetryStatus): string {
       DO_NOT_TRACK: 'DO_NOT_TRACK=1 is set',
       CI: 'CI=true detected (auto-disabled in CI environments)',
       POSTHOG_API_KEY: 'POSTHOG_API_KEY is set to an opt-out value (off/0/false/disabled/empty)',
+      ARCHON_TELEMETRY_VALUES_DROPPED:
+        'an exported telemetry variable (POSTHOG_HOST, POSTHOG_API_KEY or an opt-out) may be from an env ' +
+        'file in this directory or one above it; set your own in ~/.archon/.env',
+      ARCHON_TELEMETRY_PARENT_OFF:
+        'turned off by the Archon process that started this command: telemetry is off there, this ' +
+        "project's configured env sets a telemetry variable, or this is a container run",
     };
     lines.push(`Reason:      ${explanation[status.disabledReason]}`);
   }
@@ -35,7 +42,7 @@ function formatStatus(status: TelemetryStatus): string {
   return lines.join('\n');
 }
 
-export function telemetryStatusCommand(): number {
+export function telemetryStatusCommand(): PlainExit {
   const status = getTelemetryStatus();
   console.log(formatStatus(status));
   if (status.enabled) {
@@ -44,7 +51,7 @@ export function telemetryStatusCommand(): number {
   return 0;
 }
 
-export function telemetryResetCommand(): number {
+export function telemetryResetCommand(): PlainExit {
   try {
     const newId = resetTelemetryId();
     console.log(`Rotated install UUID. New ID: ${newId}`);
@@ -56,7 +63,7 @@ export function telemetryResetCommand(): number {
   }
 }
 
-export function telemetryWorkflowNoMatchCommand(): number {
+export function telemetryWorkflowNoMatchCommand(): PlainExit {
   captureWorkflowNoMatch('cli');
   console.log('No workflow match recorded.');
   return 0;

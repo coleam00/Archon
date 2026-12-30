@@ -1,10 +1,21 @@
 // @archon-test-isolated
 /**
- * A model listing for the user scope authenticates as that user's turn would: through the
- * real key store (encrypted, in a scratch database) and the real delivery. Only the
- * providers' listings are recorders.
+ * A model listing for the stored-credential (`user`) scope authenticates as a turn outside
+ * any project would: through the install's selected credentials in the real store
+ * (encrypted, in a scratch database) and the real delivery. Only the providers' listings
+ * are recorders.
  */
-import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import type { IAgentProvider, ProviderModelCatalog } from '@archon/provider-contract';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
@@ -35,8 +46,10 @@ spyOn(paths, 'createLogger').mockImplementation(module =>
       >)
     : realCreateLogger(module)
 );
-const keys = await import('../db/user-provider-key-store');
-const { listProviderModels } = await import('./provider-models');
+const store = await import('../db/named-credentials');
+const { listProviderModels, listRunModels, MODEL_LISTING_TTL_MS } = await import(
+  './provider-models'
+);
 
 const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString('hex');
@@ -75,25 +88,18 @@ for (const registration of Object.values(real))
       getCapabilities: () => registration.capabilities,
     }),
   });
-await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
 
 const MODELS: ProviderModelCatalog = { state: 'models', models: [{ id: 'm', label: 'M' }] };
 beforeEach(async () => {
   requests.length = 0;
   logged.length = 0;
   answer = async () => MODELS;
-  await db.query('DELETE FROM remote_agent_user_provider_keys', []);
+  await db.query('DELETE FROM remote_agent_credentials', []);
+  await db.query('DELETE FROM remote_agent_credential_defaults', []);
 });
-const list = (
-  providerId: string,
-  scope: 'install' | 'user',
-  signal = new AbortController().signal
-) =>
-  listProviderModels(
-    scope === 'install'
-      ? { providerId, scope, signal }
-      : { providerId, scope, userId: 'u-1', signal }
-  );
+// Fresh, so each test reaches the provider whatever an earlier test cached.
+const list = (providerId: string, scope: 'install' | 'user') =>
+  listProviderModels({ providerId, scope, fresh: true });
 /** Sets env keys for one call, restoring what the process had. */
 async function withEnv<T>(values: Record<string, string>, run: () => Promise<T>): Promise<T> {
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
@@ -107,23 +113,25 @@ async function withEnv<T>(values: Record<string, string>, run: () => Promise<T>)
     }
   }
 }
-const connect = (provider: string, apiKey: string) =>
-  keys.saveUserProviderKey({ userId: 'u-1', provider, kind: 'api_key', apiKey });
+/** Stores `apiKey` as the vendor's credential `work` and makes it the install default. */
+async function connect(vendor: string, apiKey: string): Promise<void> {
+  await store.saveCredential({ vendor, name: 'work', kind: 'api_key', apiKey });
+  await store.setDefault({ vendor, projectKey: null, name: 'work', setBy: 'test' });
+}
 
-test("the install scope reaches the provider with its config, the server env and the caller's signal, and no user delivery", async () => {
+test('the install scope reaches the provider with its config, the server env and a bounding signal, and no user delivery', async () => {
   await connect('anthropic', 'sk-user-anthropic');
-  const signal = new AbortController().signal;
-  expect(
-    await withEnv({ MODELS_TEST_ENV: 'present' }, () => list('claude', 'install', signal))
-  ).toEqual(MODELS);
+  expect(await withEnv({ MODELS_TEST_ENV: 'present' }, () => list('claude', 'install'))).toEqual(
+    MODELS
+  );
   expect(requests[0]).toMatchObject({ scope: 'install', assistantConfig: { model: 'sonnet' } });
   expect(requests[0]?.env.MODELS_TEST_ENV).toBe('present');
-  expect(requests[0]?.signal).toBe(signal);
+  expect(requests[0]?.signal.aborted).toBe(false);
   expect(requests[0]?.userCredentialEnvKeys).toBeUndefined();
   expect(requests[0]?.userCredentials).toBeUndefined();
 });
 
-test('a user with no credential the provider consumes is not_connected, and nothing is listed', async () => {
+test('no stored credential the provider consumes is not_connected, and nothing is listed', async () => {
   expect(await list('claude', 'user')).toEqual({ state: 'not_connected' });
   // Claude consumes no Gemini credential.
   await connect('google', 'gemini-user-key');
@@ -131,9 +139,31 @@ test('a user with no credential the provider consumes is not_connected, and noth
   expect(requests).toEqual([]);
 });
 
+test('a stored credential with no install default is failed with the refusal, and nothing is listed', async () => {
+  await store.saveCredential({ vendor: 'anthropic', name: 'work', kind: 'api_key', apiKey: 'sk' });
+  const catalog = await list('claude', 'user');
+  expect(catalog).toMatchObject({ state: 'failed' });
+  expect(catalog.state === 'failed' && catalog.reason).toContain(
+    'archon credential use --vendor anthropic --name <name>'
+  );
+  expect(requests).toEqual([]);
+});
+
+test('a credential that is stored but not the default is never listed with', async () => {
+  await connect('anthropic', 'sk-chosen');
+  await store.saveCredential({
+    vendor: 'anthropic',
+    name: 'other',
+    kind: 'api_key',
+    apiKey: 'sk-other',
+  });
+  expect(await list('claude', 'user')).toEqual(MODELS);
+  expect(requests[0]?.env.ANTHROPIC_API_KEY).toBe('sk-chosen');
+});
+
 test('an unreadable stored credential is failed with its evidence, never not_connected', async () => {
   await connect('anthropic', 'sk-user-anthropic');
-  await db.query("UPDATE remote_agent_user_provider_keys SET api_key_encrypted = 'corrupt'", []);
+  await db.query("UPDATE remote_agent_credentials SET api_key_encrypted = 'corrupt'", []);
   expect(await list('claude', 'user')).toEqual({
     state: 'failed',
     reason: 'The stored credential cannot be read.',
@@ -141,7 +171,7 @@ test('an unreadable stored credential is failed with its evidence, never not_con
   expect(requests).toEqual([]);
 });
 
-test("the user's credential reaches Claude as authoritative env and Pi as request data", async () => {
+test("the install's selected credential reaches Claude as authoritative env and Pi as request data", async () => {
   await connect('anthropic', 'sk-user-anthropic');
   await connect('google', 'gemini-user-key');
   expect(await list('claude', 'user')).toEqual(MODELS);
@@ -172,7 +202,7 @@ test('a provider that throws is failed, and neither the answer nor the log carri
   expect(Bun.inspect(logged)).not.toContain('sk-user-anthropic-secret');
 });
 
-test("a user's Codex credential is the identity Codex lists with, over the install key", async () => {
+test('the selected Codex credential is the identity Codex lists with, over the install env key', async () => {
   await connect('openai', 'sk-user-openai');
   expect(
     await withEnv({ CODEX_API_KEY: 'sk-install-openai' }, () => list('codex', 'user'))
@@ -202,4 +232,59 @@ test("a provider's answer outside the shared schema is failed, not passed on", a
     reason: 'the model lookup failed unexpectedly',
   });
   expect(Bun.inspect(logged)).toContain('invalid model list');
+});
+
+describe('the listing cache', () => {
+  afterEach(() => setSystemTime());
+
+  test('answers again within the TTL without asking the provider, and asks after it', async () => {
+    await list('codex', 'install');
+    setSystemTime(new Date(Date.now() + MODEL_LISTING_TTL_MS - 1000));
+    expect(await listRunModels('codex', [])).toEqual(MODELS);
+    expect(requests).toHaveLength(1);
+    setSystemTime(new Date(Date.now() + 2000));
+    await listRunModels('codex', []);
+    expect(requests).toHaveLength(2);
+  });
+
+  test('concurrent callers on an expired entry share one lookup', async () => {
+    await list('pi', 'install');
+    setSystemTime(new Date(Date.now() + MODEL_LISTING_TTL_MS + 1000));
+    await Promise.all([listRunModels('pi', []), listRunModels('pi', [])]);
+    expect(requests).toHaveLength(2);
+  });
+
+  test('a run start waits only its cap, and the lookup that answers later fills the cache', async () => {
+    let release = (): void => {};
+    answer = () => new Promise(resolve => (release = () => resolve(MODELS)));
+    const settings = list('codex', 'install');
+    expect(await listRunModels('codex', [], 10)).toEqual({
+      state: 'failed',
+      reason: 'the model listing did not answer within 0.01s of run start',
+    });
+    release();
+    expect(await settings).toEqual(MODELS);
+    expect(await listRunModels('codex', [], 10)).toEqual(MODELS);
+    expect(requests).toHaveLength(1);
+  });
+
+  test('a failed answer is kept, and another credential selection is its own entry', async () => {
+    await connect('anthropic', 'sk-work');
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'team',
+      kind: 'api_key',
+      apiKey: 'sk-team',
+    });
+    answer = async () => ({ state: 'failed', reason: 'backend 503' });
+    await listProviderModels({ providerId: 'claude', scope: 'user', fresh: true });
+    expect(await listRunModels('claude', [{ vendor: 'anthropic', name: 'work' }])).toEqual({
+      state: 'failed',
+      reason: 'backend 503',
+    });
+    expect(requests).toHaveLength(1);
+    answer = async () => MODELS;
+    expect(await listRunModels('claude', [{ vendor: 'anthropic', name: 'team' }])).toEqual(MODELS);
+    expect(requests[1]?.env.ANTHROPIC_API_KEY).toBe('sk-team');
+  });
 });

@@ -13,7 +13,14 @@ import type { WorkflowRequirement, WorkflowInputSpec } from '../schemas/workflow
 import type { WorkflowPack } from '../schemas/pack-settings';
 import type { JsonValue } from '../output-ref';
 import { packSettingValue } from '../pack-settings';
-import { resolveDeclaredInputs, WorkflowInputContractError } from '../workflow-inputs';
+import {
+  includeOnlyRefusal,
+  missingInputsText,
+  resolveDeclaredInputs,
+  suppliedWithMessage,
+  type StartMessage,
+  WorkflowInputContractError,
+} from '../workflow-inputs';
 
 /** Minimal shape needed to evaluate requirements — avoids a full WorkflowDefinition dep. */
 export interface RequirementBearingWorkflow {
@@ -26,6 +33,10 @@ export interface RequirementContext {
   githubConnected: boolean;
 }
 
+/** The step that connects a user's GitHub identity, as a clause every message can embed. */
+export const CONNECT_GITHUB_STEP =
+  'connect GitHub (CLI: `archon auth github`, or the Web UI Settings page)';
+
 /**
  * Thrown when a declared requirement is unmet. `message` is user-facing and
  * actionable (it names the connect step). Callers surface `message` to the
@@ -35,7 +46,7 @@ export class WorkflowRequirementError extends Error {
   constructor(public readonly requirement: WorkflowRequirement) {
     super(
       `This workflow requires a connected ${requirement} identity, but you haven't connected yours. ` +
-        'Connect GitHub (CLI: `archon auth github`, or the Web UI Settings page) and re-invoke. No worktree was created and no AI cost was incurred.'
+        `To run it, ${CONNECT_GITHUB_STEP} and re-invoke. No worktree was created and no AI cost was incurred.`
     );
     this.name = 'WorkflowRequirementError';
   }
@@ -73,28 +84,35 @@ export interface InputBearingWorkflow {
  * unchanged (#2554).
  */
 export class WorkflowMissingInputsError extends Error {
+  readonly workflowName: string | undefined;
+
   constructor(
-    public readonly workflowName: string | undefined,
+    workflow: InputBearingWorkflow,
     public readonly missing: readonly string[]
   ) {
-    const names = missing.map(n => `'${n}'`).join(', ');
-    const plural = missing.length === 1 ? '' : 's';
-    super(
-      `This workflow requires input${plural} ${names}, and none was supplied. Supply ` +
-        `${missing.length === 1 ? 'it' : 'them'} with \`--input ${missing[0]}=<value>\` on the ` +
-        'CLI (repeat the flag per input), or fill the run form in the web console. When ' +
-        'composing this workflow from another, pass the same values via `with:` on the ' +
-        '`include:`/`workflow:` node. In chat, an assistant with the `invoke_workflow` tool ' +
-        'supplies them when it starts the workflow. ' +
-        'No worktree was created and no AI cost was incurred.'
-    );
+    super(missingInputsText(workflow, missing, topLevelInputsText));
     this.name = 'WorkflowMissingInputsError';
+    this.workflowName = workflow.name;
   }
+}
+
+function topLevelInputsText(missing: readonly string[]): string {
+  const names = missing.map(n => `'${n}'`).join(', ');
+  const plural = missing.length === 1 ? '' : 's';
+  return (
+    `This workflow requires input${plural} ${names}, and none was supplied. Supply ` +
+    `${missing.length === 1 ? 'it' : 'them'} with \`--input ${missing[0]}=<value>\` on the ` +
+    'CLI (repeat the flag per input), or fill the run form in the web console. When ' +
+    'composing this workflow from another, pass the same values via `with:` on the ' +
+    '`include:`/`workflow:` node. In chat, an assistant with the `invoke_workflow` tool ' +
+    'supplies them when it starts the workflow. ' +
+    'No worktree was created and no AI cost was incurred.'
+  );
 }
 
 /**
  * Resolve a TOP-LEVEL invocation's declared inputs from the values its channel supplied
- * (#2554) — `--input name=value` on the CLI, the `inputs` map on the run route, or the
+ * (#2554) — `--input name=value` on the CLI, `runStart`'s `inputs` map, or the
  * console's run form.
  *
  * A supplied name may be one of the workflow's own `inputs:` or one of its pack's
@@ -105,53 +123,62 @@ export class WorkflowMissingInputsError extends Error {
  * BEFORE any worktree, clone, run row, or AI call, matching where the `workflow:` child
  * path resolves its own `with:` map.
  *
- * Returns ONLY the caller-supplied entries. The run itself layers them over its pack's
+ * Returns ONLY the caller-supplied entries, with `message` in the input that takes it. The
+ * run itself layers them over its pack's
  * settings and the declared defaults when it starts, and fixes the result on its row; a
  * `required` pack setting is checked there too, because the project's settings file may
  * supply it.
  *
+ * @param message - the message given for this start, blank when there is none.
  * @returns the supplied map, or undefined when nothing was supplied.
  * @throws WorkflowMissingInputsError when a `required` input has no supplied value.
- * @throws WorkflowInputContractError when a supplied key is not declared, or a pack
- *   setting's value does not fit its type.
+ * @throws WorkflowInputContractError when a supplied key is not declared, a pack
+ *   setting's value does not fit its type, or both the message and its input are given.
  */
-export function resolveTopLevelInputs<V extends JsonValue>(
+export function resolveTopLevelInputs(
   workflow: InputBearingWorkflow,
-  supplied: Readonly<Record<string, V>> | undefined
-): Record<string, V> | undefined {
-  const suppliedMap = { ...supplied };
+  supplied: Readonly<Record<string, JsonValue>> | undefined,
+  message: string
+): Record<string, JsonValue> | undefined {
   try {
-    resolveInvocationInputs(workflow, suppliedMap);
+    const resolved = resolveInvocationInputs(workflow, supplied ?? {}, {
+      text: message,
+      implied: false,
+    });
+    return Object.keys(resolved).length > 0 ? resolved : undefined;
   } catch (err) {
     // Re-shape only the missing-required case: its shared message ends in "Pass them
     // through 'with:'", which is the wrong remediation for a direct run.
     if (err instanceof WorkflowInputContractError && err.missingRequired.length > 0) {
-      throw new WorkflowMissingInputsError(workflow.name, err.missingRequired);
+      throw new WorkflowMissingInputsError(workflow, err.missingRequired);
     }
     throw err;
   }
-  return Object.keys(suppliedMap).length > 0 ? suppliedMap : undefined;
 }
 
 /**
- * The invocation contract every run-starting channel shares (`--input`, the run route,
+ * The invocation contract every run-starting channel shares (`--input`, `runStart`,
  * the console, a trigger binding): a supplied name is the workflow's own input, checked by
  * {@link resolveDeclaredInputs}, or one of its pack's settings, checked against the
- * setting's type. A name that is both is the workflow's input.
+ * setting's type. A name that is both is the workflow's input. The start's `message`,
+ * undefined for a start that has none, fills the input that takes it.
  *
- * @returns the supplied map, a pack setting's value as its checked text.
+ * @returns the supplied map with the message in it, a pack setting's value as its checked text.
  * @throws WorkflowInputContractError on an undeclared name (listing the pack settings
- *   too), a mistyped pack setting, or a missing required input.
+ *   too), a mistyped pack setting, a missing required input, or both the message and its input.
  */
 export function resolveInvocationInputs(
   workflow: InputBearingWorkflow,
-  supplied: Readonly<Record<string, JsonValue>>
+  supplied: Readonly<Record<string, JsonValue>>,
+  message: StartMessage | undefined
 ): Record<string, JsonValue> {
   const context = `Cannot run workflow '${workflow.name ?? 'unknown'}'`;
+  includeOnlyRefusal(workflow.inputs, context);
   const settings = workflow.pack?.settings ?? {};
   const resolved: Record<string, JsonValue> = {};
   const forWorkflow: Record<string, JsonValue> = {};
-  for (const [name, value] of Object.entries(supplied)) {
+  const filled = suppliedWithMessage(supplied, workflow.inputs, message, context);
+  for (const [name, value] of Object.entries(filled)) {
     const spec =
       Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name)
         ? settings[name]

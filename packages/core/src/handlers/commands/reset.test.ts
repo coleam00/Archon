@@ -157,6 +157,22 @@ describe('CommandHandler', () => {
         expect(mockUpdateConversation).not.toHaveBeenCalled();
       });
 
+      test('a reset that judged a run still owned answers with the refusal and keeps everything', async () => {
+        // The locked snapshot holds a run the probe never saw: the operation refuses.
+        mockCancelResumableRunsForConversation.mockImplementationOnce(async (_id, check) => {
+          check?.([makeWorkflowRun({ status: 'paused' })]);
+          return [];
+        });
+        const result = await handleCommand(baseConversation, '/reset', operator);
+        expect(result).toEqual({
+          success: false,
+          message:
+            "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset.",
+        });
+        expect(mockDeactivateSession).not.toHaveBeenCalled();
+        expect(mockUpdateConversation).not.toHaveBeenCalled();
+      });
+
       test('should deactivate active session', async () => {
         mockGetActiveSession.mockResolvedValue(
           makeSession({

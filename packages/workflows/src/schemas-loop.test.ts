@@ -134,8 +134,9 @@ describe('dagNodeSchema — LoopNode AI-field survival', () => {
     // The conformance check: every AI field the loader could warn about, parsed on
     // a loop node and compared against the list that describes it. A field claimed
     // as supported but dropped is a silent no-op; a field claimed as ignored but
-    // carried is a warning the author did not need.
-    for (const field of [...BASH_NODE_AI_FIELDS, 'output_format']) {
+    // carried is a warning the author did not need. `agents` is in neither list: a
+    // loop naming it does not parse at all.
+    for (const field of [...BASH_NODE_AI_FIELDS, 'output_format'].filter(f => f !== 'agents')) {
       const value = SAMPLE_AI_FIELD_VALUES[field];
       expect(value, `no sample value declared for '${field}'`).toBeDefined();
       const node = parseLoopWith(field, value);
@@ -145,6 +146,21 @@ describe('dagNodeSchema — LoopNode AI-field survival', () => {
       );
       if (shouldSurvive) expect(node[field]).toEqual(value);
     }
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('agents');
+  });
+
+  test('refuses agents: on a loop node, naming the field', () => {
+    // No provider starts the roles a loop declares, so the field is a load error rather
+    // than a warning: the loop would otherwise run without the role its author named.
+    const error = validationError(
+      dagNodeSchema.safeParse({
+        id: 'work',
+        loop: { prompt: 'go', until_bash: 'true', max_iterations: 1 },
+        agents: SAMPLE_AI_FIELD_VALUES.agents,
+      })
+    );
+    const issue = error.issues.find(i => i.path[0] === 'agents');
+    expect(issue?.message).toContain('is not supported on loop nodes');
   });
 });
 
@@ -498,9 +514,13 @@ describe('LOOP_GROUP_NODE_AI_FIELDS', () => {
       expect(LOOP_NODE_AI_FIELDS).not.toContain(field);
       expect(LOOP_GROUP_NODE_AI_FIELDS).toContain(field);
     }
-    expect(LOOP_GROUP_NODE_AI_FIELDS.filter(f => !loopSendQueryFields.includes(f))).toEqual([
-      ...LOOP_NODE_AI_FIELDS,
-    ]);
+    // `agents` is the one field a loop refuses at load instead of warning about, so it is
+    // absent from the loop's warn list while a group still warns.
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('agents');
+    expect(LOOP_GROUP_NODE_AI_FIELDS).toContain('agents');
+    expect(
+      LOOP_GROUP_NODE_AI_FIELDS.filter(f => !loopSendQueryFields.includes(f) && f !== 'agents')
+    ).toEqual([...LOOP_NODE_AI_FIELDS]);
   });
 });
 

@@ -1,0 +1,7 @@
+{
+  "plugins": [
+    "dynamous-community/archon-software-factory",
+    "coleam00/Archon/plugins/forge-github",
+    "Wirasm/grok-build-archon-plugin"
+  ]
+}

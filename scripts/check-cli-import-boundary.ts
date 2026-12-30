@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -28,7 +28,14 @@ function isDeclarationModule(input: string | undefined): boolean {
 }
 /** The operator table, which joins each declaration to its implementation. */
 const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
-const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
+const CLI_ENTRY_FILE = 'packages/cli/src/cli.ts';
+const CLI_ENTRY = join(repoRoot, CLI_ENTRY_FILE);
+/**
+ * The compiled binary's entry, and the script runner it loads for a `bun` script step. Each may
+ * load only itself and the flag that tells the two modes apart.
+ */
+const COMPILED_ENTRY_FILES = ['packages/cli/src/entry.ts', 'packages/cli/src/embedded-script.ts'];
+const EMBEDDED_SCRIPT_FLAG_FILE = 'packages/paths/src/embedded-script-flag.ts';
 const SERVER_ENTRY = join(repoRoot, 'packages/server/src/bin.ts');
 const HOST_PROVIDERS = /packages[/\\]core[/\\]src[/\\]providers[/\\]register-host-providers\.ts$/;
 
@@ -84,13 +91,31 @@ function buildImportGraph(entry: string, outdir: string): BuildMetafile {
   return JSON.parse(readFileSync(metafilePath, 'utf8')) as BuildMetafile;
 }
 
+/**
+ * What loading `entryFile` loads before any dynamic import. Each entry is built on its own:
+ * split chunks of a shared build can carry inputs the entry never imports.
+ */
+function startupInputs(entryFile: string, buildDir: string): string[] {
+  const metafile = buildImportGraph(
+    join(repoRoot, entryFile),
+    join(buildDir, entryFile.replaceAll('/', '_'))
+  );
+  const output = Object.entries(metafile.outputs).find(([, candidate]) =>
+    candidate.entryPoint?.replaceAll('\\', '/').endsWith(entryFile)
+  )?.[0];
+  assert.ok(output, `${entryFile} is missing from its build graph`);
+  return staticallyReachableInputs(metafile, output);
+}
+
 /** The GitHub source plugin and the files it imports, which normalize events and read actors. */
 const GITHUB_SOURCE_PLUGIN_FILES = new Set(
   [
     'source-plugin',
     'source-config',
+    'binding-reads',
     'normalize-event',
     'observed-events',
+    'event-wake',
     'actor',
     'api',
     'webhook-signature',
@@ -103,14 +128,19 @@ function forbiddenBundleInput(input: string): boolean {
   if (internal?.startsWith('packages/adapters/')) {
     // Declarations, platform policies and the GitHub source plugin's config schema that
     // `pack bindings` checks an event binding against, the item tracker, which a CLI
-    // process runs before it exits, and the forge reader `workflow wake` hands a source
-    // that observes waits, and the source plugins Archon carries (`archon:github`,
-    // `archon:standard-webhooks`), which `workflow wake` loads. None of them is server or
-    // chat code.
+    // process runs before it exits, the forge reader `workflow wake` hands a source that
+    // observes waits, the forge host, through which `item order` reads the URL it is given,
+    // the project forge access `doctor` reads where a project's repository is now through,
+    // the pull request reader `workflow wake` and `hold set` read an awaited pull request
+    // through, and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
+    // which `workflow wake` loads. None of them is server or chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
       !GITHUB_SOURCE_PLUGIN_FILES.has(internal) &&
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
+      internal !== 'packages/adapters/src/forge-host.ts' &&
+      internal !== 'packages/adapters/src/project-forge-access.ts' &&
+      internal !== 'packages/adapters/src/pull-request-reader.ts' &&
       !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')
@@ -217,13 +247,19 @@ const DEFINITION_FREE_ENTRIES = [
 ];
 
 /**
- * Invocations that select no operation: the help forms, an option error, and an unrelated
- * two-word command. Routing them reads declarations only, so none loads an implementation.
+ * Invocations that select no operation: the help of the index, of a group and of a command
+ * outside the operator table, an option error, a usage error on an operator command, and an
+ * unrelated two-word command. Routing them reads declarations only, so none loads an
+ * implementation. The help of one operator command is the one help form that does: it prints
+ * what the table says of the operation.
  */
 const NO_OPERATION_INVOCATIONS = [
   ['--help'],
   ['help', 'workflow'],
   ['workflow', '--help'],
+  ['isolation', '--help'],
+  ['workflow', 'get', '--help'],
+  ['workflow', 'abandon', '--days', '3'],
   ['version', '--json=oops'],
   ['trigger', 'list'],
 ];
@@ -268,23 +304,30 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
   try {
     const probe = join(scratch, 'probe.ts');
     writeFileSync(probe, MODULE_LOAD_PROBE);
-    for (const argv of NO_OPERATION_INVOCATIONS) {
-      const out = join(scratch, 'loaded.json');
-      spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
+    for (const [index, argv] of NO_OPERATION_INVOCATIONS.entries()) {
+      // A trace path of its own, absent before the spawn: no invocation can read another's trace.
+      const out = join(scratch, `loaded-${index}.json`);
+      const result = spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
         cwd: scratch,
         // A scratch home, and no inherited Archon or GitHub configuration.
         env: { PATH: process.env.PATH, HOME: scratch, ARCHON_HOME: scratch, PROBE_OUT: out },
         encoding: 'utf8',
         timeout: 60000,
       });
+      const command = `archon ${argv.join(' ')}`;
+      // The exit status is not asserted: `version --json=oops` exits 1 by design, and
+      // `process.exit` still runs the probe's exit handler, so that trace is the whole run. A
+      // spawn error, a timeout or other signal, or a child that wrote no trace leaves none.
+      if (result.error || result.signal || !existsSync(out)) {
+        throw new Error(
+          `${command} was not observed (status ${result.status}, signal ${result.signal}):\n${result.stderr}`,
+          { cause: result.error }
+        );
+      }
       const loaded = (JSON.parse(readFileSync(out, 'utf8')) as string[])
         .map(repositoryInput)
         .filter((input): input is string => input !== undefined && implementations.has(input));
-      assert.deepEqual(
-        loaded,
-        [],
-        `archon ${argv.join(' ')} loads an operator operation's implementation`
-      );
+      assert.deepEqual(loaded, [], `${command} loads an operator operation's implementation`);
     }
   } finally {
     await removeTempTree(scratch);
@@ -293,18 +336,18 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
 
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
-  const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
-  // Isolate the handoff graph: shared CLI chunks can contain unrelated inputs.
-  const handoffMetafile = buildImportGraph(
-    join(repoRoot, 'packages/core/src/config/run-config-handoff.ts'),
-    join(buildDir, 'handoff')
-  );
-  const entry = Object.entries(metafile.outputs).find(([, output]) =>
-    output.entryPoint?.replaceAll('\\', '/').endsWith('packages/cli/src/cli.ts')
-  )?.[0];
-  assert.ok(entry, 'CLI entrypoint is missing from the build graph');
-
-  const forbidden = staticallyReachableInputs(metafile, entry)
+  // `cli.ts` strips the project's `.env` keys as its first import, which comes first only while
+  // the compiled entry loads nothing before it. An npm package has no repository path, so its
+  // input is kept as it is: it fails the check too.
+  for (const entryFile of COMPILED_ENTRY_FILES) {
+    assert.deepEqual(
+      startupInputs(entryFile, buildDir).map(input => repositoryInput(input) ?? input),
+      [entryFile, EMBEDDED_SCRIPT_FLAG_FILE],
+      `${entryFile} loads more than the script flag: in a compiled Archon that code runs before ` +
+        "the project's .env keys are stripped, or inside a bun script step"
+    );
+  }
+  const forbidden = startupInputs(CLI_ENTRY_FILE, buildDir)
     .map(repositoryInput)
     .filter(
       (input): input is string =>
@@ -332,35 +375,6 @@ try {
   await assertNoOperationLoads(
     buildImportGraph(join(repoRoot, OPERATOR_TABLE), join(buildDir, 'table'))
   );
-  const internalInputs = Object.keys(handoffMetafile.inputs)
-    .map(repositoryInput)
-    .filter((input): input is string => input !== undefined)
-    .sort();
-  assert.deepEqual(internalInputs, [
-    'packages/core/src/config/run-config-handoff.ts',
-    'packages/core/src/utils/token-crypto.ts',
-    'packages/paths/src/archon-paths.ts',
-    'packages/paths/src/bundled-build.ts',
-    'packages/paths/src/canonical-path.ts',
-    'packages/paths/src/credential-redaction.ts',
-    'packages/paths/src/git-remote.ts',
-    'packages/paths/src/home-input-keys.ts',
-    'packages/paths/src/home-paths.ts',
-    'packages/paths/src/log-error-serializer.ts',
-    'packages/paths/src/logger.ts',
-    'packages/paths/src/markdown-discovery.ts',
-    'packages/paths/src/missing-path.ts',
-    'packages/paths/src/project-paths.ts',
-    'packages/paths/src/record.ts',
-    'packages/paths/src/regexp.ts',
-    'packages/paths/src/run-paths.ts',
-    'packages/paths/src/source-root.ts',
-    'packages/paths/src/source-tree-paths.ts',
-    'packages/provider-contract/src/effort.ts',
-    'packages/workflows/src/schemas/effort.ts',
-    'packages/workflows/src/schemas/model-binding.ts',
-    'packages/workflows/src/schemas/run-config.ts',
-  ]);
   const policyMetafile = buildImportGraph(
     join(repoRoot, 'packages/adapters/src/platform-policies.ts'),
     join(buildDir, 'platform-policies')
@@ -380,19 +394,10 @@ try {
     'Platform policy bootstrap imports an implementation outside its declaration boundary'
   );
   // A workflow command that reads no definition (get, runs, status, answer, approve, …)
-  // must not pay for discovering and compiling every workflow. Each entry is built on its
-  // own: split chunks of a shared build can carry inputs the entry never imports. The
-  // hosts are here because every gated workflow command builds one before it runs.
+  // must not pay for discovering and compiling every workflow. The hosts are here because
+  // every gated workflow command builds one before it runs.
   for (const entryFile of DEFINITION_FREE_ENTRIES) {
-    const entryMetafile = buildImportGraph(
-      join(repoRoot, entryFile),
-      join(buildDir, entryFile.replaceAll('/', '_'))
-    );
-    const entryOutput = Object.entries(entryMetafile.outputs).find(([, output]) =>
-      output.entryPoint?.replaceAll('\\', '/').endsWith(entryFile)
-    )?.[0];
-    assert.ok(entryOutput, `${entryFile} is missing from its build graph`);
-    const loaded = staticallyReachableInputs(entryMetafile, entryOutput)
+    const loaded = startupInputs(entryFile, buildDir)
       .map(repositoryInput)
       .filter((input): input is string => input !== undefined && DEFINITION_MACHINERY.has(input));
     assert.deepEqual(
@@ -401,7 +406,7 @@ try {
       `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
     );
   }
-  console.log('CLI startup, detached handoff and definition-free command import boundaries pass.');
+  console.log('Compiled entry, CLI startup and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);

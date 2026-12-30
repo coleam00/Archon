@@ -3,7 +3,6 @@ import Ajv from 'ajv';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { validateStructuredOutput } from '../structured-output';
-import { resolvedBodyNodes } from '../graph-plan';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
   isHaltNode,
@@ -325,11 +324,11 @@ function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
  * Throwing here is what the surrounding catch turns into a failed node, so the fixture
  * reports the schema errors rather than a downstream symptom.
  *
- * Called from `stubFor`, the single point an authored stub enters a simulation, so a
- * new consumer cannot forget it. It sat at the two hydration sites first and one of
- * them was missed — the loop one, which is the one that matters most: `loop:` is how
- * a workflow declares an iterated verdict, so its schema is usually the contract a
- * composition is built on.
+ * `stubFor` runs this check for every authored stub except those of time and event waits,
+ * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone. The check sat at the two
+ * hydration sites first and one of them was missed — the loop one, which is the one that
+ * matters most: `loop:` is how a workflow declares an iterated verdict, so its schema is
+ * usually the contract a composition is built on.
  */
 export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStubValue): void {
   if (node.output_format === undefined) return;
@@ -388,7 +387,7 @@ export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStub
           existing.consumers.push(node);
         }
       }
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(workflow.nodes);

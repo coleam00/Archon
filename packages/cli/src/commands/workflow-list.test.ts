@@ -5,9 +5,9 @@ import {
   mockDiscoverWorkflowsWithConfig,
   spyOnJsonStdout,
 } from '../test-support/workflow-command-harness';
-import { providerRegistry } from '@archon/providers';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { RunFixturesOptions } from '@archon/workflows/fixture-runner';
+import * as stdout from '../utils/stdout';
 import { workflowListCommand, workflowTestCommand } from './workflow-list';
 
 describe('workflowListCommand', () => {
@@ -93,6 +93,33 @@ describe('workflowListCommand', () => {
       descriptionTruncated: false,
       provider: 'claude',
     });
+  });
+
+  it('shows which workflows take a message, whether they need it, and what to write', async () => {
+    const workflows = [
+      makeTestWorkflowWithSource({
+        name: 'fix',
+        inputs: { task: { required: true, from: 'message', description: 'The bug to fix' } },
+      }),
+      makeTestWorkflowWithSource({ name: 'tidy', inputs: { what: { from: 'message' } } }),
+      makeTestWorkflowWithSource({ name: 'plain', inputs: { note: { required: true } } }),
+    ];
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows, errors: [] });
+    await workflowListCommand('/test/path');
+    const lines = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    expect(lines.filter((line: string) => line.includes('Message'))).toEqual([
+      '    Message (required): The bug to fix',
+      '    Message (optional)',
+    ]);
+
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows, errors: [] });
+    await workflowListCommand('/test/path', { json: true });
+    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as { workflows: { message?: object }[] };
+    expect(parsed.workflows.map(workflow => workflow.message)).toEqual([
+      { input: 'task', required: true, description: 'The bug to fix' },
+      { input: 'what', required: false },
+      undefined,
+    ]);
   });
 
   it('marks and bounds long descriptions in JSON discovery output', async () => {
@@ -360,11 +387,7 @@ describe('workflowListCommand', () => {
 
     // After the globalSearchPath refactor, discovery reads ~/.archon/workflows/
     // on every call with no option — every caller inherits home-scope for free.
-    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith(
-      '/test/path',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith('/test/path', expect.any(Function));
   });
 
   it('should throw error when discoverWorkflows fails', async () => {
@@ -463,6 +486,7 @@ describe('workflowTestCommand', () => {
       ],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined, { json: true });
@@ -478,6 +502,31 @@ describe('workflowTestCommand', () => {
     expect(payload.results[0]).toMatchObject({ fixture: 'sdlc/plan/fixtures/ready.stubs.yaml' });
   });
 
+  it('names ignored fixture files on stderr under --json, leaving the document and exit code alone', async () => {
+    const fixtureRunner = await import('@archon/workflows/fixture-runner');
+    (fixtureRunner.runFixtures as ReturnType<typeof mock>).mockResolvedValue({
+      results: [],
+      passed: 0,
+      failed: 0,
+      ignored: ['plan/fixtures/draft.yaml'],
+    });
+    const stderr = spyOn(stdout, 'writeStderr').mockResolvedValue(undefined);
+    try {
+      expect(await workflowTestCommand('/test/path', undefined, { json: true })).toBe(0);
+      expect(stderr.mock.calls.map(([text]) => String(text)).join('')).toContain(
+        '  plan/fixtures/draft.yaml\n'
+      );
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        results: [],
+        passed: 0,
+        failed: 0,
+        errors: [],
+      });
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
   it('discovers workflows at the repository root while resolving targets from the invoking directory', async () => {
     const gitModule = await import('@archon/git');
     (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/repository');
@@ -486,6 +535,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     await workflowTestCommand('/test/repository/tools', '../.archon/workflows/local-pack');
@@ -493,8 +543,7 @@ describe('workflowTestCommand', () => {
     expect(gitModule.findRepoRoot).toHaveBeenCalledWith('/test/repository/tools');
     expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
       '/test/repository',
-      expect.any(Function),
-      providerRegistry
+      expect.any(Function)
     );
     expect(fixtureRunner.runFixtures).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: '/test/repository', targetCwd: '/test/repository/tools' })
@@ -519,6 +568,7 @@ describe('workflowTestCommand', () => {
       ],
       passed: 0,
       failed: 1,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', 'plan');
@@ -531,6 +581,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', 'no-fixtures');
@@ -543,6 +594,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined);
@@ -567,6 +619,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined);
@@ -599,6 +652,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 1,
       failed: 0,
+      ignored: [],
     });
 
     const exit = await workflowTestCommand('/test/path', undefined, { json: true });
@@ -673,6 +727,7 @@ describe('workflowTestCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,
@@ -691,6 +746,7 @@ describe('workflowTestCommand', () => {
         results: [],
         passed: 0,
         failed: 0,
+        ignored: [],
       });
       expect(await workflowTestCommand('/test/path', undefined, { json: true })).toBe(0);
       expect(env).not.toHaveBeenCalled();
@@ -712,6 +768,7 @@ describe('workflowTestCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,
@@ -775,6 +832,7 @@ describe('workflowTestCommand', () => {
       results: [],
       passed: 0,
       failed: 0,
+      ignored: [],
     });
 
     await workflowTestCommand('/test/path', undefined);

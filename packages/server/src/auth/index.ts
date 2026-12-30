@@ -2,7 +2,8 @@
  * Opt-in web authentication (Better Auth) barrel.
  *
  * See ./config for the opt-in gate + pure helpers and ./instance for the lazy
- * Better Auth singleton (`getAuth`).
+ * Better Auth singleton (`getAuth`), and ./mcp-oauth for whether `/mcp` offers OAuth
+ * sign-in (`getMcpOAuth`).
  */
 export {
   isWebAuthEnabled,
@@ -15,4 +16,13 @@ export {
   isArchonOwnedAuthPath,
   MIN_BETTER_AUTH_SECRET_LENGTH,
 } from './config';
-export { getAuth, closeAuth, resetAuthForTest, type AuthInstance } from './instance';
+export {
+  getAuth,
+  getMcpOAuth,
+  verifyMcpAccessToken,
+  webPersonOf,
+  closeAuth,
+  resetAuthForTest,
+  type AuthInstance,
+} from './instance';
+export type { McpOAuth } from './mcp-oauth';

@@ -1,14 +1,15 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
-import { deleteWebPushSubscription } from '@archon/core/db/web-push-subscriptions';
 import {
   webPushSubscriptionSchema,
   webPushDeleteSchema,
   webPushKeySchema,
   webPushSuccessSchema,
 } from '@archon/core/schemas/web-push';
+import { routeWriters } from '../services/route-writers';
 import { WebPushDestination } from '../services/web-push';
 import { requireWebUser } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, openApiRouteRegistrar } from './api-route-kit';
+import { whoMayUse } from './route-access';
 
 const getWebPushKeyRoute = createRoute({
   method: 'get',
@@ -25,6 +26,7 @@ const getWebPushKeyRoute = createRoute({
 const addWebPushRoute = createRoute({
   method: 'post',
   path: '/api/web-push/subscriptions',
+  ...whoMayUse('self'),
   tags: ['Alerts'],
   summary: 'Opt this browser into push',
   request: {
@@ -43,6 +45,7 @@ const addWebPushRoute = createRoute({
 const deleteWebPushRoute = createRoute({
   method: 'delete',
   path: '/api/web-push/subscriptions',
+  ...whoMayUse('self'),
   tags: ['Alerts'],
   summary: 'Opt this browser out of push',
   request: {
@@ -68,7 +71,11 @@ export function registerWebPushRoutes(
     const web = await requireWebUser(c);
     if ('error' in web) return web.error;
     try {
-      await webPush.subscribe(web.userId, getValidatedBody(c, webPushSubscriptionSchema));
+      await routeWriters.subscribeWebPush(
+        webPush,
+        web.userId,
+        getValidatedBody(c, webPushSubscriptionSchema)
+      );
       return c.json({ success: true as const });
     } catch (err) {
       getLog().error(
@@ -87,7 +94,7 @@ export function registerWebPushRoutes(
     const web = await requireWebUser(c);
     if ('error' in web) return web.error;
     try {
-      await deleteWebPushSubscription(
+      await routeWriters.deleteWebPushSubscription(
         getValidatedBody(c, webPushDeleteSchema).endpoint,
         web.userId
       );

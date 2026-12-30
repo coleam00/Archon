@@ -12,7 +12,7 @@ import {
 } from './item-tracker-render';
 
 const at = '2026-12-03T00:00:00.000Z';
-const act = { at, via: 'cli' as const, by: null, fromRun: null };
+const act = { at, via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const withoutSeparators = (text: string): string => text.replaceAll('\u200b', '');
 
 const ask: StoredItemAsk = {
@@ -92,6 +92,14 @@ test('the rendered free text reads as written after removing the separator', () 
   expect(withoutSeparators(renderItemStatus([statusRun], 0, undefined, false))).toContain(
     'plan @reviewer'
   );
+});
+
+test('an ask whose workflow closed `other` offers no answer in own words, and still a withdrawal', () => {
+  expect(renderAsk(ask).body).toContain('--choose other');
+  const { body } = renderAsk({ ...ask, ask: { ...ask.ask, other: false } });
+  expect(body).not.toContain('--choose other');
+  expect(body).toContain('archon workflow answer --ref ask:ask-1 --choose <option>');
+  expect(body).toContain('archon workflow withdraw --ref ask:ask-1');
 });
 
 test.each([

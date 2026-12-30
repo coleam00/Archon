@@ -118,7 +118,7 @@ test('a stall posts the node and its open tools without controls', async () => {
   });
   expect(slack.posts[0]).toMatchObject({ channel: 'C9', thread_ts: 'thread' });
   const shown = JSON.stringify(blocksOf(0));
-  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn run-1'])
+  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn --run run-1'])
     expect(shown).toContain(fact);
   expect(buttons()).toEqual([]);
 });
@@ -330,14 +330,12 @@ test('a select wait shows its recommendation and what each option does', async (
 });
 
 test('options beyond Slack limits render the notice without controls', async () => {
-  await notify(
-    wait(
-      'multi_select',
-      Array.from({ length: 101 }, (_, index) => ({ id: `o${String(index)}` }))
-    )
-  );
+  const options = Array.from({ length: 101 }, (_, index) => ({ id: `o${String(index)}` }));
+  const answer = cliAnswer(options, ' [--choose <id>]…');
+  await notify({ ...wait('multi_select', options), cliAnswer: answer });
   expect(buttons()).toEqual([]);
   expect(JSON.stringify(blocksOf(0))).toContain('answer in Archon');
+  expect(expectCliAnswer(answer)).toBe(101);
 });
 
 /** Every mrkdwn text the last post shows, block by block. */
@@ -352,36 +350,76 @@ function shownTexts(): string[] {
   });
 }
 
-test.each([2, 40])(
-  "a notice shows each of the host's %s answer lines whole, in its blocks",
-  async count => {
-    const options = Array.from({ length: count }, (_, i) => ({ id: `choice-${String(i)}` }));
-    const answerLines = options.map(
-      ({ id }) =>
-        `${id}: \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--text <text>]\``
+type CliAnswer = NonNullable<WaitNotice['cliAnswer']>;
+
+/** A CLI answer in the shape the host's owner (`pauseAnswer`) spells it. */
+function cliAnswer(options: WaitNotice['options'], more = ''): CliAnswer {
+  return {
+    command: `archon workflow answer --ref ${paused.ref}`,
+    see: `archon workflow attention ${paused.runId}`,
+    choices: options.map(({ id, label, does }) => ({
+      label: label === undefined ? id : `${label} (${id})`,
+      ...(does === undefined ? {} : { does }),
+      command: `archon workflow answer --ref ${paused.ref} --choose ${id}${more} [--text <text>]`,
+    })),
+  };
+}
+
+/**
+ * The last post is within Slack's limits, shows the answer command and where every choice is
+ * listed, and counts exactly the choices whose command it does not show whole on its own
+ * line; its fallback text names the ref. Returns how many choice commands it shows.
+ */
+function expectCliAnswer(answer: CliAnswer): number {
+  expect(blocksOf(-1).length).toBeLessThanOrEqual(50);
+  const shown = shownTexts();
+  for (const text of shown) expect(text.length).toBeLessThanOrEqual(3000);
+  const all = shown.join('\n');
+  expect(all).toContain(`\`${answer.command}\``);
+  expect(all).toContain(`\`${answer.see}\``);
+  const lines = all.split('\n');
+  const commands = answer.choices.filter(({ command }) => lines.includes(`  \`${command}\``));
+  const hidden = answer.choices.length - commands.length;
+  if (hidden === 0) expect(all).not.toContain('not shown here');
+  else
+    expect(all).toContain(
+      `${String(hidden)} more ${hidden === 1 ? 'choice' : 'choices'} not shown here: \`${answer.see}\``
     );
-    await notify({ ...wait('select', options), message: 'Pick one', answerLines });
-    const shown = shownTexts();
-    for (const line of answerLines)
-      expect(shown.some(text => text.split('\n').includes(line))).toBe(true);
-    // The controls, each option and Cancel, still fit beside the lines.
-    expect(buttons()).toHaveLength(count + 1);
+  expect(slack.posts.at(-1)).toMatchObject({ text: expect.stringContaining(paused.ref) });
+  return commands.length;
+}
+
+test.each([2, 40])('a notice shows each of %s short choices with its command', async count => {
+  const options = Array.from({ length: count }, (_, i) => ({ id: `choice-${String(i)}` }));
+  const answer = cliAnswer(options);
+  await notify({ ...wait('select', options), message: 'Pick one', cliAnswer: answer });
+  expect(expectCliAnswer(answer)).toBe(count);
+  // The controls, each option and Cancel, still fit beside the CLI answer.
+  expect(buttons()).toHaveLength(count + 1);
+});
+
+test('a long first label is cut, never its command or the next choice', async () => {
+  const options = [{ id: 'long', label: 'x'.repeat(3100) }, { id: 'short' }];
+  const answer = cliAnswer(options);
+  await notify({ ...wait('select', options), cliAnswer: answer });
+  expect(expectCliAnswer(answer)).toBe(2);
+});
+
+test.each([
+  // One block per choice, beside the intro, the controls and the CLI head and summary.
+  ['select', 40, '', 40],
+  ['multi_select', 40, ' [--choose <id>]…', 40],
+  ['select', 60, '', 44],
+  ['multi_select', 60, ' [--choose <id>]…', 46],
+] as const)(
+  'a %s of %s long descriptions fits Slack, its descriptions cut and the rest summarised',
+  async (form, count, more, shown) => {
+    const options = Array.from({ length: count }, (_, i) => ({
+      id: `check-${String(i)}`,
+      does: 'x'.repeat(2950),
+    }));
+    const answer = cliAnswer(options, more);
+    await notify({ ...wait(form, options), cliAnswer: answer });
+    expect(expectCliAnswer(answer)).toBe(shown);
   }
 );
-
-test('a long description is cut, never the command line after it', async () => {
-  const options = Array.from({ length: 40 }, (_, i) => ({
-    id: `check-${String(i)}`,
-    does: i === 0 ? 'x'.repeat(4000) : 'Runs this check.',
-  }));
-  // The host's shape: a choice's description on its own line, its command indented under it.
-  const commands = options.map(
-    ({ id }) =>
-      `  \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--choose <id>]… [--text <text>]\``
-  );
-  const answerLines = options.flatMap(({ id, does }, i) => [`${id}: ${does}`, commands[i] ?? '']);
-  await notify({ ...wait('multi_select', options), answerLines });
-  const shown = shownTexts();
-  for (const command of commands)
-    expect(shown.some(text => text.split('\n').includes(command))).toBe(true);
-});

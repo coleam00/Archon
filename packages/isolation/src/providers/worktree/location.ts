@@ -1,7 +1,7 @@
 import { isAbsolute, join, normalize as normalizePath, resolve } from 'path';
 
 import { getWorktreeBase } from '@archon/git';
-import type { RepoPath, WorktreeBaseOverride } from '@archon/git';
+import type { RepoPath, WorktreeBaseOverride, WorktreeProject } from '@archon/git';
 import { isPathInside } from '@archon/paths';
 import type { IsolationRequest, WorktreeCreateConfig } from '../../types';
 
@@ -71,13 +71,13 @@ export function resolveRepoLocalOverride(
  */
 export function worktreeBaseFor(
   repoPath: RepoPath,
-  codebaseName: string | undefined,
+  project: WorktreeProject,
   config?: WorktreeCreateConfig | null
 ): string {
   const override: WorktreeBaseOverride = {
     repoLocal: resolveRepoLocalOverride(config?.path, repoPath),
   };
-  return getWorktreeBase(repoPath, codebaseName, override).base;
+  return getWorktreeBase(repoPath, project, override).base;
 }
 
 /** The checkout path for a request's branch: `<worktree base>/<branch>`. */
@@ -86,5 +86,5 @@ export function worktreePathFor(
   branchName: string,
   config?: WorktreeCreateConfig | null
 ): string {
-  return join(worktreeBaseFor(request.canonicalRepoPath, request.codebaseName, config), branchName);
+  return join(worktreeBaseFor(request.canonicalRepoPath, request.project, config), branchName);
 }
