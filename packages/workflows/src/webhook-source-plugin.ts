@@ -9,7 +9,10 @@ import type {
   WorkItemOpened,
 } from '@archon/forge';
 import { type ItemWaitAbout, type ItemWaitSubject, itemWaitAboutSchema } from './schemas/item-wait';
-import { sourceReceiptAcceptanceSchema } from './schemas/resource-start';
+import {
+  type SourceReceiptAcceptance,
+  sourceReceiptAcceptanceSchema,
+} from './schemas/resource-start';
 
 export interface WebhookSourceRequest {
   body: string;
@@ -26,16 +29,32 @@ export interface WebhookSourceRequest {
  *
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
- * walk has to repeat the rule.
+ * walk has to repeat the rule. For the same reason it is where a rejection that names no
+ * `fault` gets `unnamed`: only a plugin's rejection is an event that did not fit its rule, and
+ * the engine's own (a wake it could not resolve) never pass here.
  */
-export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine(
-  acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
-  {
-    message:
-      "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
-    path: ['bindings'],
-  }
-);
+export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
+  .refine(
+    acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
+    {
+      message:
+        "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
+      path: ['bindings'],
+    }
+  )
+  .transform(
+    (acceptance): SourceReceiptAcceptance =>
+      acceptance.evaluatedBindings === undefined
+        ? acceptance
+        : {
+            ...acceptance,
+            evaluatedBindings: acceptance.evaluatedBindings.map(evaluated =>
+              evaluated.status === 'rejected'
+                ? { ...evaluated, fault: evaluated.fault ?? { kind: 'unnamed' } }
+                : evaluated
+            ),
+          }
+  );
 
 const changedRepoSchema = z.object({ host: z.string().min(1), path: z.string().min(1) }).strict();
 

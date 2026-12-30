@@ -64,6 +64,11 @@ export const triggerDeclarations = declareOperations({
           description:
             'The binding whose start to withdraw; required when a receipt has several that can be',
         },
+        sameFault: {
+          kind: 'boolean',
+          description:
+            'Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry',
+        },
       },
     },
     http: {

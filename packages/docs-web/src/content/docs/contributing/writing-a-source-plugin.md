@@ -29,7 +29,9 @@ The types and schemas are in [`webhook-source-plugin.ts`](https://github.com/col
 
 ## What you return
 
-- `receive(request)` checks the signature and returns the receipt with the bindings it starts.
+- `receive(request)` checks the signature and returns the receipt with the bindings it starts. A binding that matched the event but cannot map it goes in `evaluatedBindings`, with `status: 'rejected'`, a `reason` and:
+  - `fault`: the part of the binding that did not fit. [Attention groups messages by it](/guides/event-sources/#when-a-message-does-not-fit-its-binding). It is `{ kind: 'input', input, field, problem }`, `{ kind: 'item', field, problem }` or `{ kind: 'wake', field, problem }`, where `problem` is `missing` or `unusable`, or `{ kind: 'checkout' }` when the event names no pull request to check out. Without it, attention says that the source did not name the field.
+  - `intent`: the start as the binding configures it, without values from the event. Attention takes the workflow and the project from it.
 - `observe(input)`, if the system can be polled, reads through the forge reader it is given.
 - `bindings` describes every binding you were given. Archon learns what a binding starts only from here:
   - A binding you cannot run: `{ bindingId, refused: [{ path, message }] }`, where `path` names the field.
@@ -40,5 +42,6 @@ The types and schemas are in [`webhook-source-plugin.ts`](https://github.com/col
 - Throw from the factory only when the whole source cannot run, such as a missing secret. Refuse one bad binding in `bindings`, so the others still work.
 - Name every binding in `bindings`. One you leave out is shown as not described by `archon event list`.
 - Give each delivery an id that stays the same when it is sent again. Archon uses it to start work once.
+- Put only the binding's own words in a `fault`, never a value from the event. Attention prints it.
 - A plugin cannot choose the models or run config of a start.
 - Restart `archon serve` and the wake job after you change the code.

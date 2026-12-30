@@ -18,6 +18,7 @@ import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
 import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
@@ -539,10 +540,9 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
-            /**
-             * The start a rejected binding would have made, without the inputs that did not
-             * map: kept so its refusal names its workflow and is placed in its project.
-             */
+            /** The part of the rule a rejected event did not fit, as its source names it. */
+            fault: mappingFaultSchema.optional(),
+            /** The start it would have made, without its event inputs, to name and place it. */
             intent: resourceStartBindingIntentSchema.optional(),
           })
           .strict()

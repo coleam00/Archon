@@ -3466,6 +3466,7 @@ export interface paths {
         };
         /**
          * @description - `binding_required`: The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.
+         *     - `no_message_fault`: sameFault was given, but the receipt holds no message on no item that its binding refused for a named fault, so nothing was withdrawn. Withdraw its start without sameFault.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -13278,6 +13279,37 @@ export interface components {
             /** @enum {string} */
             kind: 'wake';
           };
+      fault?:
+        | {
+            /** @enum {string} */
+            kind: 'input';
+            input: string;
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'item';
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+            field: string;
+            /** @enum {string} */
+            problem: 'missing' | 'unusable';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'checkout';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unnamed';
+          };
       problem?: string;
       inputs?: string[];
       reasonText: string;
@@ -13335,7 +13367,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it, and `triggerWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13362,6 +13394,14 @@ export interface components {
       /** Format: date-time */
       pausedAt: string | null;
       start: components['schemas']['AttentionQueueRefusedStart'];
+      messages?: {
+        source: string;
+        count: number;
+        /** Format: date-time */
+        firstReceivedAt: string;
+        /** Format: date-time */
+        lastReceivedAt: string;
+      };
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
@@ -14105,6 +14145,37 @@ export interface components {
                       /** @enum {string} */
                       kind: 'wake';
                     };
+                fault?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'input';
+                      input: string;
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'item';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'checkout';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unnamed';
+                    };
                 problem?: string;
                 inputs?: string[];
               } | null;
@@ -14307,6 +14378,37 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
             inputs?: string[];
@@ -14905,6 +15007,37 @@ export interface components {
                       /** @enum {string} */
                       kind: 'wake';
                     };
+                fault?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'input';
+                      input: string;
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'item';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
+                      field: string;
+                      /** @enum {string} */
+                      problem: 'missing' | 'unusable';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'checkout';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unnamed';
+                    };
                 problem?: string;
                 inputs?: string[];
               } | null;
@@ -15037,6 +15170,37 @@ export interface components {
                         | {
                             /** @enum {string} */
                             kind: 'wake';
+                          };
+                      fault?:
+                        | {
+                            /** @enum {string} */
+                            kind: 'input';
+                            input: string;
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'item';
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'wake';
+                            field: string;
+                            /** @enum {string} */
+                            problem: 'missing' | 'unusable';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'checkout';
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'unnamed';
                           };
                       problem?: string;
                       inputs?: string[];
@@ -15196,6 +15360,37 @@ export interface components {
                   /** @enum {string} */
                   kind: 'wake';
                 };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
             problem?: string;
             inputs?: string[];
           };
@@ -15306,6 +15501,7 @@ export interface components {
           source: 'not_captured';
           /** @enum {string} */
           from: 'unprepared' | 'refused';
+          messages?: number;
         };
     TriggerWithdrawRefusalError: {
       error: string;
@@ -15330,6 +15526,11 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'preparing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_message_fault';
           message: string;
         }
       | {
@@ -15359,6 +15560,11 @@ export interface components {
       request: string;
       /** @description The binding whose start to withdraw; needed only when a receipt has several that can be */
       binding?: string;
+      /**
+       * @description Withdraw every message its event binding refused for the same fault, up to this one, as attention lists them in one entry
+       * @enum {boolean}
+       */
+      sameFault?: true;
     };
     TriggerRecoverPreparationResult: {
       receiptId: string;
@@ -16766,6 +16972,37 @@ export interface components {
                     /** @enum {string} */
                     kind: 'wake';
                   };
+              fault?:
+                | {
+                    /** @enum {string} */
+                    kind: 'input';
+                    input: string;
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'item';
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'wake';
+                    field: string;
+                    /** @enum {string} */
+                    problem: 'missing' | 'unusable';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'checkout';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unnamed';
+                  };
               problem?: string;
               inputs?: string[];
             } | null;
@@ -16977,6 +17214,37 @@ export interface components {
                   /** @enum {string} */
                   kind: 'wake';
                 };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
             problem?: string;
             inputs?: string[];
           };
@@ -17083,6 +17351,37 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
             inputs?: string[];
@@ -17242,6 +17541,37 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
             inputs?: string[];
@@ -18160,6 +18490,37 @@ export interface components {
                   /** @enum {string} */
                   kind: 'wake';
                 };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
             problem?: string;
             inputs?: string[];
           } | null;
@@ -18333,6 +18694,37 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
             inputs?: string[];
@@ -19571,6 +19963,37 @@ export interface components {
               /** @enum {string} */
               kind: 'wake';
             };
+        fault?:
+          | {
+              /** @enum {string} */
+              kind: 'input';
+              input: string;
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'item';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'checkout';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unnamed';
+            };
         problem?: string;
         inputs?: string[];
         reasonText: string;
@@ -20774,6 +21197,37 @@ export interface components {
               /** @enum {string} */
               kind: 'wake';
             };
+        fault?:
+          | {
+              /** @enum {string} */
+              kind: 'input';
+              input: string;
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'item';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+              field: string;
+              /** @enum {string} */
+              problem: 'missing' | 'unusable';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'checkout';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unnamed';
+            };
         problem?: string;
         inputs?: string[];
         reasonText: string;
@@ -21239,6 +21693,37 @@ export interface components {
                   /** @enum {string} */
                   kind: 'wake';
                 };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
+                };
             problem?: string;
             inputs?: string[];
             reasonText: string;
@@ -21612,6 +22097,37 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'wake';
+                };
+            fault?:
+              | {
+                  /** @enum {string} */
+                  kind: 'input';
+                  input: string;
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'item';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                  field: string;
+                  /** @enum {string} */
+                  problem: 'missing' | 'unusable';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'checkout';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unnamed';
                 };
             problem?: string;
             inputs?: string[];

@@ -21,14 +21,18 @@ import { redeliverMappingRefusals } from './retry-start';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, deliveryReceiptId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
+  ObservationMetNoWaitError,
   type ObservedItemWait,
   type PinnedReadOf,
   type SourceForgeReader,
   type SourceObservation,
+  sourceObservationSchema,
   type UnservedBinding,
   type WebhookSourceRequest,
+  webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
 import type { SourceBell, SourceBellStore } from './doorbell';
 import { createEventReads } from './event-reads';
@@ -42,11 +46,6 @@ import {
   type OpenWait,
   readOpenWaits,
 } from './open-waits';
-import {
-  ObservationMetNoWaitError,
-  sourceObservationSchema,
-  webhookSourceResultSchema,
-} from '@archon/workflows/webhook-source-plugin';
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
@@ -140,8 +139,9 @@ export function createWebhookSourceHost(
     try {
       return { outcome: 'accepted', ...(await dependencies.acceptReceipt(acceptance)) };
     } catch (error) {
-      // Not a persistence failure: nothing was recorded, and the observing pass reads it again.
-      if (error instanceof ObservationMetNoWaitError) throw error;
+      // No persistence failure: nothing was recorded, and the caller decides what that means.
+      if (error instanceof ObservationMetNoWaitError || error instanceof RefusedStartWithdrawnError)
+        throw error;
       if (error instanceof SourceReceiptDigestConflictError) {
         log.warn(
           { sourceInstanceId, stage: 'persist', reason: 'delivery_conflict' },
