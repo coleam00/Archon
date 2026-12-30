@@ -40,6 +40,9 @@ export function refineOptionIds(
         code: 'custom',
         path: [...path, index, 'id'],
         message: `'${OTHER_ATTENTION_OPTION.id}' is reserved for an answer in the operator's own words`,
+        params: {
+          stubMessage: `Remove '${OTHER_ATTENTION_OPTION.id}' from the options. Archon adds it for free-text answers.`,
+        },
       });
     else if (seen.has(option.id))
       ctx.addIssue({

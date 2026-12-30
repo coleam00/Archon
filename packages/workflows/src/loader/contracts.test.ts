@@ -508,19 +508,24 @@ nodes:${node}
   });
 
   it('refuses a property the author declared under the asks name', () => {
-    const { workflow, error } = parseAsks(
-      'returns: { node: decide, asks: asks }',
-      `
+    const node = `
   - id: decide
     prompt: decide
     output_format:
       type: object
       properties:
-        asks: { type: array }`
-    );
-    expect(workflow).toBeNull();
-    expect(error?.error).toContain("returns.asks: 'asks' on node 'decide'");
-    expect(error?.error).toContain('the engine defines this property');
+        asks: { type: array }`;
+    const { error } = parseAsks('returns: { node: decide, asks: asks }', node);
+    if (error === null) throw new Error('Expected a conflicting asks property');
+    expect(error.error).toContain("returns.asks: 'asks' on node 'decide'");
+    expect(error.error).toContain('the engine defines this property');
+
+    // In-memory callers can supply the result contract after parsing. Dispatch must
+    // see the same conflict even though the workflow has been resolved.
+    const { workflow: plain } = parseAsks('returns: decide', node);
+    if (plain === null) throw new Error('Expected the workflow to load');
+    const resolved = resolveWorkflow({ ...plain, result: { asks: 'asks' } });
+    expect(validateWorkflowResultContract(resolved)).toBe(error.error);
   });
 
   it('refuses a returns node with no output_format', () => {
@@ -878,7 +883,7 @@ nodes:${nodes}
         validateStructuredOutput({ verdict: 'v', [field]: asks }, schema);
       expect(check([]).valid).toBe(true);
       expect(check([{ ...ask, options }]).valid).toBe(true);
-      expect(check([{ ...ask, options: [...options, other] }])).toEqual({
+      expect(check([{ ...ask, options: [...options, other] }])).toMatchObject({
         valid: false,
         errors: [expect.stringContaining(`${pointer}/0/options/2/id: 'other'`)],
       });

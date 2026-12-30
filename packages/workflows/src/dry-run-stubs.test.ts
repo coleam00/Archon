@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
-import { loadDryRunStubs } from './dry-run';
+import { formatDryRunTrace, loadDryRunStubs } from './dry-run';
 import {
   dryRunWorkflow,
   useDryRunFiles,
@@ -765,6 +765,33 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       stubs: { certified: '{"pr_url":"https://example.test/pull/1"}' },
     });
     expect(printed.outcome).toBe('completed');
+  });
+
+  test('identifies the reserved ask option without quoting other stub values', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'plan-export',
+      returns: 'decide',
+      result: { asks: 'follow/ups~draft' },
+      nodes: [{ id: 'decide', prompt: 'Choose a format.', output_format: { type: 'object' } }],
+    });
+    const ask = {
+      question: 'private-question',
+      context: 'Choose the default.',
+      options: ['csv', 'json', 'other'].map(id => ({ id, does: 'Export', cost: 'Time' })),
+      // The full correction also names this missing option. A stub report must omit it.
+      recommendation: { option: 'private-choice', why: 'Preferred' },
+      artifacts: [],
+    };
+    const result = await dryRunWorkflow({
+      workflow,
+      stubs: { decide: { 'follow/ups~draft': [ask] } },
+    });
+    expect(result.outcome).toBe('failed');
+    for (const report of [formatDryRunTrace(result), JSON.stringify(result)]) {
+      expect(report).toContain('/follow~1ups~0draft/0/options/2/id');
+      expect(report).toContain("'other'");
+      expect(report).not.toContain('private-');
+    }
   });
 
   test('completes a 36-node composition with only three load-bearing overrides', async () => {

@@ -38,7 +38,9 @@ All five fields are required, and no others are allowed, except the `name` [belo
 
 Give each question at least two choices with distinct IDs. Archon adds `other` for a free-text answer, so leave it out of `options`. A recommendation must name one of the choices or use `null`.
 
-Archon checks questions on the node that writes them, both for `returns.asks` and for earlier nodes with `asks: true`. If the provider [supports correction](/guides/results/#what-happens-when-the-output-does-not-fit), the agent gets the errors and can try again. If the output stays invalid, the node fails.
+Archon checks questions on the node that writes them, both for `returns.asks` and for earlier nodes with `asks: true`. On Codex and Pi, Archon sends the agent the errors so it can correct its answer. Claude's own retries check the JSON Schema it receives. That schema omits the reserved ID rule, so if Claude writes an option with ID `other`, the node attempt fails without a correction.
+
+To [retry the node from the start](/guides/results/#what-happens-when-the-output-does-not-fit) after a schema failure, set `retry: { max_attempts: 1, on_error: schema_unmet }` on the agent node. This gives it one fresh attempt, separate from any corrections within an attempt.
 
 ```bash
 archon workflow attention

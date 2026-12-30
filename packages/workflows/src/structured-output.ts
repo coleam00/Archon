@@ -2,6 +2,7 @@
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import type { z } from 'zod';
 import { readAskValidator } from './compiled-command';
+import { encodeJsonPointerToken } from './json-pointer';
 import { metricOutputSchema } from './schemas/metric';
 
 // ─── Schema validation (ajv) ─────────────────────────────────────────────────
@@ -105,7 +106,9 @@ export function compileOutputSchema(schema: Record<string, unknown>): string | n
  * caller can't read errors off a valid result, and a valid result can't smuggle
  * a non-empty errors list.
  */
-export type StructuredValidationResult = { valid: true } | { valid: false; errors: string[] };
+export type StructuredValidationResult =
+  | { valid: true }
+  | { valid: false; errors: string[]; stubErrors?: string[] };
 
 /**
  * Validate the JSON Schema, reserved metric records and any engine-bound ask fields.
@@ -176,13 +179,15 @@ function validateWithAjv(
 function validateOutputFields(value: unknown, schema: z.ZodType): StructuredValidationResult {
   const parsed = schema.safeParse(value);
   if (parsed.success) return { valid: true };
-  return {
-    valid: false,
-    errors: parsed.error.issues.map(issue => {
-      const path = issue.path.map(part => String(part).replaceAll('~', '~0').replaceAll('/', '~1'));
-      return `/${path.join('/')}: ${issue.message}`;
-    }),
-  };
+  const result: StructuredValidationResult = { valid: false, errors: [] };
+  for (const issue of parsed.error.issues) {
+    const path = `/${issue.path.map(encodeJsonPointerToken).join('/')}`;
+    result.errors.push(`${path}: ${issue.message}`);
+    // Only the refinement knows when both the path and a diagnostic omit stub values.
+    const stubMessage = issue.code === 'custom' ? issue.params?.stubMessage : undefined;
+    if (typeof stubMessage === 'string') (result.stubErrors ??= []).push(`${path}: ${stubMessage}`);
+  }
+  return result;
 }
 
 /** `: <description>` of a JSON Schema object, or nothing when it has none. */

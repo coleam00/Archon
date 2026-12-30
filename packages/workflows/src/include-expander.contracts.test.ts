@@ -264,7 +264,9 @@ describe('expandWorkflowIncludes — ask contracts', () => {
     expect(schema.required).toEqual(['choices', 'questions']);
     expect(findPreparedStrictSchemaIssues(schema)).toEqual([]);
     expect(validateStructuredOutput({ choices: [], questions: [] }, schema).valid).toBe(true);
-    expect(validateStructuredOutput({ choices: [invalid], questions: [invalid] }, schema)).toEqual({
+    expect(
+      validateStructuredOutput({ choices: [invalid], questions: [invalid] }, schema)
+    ).toMatchObject({
       valid: false,
       errors: [
         expect.stringContaining('/choices/0/options/2/id'),

@@ -22,8 +22,8 @@ import { outputRefText, resolveNodeOutputField } from './output-ref';
  * The workflow with the engine's asks and waits schemas added as required properties: to its
  * returns node's `output_format` for `returns.asks` and `returns.waits`, and as `asks` to
  * every node that declares `asks: true`, loop bodies included. Unchanged when it declares
- * none of these. Idempotent. The load-time contract refuses an authored property the engine
- * owns, so one already present on the returns node is the engine's.
+ * none of these. Idempotent. Leave conflicting returns properties for dispatch to reject
+ * when an in-memory workflow bypasses the loader.
  */
 export function withEngineResultSchemas<
   W extends Pick<WorkflowDefinition, 'returns' | 'result'> & {
@@ -51,7 +51,7 @@ function withNodeResultSchemas(
     if (node.output_format === undefined) return node;
 
     const returned = node.id === returns ? declaration : undefined;
-    const asks = node.asks === true ? NODE_ASKS_PROPERTY : returned?.asks;
+    const asks = node.asks || returned?.asks;
     let format = node.output_format;
     if (asks !== undefined) format = withAskField(format, asks, declaration);
     if (returned?.waits !== undefined && propertiesOf(format)[returned.waits] === undefined)
@@ -73,17 +73,16 @@ function propertiesOf(format: NodeOutputFormat): Record<string, unknown> {
  */
 function withAskField(
   format: NodeOutputFormat,
-  field: string,
+  asks: true | string,
   declaration: AskDeclaration | undefined
 ): NodeOutputFormat {
+  const field = asks === true ? NODE_ASKS_PROPERTY : asks;
   const { validator, jsonSchema } = itemAsksContract(declaration);
+  const existing = propertiesOf(format)[field];
+  const matches = isDeepStrictEqual(existing, jsonSchema);
+  if (asks !== true && existing !== undefined && !matches) return format;
   const bound = readAskValidator(format);
-  if (
-    bound &&
-    Object.hasOwn(bound.shape, field) &&
-    isDeepStrictEqual(propertiesOf(format)[field], jsonSchema)
-  )
-    return format;
+  if (matches && bound && Object.hasOwn(bound.shape, field)) return format;
   const updated = withRequiredField(format, field, jsonSchema);
   attachAskValidator(updated, z.object({ ...bound?.shape, [field]: validator }));
   return updated;

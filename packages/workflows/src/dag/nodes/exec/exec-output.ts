@@ -3,6 +3,7 @@ import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import { encodeJsonPointerToken } from '../../../json-pointer';
 import { validateStructuredOutput } from '../../../structured-output';
 import type { ExecNode, SkipCause, WorkflowRun } from '../../../schemas';
 import {
@@ -114,9 +115,9 @@ export function certifyExecOutput(
     );
   }
   if (!validation.valid) {
-    // AJV instance paths encode object keys as JSON Pointer segments.
+    // Both Ajv and engine refinements report paths as JSON Pointers.
     const diagnosticCredentialValues = credentialValues
-      .flatMap(value => [value, value.replaceAll('~', '~0').replaceAll('/', '~1')])
+      .flatMap(value => [value, encodeJsonPointerToken(value)])
       .sort((a, b) => b.length - a.length);
     const schemaErrors = redactCredentialValues(
       validation.errors.join('; '),

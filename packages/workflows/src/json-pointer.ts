@@ -4,6 +4,11 @@
  */
 import type { JsonValue } from './output-ref';
 
+/** Encode one reference token before joining tokens with slashes. */
+export function encodeJsonPointerToken(token: PropertyKey): string {
+  return String(token).replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
 export function isJsonPointer(pointer: string): boolean {
   return (pointer === '' || pointer.startsWith('/')) && !/~(?:[^01]|$)/.test(pointer);
 }

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import Ajv from 'ajv';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { encodeJsonPointerToken } from '../json-pointer';
 import { validateStructuredOutput } from '../structured-output';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
@@ -161,7 +162,7 @@ function schemaPointer(input: unknown, target: object, path = ''): string | unde
   if (input === target) return path;
   if (input === null || typeof input !== 'object') return undefined;
   for (const [key, child] of Object.entries(input)) {
-    const segment = encodeURIComponent(key.replaceAll('~', '~0').replaceAll('/', '~1'));
+    const segment = encodeURIComponent(encodeJsonPointerToken(key));
     const found = schemaPointer(child, target, `${path}/${segment}`);
     if (found !== undefined) return found;
   }
@@ -357,7 +358,12 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
     );
   }
   if (!validation.valid) {
-    throw new Error(`Stub for node '${node.id}' does not satisfy its output_format`);
+    // The full correction can quote arbitrary keys and values from the stub.
+    const subject = `Stub for node '${node.id}'`;
+    const detail = validation.stubErrors?.join('; ');
+    throw new Error(
+      detail ? `${subject}: ${detail}` : `${subject} does not satisfy its output_format`
+    );
   }
 }
 
