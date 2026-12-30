@@ -8,7 +8,8 @@
  * write that recorded the work closed the refusal. Nor is one its causing run's stop shows
  * (`stopShowsRefusal` in `item-stops.ts`). One caused by a run on another item is, naming that run
  * (`causedBy`): its item is not the one that stop is on. So is one that no stop holds or shows any
- * more, such as after a later step moved the item past that run or once the run was deleted.
+ * more, such as after a sibling start of the same end moved the item past that run, or once the run
+ * was deleted.
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`: the
  * write that records a refusal copies the runs on its item (`recordRefusalFacts`), and the

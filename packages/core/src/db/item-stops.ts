@@ -405,7 +405,8 @@ export async function causingRunOf(
 /**
  * The stop of run `runId` when it is a stop that shows the refused starts it caused, or
  * undefined when it is not: read by every write of a refusal onto a stop, and by
- * `stopShowsRefusal`, which decides whether a refusal shows there or is listed on its own. Such a run is a step on an item (`stepRun`; a run that observes its
+ * `stopShowsRefusal`, which decides whether a refusal shows there or is listed on its own. Such a
+ * run is a step on an item (`stepRun`; a run that observes its
  * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`, so
  * not one whose failure ended), and is not a failure attention lists as a failed run
  * (`runFailureListed`). `stop` is what
