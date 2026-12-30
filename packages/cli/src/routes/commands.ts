@@ -299,6 +299,8 @@ export async function runTrigger({
     positionals.slice(2),
     {
       binding: typeof values.binding === 'string' ? values.binding : undefined,
+      rule: typeof values.rule === 'string' ? values.rule : undefined,
+      project: typeof values.project === 'string' ? values.project : undefined,
       config: typeof values.config === 'string' ? values.config : undefined,
       model: Array.isArray(values.model) ? (values.model as string[]) : undefined,
       host: typeof values.host === 'string' ? values.host : undefined,

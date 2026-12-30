@@ -184,7 +184,7 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers and rules after a run, [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
+[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
 
 ### Register them
 

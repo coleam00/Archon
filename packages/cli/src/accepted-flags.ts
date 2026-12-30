@@ -128,6 +128,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'trigger execute': ['host'],
   'trigger fire': [
     'binding',
+    'rule',
+    'project',
     'config',
     'model',
     'delivery-id',
