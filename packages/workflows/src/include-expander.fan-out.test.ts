@@ -91,6 +91,37 @@ describe('expandWorkflowIncludes — composed fan-out deferral (#2512)', () => {
     );
   });
 
+  test.each([
+    { as: 'task', args: undefined, refused: false },
+    { as: 'item', args: { task: 'x' }, refused: false },
+    { as: 'item', args: { task: ' ' }, refused: true },
+    { as: 'item', args: undefined, refused: true },
+  ])(
+    'a fanned-out block that needs a message gets it from as or with: %p',
+    ({ as, args, refused }) => {
+      const block = {
+        ...wf('message-block', [{ id: 'work', prompt: '$INPUTS.task' }]),
+        inputs: { task: { required: true, from: 'message' as const }, item: {} },
+      };
+      const parent = wf('parent', [
+        { id: 'list', bash: 'echo []' },
+        {
+          id: 'fan',
+          include: 'message-block',
+          depends_on: ['list'],
+          ...(args ? { with: args } : {}),
+          fan_out: { items: '$list.output', as },
+        },
+      ]);
+
+      const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
+
+      expect(workflows.has('parent')).toBe(!refused);
+      if (refused)
+        expect(errors.find(e => e.filename === 'parent')?.error).toContain("requires input 'task'");
+    }
+  );
+
   test('materializes packaged command resources for a deferred block at load time', () => {
     const block = wf('command-block', [{ id: 'work', command: 'missing-command' }]);
     const parent = wf('parent', [

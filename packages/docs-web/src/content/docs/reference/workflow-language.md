@@ -124,7 +124,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `timeout` | `bash`, `script`, `loop`, `loop_group` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
 | `on_timeout` | `bash`, `script` | `skip` makes a timed-out node skipped instead of failed |
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
-| `input` | `workflow` | One text, the child's `$ARGUMENTS` |
+| `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
 | `fan_out` | `include`, `workflow` | One copy for each item of a list |
 
@@ -205,10 +205,35 @@ An input takes these keys:
 | `required` | A start without the value is refused before anything runs |
 | `default` | The value when none is given: any JSON value. Not with `required: true` |
 | `description` | Shown where someone fills it in |
+| `from` | `message`: the start's message fills the input; see [below](#require-a-message) |
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
+
+### Require a message
+
+A workflow that works on what its operator writes can refuse a start without it:
+
+```yaml
+name: fix
+description: Fix a bug
+inputs:
+  task: { required: true, from: message, description: The bug to fix }
+nodes:
+  - id: fix
+    prompt: Fix this bug. $INPUTS.task
+```
+
+A start without a message is refused before anything runs, and the refusal repeats the `description`. This holds for every way to start: the command line, HTTP, the console, chat, a trigger rule, a child run and a restart. `archon workflow list` and the console show that a message is needed. `archon validate workflows` gives an error for a pack's rule that never fills the input, and a warning for a `workflow:` node that does not.
+
+- **Read `$INPUTS.<name>`, not `$ARGUMENTS`.** The input can also be given directly, with `--input task=...`, by a trigger rule or with `with:`. `$ARGUMENTS` is empty then.
+- **Give the message or the input, not both.** A start with both is refused.
+- **Blank text counts as missing**, whichever way it is given.
+- Without `required: true` the message is optional, and a `default` stands in for a missing one.
+- One input takes the message. A mistake in an input with `from` fails the load.
+- On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
+- An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
 
 `returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, and [items and stages](/guides/items-and-stages/) the others.
 

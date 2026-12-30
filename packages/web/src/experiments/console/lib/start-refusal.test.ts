@@ -23,16 +23,19 @@ describe('missingInputsOf', () => {
 });
 
 describe('startFailure', () => {
-  test('a missing_inputs refusal gives a short note and the fields, not the engine text', () => {
+  test('a missing_inputs refusal shows the engine text and marks its fields', () => {
     const err = new HttpError(
       400,
       '/api/run/start',
       JSON.stringify({
-        error: 'Pass it with `--input diff=<value>` on the CLI, or `with:` on an include node.',
+        error: "Workflow 'review' requires input 'diff'.",
         refusal: { code: 'missing_inputs', message: 'x', inputs: ['diff'] },
       })
     );
-    expect(startFailure(err)).toEqual({ message: 'A required input is empty.', missing: ['diff'] });
+    expect(startFailure(err)).toEqual({
+      message: "Workflow 'review' requires input 'diff'.",
+      missing: ['diff'],
+    });
   });
 
   test('any other refusal shows the engine text and marks nothing', () => {

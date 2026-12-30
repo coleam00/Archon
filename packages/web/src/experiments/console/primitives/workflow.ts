@@ -27,6 +27,8 @@ export interface WorkflowInput {
   required: NonNullable<WorkflowInputSpec['required']>;
   default: string | null;
   description: NonNullable<WorkflowInputSpec['description']> | null;
+  /** The run's message fills this input (`from: message`), so a form asks for it there. */
+  fromMessage: boolean;
 }
 
 export interface Workflow {
@@ -79,6 +81,7 @@ export function toWorkflow(raw: RawWorkflowEntry): Workflow {
           ? spec.default
           : (JSON.stringify(spec.default) ?? null),
     description: spec?.description ?? null,
+    fromMessage: spec?.from === 'message',
   }));
   return {
     name: raw.workflow.name,

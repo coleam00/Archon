@@ -16,7 +16,12 @@ import { resolveWorkflowName } from '@archon/workflows/router';
 import { unsuppliedItemInputs } from '@archon/workflows/run-result';
 import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
-import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
+import {
+  messageInput,
+  missingInputsText,
+  WorkflowInputContractError,
+  type StartMessage,
+} from '@archon/workflows/workflow-inputs';
 import {
   findWorkflowLoadError,
   type ResolvedWorkflow,
@@ -92,15 +97,26 @@ export class BindingStartsNothingError extends Error {
   }
 }
 
-/** The workflow requires inputs the binding does not supply. */
+/** The workflow requires inputs the start does not supply. */
 export class BindingMissingInputsError extends Error {
   override name = 'BindingMissingInputsError';
   constructor(
-    workflowName: string,
-    readonly missing: readonly string[]
+    workflow: Pick<ResolvedWorkflow, 'name' | 'inputs'>,
+    readonly missing: readonly string[],
+    { restart }: { restart: boolean }
   ) {
+    const text = missingInputsText(
+      workflow,
+      missing,
+      names =>
+        `Workflow '${workflow.name}' requires input${names.length === 1 ? '' : 's'} ${quotedList(names)}.`
+    );
+    // The text of a missing message says how a start gives one, which a restart cannot.
+    const message = messageInput(workflow.inputs)?.name;
     super(
-      `Workflow '${workflowName}' requires input${missing.length === 1 ? '' : 's'} ${quotedList(missing)}.`
+      restart && message !== undefined && missing.includes(message)
+        ? `A restart repeats the old start, which had no message: start the workflow anew with one. ${text}`
+        : text
     );
   }
 }
@@ -155,11 +171,23 @@ export async function assertStartSettings(
 }
 
 /**
- * The binding's authored and event inputs, checked against the workflow's declared inputs
- * and its pack's settings.
+ * The message this start carries. A restart replays the old run's message beside its recorded
+ * inputs, which already hold it, so nobody gave it for this start. A trigger carries none.
+ */
+function startMessage(
+  overrides: ResourceStartBindingIntent['startOverrides']
+): StartMessage | undefined {
+  return overrides?.message === undefined
+    ? undefined
+    : { text: overrides.message, implied: overrides.restart !== undefined };
+}
+
+/**
+ * The binding's authored and event inputs, with the start's message in the input that takes
+ * it, checked against the workflow's declared inputs and its pack's settings.
  */
 export function resolveBindingInputs(
-  intent: Pick<ResourceStartBindingIntent, 'eventInputs'> & {
+  intent: Pick<ResourceStartBindingIntent, 'eventInputs' | 'startOverrides'> & {
     launch: Pick<ResourceStartBindingIntent['launch'], 'inputs'>;
   },
   workflow: Pick<ResolvedWorkflow, 'name' | 'inputs' | 'pack'>
@@ -183,10 +211,16 @@ export function resolveBindingInputs(
   try {
     // The same contract `--input` meets: the workflow's own inputs, or its pack's settings
     // checked against their declared types.
-    return resolveInvocationInputs(workflow, { ...intent.launch.inputs, ...intent.eventInputs });
+    return resolveInvocationInputs(
+      workflow,
+      { ...intent.launch.inputs, ...intent.eventInputs },
+      startMessage(intent.startOverrides)
+    );
   } catch (error) {
     if (error instanceof WorkflowInputContractError && error.missingRequired.length > 0) {
-      throw new BindingMissingInputsError(workflow.name, error.missingRequired);
+      throw new BindingMissingInputsError(workflow, error.missingRequired, {
+        restart: intent.startOverrides?.restart !== undefined,
+      });
     }
     throw error;
   }
