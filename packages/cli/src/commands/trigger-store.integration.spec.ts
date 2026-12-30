@@ -1455,12 +1455,13 @@ test('a queued start that fails is attributed to the receipt that requested it',
 test('preparation preserves both failures when rejection cannot be persisted', async () => {
   const host = await hostForTest();
   const statusError = new Error('status write unavailable');
+  const unknownUser = randomUUID();
   const receipt = acceptance(
     {
       bindingId: 'missing-user',
       bindingRevision: null,
       hostId: 'host',
-      runAsUserId: randomUUID(),
+      runAsUserId: unknownUser,
       resource: 'portable',
       capacity: 1,
       overlap: 'queue',
@@ -1495,6 +1496,13 @@ test('preparation preserves both failures when rejection cannot be persisted', a
     const preparation = (caught as AggregateError).errors[0] as AggregateError;
     expect(preparation).toBeInstanceOf(AggregateError);
     expect(preparation.message).toContain('run_as_user_failed');
+    // What preparation stores of the refusal: the rule's problem and its remedy.
+    expect(fail.mock.calls[0]?.[0]).toMatchObject({
+      refusal: 'run_as_user_failed',
+      problem: expect.stringMatching(
+        new RegExp(`unknown run-as user '${unknownUser}'.*archon trigger whoami`)
+      ),
+    });
     expect(preparation.errors[0]).toBeInstanceOf(Error);
     expect(preparation.errors[1]).toBe(statusError);
     expect((await host.deps.store.getStartReceipt(receipt.receipt.id))?.bindings[0]).toMatchObject({

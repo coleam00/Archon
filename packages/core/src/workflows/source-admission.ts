@@ -12,12 +12,13 @@ import {
   type KeptSourceMessage,
   ObservationMetNoWaitError,
 } from '@archon/workflows/webhook-source-plugin';
+import { bindingRefusal, type IsKnownUser, refusalText } from './binding-acceptance';
 
 const log = createLogger('webhook-sources');
 
 export interface SourceAdmissionStore {
   acceptReceipt: IWorkflowStore['acceptStartReceipt'];
-  isKnownUser: (id: string) => Promise<boolean>;
+  isKnownUser: IsKnownUser;
   hasDeliveryReceipt: (sourceInstanceId: string, deliveryId: string) => Promise<boolean>;
 }
 
@@ -54,10 +55,11 @@ export async function admitSourceAcceptance(
   const recorded =
     deliveryId !== null && (await store.hasDeliveryReceipt(sourceInstanceId, deliveryId));
   for (const binding of recorded ? [] : acceptance.bindings) {
-    if (!(await store.isKnownUser(binding.runAsUserId))) {
+    const refusal = await bindingRefusal(binding, store.isKnownUser);
+    if (refusal !== null) {
       log.error({ sourceInstanceId, stage: 'run_as' }, 'webhook_source_failed');
       throw new SourceAcceptanceRefusedError(
-        `Webhook source '${sourceInstanceId}' resolved an unknown run-as user`
+        `Webhook source '${sourceInstanceId}': ${refusalText(refusal)}`
       );
     }
   }

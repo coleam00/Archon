@@ -13,6 +13,7 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { sourcePluginAcceptanceSchema } from '@archon/workflows/webhook-source-plugin';
+import { knownUserIn } from './binding-acceptance';
 import { createEventSet, type EventSetSnapshot } from './event-set';
 import type { WorkflowHost } from './host-store';
 import type { BundledSourcePlugins } from './load-source-plugin';
@@ -46,7 +47,7 @@ export function keptMessageRetry(
     (read ??= createEventSet({ host: 'read', bundled }).refresh());
   const admission = {
     acceptReceipt: (input: SourceReceiptAcceptance) => store.acceptStartReceipt(input),
-    isKnownUser: async (id: string) => (await host.records.users.getUserById(id)) !== null,
+    isKnownUser: knownUserIn(host.records.users),
     hasDeliveryReceipt: store.hasStartReceiptForDelivery,
   };
   return async (refused, bindingId) => {

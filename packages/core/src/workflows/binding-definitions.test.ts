@@ -257,6 +257,7 @@ describe('a binding start fired from a scrubbed node', () => {
     const operation = withOneDefinitionsRead({
       loadConfig: host.deps.loadConfig,
       githubDeps: () => ({ ...host.deps, ...deps }),
+      isKnownUser: async () => true,
       projectOf: async () =>
         registered
           ? {
@@ -276,8 +277,11 @@ describe('a binding start fired from a scrubbed node', () => {
       verdicts.push(
         await discoverBindingWorkflows(
           {
-            runAsUserId,
-            launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+            file: 'stage.json',
+            binding: {
+              runAsUserId,
+              launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+            },
           },
           operation
         )

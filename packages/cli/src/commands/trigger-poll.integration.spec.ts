@@ -171,7 +171,7 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     try {
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-124' }));
       await expect(fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })).rejects.toThrow(
-        'Trigger binding names an unknown run-as user.'
+        `unknown run-as user '${config.binding.runAsUserId}'`
       );
       expect(await receipts()).toHaveLength(2);
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-123' }));
