@@ -36,7 +36,7 @@ test("the run graph draws each node under the kind the server served, with that 
   set(K.runGraph('run-1', null), graph);
 
   const mounted = await mount(
-    <RunGraphPanel runId="run-1" sourceRoot={null} nodes={[]} live={false} selectedNodeId={null} />
+    <RunGraphPanel runId="run-1" knownPaths={[]} nodes={[]} live={false} selectedNodeId={null} />
   );
   unmount = mounted.unmount;
 

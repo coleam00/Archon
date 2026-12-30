@@ -11,13 +11,14 @@ import {
   type WorkflowNodeStatus,
 } from '../primitives/workflow-graph';
 import type { RunNodeState } from '../primitives/event';
+import type { KnownPath } from '../lib/run-paths';
 import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
 
 interface RunGraphPanelProps {
   runId: string;
-  /** Where the run's workflow source is recorded (`K.runGraph`), null when it names none. */
-  sourceRoot: string | null;
+  /** The run detail's paths; the recorded workflow source among them keys the graph (`K.runGraph`). */
+  knownPaths: readonly KnownPath[];
   /** The engine's node states (`run.nodes`). */
   nodes: readonly RunNodeState[];
   /** False once the run's owner is not observed live: running nodes stop pulsing. */
@@ -187,12 +188,13 @@ const KIND_GLYPH = {
  */
 export function RunGraphPanel({
   runId,
-  sourceRoot,
+  knownPaths,
   nodes: nodeStates,
   live,
   selectedNodeId,
   onNodeSelect,
 }: RunGraphPanelProps): ReactElement {
+  const sourceRoot = knownPaths.find(p => p.kind === 'workflow_source')?.path ?? null;
   const {
     data: rawNodes,
     error,

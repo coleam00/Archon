@@ -7,6 +7,7 @@ import { K } from './console/store/keys';
 import { detailFixture } from './console/primitives/run.test-fixtures';
 import { toRun } from './console/primitives/run';
 import { toRunEvent } from './console/primitives/event';
+import type { Project } from './console/primitives/project';
 import type { WorkflowGraphNode } from './console/primitives/workflow-graph';
 import type { KnownPath } from './console/lib/run-paths';
 import { DETAIL_VIEWS, DETAIL_VIEW_LABELS } from './console/components/StreamToolbar';
@@ -78,6 +79,7 @@ afterEach(async () => {
   container.remove();
   invalidate(K.run('run-1'));
   invalidate(K.artifacts('run-1'));
+  invalidate(K.project('project-1'));
   invalidate('run-graph');
   globalThis.fetch = originalFetch;
 });
@@ -123,11 +125,21 @@ function query(): URLSearchParams {
 
 function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void {
   set(K.run('run-1'), {
-    run: toRun(detailFixture.run),
+    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
     events: detailFixture.events.map(toRunEvent),
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
     knownPaths,
   });
+  set(K.project('project-1'), {
+    id: 'project-1',
+    name: 'Project',
+    path: '/project',
+    kind: 'folder',
+    defaultBranch: null,
+    repositoryUrl: null,
+    lastSyncedAt: null,
+    itemPacks: [],
+  } satisfies Project);
   set(graphKey, [
     { id: 'outcome', kind: 'prompt', dependsOn: [] },
     { id: 'verify', kind: 'prompt', dependsOn: ['outcome'] },
@@ -138,7 +150,10 @@ const retryReads = {
   run: {
     key: K.run('run-1'),
     path: '/api/workflows/runs/run-1',
-    success: { ...detailFixture, run: { ...detailFixture.run, known_paths: knownPaths } },
+    success: {
+      ...detailFixture,
+      run: { ...detailFixture.run, codebase_id: 'project-1', known_paths: knownPaths },
+    },
   },
   graph: {
     key: graphKey,
@@ -192,6 +207,13 @@ for (const [name, { key, path, success }] of Object.entries(retryReads)) {
     }
   );
 }
+
+test('the Graph tab of a run in no project says so and asks for no graph', async () => {
+  // The default fetch throws on a graph request, which the tab would show as an alert.
+  await open(`${base}?view=graph&node=`);
+  expect(container.textContent).toContain('This run has no project.');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
 
 /** Holds the run's first load until the returned function answers it. */
 function delayRunLoad(): () => Promise<void> {
@@ -372,7 +394,7 @@ test.each(['link', 'graph click'])(
     expect(container.querySelector('#node-transition-outcome')).toBeNull();
     await act(async () => {
       set(K.run('run-1'), {
-        run: toRun(detailFixture.run),
+        run: { ...toRun(detailFixture.run), projectId: 'project-1' },
         events: [
           ...detailFixture.events.map(toRunEvent),
           toRunEvent({
@@ -411,7 +433,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
     { id: 'outcome', kind: 'prompt', dependsOn: ['all'] },
   ] satisfies WorkflowGraphNode[]);
   set(K.run('run-1'), {
-    run: toRun(detailFixture.run),
+    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
     events: [
       ...detailFixture.events.map(toRunEvent),
       toRunEvent({ ...detailFixture.events[0], id: 'all-event', step_name: 'all' }),

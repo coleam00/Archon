@@ -571,17 +571,24 @@ export function RunDetailPage(): ReactElement {
     graph: (
       <>
         <div className="px-6">{toolbar}</div>
-        <RunGraphPanel
-          runId={runId}
-          sourceRoot={detail.knownPaths.find(p => p.kind === 'workflow_source')?.path ?? null}
-          nodes={nodes}
-          live={isRunLive(run)}
-          selectedNodeId={selectedNodeId}
-          onNodeSelect={(nodeId): void => {
-            pendingNodeIdRef.current = nodeId;
-            select('log', nodeId);
-          }}
-        />
+        {projectId === undefined ? (
+          // The server resolves a run's workflow through its project, so there is no graph to ask for.
+          <div className="p-6 text-console-12 text-text-tertiary">
+            This run has no project. Its logs and artifacts are available in the other views.
+          </div>
+        ) : (
+          <RunGraphPanel
+            runId={runId}
+            knownPaths={detail.knownPaths}
+            nodes={nodes}
+            live={isRunLive(run)}
+            selectedNodeId={selectedNodeId}
+            onNodeSelect={(nodeId): void => {
+              pendingNodeIdRef.current = nodeId;
+              select('log', nodeId);
+            }}
+          />
+        )}
       </>
     ),
     artifacts: (
