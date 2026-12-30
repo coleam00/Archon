@@ -250,21 +250,32 @@ export interface StartTarget {
   bindingId?: string;
 }
 
+/** The binding named beside a start's id is not the one that made it. */
+export interface NotItsBinding {
+  code: 'input_invalid';
+  message: string;
+}
+
 /**
  * The start `id` and `bindingId` name: `id` is a start's, or a receipt's, whose starts are told
- * apart by `bindingId`, as one an older binary recorded without an id is. Whether the receipt
- * exists, and which of its starts a command can act on, is that command's to say; so is a binding
- * that is not the start's, which reads as no such receipt.
+ * apart by `bindingId`, as one an older binary recorded without an id is. A start's id needs no
+ * binding, and another start's is refused rather than read as either. Whether a receipt exists,
+ * and which of its starts a command can act on, is that command's to say.
  */
 export async function startTarget(
   store: Pick<IWorkflowStore, 'findStart'>,
   id: string,
   bindingId?: string
-): Promise<StartTarget> {
+): Promise<StartTarget | NotItsBinding> {
   const named = await store.findStart(id);
-  if (named !== null && (bindingId === undefined || bindingId === named.bindingId))
-    return { startId: id, ...named };
-  return { startId: null, receiptId: id, ...(bindingId === undefined ? {} : { bindingId }) };
+  if (named === null)
+    return { startId: null, receiptId: id, ...(bindingId === undefined ? {} : { bindingId }) };
+  if (bindingId !== undefined && bindingId !== named.bindingId)
+    return {
+      code: 'input_invalid',
+      message: `Start ${id} was made by binding ${named.bindingId}, not ${bindingId}, so nothing was done. A start's id needs no binding; name one only with a receipt.`,
+    };
+  return { startId: id, ...named };
 }
 
 /** The start of a request no receipt made, by its own status. */

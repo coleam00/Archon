@@ -25,14 +25,14 @@ A start ends without a run when it is skipped or withdrawn. A refused start did 
 
 ```bash
 archon workflow attention --all      # refused starts, lost owners, hosts nobody drains
-archon trigger list                  # the latest starts, with refusals and holds
+archon trigger list                  # the latest starts and their ids, with refusals and holds
 archon start inspect <start-id>      # one start: its state, its blocker, what to do
 archon workflow runs --item <key>    # everything started or waiting on one item
 ```
 
 The start id is `startId` in what `workflow run --json`, `trigger list` and attention print. It stays the same when the start waits under a hold, queues or is prepared again, so `archon workflow get <start-id>` says what it waits for, and later shows the run.
 
-One event can make several starts, one for each rule it matched. They share a receipt, and each has its own id. Every `archon start` command except `execute` also takes a receipt id; if the receipt made several starts, `retry`, `withdraw` and `recover-preparation` ask which with `--binding <binding-id>`. A start that Archon recorded before 0.22 may have no id of its own: name it by its receipt.
+One event can make several starts, one for each rule it matched. They share a receipt, and each has its own id. Every `archon start` command except `execute` also takes a receipt id; if the receipt made several starts, `retry`, `withdraw` and `recover-preparation` ask which with `--binding <binding-id>`. With a start id you need no binding, and one that did not make that start is refused. A start that Archon recorded before 0.22 may have no id of its own: name it by its receipt.
 
 | What you see | Why | What to do |
 |---|---|---|

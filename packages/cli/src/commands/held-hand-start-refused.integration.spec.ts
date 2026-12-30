@@ -155,6 +155,10 @@ test('the id printed when a start is recorded under a hold is the id of its run 
     id: startId,
     status: 'pending',
   });
+  const ids = async () =>
+    (await read(route.trigger, 'trigger', 'list')).map(({ starts }: { starts: unknown }) => starts);
+  const listedAs = { startId, bindingId: 'operator-start' };
+  expect(await ids()).toEqual([[{ ...listedAs, status: 'pending' }]]);
 
   await fixture.cli(route.hold, ['hold', 'withdraw', '--install']);
   await fixture.settle();
@@ -166,4 +170,5 @@ test('the id printed when a start is recorded under a hold is the id of its run 
     start: { status: 'admitted', runId: startId },
     run: { id: startId, status: 'completed' },
   });
+  expect(await ids()).toEqual([[{ ...listedAs, status: 'admitted' }]]);
 });

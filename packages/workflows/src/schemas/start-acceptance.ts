@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { operatorStartCommand, withdrawCommand } from '../start-commands';
+import type { RecordedStart } from '../recorded-starts';
+import { operatorStartCommand, startSubject, withdrawCommand } from '../start-commands';
 import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
 import { startIdSchema } from './start-id';
@@ -51,10 +52,10 @@ export class ItemStartsMovedError extends Error {
 
 /** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
 export class RefusedStartWithdrawnError extends Error {
-  constructor(receiptId: string, bindingId: string) {
-    const command = operatorStartCommand(bindingId);
+  constructor(refused: RecordedStart) {
+    const command = operatorStartCommand(refused.bindingId);
     super(
-      `The refused start of binding ${bindingId} on receipt ${receiptId} was withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
+      `${startSubject(refused)} was refused and then withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
     );
     this.name = 'RefusedStartWithdrawnError';
   }

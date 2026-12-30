@@ -45,7 +45,6 @@ const REFUSAL_STATUS = {
   answer_invalid: 400,
   input_invalid: 400,
   cursor_invalid: 400,
-  unknown_receipt: 404,
   not_refused: 409,
   binding_required: 400,
   no_message_fault: 400,

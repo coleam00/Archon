@@ -580,6 +580,47 @@ export function startConformance(host: ConformanceHost): void {
       });
     });
 
+    test('what is said of a start named by its id names it so, and sends no one on with its receipt', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      const start = (await host.store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? '';
+      const says = async (name: 'startRetry' | 'startWithdraw', ...said: string[]) => {
+        const outcome = await call(name, { start });
+        const code = name === 'startRetry' ? 'not_refused' : 'not_queued';
+        expect(outcome).toMatchObject({ ok: false, refusal: { code } });
+        if (outcome.ok) return;
+        for (const text of said) expect(outcome.refusal.message).toContain(text);
+        expect(outcome.refusal.message).not.toContain(receiptId);
+      };
+      await says('startRetry', `Start ${start} was not refused: it is pending`);
+      await call('startWithdraw', { start });
+      await says(
+        'startWithdraw',
+        `Start ${start} cannot be withdrawn: it was already withdrawn`,
+        `archon start inspect ${start}`
+      );
+    });
+
+    test('a start named with a binding that did not make it is refused as found, and left alone', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      const before = await host.store.getStartReceipt(receiptId);
+      const start = before?.bindings[0]?.startId ?? '';
+      const input = { start, binding: 'review' };
+      for (const outcome of [
+        await call('startWithdraw', input),
+        await call('startWithdraw', { ...input, sameFault: true }),
+        await call('startRetry', input),
+        await call('startRetry', { ...input, sameFault: true }),
+        await call('startRecoverPreparation', { ...input, owner: 'owner', yes: true }),
+      ]) {
+        expect(outcome).toEqual(refused('input_invalid'));
+        if (!outcome.ok)
+          expect(outcome.refusal.message).toContain(
+            `Start ${start} was made by binding build, not review`
+          );
+      }
+      expect(await host.store.getStartReceipt(receiptId)).toEqual(before);
+    });
+
     /** A start of binding `build` that queued behind a run holding its slot. */
     async function queuedStart() {
       const receiptId = await waitingStarts('build');
@@ -621,7 +662,8 @@ export function startConformance(host: ConformanceHost): void {
       for (const input of [{ start: receiptId }, { start: receiptId, binding: 'build' }]) {
         const retried = await call('startRetry', input);
         expect(retried).toEqual(refused('not_refused'));
-        if (!retried.ok) expect(retried.refusal.message).toContain('was withdrawn');
+        if (!retried.ok)
+          expect(retried.refusal.message).toContain('was refused and then withdrawn');
       }
       await withdrawRefused({ start: receiptId }, 'not_queued', {}, 'was already withdrawn');
       expect(await host.store.listStartReceipts()).toHaveLength(receipts);
@@ -668,8 +710,8 @@ export function startConformance(host: ConformanceHost): void {
     test('withdraw of a refused start another retried names the retry', async () => {
       const receiptId = await refusedDelivery();
       const retried = await call('startRetry', { start: receiptId });
-      const retry = retried.ok ? (retried.result as { receiptId: string }).receiptId : '';
-      await withdrawRefused({ start: receiptId }, 'not_queued', {}, `retried as receipt ${retry}`);
+      const retry = retried.ok ? (retried.result as { startId: string }).startId : '';
+      await withdrawRefused({ start: receiptId }, 'not_queued', {}, `retried as start ${retry}`);
     });
 
     test('withdraw leaves a refused start that stops its item, naming the retry and the item end', async () => {

@@ -636,12 +636,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const receipt = await harness.store.getStartReceipt(id);
       expect(receipt?.outcome).toBe('unmatched');
       expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
+      expect(receipt?.bindings[0]?.startId).toBeString();
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
       expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
       const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
       expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
-        { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
+        {
+          reason: 'checkout_refused',
+          route: { kind: 'wake' },
+          retryable: false,
+          receiptId: id,
+          startId: receipt?.bindings[0]?.startId,
+        },
       ]);
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);

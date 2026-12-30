@@ -3,6 +3,8 @@
  * takes, for the retry that starts them (`kept-message-retry.ts`) and the withdrawal that drops
  * them (`withdraw-start.ts`).
  */
+import { recordedStart } from '@archon/workflows/recorded-starts';
+import { startSubject } from '@archon/workflows/start-commands';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 
@@ -15,8 +17,7 @@ export type NoMessageEntry =
 /**
  * The receipts of the messages still listed with the one receipt `id` recorded, up to that one,
  * oldest first: a message that came since is not among them, and the id of the start it names.
- * `named` picks the binding when
- * several refused it. Empty when each has started or was withdrawn since.
+ * `named` picks the binding when several refused it. Empty when each has started or was withdrawn since.
  */
 export async function refusedMessageEntry(
   store: Pick<IWorkflowStore, 'getStartReceipt' | 'refusedMessagesUpTo'>,
@@ -39,19 +40,17 @@ export async function refusedMessageEntry(
       bindings: faulty.map(binding => binding.bindingId),
     };
   const bindingId = named ?? faulty[0]?.bindingId;
-  const receiptIds =
-    bindingId === undefined ? null : await store.refusedMessagesUpTo({ receiptId: id, bindingId });
-  return bindingId === undefined || receiptIds === null
-    ? {
-        code: 'no_message_fault',
-        message: `Receipt ${id} holds no message its binding refused for a fault attention lists messages by`,
-        bindingId,
-      }
-    : {
-        startId: faulty.find(binding => binding.bindingId === bindingId)?.startId ?? null,
-        bindingId,
-        receiptIds,
-      };
+  const none = (subject: string): NoMessageEntry => ({
+    code: 'no_message_fault',
+    message: `${subject} holds no message its binding refused for a fault attention lists messages by`,
+    bindingId,
+  });
+  if (bindingId === undefined) return none(`Receipt ${id}`);
+  const start = recordedStart(receipt, id, bindingId);
+  const receiptIds = await store.refusedMessagesUpTo({ receiptId: id, bindingId });
+  return receiptIds === null
+    ? none(startSubject(start))
+    : { startId: start.startId, bindingId, receiptIds };
 }
 
 const allBindings = (receipt: StartReceiptInspection): { bindingId: string }[] => [

@@ -26,6 +26,12 @@ export function startText(name: StartName): string {
   return `the start of receipt ${name.receiptId}${name.bindingId === undefined ? '' : ` (binding ${name.bindingId})`}`;
 }
 
+/** {@link startText} at the head of a sentence. */
+export function startSubject(name: StartName): string {
+  const text = startText(name);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * The command that makes the start of binding `bindingId` anew when an operator's command, not a
  * trigger file or a source, made it; undefined for any other start.

@@ -167,10 +167,19 @@ export function startedHere(
       `${operation}.start_failed`
     );
     const unrecorded = unrecordedFaults(failures);
-    if (unrecorded.length > 0)
-      throw new Error(
-        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon start inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
+    if (unrecorded.length === 0) return;
+    const [{ readRecordedStarts }, { inspectStartCommand, startSubject }] = await Promise.all([
+      import('@archon/workflows/recorded-starts'),
+      import('@archon/workflows/start-commands'),
+    ]);
+    const starts = await Promise.all(written.map(one => readRecordedStarts(host.deps.store, one)));
+    const recorded = starts
+      .flat()
+      .map(
+        start =>
+          `${startSubject(start)} is recorded, but whether it began is not known. Do not start it again. See where it stands: ${inspectStartCommand(start)}.`
       );
+    throw new Error(`${recorded.join(' ')} The cause: ${drainFailureReasons(unrecorded)}`);
   };
 }
 

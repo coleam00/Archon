@@ -1,6 +1,6 @@
 /**
- * `archon start withdraw`: whether the start an id names (`startTarget`) can still be withdrawn. A start is
- * withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
+ * `archon start withdraw`: whether the start an id names (`startTarget`) can still be withdrawn. A
+ * start is withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
  * once it was refused and stops no item; each is one compare-and-set, so a start another process
  * took is left to it. With `sameFault` the id names one message its rule refused, and every
  * message attention lists with it is withdrawn, up to that one. Everything else is refused with
@@ -22,10 +22,12 @@ import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
 import { refusalStandingText } from '@archon/workflows/schemas/start-grant';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
   refusalRetryCommand,
+  startSubject,
   startText,
   type StartName,
   withdrawCommand,
@@ -36,7 +38,7 @@ import {
   noSuchBindingText,
   refusedMessageEntry,
 } from './refused-message-entry';
-import { startStateOf, startTarget, type StartState } from './start-state';
+import { type NotItsBinding, startStateOf, startTarget, type StartState } from './start-state';
 import { withdrawQueuedStart, type WithdrawnSource } from './queued-launch-source';
 
 export type WithdrawStartStore = Pick<
@@ -55,6 +57,7 @@ type NotWithdrawn =
       code: 'unknown_start' | 'preparing' | 'not_queued' | 'stops_item' | 'no_message_fault';
       message: string;
     }
+  | NotItsBinding
   | { code: 'binding_required'; message: string; bindings: string[] }
   | { code: 'start_unreadable'; message: string; startId: string | null; receiptId: string };
 
@@ -80,6 +83,8 @@ export async function withdrawStart(
   id: string,
   bindingId?: string
 ): Promise<Withdrawn | NotWithdrawn> {
+  const target = await startTarget(store, id, bindingId);
+  if ('code' in target) return target;
   const queued = await withdrawQueuedStart(store, id);
   if (queued !== null) {
     if ('source' in queued) return { startId: id, requestId: id, ...queued };
@@ -92,7 +97,6 @@ export async function withdrawStart(
       message: `Start ${id} cannot be withdrawn: it was ${queued.status === 'withdrawn' ? 'already withdrawn' : queued.status}. ${readIt({ startId: id })}`,
     };
   }
-  const target = await startTarget(store, id, bindingId);
   return withdrawFromReceipt(store, act, target.receiptId, target.bindingId);
 }
 
@@ -109,6 +113,7 @@ export async function withdrawSameFault(
   named?: string
 ): Promise<Withdrawn | NotWithdrawn> {
   const target = await startTarget(store, id, named);
+  if ('code' in target) return target;
   const entry = await refusedMessageEntry(store, target.receiptId, target.bindingId);
   if ('code' in entry)
     switch (entry.code) {
@@ -228,17 +233,18 @@ async function startOf(
   const receipt = await store.getStartReceipt(id);
   return receipt === null
     ? { code: 'unknown_start', message: `No start and no start receipt has id ${id}.` }
-    : withdrawableStart(receipt, bindingId);
+    : withdrawableStart(store, receipt, bindingId);
 }
 
 const readIt = (start: StartName): string =>
   `Read where it stands (on the CLI: ${inspectStartCommand(start)}).`;
 
 /** The start a withdrawal of `receipt` is for: the binding named, or the only one it can take. */
-function withdrawableStart(
+async function withdrawableStart(
+  store: Pick<WithdrawStartStore, 'getStartReceipt'>,
   receipt: StartReceiptInspection,
   bindingId: string | undefined
-): StartBindingInspection | NotWithdrawn {
+): Promise<StartBindingInspection | NotWithdrawn> {
   const named = <T extends { bindingId: string }>(bindings: readonly T[]): T[] =>
     bindingId === undefined
       ? [...bindings]
@@ -267,13 +273,21 @@ function withdrawableStart(
   if (unread)
     return {
       code: 'start_unreadable',
-      message: `Receipt ${receipt.id} has a start that does not read, so it was not withdrawn: ${unread.error}`,
+      message: `${startSubject({ ...unread, receiptId: receipt.id })} does not read, so it was not withdrawn: ${unread.error}`,
       startId: unread.startId,
       receiptId: receipt.id,
     };
-  const stand = bindings.map(
-    ({ bindingId: id, retriedBy }) =>
-      `binding ${id} ${pastWithdrawal(startStateOf(receipt, id))}${retriedBy === null ? '' : ` and retried as receipt ${retriedBy}`}`
+  const [asked] = bindings;
+  if (bindingId !== undefined && asked !== undefined)
+    return {
+      code: 'not_queued',
+      message: `${startSubject(asked)} cannot be withdrawn: it ${await pastWithdrawal(store, receipt, asked)}. ${readIt(asked)}`,
+    };
+  const stand = await Promise.all(
+    bindings.map(
+      async binding =>
+        `binding ${binding.bindingId} ${await pastWithdrawal(store, receipt, binding)}`
+    )
   );
   return {
     code: 'not_queued',
@@ -293,8 +307,19 @@ function beingPrepared(start: StartBindingInspection): NotWithdrawn {
   };
 }
 
-/** Where a start that can no longer be withdrawn stands. */
-function pastWithdrawal(state: StartState): string {
+/** Where the start of `binding`, which can no longer be withdrawn, stands, and what retried it. */
+async function pastWithdrawal(
+  store: Pick<WithdrawStartStore, 'getStartReceipt'>,
+  receipt: StartReceiptInspection,
+  { bindingId, retriedBy }: StartBindingInspection
+): Promise<string> {
+  const stands = pastWithdrawalText(startStateOf(receipt, bindingId));
+  if (retriedBy === null) return stands;
+  const retry = recordedStart(await store.getStartReceipt(retriedBy), retriedBy, bindingId);
+  return `${stands} and retried as ${startText(retry)}`;
+}
+
+function pastWithdrawalText(state: StartState): string {
   switch (state.status) {
     case 'withdrawn':
       return 'was already withdrawn';

@@ -471,11 +471,7 @@ export async function recordRefusedStartStop(
   );
   if (causedBy === undefined) return;
   const { bindingId } = 'limit' in refusal ? refusal.limit : refusal.refused;
-  const binding = await query<{ start_id: string | null }>(
-    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
-    [receiptId, bindingId]
-  );
-  const recordedId = binding.rows[0]?.start_id ?? null;
+  const recordedId = await recordedStartId(query, { receiptId, bindingId });
   const named = recordedId === null ? {} : { startId: recordedId };
   await recordRunRefusedStart(
     query,
@@ -484,6 +480,18 @@ export async function recordRefusedStartStop(
       ? { limit: { ...refusal.limit, ...named } }
       : { refused: { ...refusal.refused, ...named } }
   );
+}
+
+/** The id recorded with the start of a binding; null for one an older binary recorded. */
+export async function recordedStartId(
+  query: Query,
+  { receiptId, bindingId }: { receiptId: string; bindingId: string }
+): Promise<string | null> {
+  const binding = await query<{ start_id: string | null }>(
+    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+    [receiptId, bindingId]
+  );
+  return binding.rows[0]?.start_id ?? null;
 }
 
 /**

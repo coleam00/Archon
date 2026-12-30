@@ -22,12 +22,19 @@ import { foreignRepo } from '../services/registration-remote';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
-import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
+import {
+  openWaitingRuns,
+  resolveWakes,
+  type PreparedWake,
+  type StartIds,
+  type WakeMapping,
+} from './item-waits';
 import { ensureItemInProject } from './items';
 import {
   causingRun,
   dropAnsweredRefusal,
   dropRestartRefusals,
+  recordedStartId,
   recordRefusedHandoffStops,
 } from './item-stops';
 import { keepMessage, settleKeptMessages } from './kept-messages';
@@ -108,16 +115,15 @@ export async function acceptStartReceipt(
         input,
         prepared.size === 0
           ? undefined
-          : async claimed =>
-              metSomeWait(input, await resolveWakes(query, claimed, prepared, wakes?.start)),
+          : async (claimed, startIds) =>
+              metSomeWait(
+                input,
+                await resolveWakes(query, claimed, prepared, startIds, wakes?.start)
+              ),
         keep,
         projects
       ));
-    if (grant !== undefined) {
-      if (accepted.replay)
-        throw new StartGrantRefusedError({ kind: 'retried', receiptId: accepted.receiptId });
-      await recordStartGrant(query, input, grant);
-    }
+    if (grant !== undefined) await recordStartGrant(query, input, grant, accepted);
     // Only the acceptance that claims the delivery writes items, gives priority or records a
     // stop; a replay changes nothing.
     if (!accepted.replay) {
@@ -191,11 +197,12 @@ export async function takeRefusedStartTurn(query: Query, refused: RefusedBinding
 async function assertRefusalNotWithdrawn(query: Query, refused: RefusedBinding): Promise<void> {
   await takeRefusedStartTurn(query, refused);
   const { receiptId, bindingId } = refused;
-  const withdrawn = await query(
-    'SELECT 1 FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2 AND withdrawn_at IS NOT NULL',
+  const withdrawn = await query<{ start_id: string | null }>(
+    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2 AND withdrawn_at IS NOT NULL',
     [receiptId, bindingId]
   );
-  if (withdrawn.rows.length > 0) throw new RefusedStartWithdrawnError(receiptId, bindingId);
+  const [row] = withdrawn.rows;
+  if (row) throw new RefusedStartWithdrawnError({ startId: row.start_id, receiptId, bindingId });
 }
 
 /**
@@ -251,17 +258,24 @@ function metSomeWait(
  * Record `grant` for the retry `input` matched, keyed by the first receipt of its retry chain
  * and its binding, so a refusal is granted once however often it is retried. A grant no start
  * used yet (its retry was refused before admission used it) moves to this retry; a used one
- * refuses the write. Admission marks it used (`countStartLimits`).
+ * refuses the write, and so does an earlier retry of the same refusal, which `accepted` replays.
+ * Admission marks it used (`countStartLimits`).
  */
 async function recordStartGrant(
   query: Query,
   input: SourceReceiptAcceptance,
-  grant: StartGrant
+  grant: StartGrant,
+  { receiptId, replay }: { receiptId: string; replay: boolean }
 ): Promise<void> {
   const [binding] = input.bindings;
   const { retries } = input.receipt;
   if (input.outcome !== 'matched' || binding === undefined || retries === undefined)
     throw new Error('A grant is recorded only with a retry that makes one start.');
+  if (replay) {
+    const retry = { receiptId, bindingId: binding.bindingId };
+    const startId = await recordedStartId(query, retry);
+    throw new StartGrantRefusedError({ kind: 'retried', retry: { startId, ...retry } });
+  }
   const granted = await query(
     `INSERT INTO remote_agent_start_grants
        (refusal_receipt_id, binding_id, item_id, retry_receipt_id, limit_name, ${ACT_COLUMNS})
@@ -387,7 +401,10 @@ export async function insertCausedStarts(
 export async function insertStartReceipt(
   query: Query,
   input: SourceReceiptAcceptance,
-  resolve?: (claimed: SourceReceiptAcceptance) => Promise<SourceReceiptAcceptance>,
+  resolve?: (
+    claimed: SourceReceiptAcceptance,
+    startIds: StartIds
+  ) => Promise<SourceReceiptAcceptance>,
   keep?: KeptSourceMessage,
   projects?: ReadonlyMap<string, StartProject>
 ): Promise<{ receiptId: string; replay: boolean }> {
@@ -427,7 +444,8 @@ export async function insertStartReceipt(
       );
     return { receiptId: prior.id, replay: true };
   }
-  const recorded = resolve === undefined ? input : await resolve(input);
+  const startIds = newStartIds(input);
+  const recorded = resolve === undefined ? input : await resolve(input, startIds);
   if (recorded.outcome !== input.outcome || recorded.reason !== input.reason)
     await query('UPDATE remote_agent_start_receipts SET outcome = $2, reason = $3 WHERE id = $1', [
       input.receipt.id,
@@ -437,10 +455,25 @@ export async function insertStartReceipt(
   const projectId: ProjectIdOf = async bindingId =>
     projects?.get(bindingId)?.id ??
     (await projectWithoutFolder(query, recorded.receipt, bindingId));
-  await insertStarts(query, recorded, projectId);
-  await insertEvaluatedBindings(query, recorded, projectId);
+  await insertStarts(query, recorded, startIds, projectId);
+  await insertEvaluatedBindings(query, recorded, startIds, projectId);
   await keepRefusedMessage(query, recorded, keep);
   return { receiptId: recorded.receipt.id, replay: false };
+}
+
+/**
+ * An id for the start of each of a receipt's bindings, which it keeps until its run ends. Made
+ * before its wakes are resolved: a refused one is recorded on the run that waits, by this id.
+ */
+function newStartIds({ bindings, evaluatedBindings = [] }: SourceReceiptAcceptance): StartIds {
+  const ids = new Map(
+    [...bindings, ...evaluatedBindings].map(({ bindingId }) => [bindingId, randomUUID()])
+  );
+  return bindingId => {
+    const id = ids.get(bindingId);
+    if (id === undefined) throw new Error(`Binding '${bindingId}' is not one of this receipt's`);
+    return id;
+  };
 }
 
 /** Keep the message an acceptance is of, when it has one and a binding needs it to start. */
@@ -456,13 +489,11 @@ async function keepRefusedMessage(
 /** The project a binding's start is recorded in, by binding id; null when nothing gives one. */
 type ProjectIdOf = (bindingId: string) => Promise<string | null>;
 
-/**
- * A claimed receipt's starts, one row each. A start gets its id here, and a refused one in
- * {@link insertEvaluatedBindings}; it keeps the id until its run ends.
- */
+/** A claimed receipt's starts, one row each. */
 async function insertStarts(
   query: Query,
   recorded: SourceReceiptAcceptance,
+  startIds: StartIds,
   projectId: ProjectIdOf
 ): Promise<void> {
   for (const binding of recorded.bindings) {
@@ -480,7 +511,7 @@ async function insertStarts(
         binding.limit ? JSON.stringify(binding.limit) : null,
         binding.grants ?? null,
         binding.startOverrides ? JSON.stringify(binding.startOverrides) : null,
-        randomUUID(),
+        startIds(binding.bindingId),
         await projectId(binding.bindingId),
       ]
     );
@@ -491,6 +522,7 @@ async function insertStarts(
 async function insertEvaluatedBindings(
   query: Query,
   recorded: SourceReceiptAcceptance,
+  startIds: StartIds,
   projectId: ProjectIdOf
 ): Promise<void> {
   for (const evaluated of recorded.evaluatedBindings ?? []) {
@@ -513,7 +545,7 @@ async function insertEvaluatedBindings(
         evaluated.intent?.limit ? JSON.stringify(evaluated.intent.limit) : null,
         evaluated.intent?.grants ?? null,
         // One that matched nothing made no start.
-        evaluated.status === 'rejected' ? randomUUID() : null,
+        evaluated.status === 'rejected' ? startIds(evaluated.bindingId) : null,
         await projectId(evaluated.bindingId),
       ]
     );

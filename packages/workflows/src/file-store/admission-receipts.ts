@@ -161,6 +161,21 @@ export function createReceiptOperations(
       retriedBy: retried.get(item.bindingId) ?? null,
     };
   }
+  /** Refuses a retry of a refused start that was withdrawn. */
+  async function assertRefusalNotWithdrawn(
+    tx: AdmissionTransaction,
+    { receipt: { retries }, bindings, evaluatedBindings = [] }: SourceReceiptAcceptance
+  ): Promise<void> {
+    if (retries === undefined) return;
+    const refused = await tx.receipt(retries);
+    for (const { bindingId } of [...bindings, ...evaluatedBindings])
+      if ((await tx.binding({ receiptId: retries, bindingId }))?.withdrawnAt !== undefined)
+        throw new RefusedStartWithdrawnError({
+          startId: refused && recordedStartId(refused, bindingId),
+          receiptId: retries,
+          bindingId,
+        });
+  }
   /** Where the start of `binding` stands while it waits or its run is live, else undefined. */
   async function openStanding(
     tx: AdmissionTransaction,
@@ -264,11 +279,7 @@ export function createReceiptOperations(
             : deliveryPathFor(input.receipt.sourceInstanceId, input.receipt.deliveryId);
         const replay = await replayed(tx, input, deliveryPath);
         if (replay) return replay;
-        const { retries } = input.receipt;
-        if (retries !== undefined)
-          for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
-            if ((await tx.binding({ receiptId: retries, bindingId }))?.withdrawnAt !== undefined)
-              throw new RefusedStartWithdrawnError(retries, bindingId);
+        await assertRefusalNotWithdrawn(tx, input);
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,

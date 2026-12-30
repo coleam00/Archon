@@ -6,6 +6,7 @@ import { clockTimes } from '@archon/core/workflows/clock-times';
 import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
+import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
 import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
 import { refusalRetryCommand } from '@archon/workflows/start-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -14,6 +15,7 @@ import {
   awaitingExecution,
   type AwaitingExecution,
   type StartBindingInspection,
+  type StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import { describeHolds } from '@archon/workflows/schemas/hold';
 import {
@@ -92,14 +94,15 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
 }
 
 /**
- * Each receipt, with `awaitingExecution`: its starts that are admitted but whose run no
+ * Each receipt, with `starts`: every start it recorded, by its id (null for one an older binary
+ * recorded and nobody prepared), its binding and where it stands (`startStateOf`).
+ * `awaitingExecution` are its starts that are admitted but whose run no
  * executor has claimed, each with what this process observes of its executor (`state`).
  * One reads `unowned` only when nothing can be running it: its hand-off recorded that it
  * started nothing, or the process it was handed to is gone from this host;
  * `archon start execute <startId> --host <hostId>` runs it once.
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with its
- * start's id,
- * the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
+ * start's id, the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
  * refusal of the pack's forge needs the reasons and remedies, `retry`, the command that
  * starts a refused one again when it recorded its start and no retry has taken it on yet
  * (`refusedBindingRetryable`), else null, and `retriedBy`, the receipt that retried it, else
@@ -122,6 +125,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
         const bindings = inspection?.bindings ?? [];
         return {
           ...receipt,
+          starts: receiptStarts(inspection),
           damagedBindings: inspection?.damagedBindings ?? [],
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
           refusedBindings: refusedBindingsOf(bindings),
@@ -138,6 +142,19 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
       })
     )
   );
+}
+
+/** Every start of a receipt, whatever its state; a binding that matched nothing made none. */
+function receiptStarts(
+  receipt: StartReceiptInspection | null
+): { startId: string | null; bindingId: string; status: StartState['status'] }[] {
+  return [...(receipt?.bindings ?? []), ...(receipt?.damagedBindings ?? [])]
+    .map(({ startId, bindingId }) => ({
+      startId,
+      bindingId,
+      status: startStateOf(receipt, bindingId).status,
+    }))
+    .filter(({ status }) => status !== 'unmatched');
 }
 
 /**

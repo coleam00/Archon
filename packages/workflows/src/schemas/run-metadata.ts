@@ -258,7 +258,7 @@ export const stoppedLimitSchema = z.object({
   workflow: z.string(),
   /** The receipt of the refused start; absent on older stops. */
   receiptId: z.string().optional(),
-  /** The refused start's id (`recordRefusedStartStop`); absent on older stops, and when it has none. */
+  /** The refused start's id; absent when an older binary recorded the stop or the start. */
   startId: z.string().optional(),
 });
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;

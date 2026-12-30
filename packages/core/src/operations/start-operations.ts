@@ -11,6 +11,7 @@
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
+import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   refusalRetryCommand,
@@ -244,10 +245,12 @@ const startRetry = operation(operatorDeclarations.startRetry, {
       'start_unreadable',
       'start_not_prepared',
       'not_grantable',
+      'input_invalid',
     ],
   },
   run: async (deps, input, actor, via) => {
     const target = await startTarget(deps.startRetry, input.start, input.binding);
+    if ('code' in target) return refuse(target);
     if ('sameFault' in input) return retryMessagesOf(deps, target);
     const result = await deps.startRetry.retry(
       target.receiptId,
@@ -306,7 +309,7 @@ async function startIdIn(
   bindingId: string
 ): Promise<string | null> {
   const receipt = await deps.startRetry.getStartReceipt(receiptId);
-  return receipt?.bindings.find(binding => binding.bindingId === bindingId)?.startId ?? null;
+  return recordedStart(receipt, receiptId, bindingId).startId;
 }
 
 /** The retry of every kept message in the entry `target` names, each start read back once started. */
@@ -524,6 +527,7 @@ const startWithdraw = repair(operatorDeclarations.startWithdraw, {
       'binding_required',
       'start_unreadable',
       'no_message_fault',
+      'input_invalid',
     ],
   },
   run: async (deps, input, actor, via) => {
@@ -604,11 +608,12 @@ const startRecoverPreparation = repair(operatorDeclarations.startRecoverPreparat
   result: startRecoverPreparationResultSchema,
   refusals: {
     set: startRecoverPreparationRefusals,
-    codes: ['unknown_start', 'binding_required', 'owner_changed'],
+    codes: ['unknown_start', 'binding_required', 'owner_changed', 'input_invalid'],
   },
   run: async (deps, input) => {
     const { store } = deps.startRepairs;
     const target = await startTarget(store, input.start, input.binding);
+    if ('code' in target) return startRecoverPreparationRefusals.refuse(target);
     const receipt = await store.getStartReceipt(target.receiptId);
     if (receipt === null)
       return startRecoverPreparationRefusals.refuse({
@@ -623,11 +628,7 @@ const startRecoverPreparation = repair(operatorDeclarations.startRecoverPreparat
         message: `Receipt ${receipt.id} made several starts; name one binding: ${listedBindings(made)}.`,
         bindings: made.map(binding => binding.bindingId),
       });
-    const start = {
-      startId: made.find(binding => binding.bindingId === bindingId)?.startId ?? null,
-      receiptId: receipt.id,
-      bindingId,
-    };
+    const start = recordedStart(receipt, receipt.id, bindingId);
     const reset = await store.resetStartBindingPreparation({
       receiptId: receipt.id,
       bindingId,

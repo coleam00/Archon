@@ -1149,6 +1149,7 @@ test('a binding that does not read is shown by inspect, refused by retry, and na
 
     const printed = await printedJson(() => startCommand(host, 'inspect', [id]));
     expect(printed.bindings).toMatchObject([{ bindingId: 'healthy', status: 'pending' }]);
+    const damagedId = printed.damagedBindings[0]?.startId;
     expect(printed.damagedBindings).toEqual([
       {
         bindingId: 'damaged',
@@ -1158,7 +1159,7 @@ test('a binding that does not read is shown by inspect, refused by retry, and na
     ]);
     expect(await retryRefusedStart(host, keptMessageRetry(host, {}), id, 'damaged')).toEqual({
       kind: 'not_refused',
-      message: expect.stringContaining(`Binding damaged of receipt ${id} does not read:`),
+      message: expect.stringContaining(`Start ${damagedId} does not read:`),
     });
 
     const drained: string[] = [];
@@ -1167,7 +1168,7 @@ test('a binding that does not read is shown by inspect, refused by retry, and na
       await drainResourceStartHost({ ...host, hostId, startAdmitted: noDispatch });
     });
     await expect(awaitOthersPreparation(host, id, PREPARATION_WAIT)).rejects.toThrow(
-      `Receipt ${id} is retained, but binding(s) damaged do not read`
+      `Start ${damagedId} is recorded, but it does not read. Inspect it before recovery: archon start inspect ${damagedId}.`
     );
     expect(drained).toEqual(['host']);
     expect((await store.getStartReceipt(id))?.bindings).toMatchObject([

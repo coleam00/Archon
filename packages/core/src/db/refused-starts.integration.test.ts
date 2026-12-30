@@ -21,7 +21,7 @@ import {
   OPERATOR_START_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
-import * as codebaseDb from './codebases';
+import * as projectDb from './codebase-project-key';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { withdrawStart } from '../workflows/withdraw-start';
@@ -990,7 +990,7 @@ test('a refused start on an item is not withdrawn when its project cannot be loo
     refusal: 'no_default_provider',
   });
   const before = await store().getStartReceipt(receiptId);
-  const lookup = spyOn(codebaseDb, 'findCodebaseByDefaultCwd').mockRejectedValue(
+  const lookup = spyOn(projectDb, 'getProjectIdentity').mockRejectedValue(
     new Error('the database went away')
   );
   try {
@@ -1002,7 +1002,7 @@ test('a refused start on an item is not withdrawn when its project cannot be loo
   expect(await store().getStartReceipt(receiptId)).toEqual(before);
 });
 
-test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
+test('one listing reads a project once, however many starts in it are preparing or refused', async () => {
   for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });
   for (const itemKey of ['issue-3', 'issue-4'])
     await store().failStartBindingPreparation({
@@ -1011,8 +1011,7 @@ test('one listing resolves a checkout once, however many starts in it are prepar
       refusal: 'file_setting_missing',
       fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' },
     });
-  // Every resolution of a checkout starts with this read.
-  const resolved = spyOn(codebaseDb, 'findCodebaseByDefaultCwd');
+  const resolved = spyOn(projectDb, 'getProjectIdentity');
   try {
     expect(await store().listPreparingStarts()).toHaveLength(2);
     expect(resolved).toHaveBeenCalledTimes(1);

@@ -31,10 +31,13 @@ import {
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { pendingScheduledResume } from '@archon/workflows/schemas/run-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
+  startSubject,
   startText,
+  type StartName,
 } from '@archon/workflows/start-commands';
 import { drainCommand } from '@archon/workflows/trigger-commands';
 import { writeJsonLine } from '../utils/stdout';
@@ -100,8 +103,12 @@ export async function awaitOthersPreparation(
 function assertBindingsRead(receiptId: string, retained: StartReceiptInspection | null): void {
   const damaged = retained?.damagedBindings ?? [];
   if (damaged.length === 0) return;
+  const unread = damaged.map(({ startId, bindingId }) => {
+    const start = { startId, receiptId, bindingId };
+    return `${startSubject(start)} is recorded, but it does not read. Inspect it before recovery: ${inspectStartCommand(start)}.`;
+  });
   throw new Error(
-    `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read. Inspect that receipt before recovery.\n  The cause: ${damaged.map(entry => entry.error).join('; ')}`
+    `${unread.join('\n')}\n  The cause: ${damaged.map(entry => entry.error).join('; ')}`
   );
 }
 
@@ -137,7 +144,9 @@ export async function answerFire(host: WorkflowHost, receiptId: string): Promise
   const notes = [
     ...(start.receiptId === receiptId
       ? []
-      : [`Receipt ${receiptId} first recorded this start; it went on as ${start.receiptId}.`]),
+      : [
+          `${startSubject(binding)} was recorded first; it went on as ${startText(recordedStart(start.receipt, start.receiptId, start.bindingId))}.`,
+        ]),
     ...(holds.length === 0
       ? []
       : [`This start is held by ${describeHolds(holds)}; it waits until no hold keeps it.`]),
@@ -164,7 +173,7 @@ async function answerOf(
   const { receiptId, bindingId, receipt, state, run } = start;
   const binding = receipt?.bindings.find(candidate => candidate.bindingId === bindingId);
   const startId = binding?.startId ?? null;
-  const name = startId === null ? `The start of receipt ${receiptId}` : `Start ${startId}`;
+  const name = startSubject({ startId, receiptId });
   switch (state.status) {
     case 'pending':
       if (state.problem === null || state.preparing || held) return {};
@@ -279,11 +288,14 @@ export async function drainReceipt(
   receiptId: string,
   drain: (hostId: string) => Promise<void>
 ): Promise<void> {
+  let recorded: StartName = { receiptId };
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
     // A receipt whose bindings do not read has no host to drain; `awaitOthersPreparation` fails it.
     if (!retained || (retained.bindings.length === 0 && retained.damagedBindings.length === 0))
       throw new Error('The retained receipt has no binding host.');
+    const [fired] = [...retained.bindings, ...retained.damagedBindings];
+    recorded = { startId: fired?.startId, receiptId };
     const hostIds = retained.bindings.map(binding => {
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
@@ -292,7 +304,7 @@ export async function drainReceipt(
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed. Inspect that receipt before recovery.\n  The cause: ${drainFailureReasons([error])}`,
+        `${startSubject(recorded)} is recorded, but its host drain failed. Inspect it before recovery: ${inspectStartCommand(recorded)}.\n  The cause: ${drainFailureReasons([error])}`,
         { cause: error }
       );
     }
@@ -305,12 +317,12 @@ export async function drainReceipt(
     if (faults.length > 0)
       // The cause comes last, so nothing is appended to text that may end in its own period.
       throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed. Inspect that receipt before recovery.\n  The cause: ${drainFailureReasons(faults.map(failure => failure.error))}`,
+        `${startSubject(recorded)} is recorded, but its host drain failed. Inspect it before recovery: ${inspectStartCommand(recorded)}.\n  The cause: ${drainFailureReasons(faults.map(failure => failure.error))}`,
         { cause: error }
       );
     if (others.length === 0) return;
     process.stderr.write(
-      `Warning: ${String(others.length)} other or unattributed start operation(s) on this host failed while draining receipt ${receiptId}: ${drainFailureReasons(others.map(failure => failure.error))}\n`
+      `Warning: ${String(others.length)} other or unattributed start operation(s) on this host failed while draining for ${startText(recorded)}: ${drainFailureReasons(others.map(failure => failure.error))}\n`
     );
   }
 }

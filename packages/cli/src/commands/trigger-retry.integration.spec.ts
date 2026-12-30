@@ -393,13 +393,16 @@ describe('a receipt that refused several bindings', () => {
     expect(ambiguous.stderr).toContain(`archon start retry --start ${id} --binding <binding-id>`);
     const unknown = await retry(fixture, id, 'b-3');
     expect(unknown.exitCode).toBe(2);
-    expect(unknown.stderr).toContain('has no such binding');
+    expect(unknown.stderr).toContain('has no binding b-3; it has b-1, b-2');
     // Rejected before a start was recorded: nothing to start again, and the refusal names
     // what it said and the route its source offers instead.
     const named = await retry(fixture, id, 'b-2');
     expect(named.exitCode).toBe(2);
+    const [refused] = fixture.rows<{ start_id: string }>(
+      "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE binding_id = 'b-2'"
+    );
     expect(named.stderr).toContain(
-      `Binding b-2 of receipt ${id} keeps no start to retry (the source rejected it)`
+      `Start ${refused?.start_id} was refused before Archon recorded what to run, so there is nothing to retry (the source rejected it)`
     );
     expect(named.stderr).toContain('then redeliver delivery delivery-1');
     expect(named.stderr).not.toContain('fire the binding');
