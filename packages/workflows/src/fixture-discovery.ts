@@ -3,11 +3,12 @@
  * each holds. `fixture-runner.ts` selects from these and runs them.
  */
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { readBundleIndex } from './defaults/bundle-inventory';
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
+import { listTree } from './workflow-source/tree';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -15,12 +16,6 @@ function getLog(): ReturnType<typeof createLogger> {
   cachedLog ??= createLogger('workflow.fixture-runner');
   return cachedLog;
 }
-
-// Discovery walks user directories. This is a hang-guard margin for a pathological
-// tree, not a mirror of discovery's cap (MAX_DISCOVERY_DEPTH is 1, and the catalog
-// reaches one packaged-scanner level deeper): fixtures below the catalog's reach are
-// discovered here but can never match a loadable workflow.
-const MAX_WALK_DEPTH = 12;
 
 export async function exists(path: string): Promise<boolean> {
   try {
@@ -36,7 +31,10 @@ export interface DiscoveredFixture {
   readonly label: string;
   /** Directory segments between the scope root and `fixtures/`, e.g. `['sdlc-reference', 'land']`. */
   readonly dirs: readonly string[];
+  /** As walked below the scope root, so through any link a pack is reached by. */
   readonly path: string;
+  /** The same file with the links in its folder's path resolved. */
+  readonly realPath: string;
   readonly workflowNames: readonly string[];
   /** Its name is not a fixture's, so nothing runs it; the report names it. */
   readonly ignored: boolean;
@@ -91,6 +89,7 @@ async function fixturesInDir(
   // fault (EACCES/EIO), not an absence. Swallowing it would let `workflow test` exit 0
   // having silently skipped a directory instead of certifying it.
   const entries = await readdir(fixturesDir, { withFileTypes: true });
+  const realDir = await realpath(fixturesDir);
   return entries
     .filter(entry => !entry.name.startsWith('.') || entry.name.endsWith(FIXTURE_SUFFIX))
     .map(entry => {
@@ -100,29 +99,27 @@ async function fixturesInDir(
         label: [...dirs, FIXTURES_DIR, name].join('/'),
         dirs,
         path: join(fixturesDir, entry.name),
+        realPath: join(realDir, entry.name),
         workflowNames,
         ignored,
       };
     });
 }
 
-/** Depth-first walk below one scope root, in whatever order the filesystem yields. */
-async function walkForFixtures(
-  scopeRoot: string,
-  dir: string,
-  depth: number
-): Promise<DiscoveredFixture[]> {
-  if (depth > MAX_WALK_DEPTH) return [];
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+/**
+ * The entries of every `fixtures/` folder below `start`, a directory in `scopeRoot`, on the
+ * walk that captures the same scopes, so a linked pack's fixtures are found where its
+ * workflows load. A folder inside a `fixtures/` directory is not walked into.
+ */
+async function fixturesBelow(scopeRoot: string, start: string): Promise<DiscoveredFixture[]> {
+  if (!(await exists(start))) return [];
+  const { dirs } = await listTree(start);
   const found: DiscoveredFixture[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const path = join(dir, entry.name);
-    found.push(
-      ...(entry.name === FIXTURES_DIR
-        ? await fixturesInDir(scopeRoot, dir, path)
-        : await walkForFixtures(scopeRoot, path, depth + 1))
-    );
+  for (const dir of dirs) {
+    const segments = dir.split(sep);
+    if (segments.indexOf(FIXTURES_DIR) !== segments.length - 1) continue;
+    const fixturesDir = join(start, dir);
+    found.push(...(await fixturesInDir(scopeRoot, dirname(fixturesDir), fixturesDir)));
   }
   return found;
 }
@@ -138,14 +135,14 @@ export async function discoverFixtures(
   const found: DiscoveredFixture[] = [];
   for (const { root, bundled } of scopes) {
     if (!(await exists(root))) continue;
-    // Path targets compare against fixture paths by real path, so discovery reports
-    // canonical spellings and a target spelled through a symlink still matches
-    // (e.g. macOS /tmp → /private/tmp).
+    // Path targets are compared by real path, so the walk starts from the scope's own
+    // (e.g. macOS /tmp → /private/tmp). Below it a linked pack keeps the path it is
+    // walked by, which its label and scope come from.
     const scopeRoot = await realpath(root).catch(() => root);
     const starts = bundled
       ? (await readBundleIndex()).map(pack => join(scopeRoot, pack))
       : [scopeRoot];
-    const walked = await Promise.all(starts.map(dir => walkForFixtures(scopeRoot, dir, 0)));
+    const walked = await Promise.all(starts.map(dir => fixturesBelow(scopeRoot, dir)));
     // `readdir` order differs between machines, and this order reaches the report a human
     // reads. This sort alone defines it; nothing downstream reorders.
     for (const fixture of walked.flat().sort((a, b) => (a.label < b.label ? -1 : 1))) {

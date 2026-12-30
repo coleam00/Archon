@@ -1379,6 +1379,47 @@ describe('runFixtures', () => {
     expect(report.results[0].failureReason).toContain('expect');
   });
 
+  it.each([
+    ['a duration', { duration_ms: 86_400_000 }, { status: 'satisfied', waited_ms: 86_400_000 }],
+    ['a timestamp', { until: '2026-08-25T22:00:00Z' }, { status: 'satisfied', waited_ms: 0 }],
+    [
+      'an event that arrives',
+      { event: 'checks.done', deadline_ms: 60_000 },
+      { status: 'satisfied', waited_ms: 5, event: 'checks.done', payload: { green: true } },
+    ],
+    [
+      'an event that expires',
+      { event: 'checks.done', deadline_ms: 60_000 },
+      { status: 'expired', waited_ms: 60_000, event: 'checks.done' },
+    ],
+  ])('walks past a wait on %s to the node its status routes to', async (_kind, wait, stub) => {
+    const route = (id: string, status: string) => ({
+      id,
+      prompt: 'read $hold.output',
+      depends_on: ['hold'],
+      when: `$hold.output.status == '${status}'`,
+    });
+    const { cwd } = writeTempProject({
+      workflowYaml: Bun.YAML.stringify({
+        name: 'test-wf',
+        description: 'Wait, then route',
+        nodes: [{ id: 'hold', wait }, route('met', 'satisfied'), route('late', 'expired')],
+      }),
+      body: Bun.YAML.stringify({
+        fixture: {
+          reached: [stub.status === 'expired' ? 'late' : 'met'],
+          'resolved-text-contains': {
+            [stub.status === 'expired' ? 'late' : 'met']: JSON.stringify(stub),
+          },
+        },
+        hold: stub,
+        [stub.status === 'expired' ? 'late' : 'met']: 'done',
+      }),
+    });
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results).toMatchObject([{ pass: true, outcome: 'completed', unusedStubs: [] }]);
+  });
+
   it('returns zero results and no failure when nothing is declared', async () => {
     const cwd = makeTempProject();
     const report = await runFixtures({ workflows: [], cwd });
@@ -1597,6 +1638,37 @@ Ignored, because a fixture's name ends in .stubs.yaml:
         'sdlc/plan/fixtures/plan.stubs.yaml',
         'sdlc/ship/fixtures/ship.stubs.yaml',
       ]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'finds the fixtures of a pack linked into the home, however the target names it',
+    async () => {
+      const cwd = makeTempProject();
+      const elsewhere = makeTempProject();
+      writeWorkflowDirs(elsewhere, ['kit/plan']);
+      const kit = join(elsewhere, '.archon', 'workflows', 'kit');
+      // Links discovery must survive: one to nothing, one back to the folder it is in.
+      symlinkSync(join(kit, 'missing'), join(kit, 'plan', 'dangling'));
+      symlinkSync(kit, join(kit, 'plan', 'up'), 'dir');
+      const globalWorkflows = join(cwd, 'home', 'workflows');
+      mkdirSync(globalWorkflows, { recursive: true });
+      const link = join(globalWorkflows, 'linked');
+      symlinkSync(kit, link, 'dir');
+
+      const workflows = workflowsOnDisk(elsewhere, ['plan-wf'], 'kit/plan');
+      const sourceRoots = { ...isolatedSourceRoots(cwd), globalWorkflows };
+      for (const target of [undefined, 'plan-wf', 'linked', link, kit, globalWorkflows]) {
+        const report = await runFixtures({
+          workflows,
+          cwd,
+          sourceRoots,
+          ...(target !== undefined ? { target } : {}),
+        });
+        expect(report.results, target).toMatchObject([
+          { fixture: 'linked/plan/fixtures/plan.stubs.yaml', pass: true },
+        ]);
+      }
     }
   );
 

@@ -23,6 +23,7 @@ import {
   hasAuthoredStub,
   recordFailed,
   recordSkipped,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
 import { simulateAgentOrExec } from './nodes/agent-exec';
@@ -278,7 +279,7 @@ async function publishTypedOutput(
 
 function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext): void {
   ctx.nodeOutcomes.push({
-    node_id: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+    node_id: simulatedNodePath(node.id, ctx),
     state: result.state,
     ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
     ...(result.state === 'failed' ? { error: result.error } : {}),
@@ -313,7 +314,7 @@ async function simulatedExecution(
   return executionMetadata(
     startNodeExecution({
       runId: 'dry-run',
-      path: node.id,
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: { ...newNodeInvocation(), checkoutStart },
       checkoutStart,
