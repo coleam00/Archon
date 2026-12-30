@@ -657,6 +657,7 @@ export class ClaudeProvider implements IAgentProvider {
   }
 
   constructor() {
+    // Claude Code refuses bypassPermissions as root unless IS_SANDBOX=1 says it is contained.
     if (getProcessUid() === 0 && process.env.IS_SANDBOX !== '1') {
       throw new ProviderStartupRefusalError('root_user_unsupported');
     }

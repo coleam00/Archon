@@ -7,7 +7,7 @@ export {
   PluginProtocolMismatchError,
   PluginRemoteError,
   ProviderStartupRefusalError,
-  providerStartupRefusalMessage,
+  providerStartupRefusal,
   type PluginIO,
   type PluginMessageEvidence,
   type ProviderStartupRefusal,

@@ -59,27 +59,20 @@ export class PluginRemoteError extends Error {
   }
 }
 
-// Only these closed codes may cross the plugin boundary to select fixed host-authored prose.
-// Plugin-provided messages and extra data stay private.
-const PROVIDER_STARTUP_REFUSALS = ['root_user_unsupported'] as const;
-export type ProviderStartupRefusal = (typeof PROVIDER_STARTUP_REFUSALS)[number];
+// Why a provider refuses to start. A provider sends only the reason; the host writes the
+// sentence an operator reads, so no text from a plugin reaches one.
+const providerStartupRefusalSchema = z.object({ code: z.enum(['root_user_unsupported']) }).strict();
+export type ProviderStartupRefusal = z.infer<typeof providerStartupRefusalSchema>['code'];
 
-const PROVIDER_STARTUP_REFUSAL_MESSAGES: Record<ProviderStartupRefusal, string> = {
-  root_user_unsupported:
-    'Claude Code SDK does not support bypassPermissions when running as root (UID 0). ' +
-    'Run as a non-root user, set IS_SANDBOX=1, or use the Dockerfile which creates a non-root appuser.',
-};
-
-const providerStartupRefusalSchema = z.object({ code: z.enum(PROVIDER_STARTUP_REFUSALS) }).strict();
-
-export function providerStartupRefusalMessage(data: unknown): string | undefined {
-  const parsed = providerStartupRefusalSchema.safeParse(data);
-  return parsed.success ? PROVIDER_STARTUP_REFUSAL_MESSAGES[parsed.data.code] : undefined;
+/** The reason in a remote error's `data`; undefined for anything else, an unknown reason included. */
+export function providerStartupRefusal(data: unknown): ProviderStartupRefusal | undefined {
+  return providerStartupRefusalSchema.safeParse(data).data?.code;
 }
 
+/** Thrown by a provider that cannot start in this environment. */
 export class ProviderStartupRefusalError extends PluginRemoteError {
-  constructor(public readonly refusal: ProviderStartupRefusal) {
-    super(-32603, PROVIDER_STARTUP_REFUSAL_MESSAGES[refusal], { code: refusal });
+  constructor(refusal: ProviderStartupRefusal) {
+    super(-32603, `Provider refused to start: ${refusal}`, { code: refusal });
     this.name = 'ProviderStartupRefusalError';
   }
 }

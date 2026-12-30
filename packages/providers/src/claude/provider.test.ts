@@ -278,8 +278,7 @@ describe('ClaudeProvider', () => {
       }
       expect(refusal).toBeInstanceOf(ProviderStartupRefusalError);
       if (!(refusal instanceof ProviderStartupRefusalError)) throw refusal;
-      expect(refusal.refusal).toBe('root_user_unsupported');
-      expect(refusal.message).toContain('does not support bypassPermissions when running as root');
+      expect(refusal.data).toEqual({ code: 'root_user_unsupported' });
     } finally {
       if (savedSandbox !== undefined) process.env.IS_SANDBOX = savedSandbox;
       spy.mockRestore();

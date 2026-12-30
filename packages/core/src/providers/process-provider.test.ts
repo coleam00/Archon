@@ -525,12 +525,18 @@ test.each([
   {
     label: 'a known refusal code',
     variant: 'known',
-    expected: 'Claude Code SDK does not support bypassPermissions when running as root (UID 0).',
+    expected:
+      'Provider process-fixture refused to start because Archon runs as root. Run Archon as another user.',
   },
   {
     label: 'extra plugin data',
     variant: 'extra',
-    expected: 'request failed (RPC -32603)',
+    expected: 'Provider plugin process-fixture request failed (RPC -32603)',
+  },
+  {
+    label: 'a reason this host does not know',
+    variant: 'unknown',
+    expected: 'Provider plugin process-fixture request failed (RPC -32603)',
   },
 ] as const)(
   'root startup refusal keeps plugin prose private for $label',
@@ -541,8 +547,7 @@ test.each([
     expect(error).toBeInstanceOf(PluginRemoteError);
     if (!(error instanceof PluginRemoteError)) throw error;
     expect(error.code).toBe(-32603);
-    expect(error.message).toContain(expected);
-    expect(error.message).not.toContain('private root plugin message');
+    expect(error.message).toBe(expected);
     expect(error.data).toBeUndefined();
   }
 );

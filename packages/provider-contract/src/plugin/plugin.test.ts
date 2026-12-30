@@ -11,6 +11,7 @@ import {
   PluginRemoteError,
   PluginRpc,
   ProviderStartupRefusalError,
+  providerStartupRefusal,
   rpcMessageSchema,
 } from './rpc';
 import { serveProvider } from './serve';
@@ -819,7 +820,7 @@ test('an absent diagnose hook reports unsupported rather than a successful empty
   });
 });
 
-test('a provider startup refusal crosses the wire with a closed code and fixed message', async () => {
+test('a provider startup refusal crosses the wire as its reason', async () => {
   const pair = streamPair();
   const serving = serveProvider(
     {
@@ -838,8 +839,7 @@ test('a provider startup refusal crosses the wire with a closed code and fixed m
     expect(error).toBeInstanceOf(PluginRemoteError);
     if (!(error instanceof PluginRemoteError)) throw error;
     expect(error.code).toBe(-32603);
-    expect(error.message).toContain('does not support bypassPermissions when running as root');
-    expect(error.data).toEqual({ code: 'root_user_unsupported' });
+    expect(providerStartupRefusal(error.data)).toBe('root_user_unsupported');
   } finally {
     await client.close();
     await serving;

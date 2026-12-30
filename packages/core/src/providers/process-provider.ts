@@ -26,9 +26,10 @@ import {
   PluginProtocolError,
   PluginProtocolMismatchError,
   PluginRemoteError,
-  providerStartupRefusalMessage,
+  providerStartupRefusal,
   type ConnectedProvider,
   type ProviderPluginDescriptor,
+  type ProviderStartupRefusal,
 } from '@archon/provider-contract/plugin';
 
 export type ProcessProviderOrigin = 'source' | 'installed';
@@ -50,14 +51,22 @@ export class ProviderPluginExitedError extends Error {
   }
 }
 
+// The host owns this text: a plugin selects a sentence by its reason and never supplies one.
+const STARTUP_REFUSAL_MESSAGES: Record<ProviderStartupRefusal, (provider: string) => string> = {
+  root_user_unsupported: provider =>
+    `Provider ${provider} refused to start because Archon runs as root. Run Archon as another user.`,
+};
+
 function pluginRequestFailure(
   descriptor: ProviderPluginDescriptor,
   error: PluginRemoteError
 ): PluginRemoteError {
-  const refusal = providerStartupRefusalMessage(error.data);
+  const refusal = providerStartupRefusal(error.data);
   return new PluginRemoteError(
     error.code,
-    refusal ?? `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
+    refusal === undefined
+      ? `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
+      : STARTUP_REFUSAL_MESSAGES[refusal](descriptor.id)
   );
 }
 

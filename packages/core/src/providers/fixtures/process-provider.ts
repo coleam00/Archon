@@ -91,7 +91,7 @@ if (mode === 'root-refusal') {
   const refusal = (): PluginRemoteError => {
     process.stderr.write('private root plugin message');
     return new PluginRemoteError(-32603, 'private root plugin message', {
-      code: 'root_user_unsupported',
+      code: process.argv[3] === 'unknown' ? 'private_reason' : 'root_user_unsupported',
       ...(process.argv[3] === 'extra' ? { extra: 'private root plugin message' } : {}),
     });
   };
@@ -102,9 +102,6 @@ if (mode === 'root-refusal') {
   }));
   rpc.handle('session/new', () => ({ sessionId: 'root-refusal' }));
   rpc.handle('session/prompt', () => {
-    throw refusal();
-  });
-  rpc.handle('_archon/diagnose', () => {
     throw refusal();
   });
   await rpc.done.catch(() => undefined);
