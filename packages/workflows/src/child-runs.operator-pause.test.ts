@@ -149,6 +149,9 @@ describe('an operator pause inside a fan-out', () => {
         await store.updateWorkflowRun(child.id, { metadata: { execution_owner: goneOwner() } });
   }
 
+  /** A file of this test as a bash body names it: unquoted, bash drops the `\` of Windows paths. */
+  const shellPath = (name: string): string => `"${join(cwd, name).replaceAll('\\', '/')}"`;
+
   /** The items that ran, in start order: each item's script notes itself. */
   const ran = async (): Promise<string[]> =>
     (await readFile(join(cwd, 'ran'), 'utf8')).trim().split('\n');
@@ -183,7 +186,7 @@ describe('an operator pause inside a fan-out', () => {
     const value = kind === 'workflow' ? '"$ARGUMENTS"' : '$INPUTS.item';
     const untilAsked =
       maxParallel > 1
-        ? `for _ in $(seq 200); do [ -f ${join(cwd, 'asked')} ] && break; sleep 0.05; done`
+        ? `for _ in $(seq 200); do [ -f ${shellPath('asked')} ] && break; sleep 0.05; done`
         : ':';
     await writeWorkflow(
       'one',
@@ -191,9 +194,9 @@ describe('an operator pause inside a fan-out', () => {
   - id: item
     bash: |
       item=${value}
-      echo "$item" >> ${join(cwd, 'ran')}
+      echo "$item" >> ${shellPath('ran')}
       ${untilAsked}
-      if [ "$item" = boom ] || [ -f ${join(cwd, 'failing')} ]; then exit 3; fi
+      if [ "$item" = boom ] || [ -f ${shellPath('failing')} ]; then exit 3; fi
       printf 'did:%s' "$item"
 `
     );
@@ -337,7 +340,7 @@ describe('an operator pause inside a fan-out', () => {
       `nodes:
   - id: item
     bash: |
-      echo "$ARGUMENTS" >> ${join(cwd, 'ran')}
+      echo "$ARGUMENTS" >> ${shellPath('ran')}
   - id: ask
     depends_on: [item]
     wait:
