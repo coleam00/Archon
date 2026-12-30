@@ -262,6 +262,7 @@ returns: files
 nodes:
   - id: files
     bash: |
+      set -euo pipefail   # a missing folder must fail, not list another one
       cd /srv/uploads
       echo "still arriving: $(find . -name '*.csv' -mmin -11 | wc -l)" >&2
       find . -name '*.csv' -mmin +10 | jq -R -s -c 'split("\n") | map(select(length > 0))'

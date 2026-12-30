@@ -96,8 +96,8 @@ nodes:
   - id: reply
     depends_on: [ask]
     loop_group:
-      max_iterations: 48
-      until_bash: 'answered=$look.output.answered; [ "$answered" = true ]'
+      max_iterations: 49
+      until_bash: 'state=$keep.output; [ "$state" = answered ]'
       nodes:
         - id: look
           mcp: .archon/mcp/mail.json
@@ -112,17 +112,23 @@ nodes:
             additionalProperties: false
         - id: keep
           depends_on: [look]
-          bash: text=$look.output.text; printf '%s' "$text" > "$ARTIFACTS_DIR/reply.txt"
+          bash: |
+            answered=$look.output.answered; text=$look.output.text
+            printf '%s' "$text" > "$ARTIFACTS_DIR/reply.txt"
+            echo look >> "$ARTIFACTS_DIR/looks.txt"
+            if [ "$answered" = true ]; then echo answered
+            elif [ "$(wc -l < "$ARTIFACTS_DIR/looks.txt")" -lt 49 ]; then echo waiting
+            else echo "No reply after a day." >&2; exit 1; fi
         - id: later
           depends_on: [keep]
-          when: "$look.output.answered == false"
+          when: "$keep.output == 'waiting'"
           wait: { duration_ms: 1800000 }
   - id: use
     depends_on: [reply]
     bash: cat "$ARTIFACTS_DIR/reply.txt"
 ```
 
-It needs a [waker](/guides/starts/#who-starts-the-work). Without a reply, the run fails after the last round. If another program sees the reply, let it [signal the run](/guides/waits/#wait-for-an-event) instead of looking. A message is [untrusted text](/guides/event-sources/#event-text-is-untrusted), and a sender's address can be forged.
+It needs a [waker](/guides/starts/#who-starts-the-work). The last round only looks and does not wait, so a reply that comes during the last wait is still read. Without one, the run fails there. If another program sees the reply, let it [signal the run](/guides/waits/#wait-for-an-event) instead of looking. A message is [untrusted text](/guides/event-sources/#event-text-is-untrusted), and a sender's address can be forged.
 
 ## Notices from your own workflows
 

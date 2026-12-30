@@ -1,0 +1,11 @@
+# The last edit leaves an empty text, because no claim stands. The refused draft must not come back.
+editor: { text: It costs 5 euros., objections: [] }
+checker: { objections: [No price is known.] }
+decide: { decision: checker, text: Leave it out if nothing is left. }
+settle: { text: "" }
+exec-code: true
+fixture:
+  authored: decided
+  returns: { text: "" }
+  reached: [settle, result]
+  inputs: { request: Name the price., text: It costs 5 euros., facts: "No price is known." }

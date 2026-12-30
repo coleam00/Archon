@@ -137,8 +137,9 @@ nodes:
     script: |
       import { emit, input } from 'archon:script';
       const decision = input('decision');
+      const edited = decision === 'editor' || decision === 'checker';
       if (decision === 'drop') emit({ outcome: 'dropped', text: '' });
-      else emit({ outcome: decision ? 'decided' : 'agreed', text: input('settled') || input('last') });
+      else emit({ outcome: decision ? 'decided' : 'agreed', text: input(edited ? 'settled' : 'last') });
     output_format:
       type: object
       properties:
