@@ -674,6 +674,8 @@ async function dispatchGatedCommand(
         const { runWorkflowDryRun } = await import('./routes/workflow-run');
         return await runWorkflowDryRun(await workflowRoutes.loadWorkflowCommands(ctx));
       }
+      // A notice is for the calling node's store, which in a dry run is not the install's.
+      if (subcommand === 'notice') return await workflowRoutes.runWorkflowNotice(ctx);
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       switch (subcommand) {
         case 'status':
@@ -695,8 +697,6 @@ async function dispatchGatedCommand(
           );
         case 'event':
           return await workflowRoutes.runWorkflowEvent(route);
-        case 'notice':
-          return await workflowRoutes.runWorkflowNotice(route);
         case 'items':
           return await workflowRoutes.runWorkflowItems(route);
         case 'result':

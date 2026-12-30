@@ -2,12 +2,22 @@
 import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { retryWindowsHandles } from '@archon/paths/windows-handles';
-import { isBinaryReceipt } from '@archon/plugin-manifest';
+import {
+  isBinaryReceipt,
+  isFolderPackReceipt,
+  isPackReceipt,
+  packRevision,
+} from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { PluginRef } from '@archon/core/plugins/source';
-import { installedPlugins, type ConfiguredRow } from '@archon/core/plugins/installed';
-import type { PluginUpdate, UpdateTarget } from '@archon/core/plugins/updates';
+import {
+  installedPlugins,
+  type ConfiguredRow,
+  type InstalledPlugin,
+} from '@archon/core/plugins/installed';
+import type { CommitTarget, PluginUpdate } from '@archon/core/plugins/updates';
 import { writeJsonLine } from '../utils/stdout';
+import { filesLabel } from './plugin-pack';
 import {
   brokenReceiptNote,
   pathExists,
@@ -33,7 +43,7 @@ export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Prom
     for (const file of receipt.files) await rm(join(env.pluginsDir, file.path), { force: true });
     removed = receipt.files.map(file => file.path).join(', ');
   } else {
-    removed = packTreePath(env.pluginsDir, receipt.id, receipt.commit);
+    removed = packTreePath(env.pluginsDir, receipt.id, packRevision(receipt));
     await rm(removed, { recursive: true, force: true });
   }
   await rm(receiptPath(env.pluginsDir, ref.id));
@@ -47,13 +57,18 @@ export async function copyPlugin(ref: PluginRef, env: PluginCommandEnvironment):
   if (brokenSelf) throw new Error(brokenReceiptNote(brokenSelf));
   const receipt = receipts.find(candidate => candidate.id === ref.id);
   if (!receipt) throw new Error(`${ref.id} is not installed`);
-  if (receipt.manifest.kind !== 'workflow-pack') {
+  if (!isPackReceipt(receipt)) {
     throw new Error(`${ref.id} is a ${receipt.manifest.kind} plugin; only workflow packs copy`);
   }
   const target = await copyPackIntoProject(receipt.manifest.name, env, staging =>
-    cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), staging, { recursive: true })
+    cp(packTreePath(env.pluginsDir, receipt.id, packRevision(receipt)), staging, {
+      recursive: true,
+    })
   );
-  console.log(`Copied ${ref.id} (commit ${receipt.commit}) to ${target}`);
+  const revision = isFolderPackReceipt(receipt)
+    ? filesLabel(receipt.folder.digest)
+    : `commit ${receipt.commit}`;
+  console.log(`Copied ${ref.id} (${revision}) to ${target}`);
   console.log(
     '  Its workflows are now project workflows under their own names. `archon plugin update` does not change this copy.'
   );
@@ -125,7 +140,7 @@ function configuredLine(row: ConfiguredRow): string {
 
 export interface ListOptions {
   json?: boolean;
-  /** Also ask GitHub what `update` would install for each plugin. */
+  /** Also look up what `update` would install for each plugin. */
   updates?: boolean;
 }
 
@@ -141,17 +156,32 @@ export function updateLabel(update: PluginUpdate): string {
     case 'runs-from-source':
       return 'not used: this Archon runs it from source';
     case 'available':
-      return `update installs ${targetLabel(update)}`;
+      return 'folder' in update
+        ? `update installs the changes in ${update.folder}`
+        : `update installs ${targetLabel(update)}`;
     case 'blocked':
-      return `update to ${targetLabel(update)} refused: ${update.reason}`;
+      return 'folder' in update
+        ? `update from ${update.folder} refused: ${update.reason.split('\n', 1)[0]}`
+        : `update to ${targetLabel(update)} refused: ${update.reason}`;
     case 'unknown':
       // A failed git command's reason spans lines; `--json` carries all of it.
       return `update unknown: ${update.reason.split('\n', 1)[0]}`;
   }
 }
 
-function targetLabel({ tag, commit }: UpdateTarget): string {
+function targetLabel({ tag, commit }: CommitTarget): string {
   return tag ?? commit.slice(0, 12);
+}
+
+function pluginLine(plugin: InstalledPlugin): string {
+  const { id, kind, archon, executable, update } = plugin;
+  const version = plugin.folder
+    ? `folder  ${filesLabel(plugin.folder.digest)}`
+    : `${plugin.tag ?? '-'}  ${plugin.commit.slice(0, 12)}`;
+  // A forge refusal names the executable that refused; this ties it to its receipt id.
+  const refusedAs = kind === 'forge' ? `  executable ${executable}` : '';
+  const from = plugin.folder ? `  ${plugin.folder.path}` : '';
+  return `${id}  ${kind}  ${version}  archon ${archon ?? 'any'}${refusedAs}${from}${update ? `  ${updateLabel(update)}` : ''}`;
 }
 
 export async function listPlugins(
@@ -167,13 +197,7 @@ export async function listPlugins(
     console.log('No plugins installed.');
     return;
   }
-  for (const { id, kind, tag, commit, archon, executable, update } of plugins) {
-    // A forge refusal names the executable that refused; this ties it to its receipt id.
-    const refusedAs = kind === 'forge' ? `  executable ${executable}` : '';
-    console.log(
-      `${id}  ${kind}  ${tag ?? '-'}  ${commit.slice(0, 12)}  archon ${archon ?? 'any'}${refusedAs}${update ? `  ${updateLabel(update)}` : ''}`
-    );
-  }
+  for (const plugin of plugins) console.log(pluginLine(plugin));
   for (const { id, state, message } of broken) console.log(`${id}  ${state}  ${message}`);
   for (const row of configured) console.log(configuredLine(row));
 }

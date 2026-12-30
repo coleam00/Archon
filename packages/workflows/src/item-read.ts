@@ -47,6 +47,7 @@ import {
   itemRunConfigViewSchema,
 } from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -149,8 +150,8 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   capacityWait: capacityWaitSchema.nullable().optional(),
   /**
-   * An operator's pause: requested on a running run, which pauses once its running nodes
-   * finish, or the pause a paused run is in. Null otherwise.
+   * An operator's pause: requested on a running run, which pauses once what it runs now
+   * finishes, or the pause a paused run is in. Null otherwise.
    */
   operatorPause: operatorPauseSchema.nullable(),
   /**
@@ -713,7 +714,12 @@ export async function placeItem(
     // A merge row that does not read still says the change merged.
     merged: merge !== null,
     // An end row that does not read does not hold: the item stands as it would without it.
-    ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
+    ended:
+      end === null || 'type' in end
+        ? null
+        : end.via === ENGINE_RECORD_SURFACE
+          ? 'outcome'
+          : 'operator',
     parts,
     dependsOn,
   });

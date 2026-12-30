@@ -691,14 +691,17 @@ describe('workflow answer flag rejection and command discovery', () => {
       return names;
     };
     const visit = (node: ts.Node, workflow = false): void => {
-      if (ts.isIfStatement(node) && comparisons(node.expression, 'command').includes('workflow')) {
-        for (const name of comparisons(node.expression, 'subcommand')) routes.add(name);
-      }
       const inWorkflow =
         workflow ||
         (ts.isCaseClause(node) &&
           ts.isStringLiteral(node.expression) &&
           node.expression.text === 'workflow');
+      if (
+        ts.isIfStatement(node) &&
+        (inWorkflow || comparisons(node.expression, 'command').includes('workflow'))
+      ) {
+        for (const name of comparisons(node.expression, 'subcommand')) routes.add(name);
+      }
       if (
         inWorkflow &&
         ts.isSwitchStatement(node) &&

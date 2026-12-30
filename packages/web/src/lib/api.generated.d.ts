@@ -3950,7 +3950,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Request a pause of a running run at its next node boundary, by run id or by item */
+    /** Request a pause of a running run before its next node, loop round or list item, by run id or by item */
     post: {
       parameters: {
         query?: never;
@@ -4348,7 +4348,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `missing_inputs`: The workflow requires inputs that got no value. inputs names them.
+         *     - `missing_inputs`: The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -9722,7 +9722,7 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          /** @description Also ask GitHub what an update would install for each plugin */
+          /** @description Also ask GitHub, or the folder a pack was installed from, what an update would install for each plugin */
           updates?: 'true' | 'false';
         };
         header?: never;
@@ -11279,8 +11279,16 @@ export interface components {
               /** @enum {string} */
               status: 'suspended';
               point:
-                | ('approval' | 'interactive_loop' | 'writeback' | 'child_workflow' | 'fan_out')
+                | (
+                    | 'approval'
+                    | 'interactive_loop'
+                    | 'writeback'
+                    | 'child_workflow'
+                    | 'fan_out'
+                    | 'iteration'
+                  )
                 | 'wait';
+              itemsLeft?: number[];
             };
       };
       timestamp: number;
@@ -11477,6 +11485,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadline?: string;
         }
       | {
           /** @enum {string} */
@@ -11953,6 +11963,8 @@ export interface components {
           required?: boolean;
           default?: unknown;
           description?: string;
+          /** @enum {string} */
+          from?: 'message';
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
@@ -12188,12 +12200,12 @@ export interface components {
         node_id: string;
         provider: string;
       }[];
-      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
       };
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -12337,6 +12349,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -12555,6 +12569,8 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          /** Format: date-time */
+          deadlineAt?: string;
           answer?:
             | {
                 text: string;
@@ -12740,6 +12756,8 @@ export interface components {
         confidence?: 'low' | 'medium' | 'high';
       };
       noRecommendation?: string;
+      /** Format: date-time */
+      deadline?: string;
       context?: string;
       artifacts?: {
         /** @enum {string} */
@@ -24489,7 +24507,7 @@ export interface components {
         provider: string;
       }[];
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -24640,7 +24658,7 @@ export interface components {
       /** Format: date-time */
       files_retired_at: string | null;
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -25607,12 +25625,12 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
-      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
       };
       attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
         /** @enum {string} */
         state: 'requested' | 'paused';
@@ -26538,7 +26556,11 @@ export interface components {
         kind: string;
         name: string;
         tag: string | null;
-        commit: string;
+        commit: string | null;
+        folder?: {
+          path: string;
+          digest: string;
+        };
         archon: string | null;
         update?:
           | {
@@ -26549,14 +26571,16 @@ export interface components {
               /** @enum {string} */
               state: 'available';
               tag?: string;
-              commit: string;
+              commit?: string;
+              folder?: string;
             }
           | {
               /** @enum {string} */
               state: 'blocked';
               reason: string;
               tag?: string;
-              commit: string;
+              commit?: string;
+              folder?: string;
             }
           | {
               /** @enum {string} */

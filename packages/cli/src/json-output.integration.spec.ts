@@ -221,6 +221,7 @@ nodes:
   file('plugin/archon-plugin.json', {
     schemaVersion: 1,
     kind: 'workflow-pack',
+    owner: 'acme',
     name: 'fixture',
     description: 'd',
     entrypoints: { probe: 'probe/probe.yaml' },

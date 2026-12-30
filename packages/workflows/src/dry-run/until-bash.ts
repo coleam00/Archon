@@ -20,6 +20,7 @@ import {
   type RawSubprocessRejection,
 } from '../subprocess';
 import {
+  DRY_RUN_ID,
   bindingShellContext,
   firstOperationalFailure,
   resolveText,
@@ -168,7 +169,7 @@ function probeExecution(
 ): ReturnType<typeof executionMetadata> {
   return executionMetadata(
     startNodeExecution({
-      runId: 'dry-run',
+      runId: DRY_RUN_ID,
       path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(

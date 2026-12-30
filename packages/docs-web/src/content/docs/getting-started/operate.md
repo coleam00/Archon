@@ -50,7 +50,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `ask` | A question from a run | Answer it |
+| `ask` | A question from a run | Answer it. If it shows a [deadline](/guides/waits/#when-nobody-answers-in-time), the run goes on without an answer then |
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
 | `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |

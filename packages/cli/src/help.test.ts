@@ -1354,7 +1354,9 @@ Commands:
                              List, count or stream the attention queue, wait for it to change, or read the item one
                              run stands for (defaults to the current project)
   workflow pause [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
-                             Request a pause before a running run's next node; a run with no node left completes
+                             Request a pause before a running run's next node, loop round or list item
+                             What is running finishes first, a loop or list inside a round or an item and a
+                             sub-run included; a run with nothing left to start completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
                              With --item: the item's running run; refuses when several are
   workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
@@ -1504,12 +1506,16 @@ Commands:
   plugin check <folder|owner/repo[/path][@tag]> [--json]
                              For publishers: whether a plugin can be installed, on which platforms, and what to fix.
                              It never starts the plugin, so a pass does not prove that it runs
-  plugin add <owner/repo[/path][@tag]>
-                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
-  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
+  plugin add <folder|owner/repo[/path][@tag]>
+                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
+                             or a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are
+                             left out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken
+                             before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
+  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
+                             a pack from a folder, as the folder is now, without the files Git ignores
   plugin remove <id>         Delete the files an installed plugin wrote
   plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
-  plugin list [--json]       Show installed plugins with tag and commit
+  plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
   doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
                              each subscription login stored in Archon that has expired or expires within five minutes and
                              saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
@@ -1667,7 +1673,7 @@ Examples:
 it('provider and plugin add help exposes the supported commands and plugin example', () => {
   expect(renderHelp('provider', 'add')).toContain('provider add <id...>');
   const plugin = renderHelp('plugin', 'add');
-  expect(plugin).toContain('plugin add <owner/repo[/path][@tag]>');
+  expect(plugin).toContain('plugin add <folder|owner/repo[/path][@tag]>');
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 

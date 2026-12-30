@@ -564,8 +564,9 @@ export interface IWorkflowStore
   /**
    * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
    * their deadline, usage limits a credential switch released, signaled event waits with a pause
-   * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
-   * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
+   * id, due quota resumes, attention waits answered (`answeredPauseContinuation`) or past their
+   * deadline (`overduePause`), and runs with an unreadable source (`readSourceRelease`). Timed
+   * ones earliest first, answered pauses after.
    * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
    * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
    */
@@ -587,6 +588,13 @@ export interface IWorkflowStore
     id: string,
     write: AttentionAnswerWrite
   ): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }>;
+  /**
+   * Atomically record that the question at `pauseId` passed its deadline
+   * (`expiredAttentionWait`), with the audit row an answer writes. Writes nothing, and returns
+   * `expired: false`, when the run is no longer paused at that unanswered wait or its deadline
+   * is still ahead. Unlike an answer it reads no claim: a claim does not stop the clock.
+   */
+  expireAttentionWait(id: string, pauseId: string, now: Date): Promise<{ expired: boolean }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes

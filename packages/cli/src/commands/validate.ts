@@ -16,7 +16,6 @@ import {
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
-import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
   validateWorkflowResources,
@@ -25,7 +24,8 @@ import {
   discoverAvailableCommands,
   discoverAvailableScripts,
   makeWorkflowResult,
-  workflowCycleIssues,
+  childSettingsIssues,
+  workflowTargetIssues,
 } from '@archon/workflows/validator';
 import type {
   ValidationIssue,
@@ -35,7 +35,6 @@ import type {
   CommandValidationResult,
 } from '@archon/workflows/validator';
 import { loadConfig } from '@archon/core';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
@@ -53,7 +52,7 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { includeIssues } from './validate-include';
-import { packBindingResults } from './validate-pack-bindings';
+import { bindingInputIssues, packBindingResults } from './validate-pack-bindings';
 import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
@@ -310,8 +309,9 @@ async function collectWorkflowResults(
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
   const stops = stopIssues(workflowEntries);
-  const wakeInputs = wakeInputIssues(workflowEntries);
-  const cycles = workflowCycleIssues(catalog.map(entry => entry.workflow));
+  const bindingInputs = bindingInputIssues(packGroups(workflowEntries).values());
+  const workflows = catalog.map(entry => entry.workflow);
+  const targets = workflowTargetIssues(workflows);
   for (const entry of reported) {
     const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
@@ -321,7 +321,10 @@ async function collectWorkflowResults(
       workflowSource: source,
     });
 
-    issues.push(...(await packSettingsIssues(cwd, workflow)));
+    issues.push(
+      ...(await packSettingsIssues(cwd, workflow)),
+      ...(await childSettingsIssues(workflow, workflows, cwd))
+    );
 
     if (workflow.pack?.forge !== undefined) {
       forgePlugins ??= discoverInstalledForgePlugins(forgeTrustedEnv).catch((error: unknown) =>
@@ -337,7 +340,7 @@ async function collectWorkflowResults(
     }
 
     issues.push(...includeIssues(entry));
-    for (const found of [cycles, stops, wakeInputs])
+    for (const found of [targets, stops, bindingInputs])
       issues.push(...(found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
   }
@@ -353,34 +356,6 @@ function packGroups(entries: readonly WorkflowWithSource[]): Map<string, Workflo
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
   return groups;
-}
-
-/**
- * Each input a pack's wake binding reads, as `{ input }`, that its `wake.workflow` does not
- * declare, by that workflow's name: the run that left the wait has no such input, so the
- * read maps nothing on every start. An error, as `archon pack bindings` refuses it. A
- * `wake.workflow` the pack's manifest does not list is `packBindingResults`'.
- */
-function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
-  const issues = new Map<string, ValidationIssue[]>();
-  for (const workflows of packGroups(entries).values()) {
-    const stages = workflows.map(entry => entry.workflow);
-    for (const [id, binding] of Object.entries(nearestPackBindings(workflows) ?? {})) {
-      const found = packWakeInputProblems(binding, stages);
-      if (found === undefined) continue;
-      for (const problem of found.problems)
-        issues.set(found.waiting, [
-          ...(issues.get(found.waiting) ?? []),
-          {
-            level: 'error',
-            field: 'pack_bindings',
-            message: `binding '${id}' in ${PACK_DECLARATION_PATH}: ${problem}`,
-            hint: 'Declare the input in the waiting workflow, or map it from somewhere else; a wake start reads the inputs of the run that left the wait.',
-          },
-        ]);
-    }
-  }
-  return issues;
 }
 
 /** What a run leaves, named in the singular, for a stop that holds only without it. */

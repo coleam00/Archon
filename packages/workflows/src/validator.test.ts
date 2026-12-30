@@ -31,7 +31,7 @@ import {
   validateCommand,
   discoverAvailableCommands,
   scriptRuntimesOf,
-  workflowCycleIssues,
+  workflowTargetIssues,
 } from './validator';
 import type { WorkflowDefinition, AgentNode, DagNode, ResolvedWorkflow } from './schemas';
 import { resolveWorkflow } from './graph-plan';
@@ -249,7 +249,7 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
   });
 });
 
-describe('workflowCycleIssues', () => {
+describe('workflowTargetIssues', () => {
   const starting = (name: string, ...targets: string[]): ResolvedWorkflow =>
     makeTestResolvedWorkflow({
       name,
@@ -257,7 +257,7 @@ describe('workflowCycleIssues', () => {
     });
   const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
     Object.fromEntries(
-      [...workflowCycleIssues(workflows)].map(([name, issues]) => [
+      [...workflowTargetIssues(workflows)].map(([name, issues]) => [
         name,
         issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
       ])
@@ -968,6 +968,38 @@ describe('validateWorkflowResources — script nodes', () => {
         .map(issue => issue.message);
     expect(await runtimeIssues('')).toEqual(["Runtime 'bun' is not available on PATH"]);
     expect(await runtimeIssues(binDir)).toEqual([]);
+  });
+});
+
+describe('workflowTargetIssues: a child start that would be refused', () => {
+  const child = makeTestResolvedWorkflow({
+    name: 'fix',
+    inputs: { task: { required: true, from: 'message' } },
+  });
+  test.each([
+    [{}, true],
+    [{ input: '  ' }, true],
+    [{ with: { task: ' ' } }, true],
+    [{ input: '$plan.output' }, false],
+    [{ with: { task: '$plan.output' } }, false],
+    [{ fan_out: { items: '$plan.output' } }, false],
+    [{ fan_out: { items: '$plan.output', as: 'task' } }, false],
+    [{ workflow: 'not-found' }, false],
+  ])('a child that needs a message, started with %p, is a warning: %p', (fields, warned) => {
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: 'fix', ...fields });
+    const issues =
+      workflowTargetIssues([makeWorkflow('parent', [node]), child]).get('parent') ?? [];
+    expect(issues).toEqual(
+      warned
+        ? [
+            expect.objectContaining({
+              level: 'warning',
+              nodeId: 'sub',
+              message: expect.stringContaining("Workflow 'fix' needs a message."),
+            }),
+          ]
+        : []
+    );
   });
 });
 

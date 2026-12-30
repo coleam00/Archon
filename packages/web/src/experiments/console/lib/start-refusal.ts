@@ -17,16 +17,10 @@ export function missingInputsOf(err: unknown): readonly string[] | undefined {
 }
 
 /**
- * What the card shows for a start that failed: for required inputs the engine found empty
- * (`missing_inputs`), a short note and the fields to mark; for anything else, the server's text.
+ * What the card shows for a start that failed: the server's text, and the fields to mark when
+ * the engine found required inputs empty (`missing_inputs`).
  */
 export function startFailure(err: unknown): { message: string; missing: readonly string[] } {
-  const missing = missingInputsOf(err) ?? [];
-  if (missing.length > 0)
-    return {
-      message: `${missing.length === 1 ? 'A required input is' : 'Required inputs are'} empty.`,
-      missing,
-    };
   const message =
     err instanceof HttpError
       ? (err.serverError && [err.serverError, err.serverDetail].filter(Boolean).join(': ')) ||
@@ -35,5 +29,5 @@ export function startFailure(err: unknown): { message: string; missing: readonly
       : err instanceof Error
         ? err.message
         : 'Failed to start run.';
-  return { message, missing: [] };
+  return { message, missing: missingInputsOf(err) ?? [] };
 }

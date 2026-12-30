@@ -88,7 +88,7 @@ describe('runAttentionLines', () => {
       metadata: { operator_pause: operatorPause },
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
-      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes finish',
+      'Pause requested by an operator (cli) at 2026-12-01T10:00:00.000Z; takes effect when the running nodes, loop rounds and list items finish',
     ]);
   });
 

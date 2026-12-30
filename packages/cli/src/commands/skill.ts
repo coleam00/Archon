@@ -20,11 +20,12 @@ import { basename, dirname, join, resolve } from 'path';
 import {
   ARCHON_SKILL_NAME,
   describeIssues,
+  isPackReceipt,
+  packRevision,
   PLUGIN_MANIFEST_FILE,
   type PluginReceipt,
   RETIRED_ARCHON_SKILL_NAMES,
   type WorkflowPackManifest,
-  type WorkflowPackReceipt,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
@@ -133,10 +134,6 @@ export async function attentionSkillExportCommand(outDir: string): Promise<Plain
   }
 }
 
-function isPackReceipt(receipt: PluginReceipt): receipt is WorkflowPackReceipt {
-  return receipt.manifest.kind === 'workflow-pack';
-}
-
 /**
  * The installed tree's own manifest, not the receipt's copy: a receipt written by an
  * Archon that predates the `skill` field has it stripped, while the tree keeps it.
@@ -159,7 +156,9 @@ async function packShippingSkill(
     if (other.id === packId) continue;
     // A pack whose tree manifest cannot be read is a discovery error already, and
     // ships no skill anyone could have installed.
-    const otherSkill = await readTreeManifest(packTreePath(pluginsDir, other.id, other.commit))
+    const otherSkill = await readTreeManifest(
+      packTreePath(pluginsDir, other.id, packRevision(other))
+    )
       .then(manifest => manifest.skill)
       .catch(() => undefined);
     if (otherSkill?.name === name) return other.id;
@@ -282,7 +281,7 @@ async function installPackSkill(
     );
     return 1;
   }
-  const tree = packTreePath(pluginsDir, receipt.id, receipt.commit);
+  const tree = packTreePath(pluginsDir, receipt.id, packRevision(receipt));
   const { skill } = await readTreeManifest(tree);
   if (!skill) {
     console.error(

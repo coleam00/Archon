@@ -121,8 +121,10 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
     run.alreadyRequested
       ? `A pause of run ${run.runId} (${run.workflowName}) was already requested at ${run.requestedAt}.`
       : `Pause requested for run ${run.runId} (${run.workflowName}).`,
-    'It pauses before its next node starts, once the nodes running now finish; ' +
-      'if no node is left, it completes instead. A paused run keeps its checkout, results, resource slot and item.',
+    'What is running now finishes: each node, loop round and list item. Then the run pauses, and no ' +
+      'further node, round or item starts; if none is left, it completes instead. It cannot pause inside a ' +
+      'round or an item that has started: a loop or list nested in one, and a sub-run, runs to its end first. ' +
+      'A paused run keeps its checkout, results, resource slot and item.',
     `Once \`archon workflow status\` shows it paused, resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.runId)}`,
   ];
 }

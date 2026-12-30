@@ -58,8 +58,14 @@ describe('toWorkflow — declared inputs (#2554)', () => {
       source: 'project',
     });
     expect(w.inputs).toEqual([
-      { name: 'diff', required: true, default: null, description: 'the diff to review' },
-      { name: 'style', required: false, default: 'strict', description: null },
+      {
+        name: 'diff',
+        required: true,
+        default: null,
+        description: 'the diff to review',
+        fromMessage: false,
+      },
+      { name: 'style', required: false, default: 'strict', description: null, fromMessage: false },
     ]);
   });
 

@@ -468,7 +468,7 @@ describe('node record serializers', () => {
     });
   });
 
-  it('writes the full session id to the durable row only, for completed and failed attempts', () => {
+  it('writes the full session id to the durable row only, for completed, failed and paused attempts', () => {
     const sessionId = '0123456789abcdef-full-session-id';
     const cursor = { sessionId, provider: 'claude' };
     const sessionRecord = { lineage: [{ key: 'draft', ...cursor }], resolves: [sessionId] };
@@ -484,6 +484,11 @@ describe('node record serializers', () => {
         { status: 'failed', error: 'boom', failureKind: 'transient' },
         { sessionId }
       ),
+      finishNodeExecution(
+        record(),
+        { status: 'suspended', point: 'iteration' },
+        { sessionId, loopCheckpoint: { nextIteration: 2, session: cursor } }
+      ),
     ];
     for (const source of finished) {
       const durable = serializeNodeStateRecord(source);
@@ -496,7 +501,8 @@ describe('node record serializers', () => {
       expect(restored?.data.session_id).toBe(sessionId);
       expect(restored?.data.session_record).toEqual(source.sessionRecord);
       expect(restored?.data.session_exports).toEqual(source.sessionExports);
-      // A binary from before those two keys reads the row and drops them.
+      expect(restored?.data.loop_checkpoint).toEqual(source.loopCheckpoint);
+      // A binary from before those keys reads the row and drops them.
       expect(oldSerializedNodeDataSchema.parse(durable.data).session_id).toBe(sessionId);
       expect(source.binding.sessionPreview).toBe('01234567');
       // Whole-output assertions, so a field added later cannot carry the id either.

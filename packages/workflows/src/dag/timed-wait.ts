@@ -4,6 +4,7 @@ import {
   type WaitCondition,
   type WorkflowNodeWaitContext,
 } from '../schemas';
+import { isAttentionExpiry } from '../schemas/run-wait';
 import {
   substituteNodeOutputRefs,
   substituteWaitMessage,
@@ -84,13 +85,23 @@ type EventWait = Pick<
   Extract<WorkflowNodeWaitContext, { kind: 'event' }>,
   'kind' | 'waitingSince' | 'event' | 'signaledAt' | 'payload'
 >;
-type OtherWait = Pick<Exclude<WorkflowNodeWaitContext, { kind: 'event' }>, 'kind' | 'waitingSince'>;
+type AttentionWait = Pick<
+  Extract<WorkflowNodeWaitContext, { kind: 'attention' }>,
+  'kind' | 'waitingSince' | 'answer' | 'answeredVia'
+>;
+type OtherWait = Pick<
+  Exclude<WorkflowNodeWaitContext, { kind: 'event' | 'attention' }>,
+  'kind' | 'waitingSince'
+>;
 
 /** How a wait that completes at `now` ended. For a time or event wait it is the node's output. */
-export function waitResult(now: Date, wait: EventWait | OtherWait) {
-  const signaled = wait.kind === 'event' && wait.signaledAt !== undefined;
+export function waitResult(now: Date, wait: EventWait | AttentionWait | OtherWait) {
+  const expired =
+    wait.kind === 'event'
+      ? wait.signaledAt === undefined
+      : wait.kind === 'attention' && isAttentionExpiry(wait);
   return {
-    status: wait.kind === 'event' && !signaled ? 'expired' : 'satisfied',
+    status: expired ? 'expired' : 'satisfied',
     waited_ms: Math.max(0, now.getTime() - Date.parse(wait.waitingSince)),
     ...(wait.kind === 'event'
       ? {

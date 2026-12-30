@@ -358,10 +358,11 @@ export async function executeDagWorkflow(
   };
 
   /**
-   * Pause the run for the operator's request the walk stopped for. Every node it started
-   * has settled. The transition compares status and execution claim, so a cancel, an
-   * abandon or another executor that moved the row first wins; the outcome reader then
-   * reports whatever the row says. A container is suspended first, as at a wait.
+   * Pause the run for the operator's request the walk stopped for. Every node, loop
+   * round and list item it started has settled. The transition compares status and execution
+   * claim, so a cancel, an abandon or another executor that moved the row first wins; the
+   * outcome reader then reports whatever the row says. A container is suspended first, as at
+   * a wait.
    */
   const pauseForOperator = async (): Promise<void> => {
     const container =
@@ -390,16 +391,15 @@ export async function executeDagWorkflow(
     await safeSendMessage(
       platform,
       conversationId,
-      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
+      `⏸️ Paused by an operator after what was running finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
       { workflowId: workflowRun.id }
     );
   };
 
-  const pauseBoundary = new OperatorPauseBoundary(deps.store, workflowRun.id);
   let sourceUnreadable: RunSourceUnreadableError | undefined;
   try {
     // Both settle before either throws: a walk that failed still records the end a node decided.
-    const [walked] = await Promise.allSettled([runLayers(runCtx, pauseBoundary)]);
+    const [walked] = await Promise.allSettled([runLayers(runCtx)]);
     const [ended] = await Promise.allSettled([ending.record()]);
     settledValuesOrThrow([ended, walked], workflowRun.id);
   } catch (error) {
@@ -452,7 +452,7 @@ export async function executeDagWorkflow(
     });
   }
 
-  if (pauseBoundary.reached) {
+  if (runCtx.operatorPause?.reached) {
     await pauseForOperator();
     return undefined;
   }
@@ -636,6 +636,7 @@ async function createRunContext(
     unfinishedInvocations,
     reportedChildUsage: resumeSnapshot?.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot?.unattributedChildUsagePaths,
+    operatorPause: new OperatorPauseBoundary(deps.store, workflowRun.id),
     runBudget,
     deps,
     platform,
