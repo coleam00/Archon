@@ -211,7 +211,7 @@ export function waitOutcomePayload(
 
 /**
  * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
- * was waited on when it has no run id (`unqueuedStartName`).
+ * was waited on when it has no run id (`startLabel`).
  */
 export function formatWaitOutcome(
   watchedRunId: string | null,
