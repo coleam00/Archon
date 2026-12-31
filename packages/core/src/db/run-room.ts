@@ -5,19 +5,21 @@
  * read-only snapshot. So a start is reported waiting for the limit when the next drain would
  * hold it for that as of the snapshot; an admission committing meanwhile can make it stale.
  * Without a limit, a drain here decides one resource alone (`drainDecision`), reads no other
- * resource and takes no `lockAdmission`; the usage-limit report then reads that same decision.
+ * resource and takes no `lockAdmission`; the other reports then read that same decision.
  */
 import {
   admittedStarts,
   decideHostStarts,
   drainableStarts,
   drainDecision,
+  runHeldStarts,
   usageLimitedStarts,
 } from '@archon/workflows/host-start-decision';
 import type { HostQueueDrain, HostStartVerdict } from '@archon/workflows/host-start-decision';
 import type {
   QueuedStart,
   ResourceSlotOccupancy,
+  RunHeldStart,
   UsageLimitedStart,
 } from '@archon/workflows/resource-start-store';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
@@ -154,6 +156,15 @@ export async function readDrainableStarts(
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<string[]> {
   return admittedStarts(await nextDrainVerdicts(query, facts, readOnly)).map(start => start.id);
+}
+
+/** The queued starts that wait for runs now (`runHeldStarts`), as their next drain decides them. */
+export async function readRunHeldStarts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<RunHeldStart[]> {
+  return runHeldStarts(await nextDrainVerdicts(query, facts, readOnly));
 }
 
 /**

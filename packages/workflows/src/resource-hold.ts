@@ -41,19 +41,22 @@ function getLog(): ReturnType<typeof createLogger> {
 const WAIT_POLL_MS = 1000;
 
 /**
- * What holds a waiting start, in words the operator reads: `waiting` follows "Waiting for",
- * `refusal` is the sentence a `--no-wait` start is refused with, and `message` what it is
- * told then, when that is more than the refusal. `wait` is what the start records while it
- * waits (`START_WAIT_METADATA_KEY`).
+ * What holds a waiting start: `waiting` is what the operator reads after "Waiting for", and
+ * `wait` what the start records while it waits (`START_WAIT_METADATA_KEY`).
  */
 export interface StartHold {
   waiting: string;
-  refusal: string;
-  message?: string;
   wait: Pick<StartWait, 'kind' | 'heldBy'>;
   log: Record<string, unknown>;
-  /** The run holding the start's item or checkout, recorded with a refusal. */
-  heldBy?: string;
+}
+
+/**
+ * The hold of a held checkout, also as a sub-run is refused for it: `refusal` is the sentence it
+ * is refused with, and `message` what it is told then, when that is more than the refusal.
+ */
+export interface CheckoutHold extends StartHold {
+  refusal: string;
+  message?: string;
 }
 
 /** One try of a waiting start: what holds it, or that its wait is over. */
@@ -64,23 +67,21 @@ export function itemHold(itemKey: string, holderRunId: string, workflow: string)
   const by = `run ${holderRunId} of workflow '${workflow}'`;
   return {
     waiting: `item '${itemKey}' (held by ${by}). The run starts when that run ends.`,
-    refusal: `Item '${itemKey}' is held by ${by}; the start does not wait.`,
     wait: { kind: 'item', heldBy: holderRunId },
     log: { itemKey, holderRunId },
-    heldBy: holderRunId,
   };
 }
 
 /**
  * The hold of a start whose checkout run `holderRunId` holds (`decideCheckout`). It waits
- * until that run ends; a `--no-wait` start is refused with what can be done about the holder.
+ * until that run ends; a sub-run is refused with what can be done about the holder.
  */
 export async function checkoutHold(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   workflowRun: WorkflowRun,
   holderRunId: string
-): Promise<StartHold> {
+): Promise<CheckoutHold> {
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
@@ -90,7 +91,7 @@ export async function checkoutHold(
       ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
       : ' ';
   return {
-    waiting: `this checkout, held by ${by}. The run starts when that run ends.${answer}To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
+    waiting: `this checkout, held by ${by}. The run starts when that run ends.${answer}To stop waiting: \`${cancel}\`.`,
     refusal: `${
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
@@ -103,7 +104,6 @@ export async function checkoutHold(
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },
-    heldBy: holderRunId,
   };
 }
 
@@ -112,7 +112,6 @@ export function heldByHolds(holds: readonly Hold[]): StartHold {
   const by = describeHolds(holds);
   return {
     waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} withdrawn${holds.some(hold => hold.until !== null) ? ', or what it waits for has happened' : ''}.`,
-    refusal: `The start is held by ${by}; it does not wait.`,
     // Stored on the run row: a start only the install hold keeps records what older binaries read.
     wait: { kind: holds.every(hold => hold.target.scope === 'install') ? 'install_hold' : 'hold' },
     log: { holdIds: holds.map(hold => hold.id) },
@@ -124,7 +123,6 @@ export function runLimitHold(runLimit: RunLimit): StartHold {
   const at = describeRunLimit(runLimit);
   return {
     waiting: `the run limit (${at}). The run starts when a run ends.`,
-    refusal: `The run limit is full (${at}); the start does not wait.`,
     wait: { kind: 'run_limit' },
     log: { runLimit: runLimit.limit, liveRuns: runLimit.live },
   };
@@ -132,15 +130,13 @@ export function runLimitHold(runLimit: RunLimit): StartHold {
 
 /**
  * Try `attempt` until its wait is over. Each time what holds it changes, the start says what
- * it waits behind and records it on its row; with `noWait` it is refused at once instead,
- * naming the same thing.
+ * it waits behind and records it on its row.
  */
 export async function waitForTurn(input: {
   deps: WorkflowDeps;
   platform: IWorkflowPlatform;
   conversationId: string;
   workflowRun: WorkflowRun;
-  noWait: boolean;
   attempt: () => Promise<TurnAttempt>;
 }): Promise<WorkflowExecutionResult | undefined> {
   const { deps, platform, conversationId, workflowRun } = input;
@@ -149,16 +145,6 @@ export async function waitForTurn(input: {
     const tried = await input.attempt();
     if ('done' in tried) return tried.done;
     const { held } = tried;
-    if (input.noWait)
-      return refuseStart(
-        deps,
-        platform,
-        conversationId,
-        workflowRun,
-        held.refusal,
-        held.heldBy,
-        held.message
-      );
     if (announced !== held.waiting) {
       announced = held.waiting;
       getLog().info({ workflowRunId: workflowRun.id, ...held.log }, 'workflow.start_wait');
@@ -204,7 +190,6 @@ async function resourceHold(
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;
   return {
     waiting: `resource '${resource}' (${held}). The run starts when a slot frees.`,
-    refusal: `Resource '${resource}' is full (${held}); the start does not wait.`,
     wait: { kind: 'resource', ...(blocker.kind === 'run' ? { heldBy: blocker.id } : {}) },
     log: { resource, blocker },
   };
@@ -302,8 +287,8 @@ async function ancestorHoldsResource(
 
 /**
  * Take a slot on the workflow's `resource:` before the run is claimed, waiting while the
- * resource is full, or refusing when `noWait` is set. A run a binding admitted already
- * holds its workflow's resource, so it takes no second slot.
+ * resource is full. A run a binding admitted already holds its workflow's resource, so it takes
+ * no second slot.
  */
 export async function holdWorkflowResource(
   deps: WorkflowDeps,
@@ -311,8 +296,7 @@ export async function holdWorkflowResource(
   conversationId: string,
   cwd: string,
   workflow: ResolvedWorkflow,
-  workflowRun: WorkflowRun,
-  noWait: boolean
+  workflowRun: WorkflowRun
 ): Promise<WorkflowExecutionResult | undefined> {
   if (workflow.resource === undefined) return undefined;
   const { name: resource, capacity } = workflow.resource;
@@ -349,7 +333,7 @@ export async function holdWorkflowResource(
   };
   // Once held, a try while the slot is certainly still full keeps the last hold on a read,
   // so a waiting start takes no write lock until a slot could be free. The first try always
-  // goes to admission: the announcement and a `--no-wait` refusal name its exact blocker.
+  // goes to admission: the announcement names its exact blocker.
   // The read fails like admission does, so a failure still ends the wait the same way.
   let lastHeld: StartHold | undefined;
   return waitForTurn({
@@ -357,7 +341,6 @@ export async function holdWorkflowResource(
     platform,
     conversationId,
     workflowRun,
-    noWait,
     attempt: async () => {
       try {
         const runId = workflowRun.id;

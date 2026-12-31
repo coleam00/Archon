@@ -176,11 +176,15 @@ async function readsOfHeldItem() {
   };
 }
 
-/** A hand start of `build` on issue-1 from a test platform that calls `onMessage`. */
+/**
+ * A hand start of `build` on issue-1 from a test platform that calls `onMessage`; with
+ * `mutatesCheckout` it needs `root` to itself.
+ */
 function handStart(
   onMessage: (message: string) => Promise<void>,
   preCreatedRun?: Awaited<ReturnType<typeof getWorkflowRun>>,
-  storeOverrides: Partial<IWorkflowStore> = {}
+  storeOverrides: Partial<IWorkflowStore> = {},
+  mutatesCheckout = false
 ) {
   registerBuiltinProviders();
   const platform: IWorkflowPlatform = {
@@ -201,26 +205,24 @@ function handStart(
       defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
     }),
   };
-  return (noWait: boolean) =>
-    executeWorkflow(
-      deps,
-      platform,
-      CONVERSATION_ID,
-      root,
-      makeTestResolvedWorkflow({
-        name: 'build',
-        mutates_checkout: false,
-        nodes: [{ id: 'work', bash: 'true' }],
-      }),
-      '',
-      undefined,
-      {
-        codebaseId: CODEBASE_ID,
-        item: 'issue-1',
-        noWait,
-        ...(preCreatedRun ? { preCreatedRun } : {}),
-      }
-    );
+  return executeWorkflow(
+    deps,
+    platform,
+    CONVERSATION_ID,
+    root,
+    makeTestResolvedWorkflow({
+      name: 'build',
+      mutates_checkout: mutatesCheckout,
+      nodes: [{ id: 'work', bash: 'true' }],
+    }),
+    '',
+    undefined,
+    {
+      codebaseId: CODEBASE_ID,
+      item: 'issue-1',
+      ...(preCreatedRun ? { preCreatedRun } : {}),
+    }
+  );
 }
 
 describe('one run of a workflow per item', () => {
@@ -435,7 +437,7 @@ describe('one run of a workflow per item', () => {
         messages.push(message);
       },
       await getWorkflowRun(runId)
-    )(false);
+    );
     expect(result).toMatchObject({
       success: false,
       workflowRunId: runId,
@@ -603,16 +605,10 @@ describe('one run of a workflow per item', () => {
     ]);
   });
 
-  test('a hand start of a workflow with no resource waits for its item, or is refused under --no-wait', async () => {
+  test('a hand start of a workflow with no resource waits for its item', async () => {
     const holder = await pending('build', 'issue-1');
     await claimPendingWorkflowRun(holder);
-    const start = handStart(async () => undefined);
-    const refused = await start(true);
-    if (refused.success) throw new Error('the start was not refused');
-    expect(refused.error).toContain(`Item 'issue-1' is held by run ${holder}`);
-    expect((await getWorkflowRun(String(refused.workflowRunId)))?.status).toBe('cancelled');
-
-    const waited = start(false);
+    const waited = handStart(async () => undefined);
     try {
       // Something waits behind the holder once the second start is held at its claim.
       for (let tries = 0; (await store.listUnfinishedRuns()).length < 2; tries++) {
@@ -623,11 +619,21 @@ describe('one run of a workflow per item', () => {
       await end(holder);
     }
     expect(await waited).toMatchObject({ success: true });
+  });
 
-    // After the holder ended, the refused start still names the run it was refused for.
+  test('a start refused for a run on its item still names that run after it ended', async () => {
+    const holder = await pending('build', 'issue-1');
+    await claimPendingWorkflowRun(holder);
+    const refused = await pending('build', 'issue-1');
+    await store.cancelWorkflowRun(
+      refused,
+      { cancel_reason: 'precondition_failed', reason: 'held', held_by_run_id: holder },
+      { pendingOnly: true }
+    );
+    await end(holder);
     const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
     const read = await readItem(source(), String(item?.projectKey), 'issue-1');
-    expect(read?.runs.find(run => run.id === refused.workflowRunId)).toMatchObject({
+    expect(read?.runs.find(run => run.id === refused)).toMatchObject({
       status: 'cancelled',
       heldBehind: { runId: holder, workflow: 'build', status: 'completed', owner: null },
     });
@@ -635,14 +641,26 @@ describe('one run of a workflow per item', () => {
 
   // The refusal cancels before it tells, so the race is a claim that lands before its cancel.
   test('a refused start claimed elsewhere before its cancel is neither cancelled nor told it did not start', async () => {
-    const holder = await pending('build', 'issue-1');
-    await claimPendingWorkflowRun(holder);
+    const holder = await createWorkflowRun({
+      workflow_name: 'other',
+      user_message: '',
+      working_path: root,
+    });
+    await claimPendingWorkflowRun(holder.id);
+    // Only a `workflow:` sub-run is refused a held checkout.
+    const subRun = await createWorkflowRun({
+      workflow_name: 'build',
+      codebase_id: CODEBASE_ID,
+      user_message: '',
+      working_path: root,
+      parent_run_id: await pending('parent'),
+    });
     const messages: string[] = [];
     const refused = await handStart(
       async message => {
         messages.push(message);
       },
-      undefined,
+      subRun,
       {
         cancelWorkflowRun: async (...args) => {
           // Another dispatcher claims the refused run just before its cancel is written.
@@ -651,8 +669,9 @@ describe('one run of a workflow per item', () => {
           );
           return store.cancelWorkflowRun(...args);
         },
-      }
-    )(true);
+      },
+      true
+    );
     if (refused.success) throw new Error('the start was not refused');
     expect(refused.error).toBe('Workflow run is no longer pending');
     expect((await getWorkflowRun(String(refused.workflowRunId)))?.status).toBe('running');

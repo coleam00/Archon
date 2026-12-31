@@ -214,7 +214,7 @@ async function resourceWaiters(count: number) {
     wait: () =>
       Promise.all(
         runs.map(run =>
-          holdWorkflowResource(deps, platform, run.id, `/bench/${run.id}`, workflow, run, false)
+          holdWorkflowResource(deps, platform, run.id, `/bench/${run.id}`, workflow, run)
         )
       ),
     stop: async () => {

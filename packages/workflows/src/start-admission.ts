@@ -20,6 +20,7 @@ import {
   type QueuedStart,
   type ResourceBlocker,
   type ResourceSlotOccupancy,
+  type RunHeldStart,
   type StartBlocker,
 } from './resource-start-store';
 import { usageLimitHolder, type UsageLimit } from './provider-usage-limits';
@@ -89,7 +90,15 @@ export type StartHeldBy =
   | { holds: 'usage-limit'; usageLimit: UsageLimit }
   | { holds: 'run-limit'; runLimit: RunLimit; blocker: ResourceBlocker | null };
 
+/** What holds a queued start decided in its host's queue order: a run, never its turn or a hold. */
+export type QueuedStartHeldBy =
+  | { kind: 'run'; id: string; holds: RunHeldStart['holds'] }
+  | Extract<StartHeldBy, { holds: 'usage-limit' | 'run-limit' }>;
+
 /** What keeps the start described by `facts` from running now, or null when it may run. */
+export function decideStart(
+  facts: StartFacts & { holds?: undefined; resource: ResourceFacts & { queued: true } }
+): QueuedStartHeldBy | null;
 export function decideStart(
   facts: StartFacts & { holds?: undefined; runLimit?: undefined; resource?: undefined }
 ): StartBlocker | null;
@@ -139,14 +148,27 @@ function itemTurnOrCheckout(
   return checkout === undefined ? null : { kind: 'run', id: checkout, holds: 'checkout' };
 }
 
+/**
+ * The runs whose end a new start waits for on a full slot, the one it reports as its blocker
+ * first; none while the slot has room. Holders that fill the slot alone are the whole answer: a
+ * waiter cannot go on before one of them ends either.
+ */
+export function slotOccupants({
+  capacity,
+  holders,
+  waiters,
+}: Pick<ResourceSlotOccupancy, 'capacity' | 'holders' | 'waiters'>): readonly { id: string }[] {
+  if (holders.length >= capacity) return holders;
+  const all = [...holders, ...waiters];
+  return all.length >= capacity ? all : [];
+}
+
 /** The resource step: a new start's slot, or a resume's (`resumeSlotHolder`). */
 function slotHolder(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
   let blocker: ResourceBlocker | null = null;
   if (start) {
-    const { slot } = start;
-    const first = slot.holders[0] ?? slot.waiters[0];
-    if (first && slot.holders.length + slot.waiters.length >= slot.capacity)
-      blocker = { kind: 'run', id: first.id };
+    const first = slotOccupants(start.slot)[0];
+    if (first) blocker = { kind: 'run', id: first.id };
   } else if (facts.resume) blocker = resumeSlotHolder(facts.resume);
   return blocker && { ...blocker, holds: 'slot' };
 }

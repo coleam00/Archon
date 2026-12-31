@@ -1200,7 +1200,7 @@ async function followFailure(
 ): Promise<string> {
   const printed = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await followStartedRun(host, start, cwd)).toBe(1);
+    expect(await followStartedRun(host, start, cwd, undefined)).toBe(1);
     return printed.mock.calls.join('\n');
   } finally {
     printed.mockRestore();

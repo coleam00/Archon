@@ -63,8 +63,7 @@ export class WorkflowResourceBusyError extends Error {
 /**
  * Another run of the same workflow holds the item this run is on (`holdsItem`), so this run
  * cannot be claimed or resumed now. Thrown by `claimPendingWorkflowRun` and
- * `resumeWorkflowRun`; nothing was written. A pending run that gets it waits and asks again,
- * or is refused under `--no-wait`.
+ * `resumeWorkflowRun`; nothing was written. A pending run that gets it waits and asks again.
  */
 export class WorkflowItemHeldError extends Error {
   constructor(
@@ -80,15 +79,13 @@ export class WorkflowItemHeldError extends Error {
 
 /**
  * Another run holds the checkout this run would start in (`decideCheckout`). Thrown by
- * `claimPendingWorkflowRun`; nothing was written and the run is still pending. `heldByCaller`:
- * the holder is the run that started this one from a node, or one of its ancestors.
+ * `claimPendingWorkflowRun`; nothing was written and the run is still pending.
  */
 export class CheckoutHeldError extends Error {
   constructor(
     public readonly runId: string,
     public readonly holderRunId: string,
-    public readonly workingPath: string,
-    public readonly heldByCaller = false
+    public readonly workingPath: string
   ) {
     super(`Checkout '${workingPath}' is held by run ${holderRunId}.`);
     this.name = 'CheckoutHeldError';
@@ -130,7 +127,7 @@ export class ResumeCheckoutHeldError extends Error {
  * A hold keeps the start (`keepingHolds`), so admission does not admit it. Thrown by
  * `admitPendingRun`, by `claimPendingWorkflowRun` for a top-level run nothing admitted, and by
  * `resumeWorkflowRun` for a failed top-level run; nothing was written. A hand start that gets
- * it waits and asks again, or is refused under `--no-wait`. `holds` is every hold keeping it.
+ * it waits and asks again. `holds` is every hold keeping it.
  */
 export class StartHeldError extends Error {
   constructor(public readonly holds: readonly Hold[]) {
@@ -143,8 +140,7 @@ export class StartHeldError extends Error {
  * The install's run limit (`concurrency.runs`) is full and the run is not inside a tree that
  * already counts, so it is not admitted now. Thrown by `admitPendingRun`,
  * `claimPendingWorkflowRun` and `resumeWorkflowRun` (a hand start, or a failed tree's resume);
- * nothing was written. A hand start that gets it waits and asks again, or is refused under
- * `--no-wait`.
+ * nothing was written. A hand start that gets it waits and asks again.
  */
 export class RunLimitError extends Error {
   constructor(public readonly runLimit: RunLimit) {

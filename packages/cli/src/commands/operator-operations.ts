@@ -58,7 +58,7 @@ import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
+import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
@@ -74,7 +74,7 @@ import {
   ATTENTION_OPERATION_TEXT,
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
-import { START_OPERATION_TEXT } from './start-operation-text';
+import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -435,7 +435,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           return 0;
         }
         const { followStartedRun } = await import('./workflow-run-follow');
-        return followStartedRun(host, result, cwd, sayIgnoredKeys);
+        return followStartedRun(host, result, cwd, callingRunId(), sayIgnoredKeys);
       },
     },
     attentionFeed: {
@@ -468,13 +468,11 @@ async function refuseQueuedStart(
   if (withdrawn === null || 'status' in withdrawn)
     return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
-  const left =
-    withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';
   return {
     ok: false,
     refusal: {
       code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. It was withdrawn${left}`,
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. ${withdrawnText(withdrawn)}`,
       startId: start.startId,
       receiptId: start.receiptId,
       reason,

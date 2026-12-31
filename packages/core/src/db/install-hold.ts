@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import type {
   HeldStart,
+  RunHeldStart,
   StartNotPrepared,
   UsageLimitedStart,
 } from '@archon/workflows/resource-start-store';
@@ -19,7 +20,12 @@ import { getDatabase } from './connection';
 import { sqlInList } from './sql-in-list';
 import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
-import { readDrainableStarts, readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
+import {
+  readDrainableStarts,
+  readRunHeldStarts,
+  readRunLimitWaiting,
+  readUsageLimitedStarts,
+} from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
@@ -45,13 +51,23 @@ async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
   return readAdmissionReport(readUsageLimitedStarts, await loadAdmissionConfig());
 }
 
+/** The queued starts that wait for a run now, read as `getRunLimit` reads. */
+async function listRunHeldStarts(): Promise<RunHeldStart[]> {
+  return readAdmissionReport(readRunHeldStarts, await loadAdmissionConfig());
+}
+
 /** The queued starts their next drain would admit now, read as `getRunLimit` reads. */
 async function listDrainableStarts(): Promise<string[]> {
   return readAdmissionReport(readDrainableStarts, await loadAdmissionConfig());
 }
 
 /** The store's reports of what the next drain decides, each from the drain's own decision. */
-export const admissionReports = { getRunLimit, listUsageLimitedStarts, listDrainableStarts };
+export const admissionReports = {
+  getRunLimit,
+  listUsageLimitedStarts,
+  listRunHeldStarts,
+  listDrainableStarts,
+};
 
 /**
  * A report read from the admission decision in a read-only transaction: it takes no
