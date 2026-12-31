@@ -389,8 +389,8 @@ const stoppedItemSchema = z
     /** Set when the run was cancelled before it ended, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
     /**
-     * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with
-     * a known outcome, or a restart of it was refused (in `refused`), which a restart answers.
+     * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with a
+     * known outcome or a restart of it was refused, and it starts from its record (`restartFrom`).
      */
     restartable: z.literal(true).optional(),
   })
