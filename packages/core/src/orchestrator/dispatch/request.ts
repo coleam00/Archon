@@ -12,69 +12,36 @@ import { getLog } from '../agent-log';
 import { buildAmbiguousContinuationPrompt } from './resume-prompt';
 import type { DispatchScope } from './scope';
 
-export interface Continuation {
-  resumableRun: WorkflowRun | null;
-  willContinueExistingRun: boolean;
-}
-
-type ContinuationRead =
-  ({ kind: 'single' } & Continuation) | { kind: 'ambiguous'; candidates: readonly WorkflowRun[] };
-
 /**
- * Which existing run this dispatch continues, if any; `undefined` after the candidates were
- * listed instead. Whether the actor may resume it is `runResume`'s to decide (`continueResume`).
+ * The one existing run this dispatch may continue, or `null` for none; `undefined` after several
+ * candidates were listed instead. Whether the actor may resume it is `runResume`'s to decide
+ * (`continueResume`).
  */
 export async function detectContinuation(
   scope: DispatchScope,
   request: WorkflowRequest,
   workflow: ResolvedWorkflow
-): Promise<Continuation | undefined> {
+): Promise<WorkflowRun | null | undefined> {
   const { platform } = scope;
-  // A start continues an existing run implicitly: a plain `/workflow run <name>` on every
-  // platform looks up the conversation's resumable run of that workflow. An attention wait is
-  // excluded: it is answered, not continued by a new start. With two or more candidates the
-  // dispatch continues none: it lists them, the operator names one by id, and the dispatch
-  // stops. The lookup is a single indexed DB read, so it runs before anything is started.
-  const read = await readContinuation(scope, request, workflow);
-  if (read.kind === 'ambiguous') {
-    getLog().info(
-      {
-        workflowName: workflow.name,
-        candidateRunIds: read.candidates.map(run => run.id),
-        platformType: platform.getPlatformType(),
-      },
-      'orchestrator.continuation_ambiguous'
-    );
-    await scope.platform.sendMessage(
-      scope.conversationId,
-      buildAmbiguousContinuationPrompt(platform, workflow.name, read.candidates, scope.userMessage)
-    );
-    return undefined;
-  }
-  return { resumableRun: read.resumableRun, willContinueExistingRun: read.willContinueExistingRun };
-}
-
-/**
- * What a dispatch of this request would continue, read without acting on it: the single
- * candidate run (or none), or every candidate when there is more than one. The engine never
- * chooses between candidates; the operator names one by id.
- */
-async function readContinuation(
-  scope: Pick<DispatchScope, 'conversation' | 'codebase'>,
-  request: WorkflowRequest,
-  workflow: ResolvedWorkflow
-): Promise<ContinuationRead> {
+  // A plain `/workflow run <name>` on every platform looks up the conversation's resumable run
+  // of that workflow. With two or more candidates the dispatch continues none: it lists them,
+  // the operator names one by id, and the dispatch stops. The lookup is a single indexed DB
+  // read, so it runs before anything is started.
   const candidates = await findResumableRuns(scope, request, workflow);
-  if (candidates.length > 1) return { kind: 'ambiguous', candidates };
-  const resumableRun = candidates[0] ?? null;
-  // Whether this dispatch will CONTINUE existing work rather than start a fresh run.
-  // Deliberately the exact negation of the resume/abandon/force menu's condition
-  // (`offerResumeChoice`): a candidate that does not `continuesImplicitly` does not
-  // continue — it shows that menu and returns. Only a genuine continuation holds back the
-  // supplied inputs' contract violations (`inputsHeldBackByResume`); a fresh start's are
-  // refused by `runStart`.
-  const willContinueExistingRun = resumableRun !== null && continuesImplicitly(resumableRun);
-  return { kind: 'single', resumableRun, willContinueExistingRun };
+  if (candidates.length <= 1) return candidates[0] ?? null;
+  getLog().info(
+    {
+      workflowName: workflow.name,
+      candidateRunIds: candidates.map(run => run.id),
+      platformType: platform.getPlatformType(),
+    },
+    'orchestrator.continuation_ambiguous'
+  );
+  await platform.sendMessage(
+    scope.conversationId,
+    buildAmbiguousContinuationPrompt(platform, workflow.name, candidates, scope.userMessage)
+  );
+  return undefined;
 }
 
 /**

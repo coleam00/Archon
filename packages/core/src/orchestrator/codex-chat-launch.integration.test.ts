@@ -38,8 +38,8 @@ afterEach(async () => {
 });
 
 /**
- * The Codex chat's typed `invoke_workflow` reaches the real dispatch, which writes a persisted
- * start for this conversation through the operator table's `runStart` on real SQLite. No host
+ * The Codex chat's `runStart` tool writes a persisted start for this conversation through
+ * the operator table on real SQLite. No host
  * drains it here: admission, the worker and streaming are the server's, proven in its
  * chat-start integration tests.
  */
@@ -75,11 +75,11 @@ nodes:
         turnId: TURN_ID,
         callId: 'launch',
         namespace: null,
-        tool: 'invoke_workflow',
+        tool: 'runStart',
         arguments: {
           workflow: 'chat-launch',
           project: 'fixture',
-          prompt: 'start the harmless workflow',
+          message: 'start the harmless workflow',
         },
       },
     ],

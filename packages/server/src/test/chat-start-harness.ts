@@ -35,6 +35,7 @@ import {
   createServerResourceStartHost,
   type ServerResourceStartHost,
 } from '../services/resource-start-hosting';
+import { serverContinueRun } from '../services/workflow-resume-service';
 
 /** Pauses at two attention waits, in the project checkout, so it holds that checkout. */
 export const GATED = `name: gated
@@ -147,7 +148,7 @@ export function useChatStartFixture(): void {
     ])
       await writeFile(join(project, '.archon', 'workflows', `${name}.yaml`), body);
     // The drain starts in a git project's checkout, or in a worktree cut from it.
-    initGitProject();
+    initGitProject(project);
   });
 
   afterEach(async () => {
@@ -165,18 +166,18 @@ export function useChatStartFixture(): void {
 }
 
 /**
- * Make the project a git repository on `main` with one commit, pushed to a local origin, so
+ * Make `checkout` a git repository on `main` with one commit, pushed to a local origin, so
  * a completed run's worktree is kept only for what it holds that no remote has.
  */
-function initGitProject(): void {
-  const origin = join(root, 'origin.git');
+export function initGitProject(checkout: string): void {
+  const origin = `${checkout}-origin.git`;
   for (const [cwd, args] of [
     [root, ['init', '-q', '--bare', '--initial-branch=main', origin]],
-    [project, ['init', '-q', '--initial-branch=main']],
-    [project, ['add', '-A']],
-    [project, ['commit', '-q', '-m', 'base']],
-    [project, ['remote', 'add', 'origin', origin]],
-    [project, ['push', '-q', 'origin', 'main']],
+    [checkout, ['init', '-q', '--initial-branch=main']],
+    [checkout, ['add', '-A']],
+    [checkout, ['commit', '-q', '-m', 'base']],
+    [checkout, ['remote', 'add', 'origin', origin]],
+    [checkout, ['push', '-q', 'origin', 'main']],
   ] as const) {
     const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd,
@@ -226,7 +227,7 @@ export interface Chat {
 /**
  * Operator deps as the server builds them (`serverOperatorDeps`) over real SQLite and the real
  * engine: a `runStart` is recorded for this server's resource-start host and drained at once,
- * streaming to `platforms`. `submitted` keeps each run's result, so a test can wait for every
+ * streaming to `platforms`, and a resumed run continues there. `submitted` keeps each run's result, so a test can wait for every
  * run it started before its database closes.
  */
 export function drainingOperatorDeps(
@@ -255,6 +256,7 @@ export function drainingOperatorDeps(
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    continueRun: serverContinueRun(platforms, { sendNotice: async () => {} }),
     hostWaking: 'wakes',
     drainsHost: hostId => hostId === HOST_ID,
     ...runStartDeps(host, {

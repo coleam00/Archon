@@ -137,6 +137,17 @@ test('JSON resume returns a refusal status to the process', async () => {
     refusal: { code: 'unknown_run' },
   });
 }, 30000);
+test('capacity list answers over files, where no provider attempt holds capacity', async () => {
+  const f = fixture('store: files\nconcurrency:\n  resources:\n    build: 2\n');
+  const listed = await inProcess(host =>
+    operatorOperationCommand(host, 'capacityList', {}, true, process.env, f.project)
+  );
+  expect(listed.code, listed.error).toBe(0);
+  expect(JSON.parse(listed.output)).toMatchObject({
+    resources: [{ resource: 'build', limit: 2 }],
+    attempts: [],
+  });
+}, 30000);
 test('timer fire admits, queues, skips and drains through files without SQL', async () => {
   const f = fixture();
   writeFileSync(

@@ -155,7 +155,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
     runOperationCommand(table, deps, 'capacityList', {}, true)
   );
-  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [] });
+  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [], attempts: [] });
   expect(status).toBe(0);
 });
 

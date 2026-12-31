@@ -1,5 +1,3 @@
-import type { JsonValue } from '@archon/workflows/output-ref';
-import type { OperatorDeps } from '../../operations/operator-operations';
 import type { StartActor } from '../../operations/run-authorization';
 import type {
   Codebase,
@@ -9,20 +7,11 @@ import type {
   WorkflowRequest,
 } from '../../types';
 
-export interface WorkflowDispatchOptions {
-  /**
-   * Declared inputs supplied by the caller (#2554): the chat agent's `invoke_workflow`
-   * launch. A fresh start hands them to `runStart`, whose drain validates them before any
-   * worktree is cut; a continuation keeps the inputs its run started with.
-   */
-  inputs?: Readonly<Record<string, JsonValue>>;
-  /** `HandleMessageContext.operatorDeps`: the dispatch starts and resumes runs over them. */
-  operatorDeps: OperatorDeps;
-  /** `HandleMessageContext.onRunStarted`. */
-  onRunStarted?: HandleMessageContext['onRunStarted'];
-  /** `HandleMessageContext.pullRequest`: a fresh start works on its head. */
-  pullRequest?: HandleMessageContext['pullRequest'];
-}
+/** What the message that asks for a start brings to it from the host it arrived at. */
+export type WorkflowDispatchOptions = Pick<
+  HandleMessageContext,
+  'operatorDeps' | 'onRunStarted' | 'pullRequest'
+>;
 
 /** The values one dispatch reads everywhere and nothing reassigns. */
 export interface DispatchScope {

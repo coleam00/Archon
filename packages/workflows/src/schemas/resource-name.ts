@@ -15,8 +15,8 @@ export const PROVIDER_RESOURCE_PREFIX = 'provider:';
 export const START_RESOURCE_PREFIX = 'start:';
 
 /**
- * The engine's own slots, which `capacity list` leaves out: they name no resource an operator
- * configures.
+ * The engine's own slots, which `listResourceSlots` leaves out: they name no resource an
+ * operator configures.
  */
 export const ENGINE_RESOURCE_PREFIXES = [PROVIDER_RESOURCE_PREFIX, START_RESOURCE_PREFIX] as const;
 

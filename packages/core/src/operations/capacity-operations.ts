@@ -1,12 +1,13 @@
 /**
  * The capacity operations: list how many runs each resource admits at once, with its live
- * holders, the paused runs waiting for it and its queued starts, and set that number for one
- * resource. Each is the implementation of its declaration in `./operator-declarations`; the
- * operator table holds them.
+ * holders, the paused runs waiting for it and its queued starts, beside the provider attempts
+ * holding capacity; set that number for one resource; and release one provider attempt. Each is
+ * the implementation of its declaration in `./operator-declarations`; the operator table holds
+ * them.
  *
- * The number lives in the install config (`concurrency.resources.<resource>`) and nowhere
- * else: a set writes it there and then drains, so a start waiting on the resource is admitted
- * as soon as the new number leaves room, instead of at the next run end or wake pass.
+ * A resource's number lives in the install config (`concurrency.resources.<resource>`) and
+ * nowhere else: a set writes it there and then drains, so a start waiting on the resource is
+ * admitted as soon as the new number leaves room, instead of at the next run end or wake pass.
  * Lowering it never stops a run; admission only admits less until the holders fall under it.
  */
 import { compareCodeUnits, type IResourceStartStore } from '@archon/workflows/resource-start-store';
@@ -25,7 +26,7 @@ import { loadResourceCapacities } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { loadStoreSelection } from '../config/store-selection';
-import { releaseProviderAttemptHolder } from '../db/provider-attempts';
+import { listProviderAttemptHolders, releaseProviderAttemptHolder } from '../db/provider-attempts';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
@@ -101,16 +102,50 @@ async function listCapacity(
   return slots.sort((a, b) => compareCodeUnits(a.resource, b.resource));
 }
 
+const providerAttemptFields = {
+  provider: z.string(),
+  attemptId: z.string(),
+  acquiredAt: z.string(),
+};
+/** A provider attempt holding capacity. One whose owner record is corrupt says so instead. */
+const providerAttemptSchema = z.union([
+  z.object({
+    ...providerAttemptFields,
+    owner: z.object({ host: z.string(), pid: z.number().int() }),
+    /** Whether the owner is on the host that answers. */
+    ownerOnThisHost: z.boolean(),
+  }),
+  z.object({ ...providerAttemptFields, owner: z.null(), invalidOwner: z.string() }),
+]);
+type ProviderAttempt = z.infer<typeof providerAttemptSchema>;
+
+/** Every provider attempt holding capacity; none when `resource` names a resource. */
+async function listProviderAttempts(resource: string | undefined): Promise<ProviderAttempt[]> {
+  // The file store refuses provider caps at startup, so there no attempt holds capacity.
+  if (resource !== undefined || (await loadStoreSelection()) === 'files') return [];
+  return (await listProviderAttemptHolders()).map(holder =>
+    holder.owner === null
+      ? holder
+      : {
+          ...holder,
+          // Named field by field: `instance` is the liveness check's own token, not published.
+          owner: { host: holder.owner.host, pid: holder.owner.pid },
+        }
+  );
+}
+
 const operation = operationOver<CapacityDeps>();
 
 export const listCapacityInputSchema = z.strictObject({ resource: resourceNameSchema.optional() });
 export const listCapacityResultSchema = z.object({
   resources: z.array(resourceSlotInspectionSchema),
+  attempts: z.array(providerAttemptSchema),
 });
 
 /**
  * Each resource's limit and where it comes from, its live holders, the paused runs waiting for
- * it and its queued starts.
+ * it and its queued starts, and the provider attempts holding capacity, whose ids
+ * `capacityRelease` takes.
  */
 const capacityList = operation(operatorDeclarations.capacityList, {
   input: listCapacityInputSchema,
@@ -118,7 +153,13 @@ const capacityList = operation(operatorDeclarations.capacityList, {
   refusals: { set: capacityRefusals, codes: ['config_refused'] },
   run: async (deps, { resource }) => {
     try {
-      return { ok: true, result: { resources: await listCapacity(deps, resource) } };
+      return {
+        ok: true,
+        result: {
+          resources: await listCapacity(deps, resource),
+          attempts: await listProviderAttempts(resource),
+        },
+      };
     } catch (error) {
       return configRefused(error);
     }

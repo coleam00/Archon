@@ -29,6 +29,7 @@ beforeEach(() => {
     capacity: [{ resource: 'checks', stages: ['check'], declared: 2 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -113,6 +114,7 @@ test('a resource only paused runs wait for shows how many, and names them in the
   const since = '2026-12-28T21:39:22.000Z';
   const waiters = ['run-b', 'run-a'].map(runId => ({ runId, workflowName: 'check', since }));
   listed = {
+    attempts: [],
     resources: [
       { resource: 'checks', limit: 1, source: 'start', holders: [], waiters, queued: [] },
     ],
@@ -148,6 +150,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
   const { container, unmount } = await page();
   const reads = capacityReads;
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -175,6 +178,7 @@ test('a limit that loads after mount fills the untouched field, and Set without 
     capacity: [{ resource: 'checks', stages: ['check'], declared: 1 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',

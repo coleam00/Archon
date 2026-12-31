@@ -18,7 +18,7 @@ import type { setupRoutingTests } from './workflow-dispatch-routing';
 export function registerResumeInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
   test('an IMPLICIT auto-resume of a required-input workflow is not re-gated', async () => {
     // The dangerous case: a plain `/workflow run <name>` (a start request) on a
-    // workflow with a paused run. `dispatchOrchestratorWorkflow` auto-detects that run
+    // workflow with a paused run. `dispatchWorkflowRequest` auto-detects that run
     // for every platform, so gating only against an EXPLICIT resume refused a legitimate
     // continuation — the run row already holds its validated inputs, and a user saying
     // "run it" again supplies nothing.
@@ -46,56 +46,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(resume.continueRun).toHaveBeenCalledWith(run, operator);
   });
 
-  test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
-    // The resume replays its own row's inputs; values supplied on this call cannot
-    // reach it. Accepting them and silently running something else is the failure this
-    // guards — the caller gets no way to tell their values were dropped.
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    const run = makeResumableRun({
-      id: 'implicit-resume-2',
-      working_path: '/repos/test-repo/worktrees/paused',
-      status: 'paused',
-    });
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([run]));
-    const resume = resumeOperatorDeps(run);
-
-    const platform = makePlatform();
-    await fixture.dispatchWithInputs(
-      platform,
-      { diff: 'D-new' },
-      fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }),
-      resume.deps
-    );
-
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('not applied');
-    expect(sent).toContain('diff');
-    expect(sent).toContain('implicit-resume-2');
-    // Names only — a supplied value is user content and must never be echoed back.
-    expect(sent).not.toContain('D-new');
-    // The resume still proceeds; the run holds real work and a worktree.
-    expect(resume.continueRun).toHaveBeenCalledWith(run, operator);
-  });
-
-  test('reports a deferred input error on a refused resume when values were supplied', async () => {
-    // The last exit that can abandon the dispatch after the gate deferred. The caller
-    // supplied an undeclared key, so the violation is about something they actually did
-    // and is worth surfacing — it is never re-raised anywhere else on this path.
-    const platform = makePlatform();
-    await fixture.dispatchRefusedResume(platform, { stlye: 'terse' });
-
-    // The refusal is the last message; the ignored-inputs notice before it also names the key.
-    const refusal = String(platform.sendMessage.mock.calls.at(-1)?.[1]);
-    expect(refusal).toContain('raced-run-1');
-    expect(refusal).toContain('Also note:');
-    expect(refusal).toContain("does not declare input 'stlye'");
-  });
-
-  test('stays quiet about the deferred error on a refused resume when nothing was supplied', async () => {
-    // With nothing supplied the deferred violation is just "you must supply X", which is
-    // moot when nothing will run. Appending it unconditionally produced nonsense on chat:
-    // a demand to pass `--input`, immediately followed by a note that chat cannot, tacked
-    // onto a message whose first line is already "No action taken".
+  test('a refused resume does not ask for the inputs a fresh run would need', async () => {
     const platform = makePlatform();
     await fixture.dispatchRefusedResume(platform);
 
@@ -114,7 +65,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       'paused'
     );
     const platform = makePlatform();
-    const resume = await fixture.dispatchRefusedResume(platform, undefined, busy);
+    const resume = await fixture.dispatchRefusedResume(platform, busy);
 
     // Exactly the sentence every other resume surface shows for this run.
     expect(platform.sendMessage).toHaveBeenLastCalledWith('conv-1', resumeRefusalOf(busy)?.message);

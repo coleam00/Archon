@@ -372,7 +372,7 @@ mock.module('../credentials/selection', () => ({
   selectCredential: mock(async (vendor: string) => ({ state: 'native' as const, vendor })),
 }));
 
-// Workflow DB mock — dispatchOrchestratorWorkflow now consults listResumableRunsByParentConversation
+// Workflow DB mock — dispatchWorkflowRequest consults listResumableRunsByParentConversation
 // for all platforms (not just web), so this module must be stubbed even when these tests don't
 // exercise the resume path. The default null return keeps execution on the "fresh run" branch.
 mock.module('../db/workflows', () => ({
