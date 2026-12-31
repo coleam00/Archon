@@ -1510,11 +1510,13 @@ describe('watchAttentionQueue', () => {
         },
       }
     );
-    expect(await stream.next(ofRun(orphan, 'owner_lost'))).toMatchObject({
+    const lost = await stream.next(ofRun(orphan, 'owner_lost'));
+    expect(lost).toMatchObject({
       observedStatus: 'running',
       project: { key: '_cwd/alpha' },
       item: 'issue-7',
     });
+    expect(lost).not.toHaveProperty('stopRequested');
     await Bun.sleep(30);
     await stream.close();
     expect(stream.lines.filter(line => line.type === 'owner_lost')).toHaveLength(1);
@@ -1525,6 +1527,19 @@ describe('watchAttentionQueue', () => {
     await portless.next(ofRun(healthy, 'terminal'));
     await portless.close();
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
+  });
+
+  test('the line of a lost run that was asked to stop carries the request', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const stopRequested = { at: '2026-12-07T04:00:00.000Z', by: 'ana' };
+    const stream = await watch(
+      store,
+      {},
+      { ...host, ownerLoss: async () => ({ observedStatus: 'running', stopRequested }) }
+    );
+    expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({ stopRequested });
+    await stream.close();
   });
 
   /** What the stream said about stalls, in order: each open and each close, by ref. */

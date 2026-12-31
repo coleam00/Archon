@@ -112,7 +112,23 @@ describe('pauseWorkflow', () => {
     const run = running({
       metadata: { execution_owner: { host: hostname(), pid: 1 } },
     });
-    expect((await refusal(run, { owned: false })).reason).toBe('no_owner_answered');
+    const { reason, message } = await refusal(run, { owned: false });
+    expect(reason).toBe('no_owner_answered');
+    expect(message).toContain(`archon workflow resume --run ${run.id}`);
+    expect(message).toContain(`archon workflow abandon --run ${run.id}`);
+  });
+
+  test('offers no resume of a run that was asked to stop and whose owner does not answer', async () => {
+    const run = running({
+      metadata: {
+        execution_owner: { host: hostname(), pid: 1 },
+        stop_requested: { at: '2026-01-01T00:00:00.000Z', by: null },
+      },
+    });
+    const { reason, message } = await refusal(run, { owned: false });
+    expect(reason).toBe('no_owner_answered');
+    expect(message).toContain(`archon workflow abandon --run ${run.id}`);
+    expect(message).not.toContain('resume');
   });
 
   test('refuses a pending request whose owner has since gone', async () => {

@@ -4128,7 +4128,7 @@ export interface paths {
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_running`: Only a running run can be paused, and this one is not running. The message says where it stands.
          *     - `sub_run`: The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.
-         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.
+         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it; only abandon it when it was asked to stop.
          *     - `owner_unreachable`: The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
          */
@@ -13191,7 +13191,7 @@ export interface components {
         | 'requirement_unmet';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), only abandon it when it was asked to stop or never began, or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /** @enum {string} */
       kind: 'owner_lost';
@@ -23450,6 +23450,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -23700,6 +23705,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -23715,6 +23725,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -24553,6 +24568,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -24803,6 +24823,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -24818,6 +24843,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -25632,6 +25662,11 @@ export interface components {
           /** @enum {string} */
           observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           item?: string | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         }
       | {
           /** @enum {string} */

@@ -270,6 +270,30 @@ test.each([
   }
 );
 
+test.each([
+  ['never began', 'pending', {}],
+  [
+    'was asked to stop',
+    'running',
+    { stop_requested: { at: '2026-12-01T10:00:00.000Z', by: null } },
+  ],
+] as const)(
+  'a parent waiting on a lost sub-run that %s names only abandon of it',
+  async (_, status, metadata) => {
+    const { parent, child: running } = parentOfLostChild(metadata);
+    const child = { ...running, status };
+    const { lines } = await onPollClock(() =>
+      followOn(parent, {
+        getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+        findChildRuns: async id => (id === 'run-1' ? [child] : []),
+      })
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('archon workflow abandon --run child-1');
+    expect(lines[0]).not.toContain('resume');
+  }
+);
+
 /** `parent` paused on `childRunIds`, with items it has not started yet. */
 function fanOutOf(parent: WorkflowRun, childRunIds: string[], unspawnedItems = 1): WorkflowRun {
   const wait = { ...(parent.metadata.wait as object), childRunIds, unspawnedItems };
