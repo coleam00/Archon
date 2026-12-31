@@ -156,7 +156,6 @@ mock.module('@archon/core/db/user-ai-prefs-store', () => ({
   setUserAliases: mockSetAliases,
   setUserDefault: mockSetDefault,
   requireUserAiPrefs: mock(async () => ({})),
-  clearUserAiPrefs: mock(async () => {}),
 }));
 
 const realCanonicalPath = await import('@archon/paths/canonical-path');

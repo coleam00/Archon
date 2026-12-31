@@ -311,7 +311,7 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
           sqlite: "not null default 'claude'",
           postgres: 'not null',
           reason:
-            'A shipped default cannot change. Every insert names the column (sessions.ts createSession and transitionSession), so the missing Postgres default is never reached.',
+            'A shipped default cannot change. The only production insert (sessions.ts transitionSession) names the column, so the missing Postgres default is never reached.',
         },
         {
           object: 'column remote_agent_sessions.conversation_id',

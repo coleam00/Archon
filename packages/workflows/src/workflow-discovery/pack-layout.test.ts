@@ -6,7 +6,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { workflowPackManifestSchema } from '@archon/plugin-manifest';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
 import { liveFiles } from './files';
-import { readPackWorkflowFolders, yamlCountError } from './pack-layout';
+import { loosePackFiles, readPackWorkflowFolders, yamlCountError } from './pack-layout';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -102,6 +102,43 @@ describe('readPackWorkflowFolders', () => {
       ['empty', 'flows'],
       ['error', '.pack'],
     ]);
+  });
+});
+
+describe('loosePackFiles', () => {
+  const loose = async (files: Record<string, string>, name = 'kit') => {
+    const root = await pack(files);
+    return { root, found: await loosePackFiles(liveFiles, root, name) };
+  };
+
+  it('names each YAML file directly in a declared pack and the path it belongs at', async () => {
+    const { root, found } = await loose({
+      '.pack/pack.yaml': '',
+      'hello.yaml': '',
+      'bye.yml': '',
+      'README.md': '',
+      'other/other.yaml': '',
+    });
+    expect(found).toHaveLength(2);
+    for (const [i, [file, target]] of [
+      ['bye.yml', 'bye/bye.yml'],
+      ['hello.yaml', 'hello/hello.yaml'],
+    ].entries()) {
+      expect(found[i]?.message).toContain(join(root, file));
+      expect(found[i]?.hint).toContain(join(root, target));
+    }
+  });
+
+  it('counts a declaration that does not read as one', async () => {
+    const { found } = await loose({ '.pack/pack.yaml': 'groups: flows\n', 'hello.yaml': '' });
+    expect(found).toHaveLength(1);
+  });
+
+  it('leaves a grouping folder, a pack with a manifest and a reserved folder alone', async () => {
+    const declared = { '.pack/pack.yaml': '', 'hello.yaml': '' };
+    expect((await loose({ 'hello.yaml': '' })).found).toEqual([]);
+    expect((await loose({ ...declared, 'archon-plugin.json': '{}' })).found).toEqual([]);
+    expect((await loose(declared, 'defaults')).found).toEqual([]);
   });
 });
 

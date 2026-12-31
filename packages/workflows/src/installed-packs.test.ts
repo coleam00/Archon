@@ -858,10 +858,10 @@ describe('a pack folder given as the source', () => {
       otherCopies: [{ source: 'project', key: 'review-kit', dir: folder }],
     });
     // From a project without the folder, asking for the bare name points at the installed key.
-    expect(() => packWorkflows(discovered, 'review-kit', folder)).not.toThrow();
-    expect(() => packWorkflows(discovered, 'acme.review-kit', folder)).not.toThrow();
+    expect(() => packWorkflows(discovered, 'review-kit', folder, [])).not.toThrow();
+    expect(() => packWorkflows(discovered, 'acme.review-kit', folder, [])).not.toThrow();
     const elsewhere = await discover();
-    expect(() => packWorkflows(elsewhere, 'review-kit', project)).toThrow(
+    expect(() => packWorkflows(elsewhere, 'review-kit', project, [])).toThrow(
       "Pack 'review-kit' is in reach as 'acme.review-kit' (installed); name 'acme.review-kit' to use it."
     );
   });

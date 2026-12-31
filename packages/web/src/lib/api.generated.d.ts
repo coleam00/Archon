@@ -3436,7 +3436,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention */
     post: {
       parameters: {
         query?: never;
@@ -3492,7 +3492,7 @@ export interface paths {
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
-         *     - `stops_item`: The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `stops_item`: The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          */
@@ -4256,8 +4256,8 @@ export interface paths {
          *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
          *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
          *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
-         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.
-         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
+         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
@@ -4377,7 +4377,7 @@ export interface paths {
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
-         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.
+         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest).
          *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
          *     - `source_missing`: The path the run read its workflow from is no longer a directory.
          *     - `project_missing`: The run's project no longer exists.
@@ -13476,6 +13476,8 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+      /** @enum {string} */
+      restart: 'record' | 'binding' | 'operator';
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -13574,6 +13576,9 @@ export interface components {
         workflow: string;
       };
       restartOf?: string;
+      timer?: boolean;
+      standsAlone?: boolean;
+      laterRun?: string;
       retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
@@ -13635,9 +13640,9 @@ export interface components {
         lastFailedAt: string;
       };
       /** @enum {string} */
-      restart: 'record' | 'binding';
+      restart: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -14509,6 +14514,7 @@ export interface components {
                   }
                 | unknown;
               withdrawn: boolean;
+              replacedBy: string | null;
             }[];
             unread?: string;
           }[];
@@ -14746,6 +14752,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       }[];
@@ -15381,6 +15388,7 @@ export interface components {
                   }
                 | unknown;
               withdrawn: boolean;
+              replacedBy: string | null;
             }[];
             unread?: string;
           };
@@ -15542,6 +15550,7 @@ export interface components {
                     }
                   | unknown;
                 withdrawn: boolean;
+                replacedBy: string | null;
               }[];
               unread?: string;
             };
@@ -16048,6 +16057,7 @@ export interface components {
                     }
                   | unknown;
                 withdrawn: boolean;
+                replacedBy: string | null;
               }[];
               unread?: string;
             }[];
@@ -17110,7 +17120,7 @@ export interface components {
           /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
           final: boolean;
           gone: boolean;
-          restartCommand: string;
+          restartCommand?: string;
         }
       | {
           /** @enum {string} */
@@ -17122,7 +17132,7 @@ export interface components {
            */
           final: true;
           path: string;
-          restartCommand: string;
+          restartCommand?: string;
         }
       | {
           /** @enum {string} */
@@ -17370,7 +17380,7 @@ export interface components {
                   /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
                   final: boolean;
                   gone: boolean;
-                  restartCommand: string;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
@@ -17382,7 +17392,7 @@ export interface components {
                    */
                   final: true;
                   path: string;
-                  restartCommand: string;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
@@ -17587,6 +17597,7 @@ export interface components {
                 }
               | unknown;
             withdrawn: boolean;
+            replacedBy: string | null;
           }[];
           unread?: string;
         };
@@ -17979,6 +17990,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       };
@@ -19135,6 +19147,7 @@ export interface components {
               }
             | unknown;
           withdrawn: boolean;
+          replacedBy: string | null;
         }[];
         unread?: string;
       };
@@ -20581,6 +20594,9 @@ export interface components {
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
+        timer?: boolean;
+        standsAlone?: boolean;
+        laterRun?: string;
         retryable: boolean;
         lines: string[];
       }[];
@@ -21824,6 +21840,9 @@ export interface components {
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
+        timer?: boolean;
+        standsAlone?: boolean;
+        laterRun?: string;
         retryable: boolean;
         lines: string[];
       }[];
@@ -22329,6 +22348,9 @@ export interface components {
             inputs?: string[];
             reasonText: string;
             restartOf?: string;
+            timer?: boolean;
+            standsAlone?: boolean;
+            laterRun?: string;
             retryable: boolean;
             lines: string[];
           }[];
@@ -22743,6 +22765,9 @@ export interface components {
             inputs?: string[];
             reasonText: string;
             restartOf?: string;
+            timer?: boolean;
+            standsAlone?: boolean;
+            laterRun?: string;
             retryable: boolean;
             lines: string[];
           }[];

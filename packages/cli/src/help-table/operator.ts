@@ -282,7 +282,7 @@ const startCommands: HelpEntry[] = [
   ),
   operationEntry(
     'startWithdraw',
-    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention'
   ),
   {
     kind: 'command',

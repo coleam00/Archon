@@ -10,6 +10,7 @@ import {
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
+import type { RestartFrom } from './schemas/restart-from';
 import type { RunAttentionInput } from './schemas/run-attention';
 
 const CHAT = {};
@@ -267,6 +268,7 @@ describe('a stopped refusal with a reason a newer binary wrote', () => {
       summary: null,
       checkout: null,
       refused: [refused],
+      restart: 'record',
     };
     expect(attentionQueueItemSchema.parse(item)).toMatchObject({ refused: [refused] });
   });
@@ -339,7 +341,7 @@ describe('how a failed run goes on', () => {
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
   const stopped = (
     failed: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['failed']>,
-    restart: 'record' | 'binding' = 'record'
+    restart: RestartFrom = 'record'
   ): Extract<AttentionQueueItem, { kind: 'stopped' }> => ({
     ...base,
     kind: 'stopped',
@@ -349,10 +351,11 @@ describe('how a failed run goes on', () => {
     summary: null,
     failed,
     ...(restart === 'record' ? { restartable: true as const } : {}),
+    restart,
   });
   const runFailed = (
     failed: Extract<AttentionQueueItem, { kind: 'run_failed' }>['failed'],
-    restart: 'record' | 'binding'
+    restart: RestartFrom
   ): Extract<AttentionQueueItem, { kind: 'run_failed' }> => ({
     ...base,
     kind: 'run_failed',
@@ -368,6 +371,8 @@ describe('how a failed run goes on', () => {
     'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
   const fromBinding =
     "start it again with a new event its binding matches, which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
+  const byOperator =
+    "start it again with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest), which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
   const otherInputs =
     'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>';
   const abandonIt = 'or abandon it: archon workflow abandon --run run-9';
@@ -387,6 +392,7 @@ describe('how a failed run goes on', () => {
     for (const [restart, again] of [
       ['record', fromRecord],
       ['binding', fromBinding],
+      ['operator', byOperator],
     ] as const)
       expect(attentionItemWithoutRunLines(runFailed(failed, restart))).toEqual([
         'build failed: boom',
@@ -397,6 +403,14 @@ describe('how a failed run goes on', () => {
         'show the run: archon workflow get run-9',
         'read the item: archon workflow runs --item-of run-9',
       ]);
+    for (const [restart, again] of [
+      ['binding', fromBinding],
+      ['operator', byOperator],
+    ] as const) {
+      const lines = attentionItemWithoutRunLines(stopped(failed, restart));
+      expect(lines.slice(1, 3)).toEqual([resume, `or ${again}`]);
+      expect(lines.join('\n')).not.toContain('--supersedes');
+    }
   });
 
   test.each([
@@ -491,8 +505,8 @@ describe('how a failed run goes on', () => {
   });
 
   test('a run on no item says no other run clears it, and offers no new event as a way to', () => {
-    const lines = (resumeRefusal: 'checkout_released' | null) => {
-      const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal }, 'binding');
+    const lines = (resumeRefusal: 'checkout_released' | null, restart: RestartFrom = 'binding') => {
+      const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal }, restart);
       return attentionItemWithoutRunLines(entry);
     };
     const [separate, show] = [
@@ -512,6 +526,10 @@ describe('how a failed run goes on', () => {
       'it cannot be resumed: its worktree was removed or is being removed',
       abandonIt.replace('or ', 'to clear this, '),
       separate,
+      show,
+    ]);
+    expect(lines(null, 'operator').slice(-2)).toEqual([
+      "it ran on a pull request's head, which a restart from its record cannot read; a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest) does its work again and leaves this listed",
       show,
     ]);
   });
@@ -609,6 +627,7 @@ describe('a start refused at its used limit', () => {
       stoppedIn: { runId: 'run-9', workflow: 'plan', outcome: null },
       summary: null,
       limit: { ...limit, receiptId: 'r-1' },
+      restart: 'record',
     });
     expect(lines).toContain(granted);
     expect(plainRetry(lines)).toEqual([]);
@@ -734,6 +753,75 @@ describe('messages a rule refused for the same fault', () => {
   });
 });
 
+describe('what clears a refused start on its item', () => {
+  type Made = { timer?: true; standsAlone?: true; laterRun?: string; workflow?: string };
+  const base = {
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
+  };
+  const startMade = (made: Made) => ({
+    startId: 's-1',
+    receiptId: 'r-1',
+    bindingId: 'tick',
+    hostId: null,
+    workflow: 'triage',
+    itemKey: 'issue-7',
+    reason: 'workflow_unknown' as const,
+    reasonText: 'unknown workflow',
+    retryable: true,
+    ...made,
+  });
+  const linesFor = (made: Made) =>
+    attentionItemWithoutRunLines({
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:tick',
+      start: startMade(made),
+    }).join('\n');
+  const stopLinesFor = (...made: Made[]) =>
+    attentionItemWithoutRunLines({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-1',
+      stoppedIn: { runId: 'run-1', workflow: 'plan', outcome: null },
+      summary: null,
+      refusedStarts: made.map(startMade),
+      restart: 'record',
+    }).join('\n');
+
+  test("a timer's is replaced by its next tick, a refused one too", () => {
+    expect(linesFor({ timer: true })).toContain('a refusal of that start takes its place');
+  });
+
+  test("an event's is not cleared by a step", () => {
+    const lines = linesFor({ standsAlone: true });
+    expect(lines).toContain('this start stays until it is retried');
+    expect(lines).not.toContain('this start clears when');
+    expect(lines).not.toContain('archon start withdraw');
+    expect(linesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+      'archon start withdraw --start s-1'
+    );
+  });
+
+  test("a stop does not offer an event's refused start as the step that closes it, and says what answers that start", () => {
+    const lines = stopLinesFor({ standsAlone: true });
+    expect(lines).toContain('this start stays until it is retried');
+    expect(lines).toContain('which closes this stop');
+    expect(lines).toContain('archon workflow run --workflow <workflow>');
+    expect(stopLinesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+      'archon start withdraw --start s-1'
+    );
+    // Another refused start a step does clear is still offered.
+    expect(stopLinesFor({ workflow: 'build' }, { standsAlone: true })).toContain(
+      'archon workflow run --workflow build'
+    );
+  });
+});
+
 describe('a start its source rejected, listed on its item', () => {
   const linesFor = (
     route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']
@@ -775,7 +863,7 @@ describe('a start its source rejected, listed on its item', () => {
     [undefined, 'or when its source delivers the event again'],
   ])('clears through its route %p, never a fire', (route, clears) => {
     const lines = linesFor(route);
-    expect(lines).toContain(`${clears} and binding b-1 starts it`);
+    expect(lines.join('\n')).toContain(`${clears} and binding b-1 starts it`);
     expect(lines.filter(line => line.includes('fires again'))).toEqual([]);
   });
 });

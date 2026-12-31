@@ -45,9 +45,13 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     final: z.boolean().describe(FINAL),
     gone: z.boolean(),
-    restartCommand: z.string(),
+    restartCommand: z.string().optional(),
   }),
-  z.object({ ...refused('checkout_missing', true), path: z.string(), restartCommand: z.string() }),
+  z.object({
+    ...refused('checkout_missing', true),
+    path: z.string(),
+    restartCommand: z.string().optional(),
+  }),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
@@ -110,12 +114,12 @@ export const runResumeStateRefusals = {
   checkout_released: {
     kind: 'conflict',
     meaning:
-      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.",
+      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
   },
   checkout_missing: {
     kind: 'conflict',
     meaning:
-      "The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.",
+      "The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
   },
   source_unavailable: {
     kind: 'conflict',
@@ -181,7 +185,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         message,
         final: refusal.gone,
         gone: refusal.gone,
-        restartCommand: refusal.restartCommand,
+        ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),
       };
     case 'checkout_missing':
       return {
@@ -189,7 +193,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         message,
         final: true,
         path: refusal.path,
-        restartCommand: refusal.restartCommand,
+        ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),
       };
     default: {
       const unhandled: never = refusal;

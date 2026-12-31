@@ -116,16 +116,6 @@ function formatGithubNoreplyEmail(identity: GithubIdentity): string {
   return `${identity.github_user_id}+${identity.github_login}@users.noreply.github.com`;
 }
 
-/**
- * The commit no-reply email for a connected user, or null if not connected.
- * Format: `<numeric_id>+<login>@users.noreply.github.com`.
- */
-export async function getUserGithubNoreplyEmail(userId: string): Promise<string | null> {
-  const row = await getUserGithubTokenRecord(userId);
-  if (!row) return null;
-  return formatGithubNoreplyEmail(row);
-}
-
 export async function getUserGithubAuthor(
   userId: string
 ): Promise<{ name: string; email: string } | undefined> {

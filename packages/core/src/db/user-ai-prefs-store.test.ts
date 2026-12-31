@@ -31,7 +31,6 @@ import {
   setUserTiers,
   setUserAliases,
   setUserDefault,
-  clearUserAiPrefs,
 } from './user-ai-prefs-store';
 
 const USER = 'user-1';
@@ -375,15 +374,6 @@ describe('user-ai-prefs-store', () => {
       const [, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
       expect(params[2]).toBeNull();
       expect(params[3]).toBeNull();
-    });
-  });
-
-  describe('clearUserAiPrefs', () => {
-    test('deletes the row', async () => {
-      await clearUserAiPrefs(USER);
-      const [sql, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
-      expect(sql).toContain('DELETE FROM remote_agent_user_ai_prefs');
-      expect(params).toEqual([USER]);
     });
   });
 });

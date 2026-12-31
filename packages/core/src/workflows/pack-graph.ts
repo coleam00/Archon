@@ -43,7 +43,7 @@ import type {
 } from '@archon/workflows/schemas/workflow';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import { liveSourceRoots, looseFilesOfPack } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
 import { missingCheckout } from './binding-acceptance';
 import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
@@ -226,7 +226,7 @@ async function settingsOf(
 async function packSettings(
   cwd: string,
   packKey: string,
-  workflows: ReturnType<typeof packWorkflows>,
+  workflows: readonly WorkflowWithSource[],
   source: string | undefined,
   deps: GraphDeps
 ): Promise<Pick<PackGraph, 'settings' | 'settingsFile'>> {
@@ -257,7 +257,9 @@ export async function readPackGraph(
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
     discoverWorkflowsWithConfig(source, deps.loadConfig));
-  const workflows = packWorkflows(discovered, packKey, source);
+  const roots = liveSourceRoots(source);
+  const looseFiles = await looseFilesOfPack(roots, packKey);
+  const workflows = packWorkflows(discovered, packKey, source, looseFiles);
   const stages = workflows.map(entry => entry.workflow);
   const declared = nearestPackBindings(workflows);
   const own = packWorkflowIdentities(
@@ -265,7 +267,7 @@ export async function readPackGraph(
     declared
   );
   const touches = (name: string): boolean => own.has(name);
-  const copies = await packCopies(discovered, liveSourceRoots(source), packKey);
+  const copies = await packCopies(discovered, roots, packKey);
   const { arrows: installed, unread } = await installedArrows(cwd, touches, deps);
   const graph = buildPackGraph({
     packKey,
