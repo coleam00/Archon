@@ -31,6 +31,7 @@ import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
+import { storeFailure, UnreadableEventDataError } from './workflow-run-shared';
 import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_STATE_EVENT_TYPES,
@@ -245,11 +246,13 @@ export async function listWorkflowEvents(
     );
     return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
-    // Already logged by id, and its message names no event text: pass it up as it is, so a
-    // caller can tell an unreadable row from a storage failure.
-    if (error instanceof UnreadableEventDataError) throw error;
-    getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
-    throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_events_list_failed',
+      'Failed to list workflow events',
+      { runId: workflowRunId },
+      { log: getLog() }
+    );
   }
 }
 
@@ -288,8 +291,13 @@ export async function listProviderEvents(
     );
     rows = result.rows.map(parseEventRow);
   } catch (error) {
-    getLog().error({ err: error as Error, runId: workflowRunId }, 'db.provider_events_list_failed');
-    throw new Error(`Failed to list provider events: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.provider_events_list_failed',
+      'Failed to list provider events',
+      { runId: workflowRunId },
+      { log: getLog() }
+    );
   }
 
   return readProviderEventRows(workflowRunId, rows, query);
@@ -350,18 +358,6 @@ export async function listRunNodeActivity(
       { active: [...run.active], queued: queuedNodesOf(run.queued, run.active) },
     ])
   );
-}
-
-/**
- * A strict read met a row whose data is not JSON. Its message is fixed: the parser's own
- * message quotes the text it choked on, and event data can hold what a person or an agent
- * wrote, so neither the log line nor this error carries it. The run and row ids locate it.
- */
-class UnreadableEventDataError extends Error {
-  override name = 'UnreadableEventDataError';
-  constructor(runId: string, eventId: string) {
-    super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
-  }
 }
 
 /** `parseEventRow`, except that data which is not JSON fails the read. */
@@ -425,10 +421,13 @@ export async function listEventsForRuns(
       byRun.get(row.workflow_run_id)?.push(row);
     return byRun;
   } catch (error) {
-    // Already logged by id, and its message names no event text: pass it up as it is.
-    if (error instanceof UnreadableEventDataError) throw error;
-    getLog().error({ err: error as Error }, 'db.events_for_runs_list_failed');
-    throw new Error(`Failed to list events for runs: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.events_for_runs_list_failed',
+      'Failed to list events for runs',
+      {},
+      { log: getLog() }
+    );
   }
 }
 

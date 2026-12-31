@@ -16,6 +16,7 @@ import {
   waitCompletionEvents,
   WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
+  WorkflowRunStateError,
 } from '../store';
 import { mergeRunMetadata } from '../file-store/merge-run-metadata';
 import { resumeRun } from '../file-store/run-resume';
@@ -134,7 +135,7 @@ export class InMemoryStore {
     baseline
   ) => {
     const row = this.runs.get(id);
-    if (!row) return Promise.reject(new Error(`run ${id} not found`));
+    if (!row) return Promise.reject(new WorkflowRunStateError(id, `run ${id} not found`));
     row.checkout_baseline ??= baseline;
     return Promise.resolve(row.checkout_baseline);
   };
@@ -177,7 +178,7 @@ export class InMemoryStore {
   // Both ways back to running apply the real stores' resume transition to the map's row.
   resumeWorkflowRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
-    if (!r) throw new Error(`no run ${id}`);
+    if (!r) throw new WorkflowRunStateError(id, `no run ${id}`);
     if (!isResumableRunStatus(r.status)) throw new WorkflowNotResumableError(id, r.status);
     return resumeRun(r, event => this.events.push(event));
   };
@@ -186,7 +187,7 @@ export class InMemoryStore {
     const r = this.runs.get(id);
     const reason = r?.metadata[CANCELLED_REASON_METADATA_KEY];
     if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
-      throw new Error(`run ${id} is not recoverable`);
+      throw new WorkflowRunStateError(id, `run ${id} is not recoverable`);
     }
     return resumeRun(r, event => this.events.push(event));
   };
@@ -239,7 +240,8 @@ export class InMemoryStore {
   ) => {
     const r = this.runs.get(id);
     // A run ended underneath its executor rejects the write instead of flipping to completed.
-    if (r?.status !== 'running') throw new Error(`run ${id} not found or not in running state`);
+    if (r?.status !== 'running')
+      throw new WorkflowRunStateError(id, `run ${id} not found or not in running state`);
     r.status = 'completed';
     r.completed_at = new Date();
     r.metadata = mergeRunMetadata(r.metadata, metadata);

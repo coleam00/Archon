@@ -82,6 +82,21 @@ describe('serializeLoggedError', () => {
     expect(serializeLoggedError(group)).toMatchObject({ message: 'loop', aggregateErrors: [] });
   });
 
+  test('says a wrapped database error once, with its code and without its row values', () => {
+    const pg = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+      detail: 'Key (id)=(private-value) already exists.',
+    });
+    const wrapped = new Error('Failed to cancel workflow run: duplicate key', { cause: pg });
+    const outer = new Error(`Failed to end: ${wrapped.message}`, { cause: wrapped });
+    const logged = serializeLoggedError(outer);
+    expect(logged).toMatchObject({
+      message: 'Failed to end: Failed to cancel workflow run: duplicate key',
+      code: '23505',
+    });
+    expect(JSON.stringify(logged)).not.toContain('private-value');
+  });
+
   test('passes a thrown non-object through', () => {
     expect(serializeLoggedError(null as unknown as Error) as unknown).toBeNull();
     expect(serializeLoggedError('boom' as unknown as Error) as unknown).toBe('boom');

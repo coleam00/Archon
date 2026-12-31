@@ -1,4 +1,5 @@
 /** What is wrong with a configuration a person wrote, in one line for every report of it. */
+import { joinCauseMessages } from '@archon/paths/log-error-serializer';
 import { z } from 'zod';
 
 type Issue = z.core.$ZodIssue;
@@ -29,5 +30,5 @@ export function causeChain(error: unknown): string {
     messages.push(current instanceof Error ? current.message : String(current));
     current = current instanceof Error ? current.cause : undefined;
   }
-  return messages.join(': ');
+  return joinCauseMessages(messages);
 }
