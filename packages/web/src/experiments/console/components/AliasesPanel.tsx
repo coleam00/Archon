@@ -1,27 +1,23 @@
-import { useState, type ReactElement } from 'react';
+import { type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   AliasRowForm,
   ConfigResponse,
-  ProviderInfo,
-  ProviderKeyList,
   SettingsScope,
   UpdateAliasesBody,
   UserAiPrefProblem,
   UserAiPrefs,
 } from '../skills';
-import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
-import { useModelSettingsAccess } from '../lib/use-may-administer';
+import { useModelSettings } from '../lib/use-model-settings';
 import { useStoredForm } from '../lib/use-stored-form';
 import { AdminOnlyNote } from './AdminOnlyNote';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
-import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
+import { UserScopeSlot } from './ScopeToggle';
 import {
   INPUT_CLASS,
   SELECT_CLASS,
@@ -51,29 +47,18 @@ function storedAliases(
  * `null` for the old name — the routes apply a per-key merge.
  */
 export function AliasesPanel(): ReactElement {
-  const { data: config, error: configError } = useEntity(K.config, skill.getConfig);
-  const { data: providers, error: providersError } = useEntity<ProviderInfo[]>(
-    K.providers,
-    skill.listProviders
-  );
-  const { data: userPrefs, error: userPrefsError } = useEntity<UserAiPrefs>(
-    K.userAiPrefs,
-    skill.getUserAiPrefs
-  );
-  // Agent credential matrix for readiness hints in the provider dropdowns.
-  // Shares the AgentsPanel cache key (one fetch); a 401/error means no hints.
-  const { data: keyData } = useEntity<ProviderKeyList>(
-    K.providerConnections,
-    skill.listProviderKeys
-  );
-
-  const userScope = userScopeStatus(userPrefsError);
-  const [selectedScope, setScope] = useState<SettingsScope>('install');
-  // Without per-user prefs the editor is install-only, so it never labels
-  // install values as "Just me".
-  const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
-
-  const { readOnly, note } = useModelSettingsAccess(scope);
+  const {
+    config,
+    providers,
+    userPrefs,
+    keyData,
+    loadError,
+    userScope,
+    scope,
+    setScope,
+    readOnly,
+    note,
+  } = useModelSettings();
 
   const stored = storedAliases(scope, config, userPrefs);
   const { form: rows, setForm: setRows, dirty, reset } = useStoredForm(stored, scope);
@@ -83,7 +68,6 @@ export function AliasesPanel(): ReactElement {
     reset
   );
 
-  const loadError = configError ?? providersError;
   if (loadError !== undefined) {
     return (
       <SettingsSection title="Model Aliases">

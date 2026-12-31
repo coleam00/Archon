@@ -165,7 +165,7 @@ async function conversationContextSection(
   const repoContext = await formatRepoContext(codebase, conversation.isolation_env_id);
   // conversation.cwd is an explicit runtime override (set when a workflow run
   // binds this conversation to its worktree); when unset, the registered project root is the
-  // effective working directory. Same fallback as the /workflow commands.
+  // effective working directory. Same fallback as a chat turn's (`resolveChatCwd`).
   const effectiveCwd = conversation.cwd ?? codebase.default_cwd;
   let msg = `\n\n## Conversation Context\n- Project: ${repoContext}`;
   msg += `\n- Working Directory: ${effectiveCwd}`;

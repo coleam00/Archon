@@ -546,9 +546,10 @@ describe('PATCH /api/config/tiers', () => {
   test('unknown provider → 400, no write', async () => {
     const res = await patch({ large: { provider: 'definitely-not-a-provider', model: 'x' } });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toStartWith(
-      "tier 'large': Unknown provider: 'definitely-not-a-provider'"
-    );
+    expect(await res.json()).toEqual({
+      error:
+        "tier 'large': Unknown provider: 'definitely-not-a-provider'. Available: claude, codex",
+    });
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
@@ -571,9 +572,9 @@ describe('PATCH /api/config/tiers', () => {
         large: { provider: 'no-effort', model: 'some-model', effort: 'high' },
       });
       expect(res.status).toBe(400);
-      expect(await res.text()).toContain(
-        "Provider 'no-effort' does not support effort (tier 'large')."
-      );
+      expect(await res.json()).toEqual({
+        error: "Provider 'no-effort' does not support effort (tier 'large').",
+      });
       expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
     } finally {
       clearRegistry();
@@ -670,9 +671,10 @@ describe('PATCH /api/config/aliases', () => {
   test('unknown provider → 400, no write', async () => {
     const res = await patch({ '@fast': { provider: 'definitely-not-a-provider', model: 'x' } });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toStartWith(
-      "alias '@fast': Unknown provider: 'definitely-not-a-provider'"
-    );
+    expect(await res.json()).toEqual({
+      error:
+        "alias '@fast': Unknown provider: 'definitely-not-a-provider'. Available: claude, codex",
+    });
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 

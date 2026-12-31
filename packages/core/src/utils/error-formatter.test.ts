@@ -46,9 +46,8 @@ describe('classifyAndFormatError', () => {
   });
 
   describe('terminal status write failures', () => {
-    // #2910: this is the terminus for the orchestrator's /invoke-workflow and
-    // /workflow run dispatch paths — neither has a closer catch, so handleMessage's
-    // catch formats the error here. The retained run needs status recovery guidance.
+    // #2910: nothing closer catches the error of a run handled during a message, so
+    // handleMessage's catch formats it here. The retained run needs status recovery guidance.
     test('names the unrecorded status instead of the generic fallback', () => {
       const result = classifyAndFormatError(
         new TerminalStatusWriteError(new Error('SQLITE_BUSY: database is locked'))
@@ -60,10 +59,10 @@ describe('classifyAndFormatError', () => {
 
     test('spells the status command for the surface', () => {
       const result = classifyAndFormatError(new TerminalStatusWriteError(new Error('gone')), {
-        formatWorkflowCommand: command => `/archon-workflow ${command}`,
+        formatWorkflowCommand: command => `/runs ${command}`,
       });
-      expect(result).toContain('`/archon-workflow status`');
-      expect(result.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+      expect(result).toContain('`/runs status`');
+      expect(result.replaceAll('/runs ', '')).not.toContain('/workflow ');
     });
   });
 });

@@ -306,16 +306,13 @@ export async function claimPendingWorkflowRun(
 /**
  * Atomically cancel every RESUMABLE run belonging to a conversation.
  *
- * Used by `/reset` to give the user a real escape hatch: after these are
- * abandoned, the resume lookups find nothing, so the next dispatch starts fresh
- * instead of continuing a stale run. `/reset` probes each run's executor outside
- * this transaction and passes `assertMayCancel` a check that the locked snapshot
- * is still the set it probed.
+ * Used by `/reset` to give the user a real escape hatch: after these are abandoned, no old
+ * pause or failure of the conversation is left to resume. `/reset` probes each run's executor
+ * outside this transaction and passes `assertMayCancel` a check that the locked snapshot is
+ * still the set it probed.
  *
- * The status set is exactly what the two resume lookups can return —
- * listResumableRunsByParentConversation ('failed'/'paused') and getPausedWorkflowRun ('paused').
- * `pending` and `running` are deliberately NOT matched: leaving them cannot cause the stale
- * continuation this prevents, and cancelling them would stop work another process may own.
+ * The status set is what a resume accepts (`RESUMABLE_WORKFLOW_STATUSES`). `pending` and
+ * `running` are deliberately NOT matched: cancelling them would stop work another process may own.
  *
  * The transaction takes the turns of the items its runs are on, then locks every run in the
  * conversation, running ones included. That makes the paused/failed snapshot and the bulk UPDATE

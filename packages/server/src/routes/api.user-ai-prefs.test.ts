@@ -468,7 +468,10 @@ describe.each([
   ['aliases', '@fast', "alias '@fast'"],
 ])('a refused entry in a %s write', (column, name, label) => {
   test.each([
-    [{ provider: 'bogus', model: 'x' }, `${label}: Unknown provider: 'bogus'`],
+    [
+      { provider: 'bogus', model: 'x' },
+      `${label}: Unknown provider: 'bogus'. Available: claude, codex, no-effort`,
+    ],
     // The effort schema's sentence, which `archon ai tier|alias set` refuses a wrong effort with too.
     [
       { provider: 'claude', model: 'opus', effort: 'extreme' },
