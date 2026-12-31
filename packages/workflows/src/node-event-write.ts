@@ -253,7 +253,7 @@ export async function recordDerivedExecution(
 }
 
 /** The error a failed node's record holds, its secrets masked: the only one a message may show. */
-export function recordedError(result: NodeExecutionResult): string {
+export function recordedNodeError(result: NodeExecutionResult): string {
   if (result.state !== 'failed') throw new Error(`Expected a failed node, got '${result.state}'`);
   return result.error;
 }

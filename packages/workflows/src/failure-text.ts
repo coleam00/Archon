@@ -28,3 +28,13 @@ export function runWithFailureSecrets<T>(
 export function maskFailureText(text: string): string {
   return redactKnownSecrets(text, runSecrets.getStore());
 }
+
+/**
+ * A fan-out slot's outcome with its error masked. A slot that failed before it had a node
+ * record of its own carries the raw text, and the fan-out stores it for later nodes to read.
+ */
+export function withMaskedError<O extends { error?: string }>(outcome: O): O {
+  return outcome.error === undefined
+    ? outcome
+    : { ...outcome, error: maskFailureText(outcome.error) };
+}

@@ -14,8 +14,13 @@ import {
   type NodeFailureKind,
 } from '../../../schemas/node-execution';
 import { describeUnfinishedFanOut, type FanOutOutcome } from '../../../schemas/fan-out-outcome';
-import { recordDerivedExecution, recordNodeState, recordedError } from '../../../node-event-write';
+import {
+  recordDerivedExecution,
+  recordNodeState,
+  recordedNodeError,
+} from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
+import { withMaskedError } from '../../../failure-text';
 import { spellWorkflowCommand, spellRunCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import type {
@@ -282,12 +287,8 @@ export async function executeFanOutWorkflowNode(
   /** Record the failure, then tell the chat what was recorded. */
   const failAndNotify: typeof failResult = async (...failure) => {
     const failed = await failResult(...failure);
-    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${recordedError(failed)}`);
+    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${recordedNodeError(failed)}`);
     return failed;
-  };
-
-  const failConfig = async (msg: string): Promise<NodeExecutionResult> => {
-    return failAndNotify(msg, 'config');
   };
 
   const failChildLookup = async (error: unknown): Promise<NodeExecutionResult> => {
@@ -312,7 +313,7 @@ export async function executeFanOutWorkflowNode(
       blockedOnChildRunId: child.id,
     });
     await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${recordedError(failed)} ` +
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${recordedNodeError(failed)} ` +
         `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
         `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
     );
@@ -321,10 +322,10 @@ export async function executeFanOutWorkflowNode(
 
   // 1. Resolve the item list and the static `with:` inputs.
   const resolvedItems = resolveFanOutItems(node, ctx, fanOut);
-  if ('error' in resolvedItems) return failConfig(resolvedItems.error);
+  if ('error' in resolvedItems) return failAndNotify(resolvedItems.error, 'config');
   const { items } = resolvedItems;
   const staticInputs = resolveFanOutStaticInputs(node, ctx);
-  if ('error' in staticInputs) return failConfig(staticInputs.error);
+  if ('error' in staticInputs) return failAndNotify(staticInputs.error, 'config');
 
   // 2. Empty array → a valid zero-width expansion (#977 acceptance): complete with '[]'.
   if (items.length === 0) {
@@ -462,7 +463,7 @@ export async function executeFanOutWorkflowNode(
     if (outcome === undefined) {
       throw new Error(`fan_out node '${node.id}': item ${String(i)} has no settled outcome`);
     }
-    return outcome;
+    return withMaskedError(outcome);
   });
 
   childUsage = outcomes.map(reportedChildUsage);

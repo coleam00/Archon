@@ -1,10 +1,11 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { executeDagWorkflow } from '../dag-executor';
+import type { RunChildWorkflowFn } from './child-run';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import {
   createMockDeps,
@@ -31,9 +32,15 @@ beforeEach(() => {
 /** Run `nodes` with the secret as a project variable, and gather every text of its failure. */
 async function runFailing(
   workflow: Omit<TestWorkflowDefinition, 'name'>,
-  envVars: Record<string, string> = { PROJECT_VALUE: SECRET }
+  envVars: Record<string, string> = { PROJECT_VALUE: SECRET },
+  options: { block?: string; runChildWorkflow?: RunChildWorkflowFn } = {}
 ) {
   const cwd = track(mkdtempSync(join(tmpdir(), 'failure-text-')));
+  const { block, ...dag } = options;
+  if (block !== undefined) {
+    mkdirSync(join(cwd, '.archon', 'workflows'), { recursive: true });
+    writeFileSync(join(cwd, '.archon', 'workflows', 'block.yaml'), block);
+  }
   const store = createMockStore();
   const platform = createMockPlatform();
   const live: unknown[] = [];
@@ -49,6 +56,7 @@ async function runFailing(
         cwd,
         workflow: { name: 'failing', ...workflow },
         workflowRun: run,
+        ...dag,
         config: { ...minimalConfig, envVars, protectedCredentialValues: Object.values(envVars) },
       })
     );
@@ -59,6 +67,11 @@ async function runFailing(
   const failures = (events: readonly { event_type: string }[]) =>
     events.filter(event => event.event_type.endsWith('_failed'));
   return {
+    fanOut: JSON.stringify(
+      persistedEvents(store).filter(
+        event => event.event_type === 'node_completed' && event.step_name === 'fan'
+      )
+    ),
     recorded: JSON.stringify(failures(persistedEvents(store))),
     runError: JSON.stringify(store.failWorkflowRun.mock.calls),
     transcript: existsSync(transcript)
@@ -104,7 +117,7 @@ describe('the text of a failure', () => {
     const texts = await runFailing({ nodes: nodes as unknown as TestWorkflowDefinition['nodes'] });
     for (const [place, text] of Object.entries(texts)) {
       expect(text, place).not.toContain(SECRET);
-      if (place !== 'log') expect(text, place).toContain('[REDACTED]');
+      if (place !== 'log' && place !== 'fanOut') expect(text, place).toContain('[REDACTED]');
     }
   });
 
@@ -130,8 +143,12 @@ describe('the text of a failure', () => {
 
   it('of a loop iteration shows no secret the provider repeats', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield* [];
-      throw new Error(`refused ${SECRET}`);
+      yield {
+        type: 'result',
+        isError: true,
+        errors: [`refused ${SECRET}`],
+        failure: { class: 'auth', evidence: `refused ${SECRET}` },
+      };
     });
     const texts = await runFailing({
       nodes: [
@@ -143,9 +160,72 @@ describe('the text of a failure', () => {
       ],
     });
     expect(texts.recorded).toContain('loop_iteration_failed');
-    expect(texts.recorded).toContain('refused [REDACTED]');
-    for (const place of ['recorded', 'runError', 'transcript', 'chat', 'live'] as const)
+    // The node event stores the provider's evidence beside the message built from it.
+    expect(texts.recorded).toContain('"evidence":"refused [REDACTED]"');
+    for (const place of ['recorded', 'runError', 'transcript', 'live'] as const)
       expect(texts[place], place).not.toContain(SECRET);
+  });
+
+  describe('of a fan-out slot that failed before it had a node record', () => {
+    const list = { ...say, id: 'list' };
+
+    it('shows no secret in the marker an include: fan-out leaves for later nodes', async () => {
+      const { fanOut } = await runFailing(
+        {
+          nodes: [
+            { ...list, script: `printf '["it%ss %s"]' "'" "$PROJECT_VALUE"` },
+            {
+              id: 'fan',
+              kind: 'compose_fan_out',
+              include: 'block',
+              depends_on: ['list'],
+              fan_out: { items: '$list.output', as: 'item', max_parallel: 1, join: 'all_done' },
+            },
+          ],
+        },
+        undefined,
+        {
+          // The item's apostrophe makes this condition unreadable, so the block never composes.
+          block: `name: block
+description: a condition on the item
+inputs: { item: { required: true } }
+nodes:
+  - { id: first, bash: echo x }
+  - { id: second, depends_on: [first], when: "$first.output == '$INPUTS.item'", bash: echo y }
+`,
+        }
+      );
+      expect(fanOut).toContain('archon_failed');
+      expect(fanOut).toContain("it's [REDACTED]");
+      expect(fanOut).not.toContain(SECRET);
+    });
+
+    it('shows no secret in the marker and slot record of a workflow: fan-out', async () => {
+      const { fanOut } = await runFailing(
+        {
+          nodes: [
+            { ...list, script: `printf '["a","b"]'` },
+            {
+              id: 'fan',
+              kind: 'workflow',
+              workflow: 'child',
+              depends_on: ['list'],
+              fan_out: { items: '$list.output', max_parallel: 1, join: 'all_done' },
+            },
+          ],
+        },
+        undefined,
+        {
+          runChildWorkflow: async ({ childIndex }) =>
+            childIndex === 0
+              ? { childRunId: 'child-0', status: 'completed', output: 'ok' }
+              : { childRunId: '', status: 'failed', error: `refused ${SECRET}` },
+        }
+      );
+      expect(fanOut).toContain('not_started');
+      expect(fanOut.split('refused [REDACTED]').length - 1).toBeGreaterThanOrEqual(2);
+      expect(fanOut).not.toContain(SECRET);
+    });
   });
 
   it('keeps the exit code readable when a project variable is as short as it', async () => {

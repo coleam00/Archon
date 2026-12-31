@@ -2,7 +2,8 @@ import { readUnknownOutcomes, type UnknownOutcome } from '../../../unknown-outco
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { recordNodeState, recordedError } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
+import { withMaskedError } from '../../../failure-text';
 import { discoverWorkflowsWithConfig } from '../../../workflow-discovery';
 import { resolveWorkflowCommandContents } from '../../../workflow-discovery/command-scan';
 import { findWorkflowLoadError, type WorkflowLoadError } from '../../../schemas/workflow';
@@ -259,7 +260,9 @@ export async function executeComposeFanOutNode(
         }
       )
     );
-    await notify(`❌ **Composed fan-out failed** (node \`${node.id}\`): ${recordedError(failed)}`);
+    await notify(
+      `❌ **Composed fan-out failed** (node \`${node.id}\`): ${recordedNodeError(failed)}`
+    );
     return failed;
   };
 
@@ -364,7 +367,7 @@ export async function executeComposeFanOutNode(
     { stop: async () => ctx.operatorPause?.stopsHere() }
   );
   const claimed = settled.filter(result => result !== undefined);
-  const outcomes = settledValuesOrThrow(claimed, parentRun.id);
+  const outcomes = settledValuesOrThrow(claimed, parentRun.id).map(withMaskedError);
 
   const totalCostUsd = sumReportedCost(outcomes);
   const totalTokens = sumFanOutTokens(outcomes);
