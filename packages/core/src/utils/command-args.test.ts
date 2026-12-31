@@ -75,12 +75,12 @@ describe('parseSlashCommand', () => {
     expect(result.args).toEqual(['plan', '']);
   });
 
-  test('should unescape quoted workflow suggestions', () => {
+  test('should unescape quoted arguments', () => {
     const result = parseSlashCommand(
-      '/workflow run test --force "fix \\\\ path \\"quoted\\" \\`tick\\`"'
+      '/command-invoke plan --flag "fix \\\\ path \\"quoted\\" \\`tick\\`"'
     );
-    expect(result.command).toBe('workflow');
-    expect(result.args).toEqual(['run', 'test', '--force', 'fix \\ path "quoted" `tick`']);
+    expect(result.command).toBe('command-invoke');
+    expect(result.args).toEqual(['plan', '--flag', 'fix \\ path "quoted" `tick`']);
   });
 
   test('should unescape single quoted strings', () => {

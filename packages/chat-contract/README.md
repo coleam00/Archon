@@ -56,8 +56,8 @@ terminal event carries the kind of the node it failed at. The value is a display
 read from the stored record, never derived from the error text; a plugin shows it as
 given, including kinds added after it was built.
 The host routes events only to the plugin owning the run's conversation.
-An inbound message may carry the platform's `messageId`; a run that message starts, by a
-typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
+An inbound message may carry the platform's `messageId`; a run the assistant starts for that
+message carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
 can mark the message that started each run. A message that continues a run is not its
 trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
 run whose start event follows a host restart has none.
@@ -90,12 +90,8 @@ Unexpected host operation failures should become RPC errors, not a successful
 action result.
 
 The descriptor declares retention, streaming defaults and their environment key,
-an optional allowlist environment key, optional footer, run-event, attention-notice
-and stall-notice support, and
-`workflowCommand.prefix`. Hosts spell the chat `/workflow` commands (`list`, `run <name>`)
-as `prefix + command`; the prefix's trailing space is significant. A run operation
-(cancel, resume, approve and the rest) keeps the CLI spelling `archon workflow <command>`,
-because chat has no command that operates runs.
+an optional allowlist environment key, and optional footer, run-event, attention-notice
+and stall-notice support.
 
 ## Splitting a reply
 
@@ -114,7 +110,11 @@ Plugins parse host messages without rejecting unknown fields, so behavior a plug
 must honor is introduced behind a descriptor capability, as `resultFooter`,
 `runEvents`, `attentionNotices` and `stallNotices` are. Removing or narrowing a field, making one
 required, adding an enum value the receiver parses, or changing a field's meaning
-bumps the protocol.
+bumps the protocol. One removal does not: an optional descriptor field that no host reads
+any more. A plugin may still declare it, and the host ignores it. Two went this way:
+`capabilities.defaultWorkflowDispatch` and `workflowCommand`. An older host still reads
+such a field, so it refuses a plugin that declares it when a newer host wrote the plugin's
+receipt; updating the plugin with the older host writes the receipt again.
 
 `connectChat` and `inspectChat` read the protocol a plugin advertises before
 parsing its descriptor. A plugin on another protocol fails with

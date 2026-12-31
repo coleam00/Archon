@@ -14,6 +14,12 @@ type NormalizedWorkflowWait<T extends WorkflowWait = WorkflowWait> = T extends W
   ? Omit<T, WorkflowWaitOwnerField> & { nodeId: string }
   : never;
 
+/** A run's cost, and whether it may still grow (`not_final`) or lack a step (`may_be_partial`). */
+export interface RunCost {
+  usd: number;
+  certainty: 'complete' | 'may_be_partial' | 'not_final';
+}
+
 export interface Run {
   id: WorkflowRun['id'];
   projectId: WorkflowRun['codebase_id'];
@@ -39,9 +45,11 @@ export interface Run {
    * one this client did not read from a dashboard list.
    */
   progress?: components['schemas']['DashboardWorkflowRun']['progress'];
-  /** Total USD cost from the agent SDK. Populated for completed Claude runs;
-   *  Pi/Codex runs may not report cost. Null when the run hasn't recorded any. */
-  costUsd: number | null;
+  /**
+   * What the run has cost: the server's usage report on a run detail, the stored total on a
+   * list row. Null when no cost is known, which is not a cost of zero.
+   */
+  cost: RunCost | null;
   /** DB id of the conversation this run belongs to. */
   conversationId: WorkflowRun['conversation_id'];
   /**
@@ -233,6 +241,7 @@ type RawWorkflowRun = Pick<
       | 'adopted_by'
       | 'current_item'
       | 'open_restart'
+      | 'usage'
     >
   >;
 
@@ -273,10 +282,25 @@ function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   return { ...normalized, nodeId: `${nodeId}.${bodyWaitId}` };
 }
 
-function readCost(meta: WorkflowRunMetadata | undefined): number | null {
-  if (meta === undefined) return null;
-  const raw: number | undefined = meta.total_cost_usd;
-  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+function readCost(raw: Pick<RawWorkflowRun, 'status' | 'metadata' | 'usage'>): RunCost | null {
+  if (raw.usage !== undefined) {
+    const { usd } = raw.usage.totals;
+    return usd === null ? null : { usd, certainty: reportCertainty(raw.usage.coverage.usd) };
+  }
+  // A resume does not clear the stored total, so a running run's is from an earlier stop.
+  if (SHOWN_STATUS[raw.status] === 'running') return null;
+  const usd: number | undefined = raw.metadata?.total_cost_usd;
+  // A list row does not say which steps the total covers.
+  return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0
+    ? { usd, certainty: 'may_be_partial' }
+    : null;
+}
+
+function reportCertainty(coverage: DetailRun['usage']['coverage']['usd']): RunCost['certainty'] {
+  if (coverage.gaps.some(gap => gap.reason === 'run_not_ended')) return 'not_final';
+  return coverage.state === 'complete' || coverage.state === 'not_applicable'
+    ? 'complete'
+    : 'may_be_partial';
 }
 
 /**
@@ -346,7 +370,7 @@ export function toRun(raw: RawWorkflowRun): Run {
   return {
     ...readRunProvenance(raw),
     id: raw.id,
-    costUsd: readCost(raw.metadata),
+    cost: readCost(raw),
     workflow: raw.workflow_name,
     itemKey: raw.item_key ?? null,
     itemTitle: raw.item_title ?? null,

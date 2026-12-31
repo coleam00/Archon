@@ -8,16 +8,12 @@ import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { OperatorDeps } from '../operations/operator-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
+import type { Conversation, CommandReply, IPlatformAdapter } from '../types';
 import { handleDetachProject, handleSetProject } from '../orchestrator/project-commands';
-import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
+import { helpCommand, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
-import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
-import { WORKFLOW_COMMAND, handleWorkflowCommand } from './commands/workflow';
-import { handleInitCommand } from './commands/init';
-
-export { startWorkflow } from './commands/workflow';
+import { removedCommandFor, removedCommandReply } from './commands/removed';
 
 /** One chat command sent in a conversation that exists. */
 interface ChatCommandInput {
@@ -49,7 +45,7 @@ interface PreConversationCommandInput {
 export type ChatCommandRoute = { readonly name: string } & (
   | {
       readonly phase: 'conversation';
-      readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
+      readonly handler: (input: ChatCommandInput) => Promise<CommandReply> | CommandReply;
     }
   | {
       readonly phase: 'before-conversation';
@@ -72,15 +68,6 @@ async function projectReply(reply: Promise<string>): Promise<CommandReply> {
  * surface where it can choose nothing.
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
-  {
-    name: WORKFLOW_COMMAND,
-    args: '<subcommand>',
-    summary: 'Run and drive workflows; the subcommands follow',
-    group: 'workflows',
-    phase: 'conversation',
-    handler: ({ conversation, args, surface }) =>
-      handleWorkflowCommand(conversation, args, surface),
-  },
   {
     name: 'setproject',
     args: '<id|name|key>',
@@ -107,20 +94,6 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     }),
   },
   {
-    name: 'commands',
-    summary: "List this project's command files and the shared ones in ~/.archon/commands",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ conversation, surface }) => listProjectCommands(conversation, surface),
-  },
-  {
-    name: 'init',
-    summary: "Create the .archon folder in this conversation's project",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ conversation, surface }) => handleInitCommand(conversation, surface),
-  },
-  {
     name: 'status',
     summary: 'Show current session and project info',
     group: 'session',
@@ -145,20 +118,23 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
 ];
 
 /**
- * The route for a typed command name. A removed command routes too, so it is answered
- * with its CLI replacement instead of reaching the AI turn; it is kept out of
- * `CHAT_COMMANDS`, so `/help` never lists it as a command.
+ * The route for a typed command. A removed command routes too, so it is answered with what
+ * replaces it instead of reaching the AI turn; it is kept out of `CHAT_COMMANDS`, so `/help`
+ * never lists it as a command.
  */
-export function findChatCommand(command: string): ChatCommandRoute | undefined {
+export function findChatCommand(
+  command: string,
+  args: readonly string[]
+): ChatCommandRoute | undefined {
   const entry = CHAT_COMMANDS.find(c => c.name === command);
   if (entry) return entry;
-  const removed = findRemoved(REMOVED_CHAT_COMMANDS, command);
+  const found = removedCommandFor(command, args);
   return (
-    removed && {
-      name: removed.name,
+    found && {
+      name: command,
       phase: 'conversation',
       handler: ({ conversation }) =>
-        removedCommandReply(`/${removed.name}`, removed, conversation.id),
+        removedCommandReply(found.typed, found.removed, conversation.id),
     }
   );
 }
@@ -174,9 +150,9 @@ export async function handleCommand(
   actor: RunActor,
   operatorDeps: OperatorDeps,
   surface: WorkflowCommandSurface = {}
-): Promise<CommandResult> {
+): Promise<CommandReply> {
   const { command, args } = parseSlashCommand(message);
-  const entry = findChatCommand(command);
+  const entry = findChatCommand(command, args);
   if (entry?.phase !== 'conversation') {
     return {
       success: false,

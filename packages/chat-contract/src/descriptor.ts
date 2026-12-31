@@ -34,7 +34,6 @@ export const chatPluginDescriptorSchema = z.object({
     /** Takes the `stalled` attention notice; needs `attentionNotices`. */
     stallNotices: z.literal(true).optional(),
   }),
-  workflowCommand: z.object({ prefix: z.string().min(1) }).optional(),
   policy: z.object({
     workspaceRetention: z.enum(['age-based', 'retain']),
     streaming: z

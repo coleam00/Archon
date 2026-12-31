@@ -7,7 +7,8 @@ import {
   statusTextClass,
   workflowEnding,
 } from '../lib/run-status';
-import { formatElapsed, elapsedSince, formatCost, formatDateTime, ensureUtc } from '../lib/format';
+import { formatElapsed, elapsedSince, formatDateTime, ensureUtc } from '../lib/format';
+import { ReportedCost } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { RunReturnDetails } from './RunReturnDetails';
 
@@ -44,8 +45,6 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
   if (!TERMINAL.has(run.status)) return null;
   const label = runStatusLabel(run);
   const duration = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-  const cost =
-    run.costUsd !== null ? ` · Reported cost ${formatCost(run.costUsd)} (may be partial)` : '';
 
   // The engine's own account of why the run failed or was stopped. A failed node shows its error on
   // its own row; a launch failure has no node and no message to carry the reason, so
@@ -66,7 +65,8 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
         <span className="font-mono text-text-tertiary">
           in {duration}
           {run.activePhaseStartedAt != null ? ' since it last started' : ''}
-          {cost}
+          {run.cost !== null ? ' · ' : ''}
+          <ReportedCost cost={run.cost} />
         </span>
       </div>
       <RunReturnDetails terminalRecord={run.terminalRecord} currentItem={run.currentItem} />

@@ -360,6 +360,9 @@ describe('PATCH /api/auth/me/ai-prefs/tiers', () => {
       body: JSON.stringify({ tiers: { large: { provider: 'bogus', model: 'x' } } }),
     });
     expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "tier 'large': Unknown provider: 'bogus'. Available: claude, codex",
+    });
     expect(mockSetTiers).not.toHaveBeenCalled();
   });
 
@@ -462,6 +465,19 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
       });
       expect(res.status).toBe(400);
     }
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
+  test('unknown provider → 400, nothing stored', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@fast': { provider: 'bogus', model: 'x' } } }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "alias '@fast': Unknown provider: 'bogus'. Available: claude, codex",
+    });
     expect(mockSetAliases).not.toHaveBeenCalled();
   });
 
