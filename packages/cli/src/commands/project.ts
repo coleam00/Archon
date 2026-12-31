@@ -1,28 +1,26 @@
 import { loadConfig } from '@archon/core/config/config-loader';
 import { toSafeProjectConfig } from '@archon/core/config';
 import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-} from '@archon/core/services/project-reference';
+import { resolveProjectClaim, unknownProjectRefusal } from '@archon/core/operations/run-target';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
-import type { PlainExit } from '../utils/exit-codes';
+import type { CliExit } from '../utils/exit-codes';
+import { printRefusal } from '../utils/print-refusal';
 
-const USAGE = 'Usage: archon project config <id|name> [--json]';
+const USAGE = 'Usage: archon project config <id|name|key> [--json]';
 
 export interface ProjectCommandOptions {
   json?: boolean;
 }
 
 /**
- * `archon project config <id|name>`, the one project command that is not an operator
+ * `archon project config <id|name|key>`, the one project command that is not an operator
  * operation. Listing, registering, renaming, changing and removing a project are, routed from
  * the table. `args` are the words after `config`.
  */
 export async function projectCommand(
   args: string[],
   opts: ProjectCommandOptions
-): Promise<PlainExit> {
+): Promise<CliExit> {
   const { json } = opts;
   const [operand] = args;
   if (args.length !== 1 || !operand) return await refuse(USAGE, json);
@@ -38,7 +36,7 @@ async function refuse(message: string, json?: boolean): Promise<1> {
 }
 
 /**
- * `archon project config <id|name>`: one registered project's merged config, its
+ * `archon project config <id|name|key>`: one registered project's merged config, its
  * own `.archon/config.yaml` included: the view `GET /api/codebases/{id}/config`
  * serves, plus a `project` field naming the match. Env values are never printed,
  * only their keys. Writes no config file, not even a missing global config; like
@@ -48,27 +46,16 @@ export async function projectConfigCommand(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims' | 'getCodebase'>,
   selector: string,
   opts: { json?: boolean }
-): Promise<PlainExit> {
-  let claims: Awaited<ReturnType<typeof codebases.listCodebaseClaims>>;
+): Promise<CliExit> {
+  let claim: Awaited<ReturnType<typeof resolveProjectClaim>>;
   try {
-    claims = await codebases.listCodebaseClaims();
+    claim = await resolveProjectClaim(codebases, selector);
   } catch (error) {
     return await refuse(`Error: ${(error as Error).message}`, opts.json);
   }
-  const reference = resolveProjectReference(claims, selector);
-  if (reference.kind === 'ambiguous')
-    return await refuse(
-      `Error: ${ambiguousProjectNameMessage(selector, reference.candidates)}`,
-      opts.json
-    );
-  const codebase =
-    reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
-  if (!codebase) {
-    return await refuse(
-      `Error: Project '${selector}' is not registered. Use archon project list to find one.`,
-      opts.json
-    );
-  }
+  if (!claim.ok) return await printRefusal(claim.refusal, opts.json);
+  const codebase = await codebases.getCodebase(claim.project.id);
+  if (!codebase) return await printRefusal(unknownProjectRefusal(selector), opts.json);
   const view = {
     project: { id: codebase.id, name: codebase.name },
     ...toSafeProjectConfig(await loadConfig(codebase.default_cwd)),

@@ -329,8 +329,9 @@ export const operatorHelp: HelpGroup = {
       kind: 'command',
       command: 'project',
       subcommand: 'config',
-      spec: 'project config <id|name> [--json]',
-      description: "Show a project's merged config with secrets removed (env key names only)",
+      spec: 'project config <id|name|key> [--json]',
+      description:
+        "Show a project's merged config, by id, name or key, with secrets removed (env key names only)",
       prints: 'the config as YAML; with --json, the same as one JSON document',
     },
     operationEntry(
