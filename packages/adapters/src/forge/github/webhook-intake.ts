@@ -196,8 +196,8 @@ export function buildCommentMessage(
 }
 
 /**
- * Fetch comment history from issue or PR
- * Returns comments in chronological order (oldest first)
+ * The newest comments of an issue or pull request as `author: body`, oldest first. The thread is
+ * only context, so a failed read is logged and the comment is answered without it.
  */
 export async function fetchCommentHistory(
   callApi: GitHubApiCall,
@@ -210,12 +210,7 @@ export async function fetchCommentHistory(
       api.listComments({ owner, repo, issue_number: number })
     );
 
-    // Reverse to get chronological order (oldest first)
-    return [...comments].reverse().map(comment => {
-      const author = comment.user?.login ?? 'unknown';
-      const body = comment.body ?? '';
-      return `${author}: ${body}`;
-    });
+    return comments.map(({ author, body }) => `${author ?? 'unknown'}: ${body}`);
   } catch (error) {
     getLog().error(
       { err: error, owner, repo, issueNumber: number },

@@ -170,24 +170,34 @@ export type GithubGraphqlError = NonNullable<
 >[number];
 
 /**
- * One GraphQL call, answered with its data and its errors. GitHub answers 200 with an
- * `errors` document for a query or mutation it rejects, so a caller reads the errors
- * rather than trusting the status.
+ * One call to the GraphQL endpoint `graphqlUrl`, answered with its data and its errors. GitHub
+ * answers 200 with an `errors` document for a query or mutation it rejects, so a caller reads
+ * the errors rather than trusting the status.
  */
-export async function githubGraphqlDocument(
+export async function graphqlDocument(
   fetchImpl: Fetch,
   token: string,
-  repo: RepoRef,
+  graphqlUrl: string,
   query: string,
   variables: Record<string, unknown>
 ): Promise<{ data: unknown; errors: readonly GithubGraphqlError[] }> {
-  const { graphql } = location(repo);
-  const raw = await githubRequest(fetchImpl, token, graphql, {
+  const raw = await githubRequest(fetchImpl, token, graphqlUrl, {
     method: 'POST',
     body: JSON.stringify({ query, variables }),
   });
   const parsed = graphqlDocumentSchema.parse(raw);
   return { data: parsed.data, errors: parsed.errors ?? [] };
+}
+
+/** `graphqlDocument` at the endpoint of the host `repo` is on. */
+export function githubGraphqlDocument(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  query: string,
+  variables: Record<string, unknown>
+): ReturnType<typeof graphqlDocument> {
+  return graphqlDocument(fetchImpl, token, location(repo).graphql, query, variables);
 }
 
 export function githubGraphqlRefusal(errors: readonly GithubGraphqlError[]): GitHubError {
