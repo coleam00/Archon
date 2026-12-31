@@ -52,8 +52,7 @@ function forceRemedy(projectId: string): string {
 
 /** Where a project's checkout lives: one of its worktrees, or its main checkout. */
 type HeldCheckout =
-  | { envId: string; holder: CheckoutHolder }
-  | { envId: null; holder: CheckoutHolder };
+  { envId: string; holder: CheckoutHolder } | { envId: null; holder: CheckoutHolder };
 
 /** The project is kept, and nothing was removed: something holds one or more of its checkouts. */
 export class ProjectCheckoutsHeldError extends Error {

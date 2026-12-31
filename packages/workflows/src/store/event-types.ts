@@ -111,9 +111,7 @@ export const DURABLE_WORKFLOW_EVENT_TYPES = [
 ] as const;
 export type DurableWorkflowEventType = (typeof DURABLE_WORKFLOW_EVENT_TYPES)[number];
 export type DurableNodeEventInput =
-  | NodeStateEventInput
-  | SerializedDeferredNodeUsageEvent
-  | RunBudgetWorkUnitEvent;
+  NodeStateEventInput | SerializedDeferredNodeUsageEvent | RunBudgetWorkUnitEvent;
 
 export const WORKFLOW_EVENT_TYPES = [
   'run_attention_changed',

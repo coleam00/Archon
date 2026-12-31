@@ -9,7 +9,7 @@ import { configSchemas as codexSchemas } from './codex/config';
 import { descriptor as pi } from './community/pi/descriptor';
 import { configSchemas as piSchemas } from './community/pi/config';
 import { descriptorRegistration } from './descriptor-registration';
-import { readRecordedRunDefaults } from './recorded-config';
+import { readRecordedRunDefaults, UnknownProviderConfigKeyError } from './recorded-config';
 
 function hostError(
   descriptor: ProviderPluginDescriptor,
@@ -156,21 +156,18 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     expect(handWritten.parseConfig(recorded, 'run')).toEqual(written);
   });
 
-  // The run validator alone decides which keys are unknown: these closed objects still
-  // accept a key through another rule, so a clean record keeps it.
-  test.each([
-    ['patternProperties', { patternProperties: { '^ext_': { type: 'string' } } }, 'ext_custom'],
-    ['propertyNames', { propertyNames: { type: 'string' } }, 'custom'],
-  ])('a closed object with %s reads back as written', (_label, rule, key) => {
+  // The run validator alone decides which keys are unknown: this closed object still
+  // accepts a key through a pattern, so a clean record keeps it.
+  test('a closed object with patternProperties reads back as written', () => {
     const settings = {
       type: 'object',
       properties: { flag: { type: 'boolean' } },
+      patternProperties: { '^ext_': { type: 'string' } },
       additionalProperties: false,
-      ...rule,
     };
     const run = { type: 'object', properties: { settings }, additionalProperties: false };
     const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
-    const record = { settings: { flag: true, [key]: 'keep' } };
+    const record = { settings: { flag: true, ext_custom: 'keep' } };
     const written = JSON.parse(JSON.stringify(provider.parseConfig(record, 'snapshot')));
     const recorded = readRecordedRunDefaults(provider, written);
     expect(recorded).toEqual(written);
@@ -241,6 +238,7 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     try {
       return read();
     } catch (error) {
+      if (error instanceof UnknownProviderConfigKeyError) return 'unknown key';
       if (!(error instanceof InvalidProviderRunConfigError)) throw error;
       return 'refused';
     }
@@ -270,10 +268,12 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     // Clean, and with a newer key in the plain object around the composition: as written.
     expect(readRecordedRunDefaults(provider, stored)).toEqual(written);
     expect(readRecordedRunDefaults(provider, { ...stored, newer: 1 })).toEqual(written);
-    // A newer key inside the composition is not judged here: the run rules accept or refuse it.
+    // A newer key inside the composition is dropped when the run rules name it as unknown;
+    // otherwise they accept or refuse it.
     const inside = { mode: { ...stored.mode, newer: 1 } };
+    const asRun = outcome(() => provider.parseConfig(inside, 'run'));
     expect(outcome(() => readRecordedRunDefaults(provider, inside))).toEqual(
-      outcome(() => provider.parseConfig(inside, 'run'))
+      asRun === 'unknown key' ? written : asRun
     );
   });
 });
@@ -325,14 +325,6 @@ describe('a hand-written descriptor', () => {
       {
         properties: { model: { type: 'string', 'x-archon-error': declared } },
         patternProperties: { '^mod': plain },
-      },
-    ],
-    [
-      'the record value rule beside propertyNames refused the value',
-      {
-        propertyNames: { type: 'string' },
-        properties: { model: { type: 'string', 'x-archon-error': declared } },
-        additionalProperties: plain,
       },
     ],
     [

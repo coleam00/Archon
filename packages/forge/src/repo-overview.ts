@@ -3,12 +3,13 @@
  * it reads only for a plugin that declares it in `capabilities`.
  */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import { repoRefSchema } from './identity';
 import { labelNamesSchema, subjectRecordSchema, workItemViewSchema } from './lifecycle';
 
 const text = z.string().min(1);
-const timestamp = z.iso.datetime({ offset: true });
+const timestamp = isoTime({ offset: true });
 
 /** The most items each list of one `repo.overview` holds, and the count when none is asked for. */
 export const REPO_OVERVIEW_MAX_LIMIT = 20;

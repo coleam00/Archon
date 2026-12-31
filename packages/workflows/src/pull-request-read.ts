@@ -131,10 +131,7 @@ export type ReadPullRequest = (url: string, codebaseId: string) => Promise<PullR
  * remote's host, so there was nobody to ask; `none` is a forge's own answer.
  */
 export type OpenPullRequestAnswer =
-  | { state: 'open'; url: string }
-  | { state: 'none' }
-  | { state: 'no_forge' }
-  | Failed;
+  { state: 'open'; url: string } | { state: 'none' } | { state: 'no_forge' } | Failed;
 
 /**
  * Read whether `branch` has an open pull request on the forge that serves the git `remote` URL,

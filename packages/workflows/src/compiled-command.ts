@@ -24,8 +24,7 @@ import type { AskDeclaration } from './schemas/ask-option';
 export const COMPILED_LOOP_COMMAND = Symbol('archon.compiled-loop-command');
 
 export type CompiledLoopCommand =
-  | { prompt: string; error?: never }
-  | { prompt?: never; error: string };
+  { prompt: string; error?: never } | { prompt?: never; error: string };
 
 export interface LoopWithCompiledCommand {
   [COMPILED_LOOP_COMMAND]?: CompiledLoopCommand;

@@ -3,7 +3,7 @@
  *
  * Loads env vars from two archon-owned locations and emits operator-facing log
  * lines naming the exact paths and key counts. Replaces the misleading
- * `[dotenv@17.3.1] injecting env (N) from .env` preamble (see #1302).
+ * `[dotenv@<version>] injected env (N) from .env` preamble (see #1302).
  *
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
@@ -35,7 +35,7 @@
  *   - Silent in the common case (no archon-owned env files present).
  *   - Emits to stderr (operator signal) — Pino logger is not yet initialized
  *     at this point in boot.
- *   - Passes `{ quiet: true }` to suppress dotenv's own `[dotenv@17.3.1] …`
+ *   - Passes `{ quiet: true }` to suppress dotenv's own `[dotenv@<version>] …`
  *     output.
  */
 import { config, parse } from 'dotenv';

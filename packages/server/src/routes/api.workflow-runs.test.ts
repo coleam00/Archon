@@ -1587,6 +1587,7 @@ describe('GET /api/dashboard/runs', () => {
       { after: new Date('2024-01-01T00:00:00Z'), before: new Date('2024-12-31T23:59:59Z') },
     ],
     ['?after=2024-01-01T10:00:00%2B02:00', { after: new Date('2024-01-01T08:00:00Z') }],
+    ['?after=2024-01-01T10:00Z', { after: new Date('2024-01-01T10:00:00Z') }],
     ['?before=2024-01-01', { before: new Date('2024-01-01T00:00:00Z') }],
     ['?limit=200', { limit: 200 }],
     ['', { limit: 50, offset: 0 }],

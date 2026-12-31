@@ -14,12 +14,12 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `chat-contract` | `ChatPlugin`, the chat plugin wire, `splitMessage` for platform message limits | `provider-contract` | |
 | `plugin-manifest` | Plugin manifest schema for the `provider`, `chat`, `forge` and `workflow-pack` kinds, install receipts | `chat-contract`, `paths`, `provider-contract` | |
 | `git` | Git operations | `paths` | |
-| `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths` | |
+| `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths`, `provider-contract` | |
 | `providers` | Claude and Codex, Pi (maintained, though it sits under `community/`), the provider registry | `paths`, `provider-contract` | |
 | `workflows` | The engine: loading, validation, DAG execution, durable pauses, attention queue, store contract, file store | `forge`, `git`, `paths`, `plugin-manifest`, `provider-contract`, `script-api` | `providers` |
 | `isolation` | Worktree provider, in-place and container backends, isolation resolver | `git`, `paths`, `provider-contract`, `workflows` | |
 | `core` | Database, conversations, chat orchestrator, workflow operations and hosts, credentials, GitHub App authentication and the one GitHub HTTP client | `chat-contract`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
-| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
+| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `chat-slack` | The maintained Slack chat plugin | `chat-contract` | |
 | `server` | HTTP API, the Web adapter, webhooks, SSE, the chat plugin host, serving the console | `adapters`, `chat-contract`, `core`, `forge`, `git`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `cli` | The `archon` command and the CLI adapter | `adapters`, `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |

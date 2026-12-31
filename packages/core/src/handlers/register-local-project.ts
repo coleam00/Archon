@@ -41,13 +41,11 @@ export interface LocalProjectRequest {
  * says how to choose it (`projectAdd`'s `folder` input, `workflow run --folder`).
  */
 export type LocalProjectRegistration =
-  | { status: 'registered'; result: RegisterResult }
-  | { status: 'not_a_repository'; path: string };
+  { status: 'registered'; result: RegisterResult } | { status: 'not_a_repository'; path: string };
 
 /** Where an unregistered local path registers. */
 export type LocalProjectTarget =
-  | { kind: 'folder' | 'repo'; path: string }
-  | { kind: 'not_a_repository'; path: string };
+  { kind: 'folder' | 'repo'; path: string } | { kind: 'not_a_repository'; path: string };
 
 /**
  * Who holds a local path, or where it would go. An exact row answers first,

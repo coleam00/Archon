@@ -33,13 +33,7 @@ import {
 } from './compiled-command';
 
 export type TemplateSurface =
-  | 'condition'
-  | 'prompt'
-  | 'shell'
-  | 'script'
-  | 'value'
-  | 'binding_from'
-  | 'binding_default';
+  'condition' | 'prompt' | 'shell' | 'script' | 'value' | 'binding_from' | 'binding_default';
 
 export type TemplateSlotName =
   | 'when'
@@ -71,11 +65,7 @@ export type TemplateSlotName =
   | 'composed.inputs.*';
 
 export type TemplateValuePosition =
-  | 'binding'
-  | 'binding_default'
-  | 'workflow_with'
-  | 'compose_fan_out_with'
-  | 'composed_input';
+  'binding' | 'binding_default' | 'workflow_with' | 'compose_fan_out_with' | 'composed_input';
 
 interface SlotDefinition {
   surface: TemplateSurface;

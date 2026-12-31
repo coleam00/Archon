@@ -59,7 +59,7 @@
     "@archon/git": "workspace:*",
     "@archon/paths": "workspace:*",
     "@archon/providers": "workspace:*",
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.12",
     "@types/bun": "1.4.5",
     "husky": "^9.1.7",
     "saxes": "^6.0.0",
@@ -68,16 +68,5 @@
   },
   "engines": {
     "bun": "1.4.5"
-  },
-  "overrides": {
-    "test-exclude": "^7.0.1",
-    "axios": "^1.15.2",
-    "follow-redirects": "^1.16.0",
-    "path-to-regexp": "^8.4.2",
-    "qs": "^6.15.2",
-    "flatted": "^3.4.2",
-    "@hono/node-server": "^1.19.15",
-    "ws": "^8.21.0",
-    "sharp": "^0.35.0"
   }
 }

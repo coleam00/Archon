@@ -19,14 +19,14 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@clack/prompts": "^1.0.0",
+    "@clack/prompts": "^1.9.1",
     "@archon/forge": "workspace:*",
-    "dotenv": "^17.2.3",
+    "dotenv": "^17.4.2",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
     "github-slugger": "^2.0.0",
-    "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "testConcurrency": 3,
   "testGroups": [

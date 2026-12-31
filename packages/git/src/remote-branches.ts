@@ -15,8 +15,7 @@ export interface RemoteUnavailable {
   failure?: Error;
 }
 export type RemoteDefaultBranch =
-  | { status: 'available'; defaultBranch: BranchName | null }
-  | RemoteUnavailable;
+  { status: 'available'; defaultBranch: BranchName | null } | RemoteUnavailable;
 export type RemoteBranchPresence = { status: 'available'; exists: boolean } | RemoteUnavailable;
 
 /**

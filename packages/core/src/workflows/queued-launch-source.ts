@@ -31,9 +31,7 @@ export async function releaseQueuedLaunchSource(launch: {
  * release failed.
  */
 export type WithdrawnSource =
-  | { source: 'released' }
-  | { source: 'unreadable_launch' }
-  | { source: 'left'; problem: string };
+  { source: 'released' } | { source: 'unreadable_launch' } | { source: 'left'; problem: string };
 
 /**
  * Take queued request `requestId` off its queue and release the source its launch captured.

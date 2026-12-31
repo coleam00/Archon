@@ -37,12 +37,10 @@ import type { WorkflowOperations } from './workflow-operations';
 
 /** The plan's own refusal reasons, plus a confirmation that no longer matches the run. */
 export type EndTurnRefusalReason =
-  | 'stalls_changed'
-  | Extract<EndTurnPlan, { kind: 'refused' }>['reason'];
+  'stalls_changed' | Extract<EndTurnPlan, { kind: 'refused' }>['reason'];
 
 export type RequestEndTurnResult =
-  | { kind: 'recorded'; nodes: string[] }
-  | { kind: 'refused'; reason: EndTurnRefusalReason };
+  { kind: 'recorded'; nodes: string[] } | { kind: 'refused'; reason: EndTurnRefusalReason };
 
 /**
  * Record the operator's request to end every stalled turn on `run`. The write is
