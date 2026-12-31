@@ -243,6 +243,7 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
 | Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart` |
 | Its run was cancelled | Fails, and names the run | `archon workflow restart` |
+| Was refused, and [later work replaced it](/guides/starts/#what-replaces-a-refused-start) | Fails, and names what replaced it | A fire with a new delivery id |
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
 

@@ -1661,6 +1661,9 @@ function refuseObservedStart(fault?: Error): void {
         refusal: { reason: 'launch_preparation_failed', problem: 'the workflow is gone' },
         causedBy: null,
         restartOf: null,
+        timer: false,
+        standsAlone: false,
+        laterRun: null,
         retryable: true,
       })
     );

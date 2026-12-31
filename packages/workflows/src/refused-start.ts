@@ -18,6 +18,9 @@ export function refusedStartFields({
   refusal,
   causedBy,
   restartOf,
+  timer,
+  standsAlone,
+  laterRun,
   retryable,
 }: Omit<RefusedStart, 'refusedAt' | 'messages' | 'codebase' | 'item'>): RefusedStartFields {
   return {
@@ -32,6 +35,9 @@ export function refusedStartFields({
     reasonText: refusalReasonText(refusal),
     ...(causedBy === null ? {} : { causedBy }),
     ...(restartOf === null ? {} : { restartOf }),
+    ...(timer ? { timer } : {}),
+    ...(standsAlone ? { standsAlone } : {}),
+    ...(laterRun === null ? {} : { laterRun }),
     retryable,
   };
 }

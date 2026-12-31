@@ -35,6 +35,7 @@ import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
+  replacedStartText,
   startSubject,
   startText,
   type StartName,
@@ -217,6 +218,14 @@ async function answerOf(
       return {
         failure: [
           `${name} was withdrawn, so nothing runs.`,
+          'if the work is wanted after all, fire it with a new delivery id',
+        ],
+      };
+    case 'replaced':
+      return {
+        failure: [
+          `${name} ${replacedStartText(state.by)}.`,
+          `show what replaced it: archon workflow get ${state.by}`,
           'if the work is wanted after all, fire it with a new delivery id',
         ],
       };
