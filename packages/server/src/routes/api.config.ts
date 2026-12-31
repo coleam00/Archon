@@ -7,9 +7,8 @@ import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@arch
 import * as codebaseDb from '@archon/core/db/codebases';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
+import { TIER_NAMES, aliasNameError, checkPresetEntry } from '@archon/workflows/model-validation';
 import { routeWriters } from '../services/route-writers';
-import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
 import {
   apiError,
   getLog,
@@ -248,9 +247,9 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
           tiers[tier] = null;
           continue;
         }
-        const errMsg = validatePresetEntry(`tier '${tier}'`, entry);
-        if (errMsg) return apiError(c, 400, errMsg);
-        tiers[tier] = toCleanEntry(entry);
+        const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, entry);
+        if (!checked.ok) return apiError(c, 400, checked.error);
+        tiers[tier] = checked.entry;
       }
 
       await routeWriters.updateGlobalConfig({ tiers });
@@ -283,9 +282,9 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
           aliases[name] = null;
           continue;
         }
-        const errMsg = validatePresetEntry(`alias '${name}'`, entry);
-        if (errMsg) return apiError(c, 400, errMsg);
-        aliases[name] = toCleanEntry(entry);
+        const checked = checkPresetEntry(providerRegistry, `alias '${name}'`, entry);
+        if (!checked.ok) return apiError(c, 400, checked.error);
+        aliases[name] = checked.entry;
       }
 
       await routeWriters.updateGlobalConfig({ aliases });

@@ -7,8 +7,7 @@ import {
 } from '@archon/core/db/user-ai-prefs-store';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
-import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
+import { TIER_NAMES, aliasNameError, checkPresetEntry } from '@archon/workflows/model-validation';
 import { routeWriters } from '../services/route-writers';
 import { requireWebUser } from './api-request-auth';
 import {
@@ -145,9 +144,9 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
         patch[tier] = null;
         continue;
       }
-      const errMsg = validatePresetEntry(`tier '${tier}'`, entry);
-      if (errMsg) return apiError(c, 400, errMsg);
-      patch[tier] = toCleanEntry(entry);
+      const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, entry);
+      if (!checked.ok) return apiError(c, 400, checked.error);
+      patch[tier] = checked.entry;
     }
     try {
       const dropped = await routeWriters.setUserTiers(web.userId, patch);
@@ -172,9 +171,9 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
         patch[name] = null;
         continue;
       }
-      const errMsg = validatePresetEntry(`alias '${name}'`, entry);
-      if (errMsg) return apiError(c, 400, errMsg);
-      patch[name] = toCleanEntry(entry);
+      const checked = checkPresetEntry(providerRegistry, `alias '${name}'`, entry);
+      if (!checked.ok) return apiError(c, 400, checked.error);
+      patch[name] = checked.entry;
     }
     try {
       const dropped = await routeWriters.setUserAliases(web.userId, patch);

@@ -37,7 +37,6 @@
       "@archon/core",
       "@archon/workflows/workflow-discovery"
     ],
-    "packages/cli/src/commands/workflow-continuations.test.ts": ["../utils/stdout"],
     "packages/cli/src/test-support/workflow-harness-checkout.ts": [
       "@archon/git",
       "@archon/isolation"
@@ -685,7 +684,6 @@
       "spawn",
       "spawnSync"
     ],
-    "packages/cli/src/utils/stdout.ts": ["writeJsonLine", "writeStderr"],
     "packages/core/src/config/config-loader.ts": [
       "clearConfigCache",
       "loadConfig",
@@ -929,7 +927,6 @@
       "inspectProjectBaseBranch",
       "installCredentialKinds",
       "isConnectableVendor",
-      "isEffortRung",
       "isPerUserGitHubEnabled",
       "isolationEnvDb",
       "listConnectableVendors",

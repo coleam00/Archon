@@ -303,7 +303,7 @@ export function groupEntry(
 
 /**
  * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
- * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ * `--from, --from-branch <name>`, or `ref` in `--ref <ref>`.
  */
 export function flagsIn(spec: string): string[] {
   return (
