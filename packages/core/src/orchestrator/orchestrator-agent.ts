@@ -472,14 +472,18 @@ function attachNativeTools(
     MODEL_SURFACES.chat,
     {
       runStart: async raw => {
-        // Codex can deliver a call between the operator's stop and its process ending.
-        if (abortSignal?.aborted) throw new Error('The reply was stopped, so nothing was started.');
-        const start = startInConversation(
-          { ...chat, actor, options: context },
-          raw,
-          MODEL_SURFACES.chat,
-          projectWorkflow
-        );
+        // One at a time, since a refused start puts the conversation back where it found it.
+        const start = Promise.allSettled(starts).then(() => {
+          // Codex can deliver a call between the operator's stop and its process ending.
+          if (abortSignal?.aborted)
+            throw new Error('The reply was stopped, so nothing was started.');
+          return startInConversation(
+            { ...chat, actor, options: context },
+            raw,
+            MODEL_SURFACES.chat,
+            projectWorkflow
+          );
+        });
         starts.push(start);
         return start;
       },

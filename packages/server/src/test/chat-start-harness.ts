@@ -148,7 +148,7 @@ export function useChatStartFixture(): void {
     ])
       await writeFile(join(project, '.archon', 'workflows', `${name}.yaml`), body);
     // The drain starts in a git project's checkout, or in a worktree cut from it.
-    initGitProject();
+    initGitProject(project);
   });
 
   afterEach(async () => {
@@ -166,18 +166,18 @@ export function useChatStartFixture(): void {
 }
 
 /**
- * Make the project a git repository on `main` with one commit, pushed to a local origin, so
+ * Make `checkout` a git repository on `main` with one commit, pushed to a local origin, so
  * a completed run's worktree is kept only for what it holds that no remote has.
  */
-function initGitProject(): void {
-  const origin = join(root, 'origin.git');
+export function initGitProject(checkout: string): void {
+  const origin = `${checkout}-origin.git`;
   for (const [cwd, args] of [
     [root, ['init', '-q', '--bare', '--initial-branch=main', origin]],
-    [project, ['init', '-q', '--initial-branch=main']],
-    [project, ['add', '-A']],
-    [project, ['commit', '-q', '-m', 'base']],
-    [project, ['remote', 'add', 'origin', origin]],
-    [project, ['push', '-q', 'origin', 'main']],
+    [checkout, ['init', '-q', '--initial-branch=main']],
+    [checkout, ['add', '-A']],
+    [checkout, ['commit', '-q', '-m', 'base']],
+    [checkout, ['remote', 'add', 'origin', origin]],
+    [checkout, ['push', '-q', 'origin', 'main']],
   ] as const) {
     const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd,

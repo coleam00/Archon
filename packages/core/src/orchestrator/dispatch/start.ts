@@ -12,6 +12,7 @@ import { operatorOperations } from '../../operations/operator-operations';
 import { choosesCheckout, type RunStarted } from '../../operations/run-start-operation';
 import { resolveTargetProject } from '../../operations/run-target';
 import { isNotBegunRefusal } from '../../operations/start-read-back';
+import type { Conversation } from '../../types';
 import { toError } from '../../utils/error';
 import { getLog } from '../agent-log';
 import { chatWriters } from '../chat-writers';
@@ -35,7 +36,8 @@ type RunStart = (typeof operatorOperations)['runStart'];
  * conversation what it must know even when the reply that asked fails: what the workflow
  * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
  * caller's to report; a refusal is posted here only for a start that is recorded and may still
- * run. `definitionOf` reads the named workflow for its notices, in the project the start names.
+ * run. After any other refusal nothing will run, so the conversation goes back to the project and
+ * checkout it had. That holds for one start at a time. `definitionOf` reads the named workflow for its notices, in the project the start names.
  */
 export async function startInConversation(
   chat: StartingChat,
@@ -47,9 +49,26 @@ export async function startInConversation(
   const { operatorDeps, pullRequest, onRunStarted } = options;
   // A start may name another conversation; this one then neither moves nor hears of it.
   let here = false as boolean;
+  let recorded = false as boolean;
+  let left: Conversation | null = null;
+  const goBack = async (): Promise<void> => {
+    if (left === null) return;
+    const { codebase_id, cwd, isolation_env_id } = left;
+    await chatWriters.updateConversation(conversation.id, { codebase_id, cwd, isolation_env_id });
+  };
   const outcome = await invokeOperation(
     operatorOperations.runStart,
-    operatorDeps,
+    {
+      ...operatorDeps,
+      runStart: {
+        ...operatorDeps.runStart,
+        // Called once the start is recorded: a failure after it leaves a start that may run.
+        started: written => {
+          recorded = true;
+          return operatorDeps.runStart.started(written);
+        },
+      },
+    },
     raw,
     actor,
     via,
@@ -74,14 +93,20 @@ export async function startInConversation(
       // Before the start is recorded: the drain binds the run's checkout only while the
       // conversation is on this project (`bindConversationCheckout`). A conversation on another
       // project drops that project's checkout.
+      const before = await operatorDeps.runStart.conversations.getConversationById(conversation.id);
       await chatWriters.selectConversationProject(conversation.id, codebaseId, 'keep-same-project');
+      if (before?.codebase_id !== codebaseId) left = before;
       return { ...filled, project: codebaseId };
     }
-  );
+  ).catch(async (error: unknown) => {
+    if (!recorded) await goBack();
+    throw error;
+  });
   if (!outcome.ok) {
     const { refusal } = outcome;
     getLog().info({ conversationId, via, refusal: refusal.code }, 'orchestrator.run_start_refused');
-    if (here && isNotBegunRefusal(refusal)) await postNotice(chat, refusal.message);
+    if (!isNotBegunRefusal(refusal)) await goBack();
+    else if (here) await postNotice(chat, refusal.message);
     return outcome;
   }
   onRunStarted?.(outcome.result);

@@ -42,6 +42,7 @@ import {
   mockSelectConversationProject,
   mockSendQuery,
   mockTransitionSession,
+  mockUpdateConversation,
   mockUpdateWorkflowRun,
   operator,
   makeDispatchConversation,
@@ -802,6 +803,23 @@ describe('typed chat tools', () => {
     expect(sentTexts(platform)).toEqual(['On it.']);
     // The unknown project moved the conversation nowhere.
     expect(mockSelectConversationProject).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failure after the start was recorded leaves the conversation on its project', async () => {
+    const start = launchStarts();
+    start.deps.runStart.started = () => Promise.reject(new Error('the drain failed'));
+    mockSendQuery.mockImplementationOnce(async function* () {
+      await callRunStart(launch).catch(() => undefined);
+      yield { type: 'result', sessionId: 'session-1' };
+    });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: start.deps,
+      actor: operator,
+    });
+
+    expect(start.written).toHaveLength(1);
+    expect(mockSelectConversationProject).toHaveBeenCalledTimes(1);
+    expect(mockUpdateConversation).not.toHaveBeenCalled();
   });
 
   test('two starts in one reply are both made and both handed to the caller', async () => {
