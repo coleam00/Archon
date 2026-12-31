@@ -209,6 +209,13 @@ docker compose --profile with-db --profile cloud up -d --build
 
 The database is upgraded at the start.
 
+**The Slack plugin is not updated with the image.** A new install gets the plugin of the image's release. After that, the container keeps the one in its data volume. After an update, bring it to the newest release too:
+
+```bash
+docker compose exec -u appuser app bun run cli plugin update coleam00/Archon/plugins/chat-slack
+docker compose restart app
+```
+
 ## Images that runs build
 
 A workflow on a Docker host can build throwaway images. Archon removes them when the run completes only if the build has `--label "archon.run_id=$WORKFLOW_ID"` and `--iidfile "$ARTIFACTS_DIR/verification-images/<name>"` (create that folder first). A failed run keeps its images: abandon the run, or find them with `docker image ls --all --filter "label=archon.run_id=<run-id>"`.

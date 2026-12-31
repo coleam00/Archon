@@ -53,10 +53,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 COPY --from=sources /app/packages/ ./packages/
 COPY scripts/prepare-docker-plugins.ts ./scripts/
-ARG SLACK_PLUGIN_TAG=v0.12.1
-ARG SLACK_PLUGIN_COMMIT=5f2b4841aaca38180c0abbd32bc6345593292019
-RUN SLACK_PLUGIN_TAG="$SLACK_PLUGIN_TAG" SLACK_PLUGIN_COMMIT="$SLACK_PLUGIN_COMMIT" \
-    bun run scripts/prepare-docker-plugins.ts
+# Empty takes the plugin of the release this source belongs to. publish.yml names the tag it
+# publishes, so a published image never carries another release's plugin.
+ARG SLACK_PLUGIN_TAG=
+RUN SLACK_PLUGIN_TAG="$SLACK_PLUGIN_TAG" bun run scripts/prepare-docker-plugins.ts
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build web UI (Vite + React)

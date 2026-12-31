@@ -117,8 +117,7 @@ function reportReplacedReceipt(
 export async function installPlugin(
   ref: PluginRef,
   mode: InstallMode,
-  env: PluginEnvironment,
-  expectedCommit?: string
+  env: PluginEnvironment
 ): Promise<InstallResult> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const previous = receipts.find(receipt => receipt.id === ref.id);
@@ -135,7 +134,7 @@ export async function installPlugin(
     return { kind: previous.manifest.kind, added: false, readAnonymously: false };
   }
 
-  const source = await resolveSource(ref, previous?.manifest.kind, env, expectedCommit);
+  const source = await resolveSource(ref, previous?.manifest.kind, env);
   if (previous) assertSameKind(ref.id, previous.manifest.kind, source.kind);
   // The kind check above means an existing receipt here is of the source's kind.
   if (source.kind !== 'workflow-pack') {
@@ -153,18 +152,6 @@ export async function installPlugin(
     added: !previous && !brokenSelf,
     readAnonymously: source.readAnonymously,
   };
-}
-
-export async function installPinnedPlugin(
-  ref: string,
-  expectedCommit: string,
-  env: PluginEnvironment
-): Promise<void> {
-  const parsed = parsePluginRef(ref);
-  if (!parsed.tag) throw new Error('Image plugins require an explicit release tag');
-  await withPluginMutationLock(env.pluginsDir, () =>
-    installPlugin(parsed, 'install', env, expectedCommit)
-  );
 }
 
 export async function replacePlugin(ref: string, env: PluginEnvironment): Promise<InstallResult> {
