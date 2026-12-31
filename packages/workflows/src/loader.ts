@@ -44,7 +44,7 @@ import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, numbersAsWritten, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
-import { sessionInputNames } from './workflow-inputs';
+import { declaredInputNames, sessionInputNames } from './workflow-inputs';
 import { sessionValueError, unusedSessionInputWarnings } from './loader/session-inputs';
 
 export { parseYaml } from './loader/yaml';
@@ -419,10 +419,7 @@ function workflowContractError(
   // A pack setting is delivered as an input, so it shares the inputs' env-key space. The
   // same name in both is the workflow overriding the pack's value, not a collision.
   if (workflow.pack?.settings !== undefined) {
-    const collision = inputEnvKeyCollision([
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack.settings),
-    ]);
+    const collision = inputEnvKeyCollision(declaredInputNames(workflow));
     if (collision !== null) return `${collision} (workflow inputs and pack settings)`;
   }
   const packDirInclude = includePassingPackDir(workflow.nodes);
