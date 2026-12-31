@@ -997,7 +997,6 @@ describe('CLI help output', () => {
     const workflowHelp = renderHelp('workflow');
     for (const verb of ['approve', 'reject', 'respond'])
       expect(workflowHelp).not.toContain(`workflow ${verb}`);
-    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
     expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 

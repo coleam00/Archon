@@ -628,11 +628,11 @@ export async function cliOperatorDeps(
 }
 
 /**
- * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
- * a workflow host of its own. An operation that continues a run in this process (`workflow
- * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
- * that prepares only, so a misconfigured GitHub App fails before anything is written.
+ * Operator operation `name` from its CLI route, on a workflow host of its own. A signal
+ * continues the run it is recorded on in this process, so it builds a host that executes
+ * workflows. A start this process prepares (`workflow run` and `item order`, whose preparation
+ * fetches the project's base with the forge credential) builds one that prepares only. Either
+ * way a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
   name: OperatorOperationName,
@@ -641,20 +641,17 @@ export async function cliOperatorOperation(
   context: {
     forgeTrustedEnv: NodeJS.ProcessEnv;
     cwd: string;
-    subcommand: string | undefined;
     caller: CliCaller;
   }
 ): Promise<CliExit> {
-  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../dispatch-guards'),
-  ]);
-  const { forgeTrustedEnv, cwd, subcommand, caller } = context;
-  const execution = isContinueSubcommand(subcommand)
-    ? { forgeTrustedEnv }
-    : name === 'runStart' || name === 'itemOrder'
-      ? { forgeTrustedEnv, preparesOnly: true as const }
-      : undefined;
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, caller } = context;
+  const execution =
+    name === 'waitSignal'
+      ? { forgeTrustedEnv }
+      : name === 'runStart' || name === 'itemOrder'
+        ? { forgeTrustedEnv, preparesOnly: true as const }
+        : undefined;
   const host = await createCliWorkflowHost(execution);
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd, caller);
 }

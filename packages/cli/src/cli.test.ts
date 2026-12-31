@@ -40,7 +40,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
+import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries, renderHelpFor } from './help';
@@ -573,30 +573,6 @@ describe('workflow model arguments', () => {
       })
     ).toThrow(/provider/);
   });
-
-  it('rejects run-only flags on every continuation', () => {
-    // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    expect(isContinueSubcommand('signal')).toBe(true);
-    for (const [values, flag] of [
-      [{ model: 'large=opus' }, '--model'],
-      [{ input: ['ticket=1'] }, '--input'],
-      [{ 'input-file': ['ticket=ticket.md'] }, '--input-file'],
-      [{ base: 'main' }, '--base'],
-    ] as const) {
-      expect(rejectRunFlagsOnContinue('signal', values)).toContain(
-        `${flag} cannot be used when continuing an existing workflow run`
-      );
-    }
-  });
-
-  it('does not classify fresh runs, queries or a detached resume as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', 'answer', 'resume', undefined]) {
-      expect(isContinueSubcommand(subcommand)).toBe(false);
-      expect(
-        rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
-      ).toBeUndefined();
-    }
-  });
 });
 
 describe('workflow answer flag rejection and command discovery', () => {
@@ -652,10 +628,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     const refusals: [string[], string][] = [
       [['answer'], usage],
       [['answer', 'run-id'], usage],
-      [
-        ['answer', 'run-id', '--occurrence', 'o'],
-        `--occurrence does not apply to this command.\n${usage}`,
-      ],
+      [['answer', 'run-id', '--reason', 'o'], `--reason does not apply to this command.\n${usage}`],
     ];
     for (const [args, refusal] of refusals) {
       const result = await invoke(args);
@@ -893,6 +866,11 @@ describe('a usage refusal is followed by the help of the command typed (#7789)',
 
   it.each([
     [['workflow', 'run', '--bogusflag', 'x'], "Unknown option '--bogusflag'", ['workflow', 'run']],
+    [
+      ['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'],
+      "Unknown option '--occurrence'",
+      ['workflow', 'answer'],
+    ],
     [['skill', 'export', '--out'], "Option '--out <value>' argument missing", ['skill', 'export']],
   ])('%j prints the parse error, then the help of that command only', async (argv, error, path) => {
     // The missing value has to be the last word, so no --cwd here.
@@ -969,9 +947,14 @@ describe('flags a command does not read (#7443)', () => {
     expect(rejectFlags(['workflow', 'get', 'r'], { 'workflow-source': 'src' })).toBeDefined();
   });
 
-  it('gives a continuation the run flag refusal that says what the run keeps', () => {
-    expect(rejectFlags(['workflow', 'signal'], { model: ['large=x'] })).toContain(
-      'The run keeps the model bindings it started with.'
+  it.each([
+    ['model', ['large=x']],
+    ['input', ['ticket=1']],
+    ['input-file', ['ticket=ticket.md']],
+    ['base', 'main'],
+  ])('refuses --%s on signal with its usage', (flag, value) => {
+    expect(rejectFlags(['workflow', 'signal'], { ref: 'r', [flag]: value })).toStartWith(
+      `--${flag} does not apply to this command.\nUsage: archon workflow signal --ref`
     );
   });
 
@@ -982,8 +965,8 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it('decides per mode: an operation refuses a flag its input does not name', () => {
-    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
-      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
+    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', reason: 'y' })).toStartWith(
+      '--reason does not apply to this command.\nUsage: archon workflow answer --ref'
     );
     expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
       '--chat-project-id does not apply to a ref:'
@@ -1083,7 +1066,7 @@ describe('flags a command does not read (#7443)', () => {
     // Neither records a declared name, so neither takes --as.
     [['capacity', 'list', '--as', 'bob'], '--as'],
     [['workflow', 'cancel', '--run', 'x', '--as', 'bob'], '--as'],
-    [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
+    [['workflow', 'answer', '--ref', 'x', '--reason', 'y'], '--reason'],
   ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
     const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
     try {
@@ -1112,9 +1095,7 @@ describe('flags a command does not read (#7443)', () => {
       const overview = await optionsOf(['workflow', 'attention']);
       expect(overview).toContain('\n  --sort ');
       expect(overview).toContain('\n  --count-by ');
-      expect(await optionsOf(['workflow', 'answer', '--ref', 'x'])).not.toContain(
-        '\n  --occurrence '
-      );
+      expect(await optionsOf(['workflow', 'answer', '--ref', 'x'])).not.toContain('\n  --reason ');
     } finally {
       await removeTempTree(root);
     }
