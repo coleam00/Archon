@@ -78,8 +78,8 @@ test.each([
     { id: 'younger', workspaceRetention: 'age-based' },
     { id: 'older', workspaceRetention: 'age-based' },
   ]);
-  await seed('younger', days - 1);
-  const older = await seed('older', days + 1);
+  await seed('younger', days - 0.5);
+  const older = await seed('older', days + 0.5);
   expect((await findStaleEnvironments(given)).map(row => row.id)).toEqual([older.id]);
 });
 

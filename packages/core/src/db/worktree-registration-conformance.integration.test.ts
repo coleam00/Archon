@@ -351,6 +351,7 @@ for (const [label, store] of [
 
     await expectActive(gone, kept);
     expect((await store.findActiveByWorkflow(project, 'task', 'gone'))?.id).toBe(gone.id);
+    expect(await store.findActiveByWorkflow(project, 'issue', 'gone')).toBeNull();
     expect((await store.findActiveByBranchName(project, 'gone'))?.id).toBe(gone.id);
 
     await store.updateStatus(gone.id, 'destroyed');
@@ -365,6 +366,9 @@ for (const [label, store] of [
     ).toMatchObject({ id: gone.id, status: 'destroyed', branch_name: 'gone' });
     expect(
       await store.findLatestByCodebaseAndWorkingPath(project, join(root, 'unknown'), cutoff)
+    ).toBeNull();
+    expect(
+      await store.findLatestByCodebaseAndWorkingPath(codebase, join(root, 'gone'), cutoff)
     ).toBeNull();
     expect(await store.getById(randomUUID())).toBeNull();
   });
