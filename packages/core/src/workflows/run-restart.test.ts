@@ -1,3 +1,4 @@
+// @archon-test-isolated
 /**
  * A restart's start as a binary that predates restarts reads it, the cause the run list shows
  * for it, and the command attention prints for it. Which runs restart and what they start is
