@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { CSSStyleRule, Window } from 'happy-dom';
 import { compile } from 'tailwindcss';
 import { compileConsoleStylesheet } from './console-stylesheet.test-helpers';
 
@@ -64,4 +65,45 @@ test('the real console stylesheet resolves body and heading tracking tokens', as
     expect(reference).toBeDefined();
     expect(reference && variables.get(reference)).toBe(expected);
   }
+});
+
+test('border colour utilities win in the console, and a bare border keeps its scope border token', async () => {
+  const css = (await compileConsoleStylesheet()).build([
+    'border-error/40',
+    'border-warning/50',
+    'border-border-bright',
+    'border-destructive/40',
+  ]);
+  const layers = [...css.matchAll(/@layer ([^{;]+)/g)].flatMap(([, names]) =>
+    names.split(',').map(name => name.trim())
+  );
+  expect([...new Set(layers)].at(-1)).toBe('utilities');
+  const [, bare] = /@layer base \{\s*\* \{\s*([^;]*);/.exec(css) ?? [];
+  expect(bare).toBe('border-color: var(--border)');
+  for (const [utility, colour] of [
+    ['border-error\\/40', 'color-mix(in oklab, var(--error) 40%, transparent)'],
+    ['border-warning\\/50', 'color-mix(in oklab, var(--warning) 50%, transparent)'],
+    ['border-border-bright', 'var(--border-bright)'],
+    ['border-destructive\\/40', 'color-mix(in oklab, var(--destructive) 40%, transparent)'],
+  ]) {
+    const block = css.slice(css.indexOf(`.${utility} {`)).split(/\n {2}\}/)[0];
+    expect(block).toContain(`border-color: ${colour};`);
+  }
+
+  // happy-dom keeps no @layer block, so the style rules it lists are the unlayered ones, and those
+  // beat every utility whatever their selector (#7171).
+  const { document } = new Window();
+  document.head.innerHTML = `<style>${css}</style>`;
+  document.body.innerHTML = '<div></div><div class="console-root"><div></div></div>';
+  const plain = [...document.querySelectorAll('div:not(.console-root)')];
+  const unlayered = [...document.styleSheets[0].cssRules].filter(
+    (rule): rule is CSSStyleRule => rule instanceof CSSStyleRule
+  );
+  expect(unlayered.map(rule => rule.selectorText)).toContain('.console-root');
+  expect(
+    unlayered
+      .filter(rule => Array.from(rule.style).some(property => property?.startsWith('border')))
+      .filter(rule => plain.some(element => element.matches(rule.selectorText)))
+      .map(rule => rule.cssText)
+  ).toEqual([]);
 });
