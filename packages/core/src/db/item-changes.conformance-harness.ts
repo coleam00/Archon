@@ -55,7 +55,7 @@ export function describeItemChangeConformance(
       for (const key of ['titled', 'untitled'])
         await store.recordItemChange({ projectKey, key, change, fromRun: null });
       await store.recordItemTitle({ projectKey, key: 'titled', title: 'A title' });
-      const idOf = async (key: string) => (await store.getItemRuns(projectKey, key))?.item.id;
+      const idOf = async (key: string) => (await store.getItemRuns(projectKey, key))?.item.id ?? '';
       const { items } = await store.recordPullRequestRead(
         change,
         { state: 'open', url: change },
