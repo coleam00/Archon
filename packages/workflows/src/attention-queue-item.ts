@@ -6,6 +6,7 @@ import { unmetHoldSchema } from './schemas/hold';
 import { runTimerSchema } from './schemas/item-role';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
+import { restartFromSchema } from './schemas/restart-from';
 import { startIdSchema } from './schemas/start-id';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
@@ -393,6 +394,8 @@ const stoppedItemSchema = z
      * known outcome or a restart of it was refused, and it starts from its record (`restartFrom`).
      */
     restartable: z.literal(true).optional(),
+    /** As on `run_failed`. A sub-run's stop reads `record` too: `restartable` offers a restart. */
+    restart: restartFromSchema,
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -419,11 +422,8 @@ const runFailedItemSchema = z
         lastFailedAt: z.string(),
       })
       .optional(),
-    /**
-     * Where the run is started again (`restartFrom`): from its record with
-     * `workflow restart`, or, for a run on a pull request's head, from its binding.
-     */
-    restart: z.enum(['record', 'binding']),
+    /** Where the run is started again; `restartFrom` says what each value means. */
+    restart: restartFromSchema,
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',

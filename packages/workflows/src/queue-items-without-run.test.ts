@@ -17,6 +17,8 @@ import { containerLeakedItems, type ContainerLeakedItemStore } from './container
 import { inQuery } from './attention-query';
 import { attentionItemWithoutRunLines } from './attention-text';
 import { projectRef } from './project-ref';
+import { START_AGAIN_WITH } from './run-failed-text';
+import { OPERATOR_START_BINDING_ID } from './schemas/resource-start';
 import { itemStoppedMetadata } from './schemas/run-metadata';
 import type { StoredItemAsk } from './schemas/item-ask';
 import type { RefusedStart } from './resource-start-store';
@@ -365,18 +367,27 @@ describe("a refused restart on its run's stop", () => {
     "on a %s run that started on a pull request's head offers no restart from its record: %j",
     async (status, prHead) => {
       const run = stoppedRun(status);
-      for (const metadata of [
-        { error: 'boom', ...prHead },
-        { ...run.metadata, ...prHead },
-      ]) {
+      const operatorStart = {
+        resource_start: {
+          receiptId: '0b6f3c1e-4a5d-4f6e-9a7b-1c2d3e4f5a6b',
+          bindingId: OPERATOR_START_BINDING_ID,
+        },
+      };
+      for (const [restart, metadata] of [
+        ['binding', { error: 'boom', ...prHead }],
+        ['binding', { ...run.metadata, ...prHead }],
+        ['operator', { error: 'boom', ...prHead, ...operatorStart }],
+        ['operator', { ...run.metadata, ...prHead, ...operatorStart }],
+      ] as const) {
         const item = await stoppedQueueItem(store, { ...run, metadata });
         if (item === null) throw new Error('The stop is not listed.');
         expect(item.restartable).toBeUndefined();
+        expect(item.restart).toBe(restart);
         const lines = attentionItemWithoutRunLines(item).join('\n');
         expect(lines).not.toContain('workflow restart');
         expect(lines).not.toContain('--supersedes');
         if (status === 'failed')
-          expect(lines).toContain('start it again with a new event its binding matches');
+          expect(lines).toContain(`start it again with ${START_AGAIN_WITH[restart]}`);
       }
     }
   );
@@ -440,8 +451,7 @@ describe('whether a failed run can be resumed', () => {
     item_id: null,
     ...record,
   });
-  const released = (run: WorkflowRun) =>
-    new ResumeCheckoutReleasedError(run.id, run.status, true, null);
+  const released = (run: WorkflowRun) => new ResumeCheckoutReleasedError(run, true);
   const itemOf = async (
     run: WorkflowRun,
     readCheckoutRefusal: RunFailedItemStore['readCheckoutRefusal'] = async () => undefined

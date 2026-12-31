@@ -241,8 +241,8 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
 | Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
-| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart` |
-| Its run was cancelled | Fails, and names the run | `archon workflow restart` |
+| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. For a run on a pull request's head, the new event it names replaces the restart |
+| Its run was cancelled | Fails, and names the run | `archon workflow restart`, or for a run on a pull request's head the new event it names |
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
 

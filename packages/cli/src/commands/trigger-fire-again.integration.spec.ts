@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { writeArchonDb } from '../test-support/archon-db';
 import type { CommandOutput } from '../test-support/command';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -119,6 +120,27 @@ describe('a delivery fired again', () => {
     await fixture.settleOutputs();
     expect(printed(await fire()).run).toMatchObject({ id: restarted?.id, status: 'completed' });
     expect(runs(fixture)).toHaveLength(2);
+  });
+
+  test("names no restart once its cancelled run was on a pull request's head", async () => {
+    const fixture = await ordersFixture('again-head');
+    const fire = fireOf(fixture, fixture.fireConfig('order', 'orders', 'orders'));
+    const id = printed(await fire()).run?.id ?? '';
+    await fixture.cli(route.retry, ['workflow', 'abandon', '--run', id]);
+    writeArchonDb(fixture.archonHome, database =>
+      database
+        .query(
+          `UPDATE remote_agent_workflow_runs
+              SET metadata = json_set(metadata, '$.pr_head', json('{"pr":{"number":7}}'))
+            WHERE id = ?`
+        )
+        .run(id)
+    );
+    const dead = await fire();
+    expect(dead.exitCode).toBe(1);
+    expect(dead.stderr).toContain('was cancelled');
+    expect(dead.stderr).toContain('start it again with a new event its binding matches');
+    expect(dead.stderr).not.toContain('workflow restart');
   });
 
   test('fails once its run failed, and leads with the resume that goes on with it', async () => {

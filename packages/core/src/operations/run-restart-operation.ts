@@ -167,7 +167,7 @@ export const runRestartRefusals = refusalSet({
     pr_head: {
       kind: 'conflict',
       meaning:
-        "The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.",
+        "The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new comment on the pull request or runStart with pullRequest.",
     },
     source_unreadable: {
       kind: 'conflict',
