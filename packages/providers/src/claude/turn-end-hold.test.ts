@@ -154,15 +154,17 @@ describe('askWhileIdle', () => {
 
   test('an idle session with an open command gets the question, then again at a doubled gap', async () => {
     const { sent, onSessionState } = idleSetup();
-    onSessionState('idle');
-    await settle(GAP_MS + 20);
+    const askedAfterMs = async (): Promise<number> => {
+      const start = performance.now();
+      const asked = sent.length;
+      onSessionState('idle');
+      while (sent.length === asked) await settle(1);
+      onSessionState('running');
+      return performance.now() - start;
+    };
+    await askedAfterMs();
     expect(sent).toEqual([expect.stringContaining('sh1 (Run the tests)')]);
-    onSessionState('running');
-    onSessionState('idle');
-    await settle(GAP_MS + 20);
-    expect(sent).toHaveLength(1);
-    await settle(GAP_MS + 20);
-    expect(sent).toHaveLength(2);
+    expect(await askedAfterMs()).toBeGreaterThanOrEqual(GAP_MS * 2 - 2);
   });
 
   test('an agent that something else woke is not asked while it works', async () => {
