@@ -13,7 +13,10 @@ import {
   type NodeSkipReason,
   type SkipCause,
 } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import {
+  loopIterationEventDataSchema,
+  type WorkflowEventRow,
+} from '@archon/workflows/schemas/workflow-event';
 import {
   NODE_STATE_EVENT_TYPES,
   WORKFLOW_EVENT_TYPES,
@@ -23,7 +26,7 @@ import {
 import { readNodeRecordEvent } from '@archon/workflows/node-record-reader';
 import { composedOrigin } from '@archon/workflows/schemas/node-execution';
 import type { SSETransport } from './transport';
-import type { DagNodeSseEvent } from './workflow-event.schemas';
+import type { DagNodeSseEvent, WorkflowStepSseEvent } from './workflow-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -48,48 +51,9 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
       return mapWorkflowStatusEvent(event);
 
     case 'loop_iteration_started':
-      return JSON.stringify({
-        type: 'workflow_step',
-        runId: event.runId,
-        nodeId: event.nodeId,
-        step: event.iteration - 1,
-        total: event.maxIterations,
-        name: `iteration-${String(event.iteration)}`,
-        status: 'running',
-        iteration: event.iteration,
-        timestamp: Date.now(),
-      });
-
     case 'loop_iteration_completed':
-      return JSON.stringify({
-        type: 'workflow_step',
-        runId: event.runId,
-        nodeId: event.nodeId,
-        step: event.iteration - 1,
-        // total: 0 intentionally — maxIterations is not carried by loop_iteration_completed/failed events.
-        // workflow-store.ts handleLoopIteration guards against 0 by preserving the prior wf.maxIterations value.
-        total: 0,
-        name: `iteration-${String(event.iteration)}`,
-        status: 'completed',
-        duration: event.duration,
-        iteration: event.iteration,
-        timestamp: Date.now(),
-      });
-
     case 'loop_iteration_failed':
-      return JSON.stringify({
-        type: 'workflow_step',
-        runId: event.runId,
-        nodeId: event.nodeId,
-        step: event.iteration - 1,
-        // total: 0 intentionally — maxIterations is not carried by loop_iteration_completed/failed events.
-        // workflow-store.ts handleLoopIteration guards against 0 by preserving the prior wf.maxIterations value.
-        total: 0,
-        name: `iteration-${String(event.iteration)}`,
-        status: 'failed',
-        iteration: event.iteration,
-        timestamp: Date.now(),
-      });
+      return loopIterationFrame(event.type, event);
 
     case 'workflow_artifact':
       return JSON.stringify({
@@ -205,6 +169,51 @@ function mapDagNodeEvent(
   return JSON.stringify(payload);
 }
 
+/** Loop iteration event → its status, emitted as a `workflow_step` SSE event on either stream. */
+const LOOP_ITERATION_STATUS = {
+  loop_iteration_started: 'running',
+  loop_iteration_completed: 'completed',
+  loop_iteration_failed: 'failed',
+} as const satisfies Partial<Record<WorkflowEventType, WorkflowStepSseEvent['status']>>;
+type LoopIterationEventType = keyof typeof LOOP_ITERATION_STATUS;
+
+function isLoopIterationEventType(eventType: string): eventType is LoopIterationEventType {
+  return Object.hasOwn(LOOP_ITERATION_STATUS, eventType);
+}
+
+/**
+ * The one message for a loop's iteration, from a live event or a stored row. The two carry
+ * different extras (only the row of a failed iteration has a duration), so the status
+ * decides which are sent.
+ */
+function loopIterationFrame(
+  eventType: LoopIterationEventType,
+  iteration: {
+    runId: string;
+    nodeId: string;
+    iteration: number;
+    maxIterations?: number;
+    duration?: number;
+    error?: string;
+  }
+): string {
+  const status = LOOP_ITERATION_STATUS[eventType];
+  const payload: WorkflowStepSseEvent = {
+    type: 'workflow_step',
+    runId: iteration.runId,
+    nodeId: iteration.nodeId,
+    step: iteration.iteration - 1,
+    total: iteration.maxIterations ?? 0,
+    name: `iteration-${String(iteration.iteration)}`,
+    status,
+    duration: status === 'completed' ? iteration.duration : undefined,
+    iteration: iteration.iteration,
+    error: status === 'failed' ? iteration.error : undefined,
+    timestamp: Date.now(),
+  };
+  return JSON.stringify(payload);
+}
+
 /** Read the first present string field from a parsed event `data` object. */
 function dataStr(data: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const k of keys) {
@@ -249,12 +258,6 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
 
 /** DB event_type → node-level status, emitted as a `dag_node` SSE event. */
 type RowNodeStatus = DagNodeSseEvent['status'];
-/** Loop iterations are not node state; their rows still trigger the dashboard's refetch. */
-const ROW_LOOP_ITERATION_STATUS: Partial<Record<string, RowNodeStatus>> = {
-  loop_iteration_started: 'running',
-  loop_iteration_completed: 'completed',
-  loop_iteration_failed: 'failed',
-} satisfies Partial<Record<WorkflowEventType, RowNodeStatus>>;
 
 /**
  * A node-state row's status is the engine's (`nodeStateOfEvent`), so a scheduled retry
@@ -263,7 +266,7 @@ const ROW_LOOP_ITERATION_STATUS: Partial<Record<string, RowNodeStatus>> = {
  */
 function rowNodeStatus(eventType: string): RowNodeStatus | undefined {
   const nodeStateType = NODE_STATE_EVENT_TYPES.find(type => type === eventType);
-  if (!nodeStateType) return ROW_LOOP_ITERATION_STATUS[eventType];
+  if (!nodeStateType) return undefined;
   const state = nodeStateOfEvent(nodeStateType);
   return state === 'pending' ? undefined : state;
 }
@@ -285,7 +288,10 @@ interface WorkflowStatusSsePayload {
  */
 export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
   WORKFLOW_EVENT_TYPES.filter(
-    type => type in ROW_WORKFLOW_STATUS || rowNodeStatus(type) !== undefined
+    type =>
+      type in ROW_WORKFLOW_STATUS ||
+      isLoopIterationEventType(type) ||
+      rowNodeStatus(type) !== undefined
   );
 
 /**
@@ -295,17 +301,22 @@ export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
  * server's runs and out-of-process CLI runs alike, so each row becomes one frame
  * in one shape.
  *
- * Only emits the event types the dashboard reacts to — `workflow_status` and
- * `dag_node` (the client `invalidate('runs')` + refetches on those). Every other
- * event type, including high-frequency `provider_event` rows and internal markers, is
- * skipped — the surrounding lifecycle events already trigger the refetch. Keyed by `workflow_run_id`; since the client
- * refetches rather than applying the payload, the exact field values are
- * best-effort (the REST refetch is the source of truth).
+ * A row becomes a `workflow_status` (the run), a `dag_node` (a node) or a
+ * `workflow_step` (one iteration of a loop, whose node goes on). Every other event type,
+ * including high-frequency `provider_event` rows and internal markers, is skipped. A
+ * message is a cue to refetch: the REST API is the source of truth. A malformed node or
+ * iteration row throws, and the poller reports it and goes on.
  */
 export function mapWorkflowEventRow(row: WorkflowEventRow): string | null {
   const timestamp = Date.now();
   const workflowStatus = ROW_WORKFLOW_STATUS[row.event_type];
   if (workflowStatus) return mapWorkflowStatusRow(row, workflowStatus, timestamp);
+  if (isLoopIterationEventType(row.event_type))
+    return loopIterationFrame(row.event_type, {
+      ...loopIterationEventDataSchema.parse(row.data),
+      runId: row.workflow_run_id,
+      nodeId: row.step_name ?? '',
+    });
   const nodeStatus = rowNodeStatus(row.event_type);
   if (nodeStatus) return mapNodeRow(row, nodeStatus, timestamp);
   return null;
@@ -340,10 +351,7 @@ function mapNodeRow(row: WorkflowEventRow, nodeStatus: RowNodeStatus, timestamp:
     name: row.step_name ?? '',
     composed: record?.data.node ? composedOrigin(record.data.node) : undefined,
     status: nodeStatus,
-    error:
-      row.event_type === 'node_failed' || row.event_type === 'loop_iteration_failed'
-        ? dataStr(data, 'error')
-        : undefined,
+    error: row.event_type === 'node_failed' ? dataStr(data, 'error') : undefined,
     reason: row.event_type === 'node_skipped' ? dataSkipReason(data) : undefined,
     cause: row.event_type === 'node_skipped' ? dataSkipCause(data) : undefined,
     execution: record?.metadata,

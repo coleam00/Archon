@@ -26,8 +26,9 @@ import { ATTENTION_SSE_PATH, DASHBOARD_SSE_PATH } from './sse-endpoints';
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
 
-/** The server's own name for the event, so a rename there fails the type-check here. */
+/** The server's own names for the events, so a rename there fails the type-check here. */
 const MESSAGES_STORED: components['schemas']['MessagesStoredSseEvent']['type'] = 'messages_stored';
+const WORKFLOW_STEP: components['schemas']['WorkflowStepSseEvent']['type'] = 'workflow_step';
 
 interface ParsedEvent {
   type?: string;
@@ -63,6 +64,7 @@ function parse(raw: string): ParsedEvent | null {
  *   workflow_status   — run created / status changed / completed / failed
  *   dag_node          — active-node lifecycle changes, rendered together on
  *                       each ActiveRunCard
+ *   workflow_step     — one iteration of a loop started / completed / failed
  */
 export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   useEffect(() => {
@@ -87,11 +89,12 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
     es.onmessage = (e: MessageEvent<string>): void => {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
-      if (ev.type === 'workflow_status' || ev.type === 'dag_node') {
+      if (ev.type === 'workflow_status' || ev.type === 'dag_node' || ev.type === WORKFLOW_STEP) {
         // Refetch every run list and the attention lists: all are cached under this prefix.
         throttled.invalidate('runs');
         // A run that starts, pauses or ends may move its item on an open board, and may stop
-        // waiting for an owner, which the attention stream sends no line for; a node does neither.
+        // waiting for an owner, which the attention stream sends no line for; a node or an
+        // iteration does neither.
         if (ev.type === 'workflow_status') {
           throttled.invalidate('board');
           throttled.invalidate(K.railAttention);
@@ -298,7 +301,7 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
           runDirty = true;
           break;
         case 'workflow_status':
-        case 'workflow_step':
+        case WORKFLOW_STEP:
         case 'workflow_artifact':
         case 'workflow_dispatch':
           runDirty = true;
