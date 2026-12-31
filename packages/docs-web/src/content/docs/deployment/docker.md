@@ -191,7 +191,7 @@ docker compose --profile with-db --profile cloud up -d --build
 
 The database is upgraded at the start.
 
-**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin.
+**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin. If the container is stopped during the update, its next start puts the old plugin back and updates again. If a failed update cannot be undone, the start fails and names the files; the next start tries again.
 
 ## Images that runs build
 

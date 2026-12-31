@@ -21,7 +21,11 @@ import {
 import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { maintainedDescriptors } from '@archon/providers';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
@@ -105,7 +109,7 @@ async function environment(
   return env;
 }
 async function snapshot(env: PluginCommandEnvironment) {
-  const files = (await fs.readdir(env.pluginsDir, { recursive: true })).sort();
+  const files = await pluginFolderEntries(env.pluginsDir);
   const result: Record<string, string> = {};
   for (const file of files) {
     const path = join(env.pluginsDir, file);
@@ -137,9 +141,9 @@ async function assertUpgraded(env: PluginCommandEnvironment, provider: Maintaine
   expect(receipt.files[0].sha256).toBe(
     createHash('sha256').update(artifactFor(provider)).digest('hex')
   );
-  expect(
-    (await fs.readdir(env.pluginsDir, { recursive: true })).some(path => path.includes('.partial'))
-  ).toBe(false);
+  expect((await fs.readdir(env.pluginsDir)).filter(path => path.startsWith('.'))).toEqual([
+    '.mutation-lock.db',
+  ]);
 }
 
 beforeAll(async () => {

@@ -17,6 +17,7 @@ import * as telemetry from '@archon/paths/telemetry';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
 import { createPluginRepo, fixtureGit } from '../test-support/plugin-fixture';
+import { withPluginMutationLock } from './plugin-mutation-lock';
 import { pluginCommand } from './plugin';
 import { installPlugin } from './plugin-install';
 import { reportInstalled } from './plugin-telemetry';
@@ -259,7 +260,8 @@ test('an install says whether it was read without the sign-in', async () => {
   const readAnonymously = async (id: string, mode: 'install' | 'update'): Promise<boolean> => {
     const log = spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      return (await installPlugin(parsePluginRef(id), mode, env)).readAnonymously;
+      const install = () => installPlugin(parsePluginRef(id), mode, env);
+      return (await withPluginMutationLock(env.pluginsDir, install)).readAnonymously;
     } finally {
       log.mockRestore();
     }
