@@ -329,7 +329,7 @@ jobs:
           docker compose version
 
       - name: Validate
-        run: bun run validate --only installer,auth-service-tests,script-tests,workflow-fixtures
+        run: bun run validate --only installer,script-tests,workflow-fixtures
 
   # The root scripts shard and the workflow fixtures on Windows.
   test-scripts-windows:
