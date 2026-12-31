@@ -6,14 +6,14 @@
  * person's token; `archon hold set` reads once with the login of whoever calls it.
  */
 import { randomUUID } from 'node:crypto';
-import type { RepoRef } from '@archon/forge';
+import { remoteHost, type RepoRef } from '@archon/forge';
 import {
   repoCredentialSource,
   unsupportedOpRemedy,
   type ForgeDispatchResult,
   type RepoCredentialSource,
 } from '@archon/forge/dispatch';
-import { remoteHost, type PluginDiscovery } from '@archon/forge/discovery';
+import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import {
   readPullRequestState,
