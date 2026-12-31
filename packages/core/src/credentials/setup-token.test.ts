@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import type { MessageChunk, SendQueryOptions } from '@archon/providers';
-import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery } from '../test/mocks/database';
+import { postgresDialect } from '../db/adapters/postgres';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 
@@ -11,7 +12,7 @@ const connection = await import('../db/connection');
 mock.module('../db/connection', () => ({
   ...connection,
   pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
 }));
 
 // The import probe is one Claude turn; its result chunk is what the vendor answered.

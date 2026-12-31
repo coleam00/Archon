@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { afterEach, expect, mock, test } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import { createMockLogger } from '../test/mocks/logger';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
 
@@ -11,7 +12,7 @@ mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
 const query = createMockQuery();
 mock.module('./connection', () => ({
   pool: { query },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabase: () => {
     throw new Error('getDatabase is not used by a credential read');
   },
