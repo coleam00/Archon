@@ -14,7 +14,7 @@ import {
   renderHelp,
   renderHelpFor,
 } from './help';
-import { callerRefusals, commandFacts } from './help-table/command-refusals';
+import { callerRefusals, commandFacts, commandRefusals } from './help-table/command-refusals';
 import { operationFacts, resultOutline } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
@@ -840,6 +840,23 @@ describe('what the help of an operator command says from the operator table', ()
           expect(alone.get(title.replace(` ${mode}`, ''))).toBe(all.get(title));
       }
     });
+
+  it('gives a command its declared refusal codes, then those by who calls it', () => {
+    const codes = (path: string): string[] =>
+      [
+        ...(sections(path.split(' ')).get('Refusals (exit 2, refusal.code)') ?? '').matchAll(
+          /^ {2}(\w+)/gm
+        ),
+      ].map(([, code = '']) => code);
+    for (const [path, declared] of Object.entries(commandRefusals))
+      expect(codes(path).slice(0, Object.keys(declared).length), path).toEqual(
+        Object.keys(declared)
+      );
+    expect(codes('workflow get')).toEqual(['unknown_run', 'run_ambiguous']);
+    expect(codes('workflow list')).toEqual(['unknown_workflow']);
+    expect(codes('doctor')).toEqual(['not_permitted']);
+    expect(codes('trigger add')).toEqual(['not_permitted', 'dry_run']);
+  });
 
   it('says of workflow try what it says of the start it makes', () => {
     const facts = (argv: string[]): (string | undefined)[] => {
