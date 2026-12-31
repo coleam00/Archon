@@ -1,10 +1,9 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isPathInside } from '@archon/paths';
+import { listRunArtifacts, readRunArtifact } from '@archon/paths/run-artifacts';
 import type { CliReaders } from '../utils/command-host';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
-import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
+import { findRunArtifactsDir } from './workflow-inspect';
 import { getLog } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
 import { missingRunLines, readRunTarget } from './run-target';
@@ -59,7 +58,7 @@ async function resolveArtifactsRun(
       return fail(opts.json, lines.join('\n'), runId);
     }
     run = target.run;
-    artifactsDir = await resolveRunArtifactsDir(host, run);
+    artifactsDir = await findRunArtifactsDir(host, run);
   } catch (error) {
     const id = run?.id ?? runId;
     getLog().error({ err: error as Error, runId: id }, 'cli.workflow_artifacts_failed');
@@ -81,24 +80,26 @@ async function listArtifacts(
   artifactsDir: string,
   json: boolean | undefined
 ): Promise<PlainExit> {
-  const { files, omitted } = listArtifactFiles(artifactsDir, Number.POSITIVE_INFINITY);
+  const listing = await listRunArtifacts(artifactsDir, { engineFiles: 'count' });
+  const { paths: files, engineFiles: internalFiles } = listing;
+  const unreadable = listing.unreadable.map(({ path }) => path);
   if (json) {
     await writeJsonLine({
       runId: run.id,
       artifactsDir,
       files,
-      internalFiles: omitted.internalFiles,
-      unreadable: omitted.unreadable,
+      internalFiles,
+      unreadable,
     });
     return 0;
   }
   const lines = [`Artifacts for run ${run.id} (${artifactsDir}):`];
   if (files.length === 0) lines.push('  No artifact files.');
   for (const file of files) lines.push(`  - ${file}`);
-  if (omitted.internalFiles > 0) {
-    lines.push(`  Engine-internal artifact files (not listed): ${String(omitted.internalFiles)}`);
+  if (internalFiles > 0) {
+    lines.push(`  Engine-internal artifact files (not listed): ${String(internalFiles)}`);
   }
-  for (const dir of omitted.unreadable) {
+  for (const dir of unreadable) {
     lines.push(`  Unreadable artifact directory: ${dir === '' ? '$ARTIFACTS_DIR' : dir}`);
   }
   await writeStdout(`${lines.join('\n')}\n`);
@@ -137,29 +138,22 @@ async function readContainedFile(
   path: string,
   json: boolean | undefined
 ): Promise<Buffer | PlainExit> {
-  // One realpath containment check covers `..`, absolute-looking input and
-  // symlinks that point out of the run's directory.
-  try {
-    const realDir = await realpath(artifactsDir);
-    const realCandidate = await realpath(join(artifactsDir, path));
-    if (!isPathInside(realDir, realCandidate, { includeRoot: true })) {
+  const artifact = await readRunArtifact(artifactsDir, path);
+  switch (artifact.kind) {
+    case 'file':
+      return artifact.bytes;
+    case 'outside':
       return fail(json, `Artifact path is outside run ${run.id}'s artifacts: ${path}`, run.id);
-    }
-    if ((await stat(realCandidate)).isDirectory()) {
+    case 'directory':
       return fail(
         json,
         `${path} is a directory; list with archon workflow artifacts ${run.id}`,
         run.id
       );
-    }
-    return await readFile(realCandidate);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    // ENOTDIR: a path that walks through a file, such as `plan.md/x`.
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
+    case 'missing':
       return fail(json, `Artifact not found: ${path}`, run.id);
-    }
-    getLog().error({ err: error as Error, runId: run.id }, 'cli.workflow_artifacts_failed');
-    return fail(json, `Could not read artifact ${path}: ${(error as Error).message}`, run.id);
+    case 'unreadable':
+      getLog().error({ err: artifact.error, runId: run.id }, 'cli.workflow_artifacts_failed');
+      return fail(json, `Could not read artifact ${path}: ${artifact.error.message}`, run.id);
   }
 }

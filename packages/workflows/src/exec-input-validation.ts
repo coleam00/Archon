@@ -5,7 +5,7 @@ import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
-import { sessionInputNames, type DeclaredInputs } from './workflow-inputs';
+import { declaredInputNames, sessionInputNames, type DeclaredInputs } from './workflow-inputs';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
 import { visitNodeTemplateSlots } from './template-walker';
@@ -166,12 +166,9 @@ export function validateExecInputTargets(
   // workflow runs directly. Included from another pack, the block reads only what its
   // includer passes: `findUnpassedPackSettingReads` checks that at include expansion.
   const sessionEnv = sessionInputEnvironment(workflow.inputs);
-  const declaredInputs = [
-    ...new Set([
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ]),
-  ].filter(name => !sessionEnv.has(inputEnvKey(name)));
+  const declaredInputs = [...new Set(declaredInputNames(workflow))].filter(
+    name => !sessionEnv.has(inputEnvKey(name))
+  );
 
   for (const target of targets) {
     const source = resolveSource(target);

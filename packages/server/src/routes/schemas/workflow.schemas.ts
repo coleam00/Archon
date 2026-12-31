@@ -517,6 +517,10 @@ export const artifactFileSchema = z
 export const listArtifactsResponseSchema = z
   .object({
     files: z.array(artifactFileSchema),
+    unreadable: z.array(z.string()).openapi({
+      description:
+        'Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself.',
+    }),
   })
   .openapi('ListArtifactsResponse');
 

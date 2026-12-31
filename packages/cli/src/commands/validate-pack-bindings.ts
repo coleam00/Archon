@@ -18,7 +18,7 @@ import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { liveFiles } from '@archon/workflows/workflow-files';
 import { loosePackFiles, readScopePacks } from '@archon/workflows/pack-layout';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '@archon/workflows/workflow-source';
 import { startedWorkflowInputProblems } from '@archon/core/workflows/binding-workflow';
 import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { makeWorkflowResult } from '@archon/workflows/validator';
@@ -80,7 +80,10 @@ export async function loosePackFileResults(
   for (const { dir, key } of await rootPackDirs(root))
     if (key !== undefined) packs.set(await canonicalPath(dir), { dir, key });
   if (includeHome) {
-    const home = await readScopePacks(liveFiles, liveSourceRoots(root).globalWorkflows);
+    const home = await readScopePacks(
+      liveFiles,
+      liveSourceRoots(root, DEFAULT_WORKFLOW_SOURCE_CONFIG).globalWorkflows
+    );
     // A project at the home's parent folder reads the same packs in both scopes.
     for (const { path: dir, name: key } of home.packs)
       packs.set(await canonicalPath(dir), { dir, key });

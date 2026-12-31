@@ -15,6 +15,10 @@ import {
   workflowTargetIssues,
   type ValidationIssue,
 } from '../packages/workflows/src/validator';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '../packages/workflows/src/workflow-source';
 
 /**
  * Lints this repository's own workflows with the engine's discovery and validator. It
@@ -65,10 +69,11 @@ async function validateCorpus(
       if (typeof value.name === 'string') fileByName.set(value.name, file);
     }
   }
-  const discovered = await discoverWorkflowsWithConfig(cwd, async () => ({
-    ...config,
-    envVars: config.env,
-  }));
+  const sourceRoots = liveSourceRoots(
+    cwd,
+    workflowSourceConfigFrom({ ...config, envVars: config.env })
+  );
+  const discovered = await discoverWorkflowsWithConfig(cwd, async () => config, sourceRoots);
   const findings: Finding[] = discovered.errors.map(error => ({
     file:
       files.find(file => file.endsWith('/' + error.filename) || file === error.filename) ??
@@ -90,7 +95,7 @@ async function validateCorpus(
         cwd,
         providerRegistry,
         {
-          ...workflowValidationConfig(config),
+          ...workflowValidationConfig(config, sourceRoots),
           workflowSource: source,
         },
         config.assistant

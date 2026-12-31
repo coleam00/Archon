@@ -15,14 +15,21 @@ export interface Project {
    * server could not scan the item runs.
    */
   itemPacks: string[];
+  /** The project that stands for this one's remote, when that is another; null for a project read outside the list. */
+  duplicateOf: NonNullable<ListedCodebase['duplicate_of']> | null;
+  /** What is wrong with the checkout, in the server's words; null for a project read outside the list. */
+  problem: ProjectProblem | null;
 }
 
-/** A codebase as the list serves it (with `item_packs`), or as a single read serves it. */
-type RawCodebase =
-  | components['schemas']['CodebaseListResponse'][number]
-  | components['schemas']['Codebase'];
+type ListedCodebase = components['schemas']['CodebaseListResponse'][number];
+
+export type ProjectProblem = NonNullable<ListedCodebase['problem']>;
+
+/** A codebase as the list serves it (with the fields only a list has), or as a single read serves it. */
+type RawCodebase = ListedCodebase | components['schemas']['Codebase'];
 
 export function toProject(raw: RawCodebase): Project {
+  const listed = 'item_packs' in raw ? raw : null;
   return {
     id: raw.id,
     name: raw.name,
@@ -31,6 +38,8 @@ export function toProject(raw: RawCodebase): Project {
     repositoryUrl: raw.repository_url,
     lastSyncedAt: raw.updated_at,
     kind: raw.kind,
-    itemPacks: ('item_packs' in raw ? raw.item_packs : null) ?? [],
+    itemPacks: listed?.item_packs ?? [],
+    duplicateOf: listed?.duplicate_of ?? null,
+    problem: listed?.problem ?? null,
   };
 }

@@ -3,7 +3,7 @@
  *
  * When web auth is enabled (and not opted out via ARCHON_WEB_AUTH_REQUIRED=false), every
  * request must resolve to an identity or get 401: this is what makes Better Auth the real
- * access boundary, so a reverse-proxy auth sidecar can retire. Public exceptions:
+ * access boundary, with or without a proxy login in front. Public exceptions:
  *   - /api/auth/* — the login/status/device-flow surface (can't gate login)
  *   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
  * /webhooks/* (HMAC-verified) is outside both and untouched. Without the gate (solo/local),

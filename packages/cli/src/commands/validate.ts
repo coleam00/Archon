@@ -154,7 +154,7 @@ export async function validateWorkflowsCommand(
   const { workflowEntries, unreported } = discovery;
   const selected = await selectReported(discovery, request, json);
   if (selected === undefined) return 1;
-  let results = await collectWorkflowResults(cwd, source, selected, forgeTrustedEnv);
+  let results = await collectWorkflowResults(cwd, selected, forgeTrustedEnv);
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
   // use are not workflows, so the name filter does not apply to them.
   const carried = new Set(results.flatMap(({ issues }) => issues.map(issue => issue.message)));
@@ -255,21 +255,12 @@ async function discoverForValidation(
   const { source } = request;
   const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
-  const settings = workflowSourceConfigFrom(
-    source === undefined ? projectConfig : await loadConfig(source)
+  const sourceRoots = liveSourceRoots(
+    source ?? cwd,
+    workflowSourceConfigFrom(source === undefined ? projectConfig : await loadConfig(source))
   );
-  const config = workflowValidationConfig(projectConfig, {
-    loadDefaultCommands: settings.load_default_commands,
-    commandFolder: settings.command_folder,
-    userAiPrefs,
-  });
-  // Discovery reads the config already loaded, so it is not read again.
-  const loaded = async () => projectConfig;
-  const { workflows, errors } = await discoverWorkflowsWithConfig(
-    cwd,
-    loaded,
-    ...(source === undefined ? [] : [liveSourceRoots(source, settings)])
-  );
+  const config = workflowValidationConfig(projectConfig, sourceRoots, userAiPrefs);
+  const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
   const sources = reportedSources(request);
   const isReported = (scope: WorkflowSource | undefined): boolean =>
     scope === undefined || sources.includes(scope);
@@ -305,7 +296,6 @@ function loadErrorResult(loadError: WorkflowLoadError): WorkflowValidationResult
 /** One result per reported load error and workflow of `discovery`. */
 async function collectWorkflowResults(
   cwd: string,
-  workflowSource: string | undefined,
   { config, catalog, workflowEntries, reported, loadErrors }: ValidationDiscovery,
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<WorkflowValidationResult[]> {
@@ -321,8 +311,6 @@ async function collectWorkflowResults(
     const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
-      // Undefined without a source: the validator then reads commands and scripts from cwd.
-      sourceRoot: workflowSource,
       workflowSource: source,
     });
 
@@ -697,22 +685,21 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<PlainExit> {
-  const config = workflowValidationConfig(await loadConfig(cwd));
+  const config = await loadConfig(cwd);
+  const roots = liveSourceRoots(cwd, workflowSourceConfigFrom(config));
 
   if (name) {
-    const result = await validateCommand(name, cwd, config);
+    const result = await validateCommand(name, roots);
     if (jsonOutput) await writeStdout(`${JSON.stringify(result)}\n`);
     else printCommandResult(result, '\n  ');
     return result.valid ? 0 : 1;
   }
 
-  const allCommands = await discoverAvailableCommands(cwd, config);
-  const commandResults = await Promise.all(
-    allCommands.map(cmd => validateCommand(cmd, cwd, config))
-  );
+  const allCommands = await discoverAvailableCommands(roots);
+  const commandResults = await Promise.all(allCommands.map(cmd => validateCommand(cmd, roots)));
 
   const allScripts = await discoverAvailableScripts(cwd);
-  const host = { cwd, envVars: config.env };
+  const host = { cwd, envVars: config.envVars };
   const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;

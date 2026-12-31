@@ -1445,8 +1445,7 @@
     "packages/workflows/src/utils/tool-formatter.ts": ["formatToolInputBrief"],
     "packages/workflows/src/workflow-discovery.ts": [
       "discoverWorkflows",
-      "isValidWorkflowFolderSegment",
-      "liveSourceRoots"
+      "isValidWorkflowFolderSegment"
     ],
     "pg": [
       "Client",

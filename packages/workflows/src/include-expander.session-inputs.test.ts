@@ -6,7 +6,8 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { validateWorkflowResources } from './validator';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
+import { discoverWorkflows } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { expandWorkflowIncludes } from './include-expander';
 import { composedInputs, mapOf, wf } from './include-expander.fixtures';
 import { parseWorkflow } from './loader';
@@ -233,7 +234,7 @@ async function writePack(
   return discoverWorkflows(cwd, {
     loadDefaults: false,
     sourceRoots: {
-      ...liveSourceRoots(cwd),
+      ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
       globalWorkflows: join(cwd, 'no-global'),
     },
   });

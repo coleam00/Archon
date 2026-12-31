@@ -10,7 +10,7 @@
     "incremental": true,
     // The scripts import package and pack sources by relative path.
     "rootDir": "..",
-    "types": ["bun-types"],
+    "types": ["bun"],
     // Cross-package tests import web modules that touch browser globals through
     // transitive imports, so this project needs DOM in `lib`.
     "lib": ["ES2022", "DOM"],
