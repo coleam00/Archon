@@ -3,10 +3,6 @@
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtemp, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
@@ -25,7 +21,6 @@ import {
   mockDiscoverWorkflowsWithConfig,
   mockEnsureArchonWorkspacesPath,
   mockExistsSync,
-  mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
@@ -49,7 +44,6 @@ import {
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
-import type { Codebase, IPlatformAdapter } from '../types';
 import type { RunStarted } from '../operations/run-start-operation';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
@@ -286,130 +280,21 @@ describe('provider cwd resolution', () => {
     });
   });
 
-  // ─── chat commands in a directory that is gone (#8522) ──────────────────────
-
-  describe('chat commands when the directory is gone', () => {
-    const track = trackTempRoots();
+  test('/setproject still switches to another project when the directory is gone (#8522)', async () => {
     const project = makeCodebaseForSync();
-
-    beforeEach(() => {
-      mockDiscoverWorkflowsWithConfig.mockClear();
-      mockSelectConversationProject.mockClear();
-      mockGetActiveSession.mockResolvedValue(null);
+    const beta = makeCodebase({ id: 'beta-id', name: 'beta', default_cwd: '/repos/beta' });
+    mockSelectConversationProject.mockClear();
+    mockGetActiveSession.mockResolvedValue(null);
+    mockGetOrCreateConversation.mockResolvedValue(makeConversation({ codebase_id: project.id }));
+    mockGetCodebase.mockResolvedValue(project);
+    mockExistsSync.mockImplementation((p: string) => p !== project.default_cwd);
+    mockListCodebaseClaims.mockResolvedValue([project, beta]);
+    await handleMessage(makePlatform(), 'conv-1', '/setproject beta', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
     });
 
-    /** Send `message` in a conversation of `scoped`, with every path in `gone` missing. */
-    async function send(
-      message: string,
-      where: { cwd?: string; scoped?: Codebase | null; gone: string[] },
-      platform: IPlatformAdapter = makePlatform(),
-      deps: OperatorDeps = unusedOperatorDeps
-    ): Promise<string> {
-      const scoped = where.scoped === undefined ? project : where.scoped;
-      mockGetOrCreateConversation.mockResolvedValue(
-        makeConversation({ codebase_id: scoped?.id ?? null, cwd: where.cwd ?? null })
-      );
-      mockGetCodebase.mockResolvedValue(scoped);
-      mockExistsSync.mockImplementation((p: string) => !where.gone.includes(p));
-      await handleMessage(platform, 'conv-1', message, { operatorDeps: deps, actor: operator });
-      const calls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls;
-      return calls.map(call => call[1] as string).join('\n');
-    }
-
-    /** An empty real directory, and the path of a folder in it that does not exist. */
-    async function missingFolder(): Promise<{ parent: string; folder: string }> {
-      const parent = track(await mkdtemp(join(tmpdir(), 'archon-missing-project-')));
-      return { parent, folder: join(parent, 'alpha') };
-    }
-
-    const commands = [
-      '/workflow run hello',
-      '/workflow list',
-      '/workflow ls',
-      '/workflow reload',
-      '/commands',
-      '/init',
-    ];
-
-    test.each(commands)('%s says the project is gone and how to move it', async command => {
-      const sent = await send(command, { gone: [project.default_cwd] });
-
-      expect(sent).toContain('project directory no longer exists');
-      expect(sent).toContain(project.default_cwd);
-      expect(sent).toContain('archon project move --project codebase-1');
-      expect(mockDiscoverWorkflowsWithConfig).not.toHaveBeenCalled();
-    });
-
-    test('/init creates nothing where the project was', async () => {
-      const { parent, folder } = await missingFolder();
-      const scoped = { ...project, default_cwd: folder };
-      const sent = await send('/init', { scoped, gone: [folder] });
-
-      expect(sent).toContain('project directory no longer exists');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/init creates nothing where a removed worktree was', async () => {
-      const { parent, folder } = await missingFolder();
-      const sent = await send('/init', { cwd: folder, gone: [folder] });
-
-      expect(sent).toContain('working directory no longer exists');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/init creates nothing at the stale path of a removed project', async () => {
-      const { parent, folder } = await missingFolder();
-      const sent = await send('/init', { scoped: null, cwd: folder, gone: [folder] });
-
-      expect(sent).toContain('Failed to initialize');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/setproject still switches to another project', async () => {
-      const beta = makeCodebase({ id: 'beta-id', name: 'beta', default_cwd: '/repos/beta' });
-      mockListCodebaseClaims.mockResolvedValue([project, beta]);
-      await send('/setproject beta', { gone: [project.default_cwd] });
-
-      expect(mockSelectConversationProject).toHaveBeenCalledWith('conv-1-db', 'beta-id', 'clear');
-    });
-
-    test('/workflow list still answers from a live cwd override', async () => {
-      const sent = await send('/workflow list', {
-        cwd: '/worktrees/healthy',
-        gone: [project.default_cwd],
-      });
-
-      expect(sent).not.toContain('no longer exists');
-      expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
-        '/worktrees/healthy',
-        expect.any(Function)
-      );
-    });
-
-    test('/workflow run still starts a bundled workflow when only the cwd override is gone', async () => {
-      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'archon-plan' }, 'bundled')],
-        errors: [],
-      });
-      const start = startOperatorDeps(project, makeConversation({ codebase_id: project.id }));
-      await send(
-        '/workflow run archon-plan',
-        { cwd: '/worktrees/removed', gone: ['/worktrees/removed'] },
-        makePlatform(),
-        start.deps
-      );
-
-      expect(start.written).toHaveLength(1);
-    });
-
-    test('/workflow run is refused when the cwd override and the project are both gone', async () => {
-      const sent = await send('/workflow run hello', {
-        cwd: '/worktrees/removed',
-        gone: ['/worktrees/removed', project.default_cwd],
-      });
-
-      expect(sent).toContain('project directory no longer exists');
-    });
+    expect(mockSelectConversationProject).toHaveBeenCalledWith('conv-1-db', 'beta-id', 'clear');
   });
 
   describe('a project whose stored path is not absolute', () => {
@@ -730,14 +615,17 @@ describe('typed chat tools', () => {
     const started: RunStarted[] = [];
     const start = launchStarts();
     agentStarts([{ ...launch, inputs: { base_branch: 'dev' } }], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
       onRunStarted: run => started.push(run),
     });
 
     expect(results).toMatchObject([{ ok: true, status: 'admitted', runId: start.runId }]);
-    // As a typed start does, so a chat host can mark the message that started the run.
+    // The host announces an admitted run; the start itself posts nothing.
+    expect(sentTexts(platform)).toEqual(['On it.']);
+    // So a chat host can mark the message that started the run.
     expect(started.map(run => run.runId)).toEqual([start.runId]);
     expect(start.written).toHaveLength(1);
     const binding = start.written[0]?.bindings[0];
@@ -893,6 +781,8 @@ describe('typed chat tools', () => {
       expect(posted.map(call => call[2])).toEqual([
         { category: 'workflow_dispatch_status', segment: 'new' },
       ]);
+      // A start that is not waiting for a run is looked up by its id.
+      if (answer.status !== 'queued') expect(posted[0]?.[1]).toContain(start.startId);
     }
   );
 
@@ -998,22 +888,75 @@ describe('typed chat tools', () => {
 describe('removed chat commands', () => {
   beforeEach(resetDispatchMocks);
 
-  test.each([
-    ['/worktree list', 'archon isolation list'],
-    ['/workflow cancel abc', 'archon workflow cancel --run <run-id>'],
-    ['/remove-project my-app', 'archon project remove --project <id|name|key>'],
-  ])('%s is answered with the CLI command, without an AI turn', async (command, cli) => {
+  const ask = 'the assistant';
+  // Every removed name, listed here and not read from `removed.ts`, so a dropped row or a name
+  // turned back into a command fails. `webUi`: the run page has a control for it.
+  test.each<{ typed: string; as?: string; names: string[]; webUi?: true }>([
+    { typed: '/workflow', names: [ask, 'archon workflow list', 'archon workflow --help'] },
+    { typed: '/workflow nonsense', as: '/workflow', names: [ask, 'archon workflow --help'] },
+    {
+      typed: '/workflow run hello "do it" --force',
+      as: '/workflow run',
+      names: [ask, 'archon workflow run --workflow <name> --project <id|name|key>'],
+    },
+    { typed: '/workflow list', names: [ask, 'archon workflow list'] },
+    { typed: '/workflow ls', names: [ask, 'archon workflow list'] },
+    { typed: '/workflow reload', names: ['read on every use', 'archon workflow list'] },
+    { typed: '/commands', names: [ask, 'archon validate commands'] },
+    { typed: '/init', names: [ask, '`.archon` folder'] },
+    { typed: '/workflow status', names: ['archon workflow status'] },
+    { typed: '/workflow get abc', as: '/workflow get', names: ['archon workflow get <run-id>'] },
+    {
+      typed: '/workflow cancel abc',
+      as: '/workflow cancel',
+      names: ['archon workflow cancel --run <run-id>'],
+      webUi: true,
+    },
+    {
+      typed: '/workflow resume abc',
+      as: '/workflow resume',
+      names: ['archon workflow resume --run <run-id>'],
+      webUi: true,
+    },
+    {
+      typed: '/workflow abandon --run abc',
+      as: '/workflow abandon',
+      names: ['archon workflow abandon --run <run-id>'],
+      webUi: true,
+    },
+    ...['approve', 'reject', 'respond'].map(verb => ({
+      typed: `/workflow ${verb} abc ok`,
+      as: `/workflow ${verb}`,
+      names: ['archon workflow answer --ref <ref>'],
+      webUi: true as const,
+    })),
+    {
+      typed: '/workflow reset-sessions deploy',
+      as: '/workflow reset-sessions',
+      // The reply names the conversation it was typed in, so the command runs as shown.
+      names: [ask, `archon workflow reset-sessions --workflow <name> --scope conv-1-db`],
+    },
+    { typed: '/worktree list', as: '/worktree', names: ['archon isolation list'] },
+    {
+      typed: '/remove-project my-app',
+      as: '/remove-project',
+      names: [ask, 'archon project remove --project <id|name|key>'],
+    },
+  ])('$typed only answers with what replaces it', async ({ typed, as, names, webUi }) => {
     mockSendQuery.mockClear();
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', command, {
+    // Any operation the command reached, a start included, would throw.
+    await handleMessage(platform, 'conv-1', typed, {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
     expect(mockSendQuery).not.toHaveBeenCalled();
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-    expect(sent).toContain('Unknown command');
-    expect(sent).toContain(cli);
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(sent).toStartWith(`Unknown command: ${as ?? typed}\n`);
+    for (const name of names) expect(sent).toContain(name);
+    expect(sent.includes('Web UI')).toBe(webUi === true);
   });
 });
 
@@ -1089,8 +1032,6 @@ describe('paused run routing', () => {
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
     mockListCodebaseClaims.mockReset();
     mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
     mockUpdateWorkflowRun.mockClear();
     mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
     mockSendQuery.mockClear();

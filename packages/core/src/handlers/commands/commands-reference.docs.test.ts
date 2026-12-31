@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHAT_COMMANDS } from '../command-handler';
-import { formatSpellings, helpEntries } from './help';
+import { helpEntries } from './help';
 
 const PAGE = 'packages/docs-web/src/content/docs/reference/commands.md';
 
@@ -16,6 +16,6 @@ test('the commands reference lists exactly the chat commands /help lists, spelle
     .split('\n')
     .filter(line => line.startsWith('| `/'))
     .map(line => (line.slice(2).split(/(?<!\\) \| /)[0] ?? '').replaceAll('\\|', '|').trim());
-  const listed = helpEntries({}, CHAT_COMMANDS).map(e => formatSpellings(e.spellings));
+  const listed = helpEntries({}, CHAT_COMMANDS).map(e => `\`${e.usage}\``);
   expect(cells.sort()).toEqual(listed.sort());
 });

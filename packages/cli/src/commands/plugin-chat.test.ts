@@ -45,7 +45,6 @@ const descriptor = {
   capabilities: { resultFooter: true, runEvents: true },
   policy: { workspaceRetention: 'age-based' },
   allowlist: { envVar: 'FIXTURE_ALLOWED' },
-  workflowCommand: { prefix: '/fixture ' },
 };
 const sentinel = 'SECRET-TOKEN-AND-USER-MESSAGE';
 let root: string;

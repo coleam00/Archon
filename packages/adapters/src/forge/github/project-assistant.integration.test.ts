@@ -1,7 +1,6 @@
 import { depsWith, operatorDepsWith, unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { AppNotInstalledError } from '@archon/core/github-auth/errors';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
-import { startOperatorDeps } from '@archon/core/test/start-operator-deps';
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -345,14 +344,6 @@ test.each([
       expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
         expect.stringContaining(inLog(repoConfig)),
       ]);
-
-      for (const command of ['/workflow list', '/workflow run x']) {
-        posted.length = 0;
-        await mention(20, command);
-        expect(posted).toHaveLength(1);
-        expect(posted[0]).toContain(reason);
-        expect(posted[0]).not.toContain(root);
-      }
     } finally {
       await writeFile(repoConfig, 'assistant: codex\n');
     }
@@ -446,48 +437,8 @@ test('a missing project directory is answered with what to do, and its path only
   }
 });
 
-test('commands that read workflows through a live worktree say the project directory is gone', async () => {
-  await deliver(26);
-  const conversationId = 'example/repo#26';
-  const worktree = join(root, 'worktree');
-  const git = async (...args: string[]): Promise<void> => {
-    expect(await Bun.spawn(['git', '-C', repository, ...args]).exited).toBe(0);
-  };
-  const author = ['-c', 'user.name=test', '-c', 'user.email=test@example.com'];
-  await git(...author, 'commit', '-q', '--allow-empty', '-m', 'initial');
-  await git('worktree', 'add', '-q', '--detach', worktree);
-  await getDatabase().query(
-    'UPDATE remote_agent_conversations SET cwd = $1 WHERE platform_conversation_id = $2',
-    [worktree, conversationId]
-  );
-  const moved = join(root, 'moved');
-  await rename(repository, moved);
-  try {
-    for (const command of [
-      '/workflow run hello',
-      '/workflow list',
-      '/workflow reload',
-      '/commands',
-    ]) {
-      posted.length = 0;
-      await handleMessage(turnAdapter, conversationId, command, {
-        operatorDeps: unusedOperatorDeps,
-        actor: { kind: 'operator' },
-      });
-      expect(posted).toEqual([expect.stringContaining('project directory no longer exists')]);
-      expect(posted[0]).toContain(`archon project move --project ${registration.codebaseId}`);
-      expect(posted[0]).not.toContain(root);
-      expect(await privateReplies(conversationId, command)).toEqual([
-        expect.stringContaining(`\`${repository}\``),
-      ]);
-    }
-  } finally {
-    await rename(moved, repository);
-  }
-});
-
 test('a posted comment hides the folders of this server, whoever wrote it', async () => {
-  const text = `Fixed ${repository}/src/a.ts; notes in ${root}/home/plan.md and ${join(homedir(), 'notes.md')}, sibling ${repository}-old/x, token ghp_posted_token`;
+  const text = `Fixed ${repository}/src/a.ts; notes in ${root}/home/plan.md and ${join(homedir(), 'notes.md')}, sibling ${repository}-old/x, found "${repository}/dup.ts", no worktree at ${root}/home/wt: occupied, token ghp_posted_token`;
   process.env.GH_TOKEN = 'ghp_posted_token';
   try {
     await turnAdapter.sendMessage('example/repo#30', text);
@@ -495,7 +446,7 @@ test('a posted comment hides the folders of this server, whoever wrote it', asyn
     process.env.GH_TOKEN = '';
   }
   expect(posted[0]).toStartWith(
-    `Fixed [project]/src/a.ts; notes in [archon-home]/plan.md and [home]${sep}notes.md, sibling ${repository}-old/x, token [REDACTED]`
+    `Fixed [project]/src/a.ts; notes in [archon-home]/plan.md and [home]${sep}notes.md, sibling ${repository}-old/x, found "[project]/dup.ts", no worktree at [archon-home]/wt: occupied, token [REDACTED]`
   );
 });
 
@@ -543,37 +494,11 @@ test("in Docker a repository's own .archon folder is posted as written", async (
   );
 });
 
-test('/status and a workflow that does not load name no server path on a thread', async () => {
+test('/status names no server path on a thread', async () => {
   await deliver(31);
-  const files = [
-    join(repository, '.archon/scripts/dup.ts'),
-    join(repository, '.archon/scripts/dup.py'),
-    join(repository, '.archon/workflows/dupflow.yaml'),
-  ];
-  await mkdir(join(repository, '.archon/scripts'));
-  await mkdir(join(repository, '.archon/workflows'));
-  await writeFile(files[0], '');
-  await writeFile(files[1], '');
-  await writeFile(
-    files[2],
-    'name: dupflow\ndescription: d\nnodes:\n  - id: a\n    script: dup\n    runtime: bun\n'
-  );
-  try {
-    // The engine names the two scripts in the order the file system lists them.
-    for (const [command, shown] of [
-      ['/status', 'Working Directory: [project]'],
-      ['/workflow list', 'found "[project]/.archon/scripts/dup.'],
-      ['/workflow run dupflow', 'Fix the problem and try again.'],
-    ]) {
-      posted.length = 0;
-      await mention(31, command);
-      expect(posted).toEqual([expect.stringContaining(shown)]);
-      expect(posted[0]).not.toContain(root);
-    }
-  } finally {
-    await removeTempTree(join(repository, '.archon/scripts'));
-    await removeTempTree(join(repository, '.archon/workflows'));
-  }
+  await mention(31, '/status');
+  expect(posted).toEqual([expect.stringContaining('Working Directory: [project]')]);
+  expect(posted[0]).not.toContain(root);
 });
 
 test('a missing App install keeps its install link when the repository name holds "token"', async () => {
@@ -618,38 +543,4 @@ test('an error that repeats an OpenRouter key Archon does not know is posted wit
   expect(posted).toEqual([
     expect.stringContaining('gateway refused token "[REDACTED]" at commit cc710335c270'),
   ]);
-});
-
-test('a refused start keeps its cause and next step on a thread, without the server path', async () => {
-  await deliver(32);
-  const codebase = await getCodebase(registration.codebaseId);
-  const conversation = await getConversationByPlatformId('github', 'example/repo#32');
-  if (!codebase || !conversation) throw new Error('the mention stored no conversation');
-  const { deps } = startOperatorDeps(codebase, conversation, {
-    status: 'refused',
-    refusal: {
-      reason: 'launch_preparation_failed',
-      problem: `Cannot create worktree at ${root}/home/workspaces/wt: something already occupies this path`,
-    },
-  });
-  const workflows = join(repository, '.archon/workflows');
-  await mkdir(workflows);
-  await writeFile(
-    join(workflows, 'hello.yaml'),
-    'name: hello\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
-  );
-  try {
-    await handleMessage(turnAdapter, 'example/repo#32', '/workflow run hello', {
-      operatorDeps: deps,
-      actor: { kind: 'operator' },
-    });
-  } finally {
-    await removeTempTree(workflows);
-  }
-  expect(posted).toEqual([
-    expect.stringContaining(
-      'Cannot create worktree at [archon-home]/workspaces/wt: something already occupies this path'
-    ),
-  ]);
-  expect(posted[0]).toContain('archon start inspect');
 });

@@ -1,6 +1,6 @@
 /**
  * Whether the directory a conversation works in can be used, and the reply when it cannot.
- * Plain messages and the chat commands that work in that directory all ask here.
+ * A message to the assistant asks here; the chat commands still work when it cannot.
  *
  * Both checks refuse instead of using another directory: moving the agent somewhere the user
  * did not choose would widen what it can write to. Unchecked, the missing path reaches the
@@ -20,14 +20,14 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /** One of the checks below; `project` is the conversation's own, or null when it has none. */
-export type DirectoryCheck = (
+type DirectoryCheck = (
   conversation: Conversation,
   project: Codebase | null,
   surface: WorkflowCommandSurface
 ) => string | null;
 
 /** The refusal when the project's own directory cannot be used, else null. */
-export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, surface) => {
+const projectDirectoryRefusal: DirectoryCheck = (conversation, project, surface) => {
   if (project === null) return null;
   const switchProject = `- ${surface.projectChoice ?? '`/setproject <name>` to switch this conversation to a different project'}`;
   const logged = {
@@ -44,8 +44,7 @@ export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, s
     return `${problem.message}\n\n${switchProject}`;
   }
 
-  // A turn in a live `cwd` override runs there, not in the project's directory. Reading workflow
-  // source from a linked worktree does need that directory; `resolveWorkflowCwd` handles it.
+  // A turn in a live `cwd` override runs there, not in the project's directory.
   const worksElsewhere = conversation.cwd !== null && existsSync(conversation.cwd);
   if (worksElsewhere || existsSync(project.default_cwd)) return null;
   getLog().warn(logged, 'orchestrator.codebase_cwd_missing');
