@@ -25,8 +25,8 @@
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
  *
  * Every line is masked by `redactLogLine` before it is formatted or written, so a registered
- * token, a secret env value or a URL's credentials never reach a log, whatever the calling
- * code logged.
+ * token, a secret env value, a secret of the run that logs or a URL's credentials never reach a
+ * log, whatever the calling code logged.
  */
 
 import { hostname } from 'node:os';

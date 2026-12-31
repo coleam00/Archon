@@ -11,6 +11,7 @@ import {
   GIT_CREDENTIAL_PORT_ENV,
   carriesRunGitHubIdentity,
 } from '@archon/paths/github-token-env';
+import { shellQuote } from '@archon/paths/shell-word';
 import { type GitDeadline, timeLeft } from './git-deadline';
 import { type GitRunOptions, gitCallDirectory, toGitFailure } from './git-failure';
 import { resolveGitHubHost } from './github-host';
@@ -19,7 +20,7 @@ const execFileAsync = promisify(execFile);
 
 /** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
 export function gitConfigParameter(key: string, value: string): string {
-  return `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
+  return shellQuote(`${key}=${value}`);
 }
 
 /**
