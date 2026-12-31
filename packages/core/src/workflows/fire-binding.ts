@@ -40,7 +40,7 @@ import { findOrRegisterCodebase } from './resource-start-host';
 import type { ClockTime } from './clock-times';
 import { triggerRevision } from './run-ended';
 import { deliveryReceiptId } from './seen-markers';
-import { firedSource } from './trigger-files';
+import { firedSource, onBindingOf } from './trigger-files';
 
 /**
  * Why a fire was refused: the binding cannot start as asked, its delivery id was used with other
@@ -137,18 +137,27 @@ function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): str
  * A fire has no ended or asking run to take the checkout from; starting the stage anyway would
  * cut it from the base branch, which is the one place such a binding must never run.
  */
-function assertOwnCheckout(file: string, { on, binding }: TriggerConfig): void {
-  const { workflowName } = binding.launch;
-  if (on?.runEnded?.checkout !== undefined)
-    throw new FireRefusedError(
-      'fire_refused',
-      `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
-    );
-  if (on?.asksSettled?.checkout !== undefined)
-    throw new FireRefusedError(
-      'fire_refused',
-      `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
-    );
+function assertOwnCheckout(file: string, config: TriggerConfig): void {
+  const source = onBindingOf(file, config);
+  if (source?.trigger.checkout === undefined) return;
+  const { workflowName } = config.binding.launch;
+  switch (source.kind) {
+    case 'runEnded':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
+      );
+    case 'asksSettled':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(source.trigger.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
+      );
+    // Not refused: such a fire starts without the failed run's checkout.
+    case 'runFailed':
+      return;
+    default:
+      source satisfies never;
+  }
 }
 
 /**

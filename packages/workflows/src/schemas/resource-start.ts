@@ -113,16 +113,18 @@ export const RESTART_BINDING_ID = 'restart';
 export const OPERATOR_START_SOURCE_ACTOR = 'archon-operator-start';
 export const OPERATOR_START_BINDING_ID = 'operator-start';
 
+const ON_SOURCE_ACTORS: Record<OnKind, string> = {
+  runEnded: RUN_ENDED_SOURCE_ACTOR,
+  runFailed: RUN_FAILED_SOURCE_ACTOR,
+  asksSettled: ASKS_SETTLED_SOURCE_ACTOR,
+};
+
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
  * start with one has a recorded run: `archon start retry` rebuilds it from its trigger file.
  */
-export function formOfSource(
-  source: string | undefined
-): 'runEnded' | 'runFailed' | 'asksSettled' | undefined {
-  if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
-  if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
-  return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
+export function formOfSource(source: string | undefined): OnKind | undefined {
+  return ON_KINDS.find(kind => ON_SOURCE_ACTORS[kind] === source);
 }
 
 /**
@@ -732,6 +734,19 @@ export const asksSettledTriggerSchema = z
   });
 export type AsksSettledTrigger = z.infer<typeof asksSettledTriggerSchema>;
 
+/** The kinds of `on` rule, each under the key a file spells it with: the one list of them. */
+const onSchema = z
+  .object({
+    runEnded: runEndedTriggerSchema.optional(),
+    runFailed: runFailedTriggerSchema.optional(),
+    asksSettled: asksSettledTriggerSchema.optional(),
+  })
+  .strict();
+export const ON_KINDS = onSchema.keyof().options;
+export type OnKind = (typeof ON_KINDS)[number];
+/** What a rule of each kind holds. */
+export type OnTriggers = Required<z.infer<typeof onSchema>>;
+
 const triggerConfigShape = {
   version: z.literal(1),
   sourceInstanceId: z.string().min(1),
@@ -749,18 +764,10 @@ const triggerConfigShape = {
     .strict()
     .optional(),
   clock: clockTriggerSchema.optional(),
-  on: z
-    .object({
-      runEnded: runEndedTriggerSchema.optional(),
-      runFailed: runFailedTriggerSchema.optional(),
-      asksSettled: asksSettledTriggerSchema.optional(),
+  on: onSchema
+    .refine(on => ON_KINDS.filter(kind => on[kind] !== undefined).length === 1, {
+      message: 'on has exactly one of runEnded, runFailed or asksSettled',
     })
-    .strict()
-    .refine(
-      on =>
-        [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length === 1,
-      { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
-    )
     .optional(),
   pack: triggerProvenanceSchema.optional(),
 };
@@ -811,18 +818,11 @@ export const triggerConfigSchema = z
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.
   .superRefine((config, context) => {
-    const field =
-      config.on?.runEnded?.checkout !== undefined
-        ? 'on.runEnded.checkout'
-        : config.on?.runFailed?.checkout !== undefined
-          ? 'on.runFailed.checkout'
-          : config.on?.asksSettled?.checkout !== undefined
-            ? 'on.asksSettled.checkout'
-            : undefined;
-    if (field !== undefined && config.binding.launch.isolation.kind !== 'default')
+    const taking = ON_KINDS.find(kind => config.on?.[kind]?.checkout !== undefined);
+    if (taking !== undefined && config.binding.launch.isolation.kind !== 'default')
       context.addIssue({
         code: 'custom',
-        message: `With ${field}, binding.launch.isolation must be { "kind": "default" }`,
+        message: `With on.${taking}.checkout, binding.launch.isolation must be { "kind": "default" }`,
         path: ['binding', 'launch', 'isolation'],
       });
   });

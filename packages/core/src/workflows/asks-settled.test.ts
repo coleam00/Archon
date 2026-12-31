@@ -8,7 +8,8 @@ import { asksCheckoutMetadata } from '@archon/workflows/schemas/resource-start';
 import { asksResultMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { createAsksCheckout, createAsksSettledStarts, optionOverlaps } from './asks-settled';
+import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
+import { optionOverlaps } from './on-binding-checks';
 import type { RunInputs } from './declared-inputs';
 import { readAsksSettledBindings } from './run-ended';
 
