@@ -5,7 +5,7 @@
  * that is already loaded, but a `const` export of one loaded later keeps its real value.
  */
 import { setPlatformPolicies } from '../../platforms/registry';
-import { clearOpenPullRequestSource } from '../open-pull-requests';
+import { setBranchPullRequestSource } from '../branch-pull-requests';
 import { mock } from 'bun:test';
 import {
   ISOLATION_PROVIDER_TYPES,
@@ -25,6 +25,11 @@ import type {
   IsolationEnvironmentRow,
   WaitingHandoff,
 } from '@archon/isolation';
+import type {
+  BranchPullRequests,
+  EndedPullRequest,
+  ReadBranchPullRequests,
+} from '@archon/workflows/pull-request-read';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CheckoutHolders } from '../../db/isolation-env-users';
 import type { Codebase, Conversation } from '../../types';
@@ -51,11 +56,21 @@ export const UNKNOWN_PLATFORM_REASON = `platform '${UNKNOWN_PLATFORM}' is not re
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const daysAgo = (days: number): Date => new Date(Date.now() - days * DAY_MS);
 
-export const NO_PR: Isolation.PrLookup = { state: 'NONE' };
-export const PR_HEAD_SHA = 'pr-head-sha';
-export function prAt(state: 'MERGED' | 'OPEN' | 'CLOSED'): Isolation.PrLookup {
-  return { state, headSha: PR_HEAD_SHA };
+/** A forge that was asked about the branch and every tip, and has no open pull request. */
+export function endedPrs(...ended: EndedPullRequest[]): BranchPullRequests {
+  return { state: 'none_open', ended, commits: { kind: 'answered', unknown: false } };
 }
+export const NO_PR = endedPrs();
+export function prAt(state: 'merged' | 'open' | 'closed'): BranchPullRequests {
+  return state === 'open'
+    ? { state, url: 'https://forge.test/acme/app/pull/7' }
+    : endedPrs({ state, headSha: 'pr-head-sha' });
+}
+export const UNANSWERED: BranchPullRequests = {
+  failure: { kind: 'timeout', message: 'forge plugin timed out' },
+};
+export const UNANSWERED_REASON =
+  'PR state lookup failed (forge plugin timed out) — merge state unverifiable';
 
 export function makeEnvironment(
   overrides: Partial<IsolationEnvironmentRow> = {}
@@ -231,10 +246,8 @@ mock.module('@archon/git', () => ({
 }));
 
 export const mockDestroy = mock<IIsolationProvider['destroy']>();
-export const mockGetPrsForCommit = mock<typeof Isolation.getPrsForCommit>();
-export const mockGetPrState = mock<typeof Isolation.getPrState>();
-/** Which forge the remote is on: GitHub unless a test says otherwise. */
-export const mockGithubRemote = mock<typeof Isolation.githubRemote>();
+/** What the host's forge plugins answer about a branch and its commits. */
+export const mockReadBranchPullRequests = mock<ReadBranchPullRequests>();
 export const mockContainerDestroy = mock<ContainerBackend['destroy']>();
 export const mockContainerOptions =
   mock<(options: ConstructorParameters<typeof Isolation.ContainerBackend>[0]) => void>();
@@ -282,9 +295,6 @@ mock.module('@archon/isolation', () => ({
   getIsolationProvider: () => ({
     destroy: mockDestroy,
   }),
-  getPrState: mockGetPrState,
-  getPrsForCommit: mockGetPrsForCommit,
-  githubRemote: mockGithubRemote,
   ContainerBackend: MockContainerBackend,
 }));
 
@@ -456,14 +466,8 @@ export function resetCleanupMocks(): void {
     warnings: [],
   });
   mockExecFileAsync.mockReset().mockResolvedValue({ stdout: 'a'.repeat(40), stderr: '' });
-  mockGetPrsForCommit.mockReset().mockResolvedValue({ state: 'NONE' });
-  mockGetPrState.mockReset().mockResolvedValue(NO_PR);
-  mockGithubRemote.mockReset().mockReturnValue({
-    kind: 'repo',
-    hostname: 'github.com',
-    selector: 'github.com/test/repo',
-  });
-  clearOpenPullRequestSource();
+  mockReadBranchPullRequests.mockReset().mockResolvedValue(NO_PR);
+  setBranchPullRequestSource(() => mockReadBranchPullRequests);
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);
   mockContainerOptions.mockReset();
   mockListAllActiveWithCodebase.mockReset().mockResolvedValue([]);

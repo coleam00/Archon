@@ -308,7 +308,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
   const output: unknown[] = [];
   const code = await forgeCommand(
     'pr.edit',
-    { dataFile: path },
+    { dataFile: { path, cwd: directory } },
     {
       readConfig: async () => ({}),
       dispatch: async request => {
@@ -372,7 +372,10 @@ test.each([
   [
     'two request sources',
     'pr.ready',
-    { data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}', dataFile: '/nowhere.json' },
+    {
+      data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}',
+      dataFile: { path: '/nowhere.json', cwd: '/' },
+    },
   ],
   [
     'an invalid mutation request',
@@ -500,7 +503,7 @@ test('new work-item mutations use file requests and record content-free verified
     const audits: unknown[] = [];
     const code = await forgeCommand(
       request.op,
-      { dataFile: path },
+      { dataFile: { path, cwd: directory } },
       {
         readConfig: async () => ({
           scanPath: false,

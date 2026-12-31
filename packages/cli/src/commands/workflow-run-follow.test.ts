@@ -270,6 +270,30 @@ test.each([
   }
 );
 
+test.each([
+  ['never began', 'pending', {}],
+  [
+    'was asked to stop',
+    'running',
+    { stop_requested: { at: '2026-12-01T10:00:00.000Z', by: null } },
+  ],
+] as const)(
+  'a parent waiting on a lost sub-run that %s names only abandon of it',
+  async (_, status, metadata) => {
+    const { parent, child: running } = parentOfLostChild(metadata);
+    const child = { ...running, status };
+    const { lines } = await onPollClock(() =>
+      followOn(parent, {
+        getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+        findChildRuns: async id => (id === 'run-1' ? [child] : []),
+      })
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('archon workflow abandon --run child-1');
+    expect(lines[0]).not.toContain('resume');
+  }
+);
+
 /** `parent` paused on `childRunIds`, with items it has not started yet. */
 function fanOutOf(parent: WorkflowRun, childRunIds: string[], unspawnedItems = 1): WorkflowRun {
   const wait = { ...(parent.metadata.wait as object), childRunIds, unspawnedItems };
@@ -642,14 +666,14 @@ test.each<[string, Record<string, unknown>, string]>([
     { disposition: { status: 'skipped', requestId: 'request-1' } },
     'The start was skipped, so it will not run.',
   ],
-])('ends with exit 1 when the start is %s, and says how', async (_how, binding, text) => {
+])('ends with exit 2 when the start is %s, and says how', async (_how, binding, text) => {
   expect(
     await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED, receiptWith(binding)])
-  ).toEqual({ code: 1, lines: [SENT_BACK, `Error: ${text}`] });
-  expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 1 });
+  ).toEqual({ code: 2, lines: [SENT_BACK, `Error: ${text}`] });
+  expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 2 });
 });
 
-test('ends with exit 1 when the start is refused after it was sent back, says why, and records that its caller was told', async () => {
+test('ends with exit 2 when the start is refused after it was sent back, says why, and records that its caller was told', async () => {
   const refusal = { reason: 'checkout_refused', problem: 'run 1234 holds the checkout' } as const;
   const refused = receiptWith({
     status: 'rejected',
@@ -662,7 +686,7 @@ test('ends with exit 1 when the start is refused after it was sent back, says wh
       recordAnswerOwed,
     })
   ).toEqual({
-    code: 1,
+    code: 2,
     lines: [SENT_BACK, expect.stringContaining(bindingRefusalText(refusal))],
   });
   expect(recordAnswerOwed.mock.calls).toEqual([['receipt-1', false]]);
@@ -760,7 +784,7 @@ test.each<[string, RunHeldStart['holds'], string[], string]>([
       [runs],
       { holds }
     );
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(lines).toEqual([
       expect.stringContaining(
         `Error: The start would wait for itself: it was made from inside ${text}`
@@ -773,7 +797,7 @@ test.each<[string, RunHeldStart['holds'], string[], string]>([
 
 test('a start from a node that first waits for another run is refused once it waits for its caller', async () => {
   const { code, lines, listRunHeldStarts } = await followFromNode([['other'], ['outer']]);
-  expect(code).toBe(1);
+  expect(code).toBe(2);
   expect(lines).toEqual([expect.stringContaining('from inside run outer,')]);
   expect(listRunHeldStarts).toHaveBeenCalledTimes(2);
 });
@@ -821,7 +845,7 @@ test('Ctrl-C leaves a start that waits for its caller queued', async () => {
 test('a start made outside a node reads nothing about who holds it', async () => {
   // The store has neither read, so a follow that made one would throw.
   expect(await followReceipts(QUEUED, QUEUED_FOR_A_WHILE)).toEqual({
-    code: 1,
+    code: 2,
     lines: [ENDED_ELSEWHERE],
   });
 });
@@ -846,7 +870,7 @@ async function followUnclaimed(
   } = options;
   let polls = 0;
   const followed = await followReceipts(
-    QUEUED,
+    { status: 'admitted', runId: run.id },
     [admittedAs(run.id)],
     undefined,
     {
@@ -863,7 +887,7 @@ test.each(['checkout', 'item'])(
   'an admitted start whose claim waits for the %s its caller holds is cancelled and refused',
   async kind => {
     const { code, lines, cancelWorkflow } = await followUnclaimed({ kind, heldBy: 'outer' });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(lines).toEqual([
       expect.stringMatching(
         /^Error: .* from inside run outer, which holds .*\. It was cancelled\. /

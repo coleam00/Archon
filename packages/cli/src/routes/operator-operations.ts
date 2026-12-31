@@ -43,7 +43,6 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
     route.commands.cliOperatorOperation(name, route.values, route.json, {
       forgeTrustedEnv: route.forgeTrustedEnv,
       cwd: route.effectiveCwd,
-      subcommand: route.subcommand,
       caller: route.caller,
     }),
 };

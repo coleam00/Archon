@@ -4,9 +4,7 @@
  * request of its own.
  */
 import type { Run, StuckRun } from '../primitives/run';
-import * as skill from '../skills';
-import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { useInstallAttention } from './pending-input';
 
 /**
  * The run's `StuckRun`, or undefined. While the list's last read failed, the surface says what
@@ -14,9 +12,7 @@ import { K } from '../store/keys';
  * and would hide the question it now asks.
  */
 export function useStuckRun(run: Pick<Run, 'id' | 'status'> | undefined): StuckRun | undefined {
-  const { data, error } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data, error } = useInstallAttention();
   if (run === undefined || error !== undefined) return undefined;
   if (run.status !== 'running' && run.status !== 'paused') return undefined;
   return data?.stuck.find(candidate => candidate.runId === run.id);

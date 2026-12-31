@@ -25,10 +25,13 @@ import {
   needsOwnProcess,
   resolveRunAttention,
   runExecutor,
+  runNeedingProcess,
   type RunAttentionReadStore,
   type RunExecutorReadStore,
   type RunResolution,
 } from '@archon/workflows/run-attention-resolution';
+import { ownerLostRun, type OwnerLostRun } from '@archon/workflows/owner-lost-text';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { standsForElsewhere, type ElsewhereFacts } from '@archon/workflows/owner-observation';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { RunOwnerLossWatch } from '@archon/workflows/attention-watch';
@@ -60,7 +63,13 @@ export const DEFAULT_ATTENTION_POLL_INTERVAL_MS = 1000;
 
 export type RunWaitResult =
   | { kind: 'attention'; attention: RunAttention }
-  | { kind: 'owner_lost'; runId: string; observedStatus: LiveRunStatus }
+  | {
+      kind: 'owner_lost';
+      runId: string;
+      observedStatus: LiveRunStatus;
+      /** The run to move on (`lostRunOf`), for the text only: `workflow wait --json` leaves it out. */
+      lost: OwnerLostRun;
+    }
   /** It stands for a sub-run on another host whose process went quiet, as attention lists it. */
   | {
       kind: 'owner_elsewhere';
@@ -326,18 +335,21 @@ function openAttentionWait(
     else await opts.onAttached?.(observedStatus);
   };
 
-  /** No owner answered: a control handoff holds the wait open, a local unreachable owner ends it. */
+  /**
+   * No owner answered: a control handoff holds the wait open, a local unreachable owner ends it
+   * with the status the run was lost in.
+   */
   const ownerLoss = (
     ownerAttachment: OwnerAttachmentKind,
     status: WorkflowRunStatus
-  ): RunWaitResult | undefined => {
+  ): LiveRunStatus | undefined => {
     if (controlHandoffUntil !== undefined && Date.now() < controlHandoffUntil) {
       pendingWake = undefined;
       return undefined;
     }
     if (ownerAttachment !== 'unreachable' || !isLiveRunStatus(status)) return undefined;
     controlHandoffUntil = undefined;
-    return { kind: 'owner_lost', runId, observedStatus: status };
+    return status;
   };
 
   /**
@@ -369,8 +381,11 @@ function openAttentionWait(
       return { kind: 'rechecked', observedStatus, resolution, ownerAttachment };
     }
     const reattached = await attachOwner(resolution);
-    const lost = reattached === 'attached' ? undefined : ownerLoss(reattached, observedStatus);
-    return lost ?? { kind: 'rechecked', observedStatus, resolution, ownerAttachment: reattached };
+    const lostIn = reattached === 'attached' ? undefined : ownerLoss(reattached, observedStatus);
+    if (lostIn === undefined)
+      return { kind: 'rechecked', observedStatus, resolution, ownerAttachment: reattached };
+    const lost = ownerLostRun(await lostRunOf(store, latestRun));
+    return { kind: 'owner_lost', runId, observedStatus: lostIn, lost };
   };
 
   /** The first attach is trusted only after a re-read still asks for that owner. */
@@ -468,7 +483,13 @@ export function runOwnerLossWatch(store: RunAttentionWaitStore): RunOwnerLossWat
       const current = await ownerStore.getWorkflowRun(runId);
       if (current === null || !(await needsOwnProcess(ownerStore, current))) return null;
       const observed = await observeRunOwner(ownerStore, current);
-      if (observed === 'unreachable') return { observedStatus: result.observedStatus };
+      if (observed === 'unreachable') {
+        const stopRequested = runStopRequest(current);
+        return {
+          observedStatus: result.observedStatus,
+          ...(stopRequested === undefined ? {} : { stopRequested }),
+        };
+      }
       if (observed === null || signal.aborted) return null;
     }
   };
@@ -557,6 +578,14 @@ function provesAbsence(record: StartExecutorRecord | undefined): boolean {
   if (record === undefined) return false;
   if (record.kind === 'hand_off_failed') return true;
   return isOwnerEndpointLocal(record) && isPidProvablyGone(record.pid);
+}
+
+/**
+ * The run to move on when `run`'s owner is gone: `run` itself, or the sub-run it waits on whose
+ * process was lost.
+ */
+export function lostRunOf(store: RunExecutorReadStore, run: WorkflowRun): Promise<WorkflowRun> {
+  return runNeedingProcess(ownerReads(store), run);
 }
 
 /**

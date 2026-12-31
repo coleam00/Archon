@@ -129,7 +129,7 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
     },
     {
       node: 'by-file',
-      target: { kind: 'file', file: 'rules/by-hand.json' },
+      target: { kind: 'file', file: join(project, 'rules', 'by-hand.json') },
       inputs: { change: '43' },
       item: { kind: 'none' },
       deliveryId: null,
@@ -147,7 +147,7 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
     'Fire (not sent) from decide: rule "kit/sweep", inputs {"change":42,"key":"[REDACTED]"}, item "issue-42", delivery id "sweep-42"\n  not checked: '
   );
   expect(printed).toContain(
-    'Fire (not sent) from by-file: file "rules/by-hand.json", inputs {"change":"43"}, no item, no delivery id\n  not checked: '
+    `Fire (not sent) from by-file: file ${JSON.stringify(join(project, 'rules', 'by-hand.json'))}, inputs {"change":"43"}, no item, no delivery id\n  not checked: `
   );
 
   const fixtures = await cli('workflow', 'test', 'start', '--json');

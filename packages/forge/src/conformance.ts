@@ -51,8 +51,10 @@ export {
   runForgeMutationConformance,
   runForgeOverviewConformance,
   runForgePrHeadConformance,
+  runForgePrOfCommitConformance,
   type ForgeReadConformanceCase,
   type ForgeMutationConformanceCase,
   type ForgeOverviewConformanceCase,
   type ForgePrHeadConformanceCase,
+  type ForgePrOfCommitConformanceCase,
 } from './outbound-conformance';

@@ -108,6 +108,7 @@ type StreamStep = 'next' | 'stop';
 interface StreamState extends ResultSpendState {
   readonly toolResultQueue: ToolResultEntry[];
   readonly closeInput: () => void;
+  readonly onSessionState: ((state: string | undefined) => void) | undefined;
   // Synthetic error message recorded while waiting for the terminal result to
   // confirm it (#1797). Detection is two-signal: the typed wrapper `error`
   // field on a '<synthetic>' assistant message, then `is_error: true` on the
@@ -148,11 +149,13 @@ export async function* streamClaudeMessages(
   events: AsyncGenerator,
   toolResultQueue: ToolResultEntry[],
   spendBaseline: SpendBaseline,
-  closeInput: () => void
+  closeInput: () => void,
+  onSessionState?: (state: string | undefined) => void
 ): AsyncGenerator<MessageChunk> {
   const state: StreamState = {
     toolResultQueue,
     closeInput,
+    onSessionState,
     spendBaseline,
     pendingSdkError: undefined,
     answeringModel: undefined,
@@ -370,6 +373,7 @@ function* streamSessionState(
   state: StreamState,
   msg: SystemMessage
 ): Generator<MessageChunk, StreamStep> {
+  state.onSessionState?.(msg.state);
   // Idle can precede background completion. Only a subsequent idle with no
   // observed work can close streaming input without killing those tasks.
   if (

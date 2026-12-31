@@ -58,7 +58,7 @@ if (command === 'metadata') {
       capabilities:
         mode === 'no-field-capabilities'
           ? OPS
-          : [...OPS, 'pr.view:any-state', 'checks.commit:since'],
+          : [...OPS, 'pr.view:any-state', 'pr.view:any-head-repo', 'checks.commit:since'],
       mutationConditions: mode === 'no-conditions' ? undefined : { 'pr.merge': ['head'] },
       token_env: [],
     })

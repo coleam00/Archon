@@ -14,12 +14,12 @@ let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
-  invalidate('runs');
+  for (const prefix of ['runs', 'attention']) invalidate(prefix);
 });
 
 async function trayOver(rows: readonly ListedRun[]): Promise<HTMLElement> {
   const served = serveRuns(() => rows);
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mount(
     <MemoryRouter>
       <WorkflowDock projectId="p1" />

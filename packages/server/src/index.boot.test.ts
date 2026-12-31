@@ -23,8 +23,8 @@ import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/g
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
-import { openPullRequestLookups } from '@archon/core/services/open-pull-requests';
-import type { ReadOpenPullRequest } from '@archon/workflows/pull-request-read';
+import { branchPullRequestReads } from '@archon/core/services/branch-pull-requests';
+import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
@@ -186,7 +186,7 @@ mock.module('@archon/paths', () => ({
 // Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
 let cleanupSchedulerStarts = 0;
 /** What the schedule's first forge read answers for a remote that no plugin can serve. */
-let scheduledForgeRead: ReturnType<ReadOpenPullRequest> | undefined;
+let scheduledForgeRead: ReturnType<ReadBranchPullRequests> | undefined;
 /** The agent credential matrix boot reads; empty unless a test sets agents. */
 let bootMatrix: unknown[] = [];
 mock.module('@archon/core', () => ({
@@ -200,7 +200,12 @@ mock.module('@archon/core', () => ({
   classifyAndFormatError: (error: unknown): string => String(error),
   startCleanupScheduler: (): void => {
     cleanupSchedulerStarts++;
-    scheduledForgeRead = openPullRequestLookups()('/srv/app.git', 'topic', 'codebase');
+    scheduledForgeRead = branchPullRequestReads()({
+      remote: '/srv/app.git',
+      branch: 'topic',
+      commits: [],
+      codebaseId: 'codebase',
+    });
     expect(retainsWorkspace('github')).toBe(false);
   },
   stopCleanupScheduler: (): void => undefined,

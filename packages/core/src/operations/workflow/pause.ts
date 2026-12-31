@@ -1,4 +1,5 @@
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { ownerLostMoves, ownerLostRun } from '@archon/workflows/owner-lost-text';
 import type { OperatorPauseRequest } from '@archon/workflows/store';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
@@ -110,11 +111,14 @@ async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Prom
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'none recorded';
+  // A model reads this too, so it names operations; which ones is the shared rule's to say.
+  const resume = ownerLostMoves(ownerLostRun(run)).some(({ move }) => move === 'resume')
+    ? `resume it with runResume (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`) or `
+    : '';
   throw new PauseRefusedError(
     'no_owner_answered',
     `No live owner answered for run ${run.id} on this host (recorded owner: ${ownerName}). ` +
       `No executor would honour the pause, so run ${run.id} was not changed. ` +
-      'If its process is gone, resume it with runResume or abandon it with runAbandon ' +
-      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\` or \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`).`
+      `If its process is gone, ${resume}abandon it with runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`).`
   );
 }

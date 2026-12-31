@@ -47,7 +47,7 @@ import { parseLabellers } from './pack-target';
 import type { PlainExit, RefusingPath } from '../utils/exit-codes';
 import { type CommandRefused, refused } from '../utils/print-refusal';
 
-/** The flags of the event commands, as the parser gives them. */
+/** The flags of the event commands. `config` and `from` are absolute. */
 export interface EventOptions {
   json?: boolean;
   source?: string;

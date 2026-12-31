@@ -131,6 +131,8 @@ const children = (nodeId: string, ...childRunIds: string[]) => ({
   },
 });
 
+const stopRequest = { at: '2026-12-01T10:00:00.000Z', by: 'ana' };
+
 const stalledCall = {
   streamId: 'stream',
   nodeId: 'implement',
@@ -250,9 +252,40 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
     expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(rows.get('r1')).toEqual(before);
+  });
+
+  test('owner_lost carries the stop request of the watched run', async () => {
+    putRun('r1', { metadata: { ...localOwner, stop_requested: stopRequest } });
+    reachableOwners = new Set();
+
+    expect(await wait('r1')).toMatchObject({
+      kind: 'owner_lost',
+      lost: { id: 'r1', status: 'running', stopRequested: stopRequest },
+    });
+  });
+
+  test.each([
+    ['never began', { status: 'pending' }, {}],
+    [
+      'was asked to stop',
+      { status: 'running', metadata: { ...localOwner, stop_requested: stopRequest } },
+      { stopRequested: stopRequest },
+    ],
+  ] as const)('owner_lost of a paused parent names its sub-run that %s', async (_, sub, stop) => {
+    putRun('P', { status: 'paused', metadata: { ...localOwner, ...children('work', 'C') } });
+    putRun('C', { ...sub, parent_run_id: 'P' });
+    reachableOwners = new Set();
+
+    expect(await wait('P')).toEqual({
+      kind: 'owner_lost',
+      runId: 'P',
+      observedStatus: 'paused',
+      lost: { id: 'C', status: sub.status, ...stop },
+    });
   });
 
   test('an owner on another host is unknown, not lost, and the wait keeps watching', async () => {
@@ -381,6 +414,7 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
   });
 
@@ -400,6 +434,7 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
     expect(ownerUnsubscribes[0]).toHaveBeenCalledTimes(1);
   });
@@ -475,6 +510,7 @@ describe('waitForRunAttention', () => {
         kind: 'owner_lost',
         runId: 'r1',
         observedStatus: 'running',
+        lost: { id: 'r1', status: 'running' },
       });
     } finally {
       Date.now = realNow;
@@ -696,6 +732,7 @@ describe('waitForRunAttention', () => {
         kind: 'owner_lost',
         runId: 'parent',
         observedStatus: 'paused',
+        lost: { id: 'child', status: 'running' },
       });
     });
 
@@ -982,7 +1019,12 @@ describe('waitForRunAttention', () => {
       for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
       jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
       // The woken wait reads the clock again, so it has to end before the real one is back.
-      expect(await pending).toEqual({ kind: 'owner_lost', runId: 'r1', observedStatus: 'running' });
+      expect(await pending).toEqual({
+        kind: 'owner_lost',
+        runId: 'r1',
+        observedStatus: 'running',
+        lost: { id: 'r1', status: 'running' },
+      });
     });
 
     test('unsubscribes on abort', async () => {
@@ -1043,6 +1085,18 @@ describe('runOwnerLossWatch', () => {
     expect(await watchOwner('orphan', signal, null)).toEqual({ observedStatus: 'running' });
     expect(await watchOwner('asking', signal, null)).toBeNull();
     expect(rows.get('orphan')?.status).toBe('running');
+  });
+
+  test('a loss carries a stop that was requested after the watch began', async () => {
+    putRun('r1', { metadata: localOwner });
+    reachableOwners = new Set(['r1']);
+    const loss = runOwnerLossWatch(store)('r1', new AbortController().signal, null);
+    await waitForOwner('r1');
+    putRun('r1', { metadata: { ...localOwner, stop_requested: stopRequest } });
+    reachableOwners = new Set();
+    ownerEvents.get('r1')?.('disconnected');
+
+    expect(await loss).toEqual({ observedStatus: 'running', stopRequested: stopRequest });
   });
 
   test('keeps watching a running run through its tool-call attention, and reports its lost owner', async () => {

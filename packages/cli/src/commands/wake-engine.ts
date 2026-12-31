@@ -5,10 +5,8 @@ import {
   WAKE_WATCH_ARGS,
 } from '@archon/workflows/wake-schedule-commands';
 import { engineFingerprint } from '@archon/paths/engine-fingerprint';
-import { writeStdout } from '../utils/stdout';
+import { writeNdjsonLine } from '../utils/stdout';
 import type { FollowedWakeJob, WakeWatchStop } from './wake-job';
-
-const writeJsonLine = (value: object): Promise<void> => writeStdout(`${JSON.stringify(value)}\n`);
 
 /**
  * A resident watcher runs every resume, and each run's terminal trigger read,
@@ -19,7 +17,7 @@ export async function loadedEngine(watch: boolean, json: boolean): Promise<strin
   if (!watch) return undefined;
   const loaded = engineFingerprint();
   if (loaded !== undefined) return loaded;
-  if (json) await writeJsonLine({ ok: true, action: 'wake', engine: 'unknown' });
+  if (json) await writeNdjsonLine({ ok: true, action: 'wake', engine: 'unknown' });
   else console.error('wake: engine unknown; restart the watcher after updating Archon');
   return undefined;
 }
@@ -47,7 +45,7 @@ export async function reportEngineChanged(
   const change = current === undefined ? `${loaded} is gone` : `${loaded} -> ${current}`;
   const message = `this watch starts no more work because Archon changed (${change}), and exits once the runs it resumed have ended; unless a supervisor of yours restarts it, run ${archonCommand(WAKE_WATCH_ARGS)} again, or ${WAKE_SCHEDULE_INSTALL_COMMAND} for a watch that restarts by itself`;
   if (json) {
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok: true,
       action: 'wake',
       restart: 'engine_changed' satisfies WakeWatchStop,

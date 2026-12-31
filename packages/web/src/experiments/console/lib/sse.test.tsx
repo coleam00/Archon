@@ -4,6 +4,7 @@ import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { NeedsYouLink } from '../components/ProjectRail';
 import { attentionRun } from '../primitives/run.test-fixtures';
+import { NeedsYouPage } from '../routes/NeedsYouPage';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE, useRunStreamSSE } from './sse';
@@ -196,7 +197,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
   const loadAttention = mock(async () => 'list');
   function Banner(): ReactElement {
     useAttentionStreamSSE();
-    const { data } = useEntity(K.runsAttention, loadAttention);
+    const { data } = useEntity(K.attention, loadAttention);
     return <div>{data}</div>;
   }
   // The stream coalesces refetches on a 100 ms timer; fake timers fire it at once.
@@ -285,7 +286,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
     jest.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
   }
 });
 
@@ -293,7 +294,7 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
   const loadAttention = mock(async () => ({ refs: new Set(['ask:a']) }));
   function Banner(): ReactElement {
     useAttentionStreamSSE();
-    const { data } = useEntity(K.runsAttention, loadAttention);
+    const { data } = useEntity(K.attention, loadAttention);
     return <div>{data === undefined ? '' : 'list'}</div>;
   }
   // The stream coalesces refetches on a 100 ms timer; fake timers fire it at once.
@@ -342,7 +343,7 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
     jest.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
   }
 });
 
@@ -452,6 +453,60 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     globalThis.fetch = originalFetch;
     await act(async () => root.unmount());
     container.remove();
-    invalidate(K.railAttention);
+    invalidate(K.attention);
+  }
+});
+
+test('the rail and the Needs you page share one attention request, for each cue that needs one', async () => {
+  const requests: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  const onRunChanged = (): void => undefined;
+  function Console(): ReactElement {
+    useDashboardSSE(onRunChanged);
+    useAttentionStreamSSE();
+    return (
+      <MemoryRouter>
+        <NeedsYouLink />
+        <NeedsYouPage />
+      </MemoryRouter>
+    );
+  }
+  const root = createRoot(document.createElement('div'));
+  /** The requests `cue` causes, once the attention stream's 100 ms timer has fired. */
+  const requestsAfter = async (cue: () => void | Promise<void>): Promise<string[]> => {
+    requests.length = 0;
+    await act(async () => {
+      await cue();
+      await new Promise(resolve => setTimeout(resolve, 120));
+    });
+    return [...requests];
+  };
+  const once = ['/api/runs/attention'];
+  try {
+    expect(await requestsAfter(() => root.render(<Console />))).toEqual(once);
+    const [dashboard, attention] = TestEventSource.instances.slice(-2);
+    expect(
+      await requestsAfter(() => {
+        attention?.send({ type: 'ready', cursor: 'c1' });
+        attention?.send({ type: 'resolved', ref: 'ask:a' });
+      })
+    ).toEqual(once);
+    expect(
+      await requestsAfter(() => dashboard?.send({ type: 'dag_node', runId: 'run-1' }))
+    ).toEqual([]);
+    expect(
+      await requestsAfter(() => dashboard?.send({ type: 'workflow_status', runId: 'run-1' }))
+    ).toEqual(once);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await act(async () => root.unmount());
+    invalidate(K.attention);
   }
 });
