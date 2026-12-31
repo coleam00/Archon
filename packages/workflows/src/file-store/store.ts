@@ -99,7 +99,7 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      ? new ResumeCheckoutReleasedError(run, true)
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
