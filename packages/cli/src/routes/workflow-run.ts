@@ -4,7 +4,7 @@
  * `workflow dry-run` (a trace that starts nothing).
  */
 import { resolve } from 'path';
-import { fail } from './context';
+import { fail, pathFrom } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
 
@@ -71,7 +71,7 @@ export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<Pl
       inputs: values.input as string[] | undefined,
       inputFiles: await resolveInputFilePaths(cwd, values['input-file'] as string[] | undefined),
       modelAssignments: values.model as string[] | undefined,
-      configPath: typeof values.config === 'string' ? resolve(cwd, values.config) : undefined,
+      configPath: pathFrom(cwd, values.config),
     }
   );
 }

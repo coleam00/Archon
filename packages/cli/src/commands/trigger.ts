@@ -1,5 +1,4 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { resolve } from 'node:path';
 import {
   assertKnownRunAsUser,
   fireBinding,
@@ -322,7 +321,7 @@ async function scheduleTrigger(
   await scheduleTimer({
     operation,
     config,
-    configPath: resolve(bindingFile),
+    configPath: bindingFile,
     schedules,
     assertKnownRunAsUser: () => assertKnownRunAsUser(host, config),
   });
@@ -331,8 +330,8 @@ async function scheduleTrigger(
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  const added = await addTriggerFile(host.deps.store, resolve(file));
-  await recordByHand(resolve(file));
+  const added = await addTriggerFile(host.deps.store, file);
+  await recordByHand(file);
   await writeJsonLine({ added, ...(await addedClock(added)) });
 }
 

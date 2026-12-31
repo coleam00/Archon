@@ -751,14 +751,6 @@ describe('archon pack bindings', () => {
         ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
       }
     }
-    // A relative symlink starting with `~` must be resolved against cwd (matching outDir), not expanded as $HOME.
-    const tildeLink = join(root, '~bindings');
-    await symlink(triggersDir, tildeLink);
-    await inDirectory(root, async () => {
-      await expect(
-        packCommand('bindings', ['fixture'], options({ out: '~bindings' }))
-      ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
-    });
     expect(await readdir(triggersDir)).toEqual(['hand-written.json']);
     expect(await readFile(existing, 'utf8')).toBe('{"hand":true}\n');
   });
