@@ -42,4 +42,31 @@ export function describeItemChangeConformance(
       await harness.close();
     }
   });
+
+  test('the items of a recorded change carry their title, null until one is set', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+        ''
+      );
+      const change = 'https://forge.test/o/r/pull/3';
+      for (const key of ['titled', 'untitled'])
+        await store.recordItemChange({ projectKey, key, change, fromRun: null });
+      await store.recordItemTitle({ projectKey, key: 'titled', title: 'A title' });
+      const idOf = async (key: string) => (await store.getItemRuns(projectKey, key))?.item.id;
+      const { items } = await store.recordPullRequestRead(
+        change,
+        { state: 'open', url: change },
+        new Date()
+      );
+      expect(items).toEqual([
+        { id: await idOf('titled'), projectKey, key: 'titled', title: 'A title' },
+        { id: await idOf('untitled'), projectKey, key: 'untitled', title: null },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
 }
