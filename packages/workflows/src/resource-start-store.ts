@@ -219,10 +219,9 @@ export interface SkippedItemStart {
 export type { HeldStart } from './schemas/hold';
 
 /**
- * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
- * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it. `codebase` is the project recorded
- * with it or its checkout's or, failing both, its causing run's; `item` is its key's there.
+ * A binding start refused for a stored reason (`refusal`) that no stop shows. `codebase` is the project
+ * recorded with it or its checkout's or, failing both, its causing run's; `item` is its key's
+ * there. `laterRun`: a run on the item since, which did not answer a `standsAlone` one.
  */
 export interface RefusedStart {
   startId: string | null;
@@ -241,6 +240,7 @@ export interface RefusedStart {
   /** A timer made it, so its rule's next start replaces it; an event did, so only its retry answers it. */
   timer: boolean;
   standsAlone: boolean;
+  laterRun: string | null;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;

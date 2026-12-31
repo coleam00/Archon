@@ -210,9 +210,10 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       const itemId = await itemOf(harness, await failOnItem(harness, 'plan', 'pr-1'));
       const start = await refused(harness, { item: 'pr-1', actor: EVENT });
       const step = await failOnItem(harness, 'unrelated-lint', 'pr-1');
-      expect(await standing(harness, start, itemId)).toEqual({ state: 'outstanding' });
+      const laterRun = step;
+      expect(await standing(harness, start, itemId)).toEqual({ state: 'outstanding', laterRun });
       expect(await store.listRefusedStarts()).toMatchObject([
-        { receiptId: start, standsAlone: true },
+        { receiptId: start, standsAlone: true, laterRun },
       ]);
 
       // One an older binary refused still leaves the list by that binary's rule, with no end stored.
@@ -228,6 +229,21 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
 
       const retry = await received(store, { item: 'pr-1', actor: EVENT, retries: start });
       expect((await store.getStartReceipt(start))?.bindings[0]?.retriedBy).toBe(retry);
+    }));
+
+  test('a refused start an event made is withdrawn only once a later run is on its item, and stays gone', () =>
+    withHarness(async harness => {
+      const { store } = harness;
+      await failOnItem(harness, 'plan', 'pr-1');
+      const start = await refused(harness, { item: 'pr-1', actor: EVENT });
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+      expect(await withdrawStart(store, act, start)).toMatchObject({ code: 'stops_item' });
+      await failOnItem(harness, 'by-hand', 'pr-1');
+      expect(await withdrawStart(store, act, start)).toMatchObject({ from: 'refused' });
+      expect(await listed(harness)).toEqual([]);
+      await failOnItem(harness, 'by-hand', 'pr-1');
+      expect(await listed(harness)).toEqual([]);
+      expect(await stateOf(harness, start)).toMatchObject({ status: 'withdrawn' });
     }));
 
   test('deleting the run that replaced a refused start does not open it again', () =>

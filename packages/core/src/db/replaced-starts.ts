@@ -86,8 +86,9 @@ const REFUSAL_SAW = {
 } as const;
 
 /**
- * The run that moved item `itemId` on from a refused start, or null: a step the refusal did not
- * see, or a run it saw resumed since (`item-runs-seen.ts`). A step started by the same cause is no
+ * The later work on item `itemId` since a refused start, or null: a step the refusal did not
+ * see, or a run it saw resumed since (`item-runs-seen.ts`), and whether it `answers` the start. It
+ * does not when the start stands alone (`standsAlone`): the item moved on and the start stays. A step started by the same cause is no
  * answer to this refusal and does not count, nor does anything below it: the same receipt (another
  * binding of one event), or, for a start an engine event caused, a receipt of that event
  * (`causingRun`: a sibling binding of the run end, run failure or settled asks that caused it,
@@ -103,13 +104,12 @@ export async function laterWorkOn(
   query: TransactionQuery,
   { receiptId, bindingId }: Refusal,
   itemId: string
-): Promise<string | null> {
+): Promise<{ runId: string; answers: boolean } | null> {
   const refused = await query<RefusedStartRow>(
     `${REFUSAL_SELECT} WHERE b.receipt_id = $1 AND b.binding_id = $2`,
     [receiptId, bindingId]
   );
   const row = refused.rows[0];
-  if (row !== undefined && standsAlone(row)) return null;
   const engineEvent = causingRun(row?.source_actor) === undefined ? null : row?.source_actor;
   const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
   const sameCause = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
@@ -128,7 +128,8 @@ export async function laterWorkOn(
         })} SELECT CAST(t.id AS TEXT) AS id FROM tree t LIMIT 1`,
     [itemId, receiptId, bindingId, engineEvent ?? null, row?.delivery_id ?? null]
   );
-  return unseen.rows[0]?.id ?? null;
+  const runId = unseen.rows[0]?.id;
+  return runId === undefined ? null : { runId, answers: row === undefined || !standsAlone(row) };
 }
 
 /**
@@ -267,8 +268,8 @@ export async function closeRefusalsMovedOnBy(
     if ((await codebaseProjectKey(query, row.codebase_id ?? undefined)) !== item.project_key)
       continue;
     const refusal = { receiptId: String(row.receipt_id), bindingId: row.binding_id };
-    const by = await laterWorkOn(query, refusal, String(item.id));
-    if (by !== null) await closeReplaced(query, refusal, by);
+    const later = await laterWorkOn(query, refusal, String(item.id));
+    if (later?.answers) await closeReplaced(query, refusal, later.runId);
   }
 }
 

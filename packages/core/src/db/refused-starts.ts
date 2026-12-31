@@ -27,7 +27,7 @@ import {
   withoutSourceText,
 } from '@archon/workflows/schemas/binding-refusal';
 import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
-import type { RefusalStanding } from '@archon/workflows/schemas/start-grant';
+import type { OpenRefusalStanding, RefusalStanding } from '@archon/workflows/schemas/start-grant';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import {
   OPERATOR_START_SOURCE_ACTOR,
@@ -400,6 +400,9 @@ export async function refusedOnItem(
  *   depends on that is open or has a live step (`dependencyHold`): `held`;
  * - an end that holds on the item and reads: `ended`. An unreadable end closes nothing;
  * - otherwise `outstanding`.
+ *
+ * Work on the item that does not answer the start (`laterWorkOn`) leaves it standing as it was, and
+ * the last three name it (`laterRun`).
  */
 export async function refusalStanding(
   query: TransactionQuery,
@@ -413,8 +416,18 @@ export async function refusalStanding(
   );
   const [end] = closed.rows;
   if (end !== undefined) return { state: 'replaced', by: end.replaced_by };
-  const opened = await laterWorkOn(query, start, itemId);
-  if (opened !== null) return { state: 'moved_on', runId: opened };
+  const later = await laterWorkOn(query, start, itemId);
+  if (later?.answers) return { state: 'moved_on', runId: later.runId };
+  const open = await openStanding(query, itemId, workflow);
+  return later === null ? open : { ...open, laterRun: later.runId };
+}
+
+/** The standing on item `itemId` of a refused start of `workflow` that no later work answered. */
+async function openStanding(
+  query: TransactionQuery,
+  itemId: string,
+  workflow: string | null
+): Promise<OpenRefusalStanding> {
   if (workflow !== null) {
     const run = await query<{ id: string; status: string }>(
       `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r

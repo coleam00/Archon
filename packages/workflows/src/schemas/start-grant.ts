@@ -37,9 +37,14 @@ export class StartGrantRefusedError extends Error {
  * start is queued or runs.
  */
 export type RefusalStanding =
-  | { state: 'outstanding' }
   | { state: 'replaced'; by: string }
   | { state: 'moved_on'; runId: string }
+  /** `laterRun`: a later run on the item that did not answer the start, as an event made it. */
+  | (OpenRefusalStanding & { laterRun?: string });
+
+/** Where a refused start stands that no later work answered. */
+export type OpenRefusalStanding =
+  | { state: 'outstanding' }
   | {
       state: 'held';
       blocker:

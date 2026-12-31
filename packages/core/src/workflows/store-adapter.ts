@@ -276,7 +276,8 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
             itemId: item.id,
           });
     if (standing !== null && standing.state !== 'outstanding') continue;
-    starts.push({ ...start, codebase, item });
+    const laterRun = standing?.laterRun ?? null;
+    starts.push({ ...start, laterRun, codebase, item });
   }
   return starts;
 }

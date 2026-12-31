@@ -1,7 +1,7 @@
 /**
  * `archon start withdraw`: whether the start an id names (`startTarget`) can still be withdrawn. A
  * start is withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
- * once it was refused and stops no item; each is one compare-and-set, so a start another process
+ * once it was refused and stops no item, or a later run on its item did not answer it; each is one compare-and-set, so a start another process
  * took is left to it. With `sameFault` the id names one message its rule refused, and every
  * message attention lists with it is withdrawn, up to that one. Everything else is refused with
  * what the id names and where that stands, and no more.
@@ -197,8 +197,9 @@ async function withdrawBinding(
 
 /**
  * Why the refused start `binding` is not withdrawn, or null when it is on no item this install
- * can place, which is when attention offers the withdrawal (`leavesAttentionLine`). One that
- * stops its item is never dropped: the item would sit still with nothing showing it.
+ * can place, or a later run on its item did not answer it (`laterRun`), which is when attention
+ * offers the withdrawal (`leavesAttentionLine`). One that is the newest thing on its item is never
+ * dropped: the item would sit still with nothing showing it.
  */
 async function onItsItem(
   store: Pick<WithdrawStartStore, 'refusedStartStanding'>,
@@ -209,6 +210,7 @@ async function onItsItem(
   const found = await store.refusedStartStanding(receiptId, bindingId);
   if (found === null) return null;
   const { item, standing } = found;
+  if ('laterRun' in standing) return null;
   const refused = `Refused ${startText(start)}`;
   if (standing.state !== 'outstanding' && standing.state !== 'held')
     return {

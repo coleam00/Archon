@@ -211,8 +211,8 @@ export function attentionQueueSource<Store extends QueueStore>(
 
 /**
  * The listed stops and refused starts with each refused start moved onto its item's listed
- * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
- * already offers the step and the end that close it. Both lists are final, every hold applied,
+ * stop (`refusedStarts`), whatever its reason or cause: the item is one decision. A
+ * step or the item's end closes the stop; what clears the start is said on it (`refusalClearsText`). Both lists are final, every hold applied,
  * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
  * A refusal its causing run's stop records is not listed (`stopShowsRefusal`), so none is repeated. When an item lists several stops (a failure stays listed until a
  * later step completes), a refusal none of them records goes on the newest. Joins on ids.

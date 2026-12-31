@@ -351,11 +351,39 @@ export function refusalStartsAgainText(
 }
 
 /**
+ * What clears a refused start from attention, on its own entry and on its item's stop: the one
+ * wording of the rule in core's `replaced-starts.ts`.
+ */
+export function refusalClearsText(
+  start: Parameters<typeof itemlessRefusalClearsText>[0] &
+    Parameters<typeof refusalStartsAgainText>[0] & {
+      itemKey: string | null;
+      restartOf?: string;
+      limit?: unknown;
+      standsAlone?: boolean;
+      laterRun?: string;
+    }
+): string {
+  const { itemKey, bindingId, laterRun } = start;
+  if (itemKey === null) return itemlessRefusalClearsText(start);
+  if (start.standsAlone)
+    return laterRun === undefined
+      ? `this start stays until it is retried: an event made it, and no step on item ${itemKey} answers it`
+      : `this start stays until it is retried or withdrawn: an event made it, and run ${laterRun} on item ${itemKey} did not answer it`;
+  const clears = `this start clears when a step starts on item ${itemKey}`;
+  if (start.timer)
+    return `${clears}, or when binding ${bindingId} next starts there, from a tick or a fire; a refusal of that start takes its place, so read its id here again before you retry it`;
+  return start.restartOf !== undefined || start.limit !== undefined
+    ? clears
+    : `${clears}, or when ${refusalStartsAgainText(start)}`;
+}
+
+/**
  * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a timer's stands
  * for its rule, which starts again by itself, any other for itself. The withdrawal, which clears
  * either, is offered beside this (`leavesAttentionLine` in the attention text).
  */
-export function itemlessRefusalClearsText({
+function itemlessRefusalClearsText({
   bindingId,
   retryable,
   timer = false,

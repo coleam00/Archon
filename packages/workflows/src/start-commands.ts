@@ -113,7 +113,7 @@ export function retryLine(
 
 /**
  * `archon start withdraw`: a start that has not run is dropped. A refused one is too, unless it
- * stops an item. With `sameFault`, so is every message its rule refused for the same fault that
+ * stops an item that no later run moved on. With `sameFault`, so is every message its rule refused for the same fault that
  * came no later than it.
  */
 export function withdrawCommand(

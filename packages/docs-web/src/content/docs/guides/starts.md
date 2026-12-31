@@ -71,7 +71,7 @@ A [message that did not fit its event binding](/guides/event-sources/#when-a-mes
 
 ### What replaces a refused start
 
-- A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry it. If nobody wants it any more, end its item with `archon item end`, or withdraw it when it is on no item.
+- A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry or [withdraw it](#withdraw-a-start).
 - Any other start on an item: a run that starts or resumes there later. A start with the same cause does not count, and neither does a run of a workflow with `observes: true`.
 - A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
 - Any other start on no item: nothing. Each start stays in attention until you retry or withdraw it.
@@ -86,7 +86,9 @@ archon start withdraw --start <start-id>
 
 This drops a start that has no run yet. `workflow cancel` refuses such a start, because there is no run to cancel.
 
-It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`.
+It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`, which hides the start until work opens the item.
+
+A refused start that an event made stays after later runs on its item, for example when you started the right workflow by hand. Once there is such a run, you can withdraw the start.
 
 With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 
