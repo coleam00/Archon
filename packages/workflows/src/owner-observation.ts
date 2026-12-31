@@ -63,6 +63,13 @@ async function withinDeadline<T>(observation: Promise<T>): Promise<T | typeof EX
   }
 }
 
+function warnObservationFailed(run: WorkflowRun, error: unknown): void {
+  createLogger('workflow.attention_queue').warn(
+    { err: error as Error, runId: run.id },
+    'workflow.owner_observation_failed'
+  );
+}
+
 /**
  * What proves `run`'s owner gone, or null when nothing does: its owner is reachable or
  * unknown, it needs no owner now, or the observation ran past its deadline or failed. One
@@ -79,10 +86,7 @@ async function lostOwner(observer: OwnerObserver, run: WorkflowRun): Promise<Los
   try {
     return (await withinDeadline(observer.observe(run))) === 'unreachable' ? {} : null;
   } catch (error) {
-    createLogger('workflow.attention_queue').warn(
-      { err: error as Error, runId: run.id },
-      'workflow.owner_observation_failed'
-    );
+    warnObservationFailed(run, error);
     return null;
   }
 }
@@ -91,15 +95,21 @@ async function lostOwner(observer: OwnerObserver, run: WorkflowRun): Promise<Los
  * What this process observes about the owner of each of `runs`, in their order, by the one
  * rule attention, `workflow wait` and `workflow resume` share: `reachable`, `unreachable` or
  * `unknown`; null only where the run needs no owner now. An observation that ran past its
- * deadline reads `unknown`, like one that could not be made.
+ * deadline or failed reads `unknown`: a read that cannot be made must never read as gone, and
+ * must not fail the list of the others.
  */
 export function observeRunOwners(
-  observer: OwnerObserver,
+  observer: Pick<OwnerObserver, 'observe'>,
   runs: readonly WorkflowRun[]
 ): Promise<(RunOwnerObservation | null)[]> {
   return observeEach(runs, async run => {
-    const observed = await withinDeadline(observer.observe(run));
-    return observed === EXPIRED ? 'unknown' : observed;
+    try {
+      const observed = await withinDeadline(observer.observe(run));
+      return observed === EXPIRED ? 'unknown' : observed;
+    } catch (error) {
+      warnObservationFailed(run, error);
+      return 'unknown';
+    }
   });
 }
 

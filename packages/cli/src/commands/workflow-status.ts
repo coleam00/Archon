@@ -49,22 +49,16 @@ export async function resolveStatusCodebase(
 /**
  * What this process sees of each run's owner, by the rule `workflow wait` and `workflow resume`
  * use, in `runs`' order. Reading changes nothing: a run whose owner does not answer is listed, never
- * ended. An observation that itself failed reads `unknown`: a read that cannot be made must
- * never read as gone, and must not fail the listing.
+ * ended.
  */
 export async function statusOwners(
   host: CliReaders,
   runs: readonly DashboardWorkflowRun[]
 ): Promise<Map<string, RunOwnerObservation | null>> {
-  const observe = async (run: WorkflowRun): Promise<RunOwnerObservation | null> => {
-    try {
-      return await observeRunOwner(host.deps.store, run);
-    } catch (error) {
-      getLog().warn({ err: error, runId: run.id }, 'cli.workflow_status_owner_unreadable');
-      return 'unknown';
-    }
-  };
-  const observed = await observeRunOwners({ runs: async () => [...runs], observe }, runs);
+  const observed = await observeRunOwners(
+    { observe: run => observeRunOwner(host.deps.store, run) },
+    runs
+  );
   return new Map(runs.map((run, index) => [run.id, observed[index] ?? null]));
 }
 

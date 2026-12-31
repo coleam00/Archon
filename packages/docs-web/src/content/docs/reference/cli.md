@@ -47,7 +47,7 @@ The exit code says what happened:
 - The exit code is the same without `--json`.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
-- Test the exit code, not `ok`: reads such as `workflow get` and `workflow runs` print the data without it.
+- Test the exit code, not `ok`: reads such as `workflow get` and `workflow status` print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
@@ -59,7 +59,7 @@ If a call that starts work was cut off, look before you repeat it: `archon workf
 ## Name a project, run, item or ask
 
 - **Project:** its id, name or key, as `archon project list` prints them. Upper and lower case matter. The id never changes. The key is set when the project is registered and stays the same after a rename. A name or key that matches several projects is refused with their ids.
-- **Run:** its full id. Commands that change a run accept nothing shorter. `workflow get`, `logs`, `artifacts` and `wait` also take the short id that `workflow runs` prints, but only in the run's project. `archon workflow runs --json` has the full ids.
+- **Run:** its full id. Commands that change a run accept nothing shorter. `workflow get`, `logs`, `artifacts` and `wait` also take the short id that `workflow runs` prints, but only in the run's project. `archon workflow runs --json` has the full ids. It prints a page, 20 runs or `--limit` up to 500. While `next` is not null, pass it as `--after` for the following page.
 - **Item:** its key together with its project, such as `--project my-app --item issue-42`. Most commands that act on a run take this in place of `--run`. When several runs match, they refuse and list them.
 - **Ask, or any other entry of attention:** its `ref`, copied whole from `archon workflow attention`. It names one question at one moment, so an answer that comes too late is refused and changes nothing. `archon workflow attention --all --json | jq '.items[] | select(.kind == "ask")'` lists the questions that wait for an answer.
 
@@ -76,9 +76,9 @@ In a script, do not depend on the folder:
 
 - `--cwd <checkout>` works on all of them. A relative path in a flag or an argument is read from `--cwd`, or from your current directory when you leave it out. Only `--stubs` and `--stubs-init` of `workflow dry-run` differ: they are read from the checkout root.
 - `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
-- `--project` works on `workflow attention` and `state`.
+- `--project` works on `workflow runs`, `workflow attention` and `state`.
 
-**In a folder that is not a registered project, `workflow attention` and `state` do not fail. They print an empty list.** `workflow runs` and `status` in such a repository show the whole install and set `scopeFallback: true`.
+**In a folder that is not a registered project, `workflow attention` and `state` do not fail. They print an empty list.** `workflow runs` there lists the whole install, and `--json` says so with `project: null`. `workflow status` does the same in a git repository, with `scopeFallback: true`; in any other folder it fails.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 

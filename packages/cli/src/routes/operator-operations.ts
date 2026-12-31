@@ -57,9 +57,34 @@ export const OPERATION_FLAG_VALUES: Readonly<Record<OperationFlag, string>> = {
   as: '<name>',
 };
 
-/** The operation flags `cli` takes: without `--as` unless it records the declared name (`takesAs`). */
+/** An operation its command runs when no flag selects another: `workflow run` is `runStart`. */
+export function isPathDefault(cli: CliAddress): boolean {
+  return cli.selectedBy === undefined && cli.modeFlag === undefined;
+}
+
+/**
+ * Whether `--data-file` carries `cli`'s input. It is the input of its command's default
+ * operation, so one a flag selects beside such a default (`workflow runs --since`) takes flags only.
+ */
+export function takesDataFile(
+  cli: CliAddress,
+  declarations: Declarations = operatorDeclarations
+): boolean {
+  const command = cli.command.join(' ');
+  return (
+    cli.selectedBy === undefined ||
+    !Object.values(declarations).some(
+      other => isPathDefault(other.cli) && other.cli.command.join(' ') === command
+    )
+  );
+}
+
+/**
+ * The operation flags `cli` takes: `--data-file` where it carries the input (`takesDataFile`),
+ * `--as` where the operation records the declared name (`takesAs`).
+ */
 function takenOperationFlags(cli: CliAddress): readonly OperationFlag[] {
-  return cli.takesAs ? OPERATION_FLAGS : OPERATION_FLAGS.filter(flag => flag !== 'as');
+  return OPERATION_FLAGS.filter(flag => (flag === 'as' ? cli.takesAs : takesDataFile(cli)));
 }
 
 /**
@@ -144,14 +169,15 @@ function onCommand(cli: CliAddress, positionals: readonly string[]): boolean {
 
 /**
  * Whether these flags select `cli`'s operation on its command, by the rule the address
- * states: its mode flag alone; else its `selectedBy` flag or `--data-file`; else always.
+ * states: its mode flag alone; else its `selectedBy` flag, or `--data-file` where that carries
+ * its input; else always.
  */
-function selects(cli: CliAddress, flags: Flags): boolean {
+function selects(cli: CliAddress, flags: Flags, declarations: Declarations): boolean {
   if (cli.modeFlag !== undefined) return flags[cli.modeFlag.flag] === true;
   return (
     cli.selectedBy === undefined ||
     flags[kebab(cli.selectedBy)] !== undefined ||
-    flags['data-file'] !== undefined
+    (flags['data-file'] !== undefined && takesDataFile(cli, declarations))
   );
 }
 
@@ -159,7 +185,8 @@ function selects(cli: CliAddress, flags: Flags): boolean {
  * The declared operation that `archon <positionals>` with these flags runs, if any: one on the
  * longest command the positionals begin with. An operation whose mode flag is given wins over
  * one `--data-file` would select, so `isolation cleanup --merged --data-file <f>` runs the
- * merged cleanup.
+ * merged cleanup; and one its `selectedBy` flag selects over the one its command runs without.
+ * Read by `modeOf` (`../accepted-flags`), which also knows the command modes a flag selects.
  */
 export function operationOf<T extends Declarations>(
   declarations: T,
@@ -171,10 +198,12 @@ export function operationOf<T extends Declarations>(
   );
   const longest = Math.max(0, ...matching.map(name => declarations[name].cli.command.length));
   const names = matching.filter(name => declarations[name].cli.command.length === longest);
-  const byMode = names.find(
-    name => declarations[name].cli.modeFlag !== undefined && selects(declarations[name].cli, flags)
+  const selected = names.filter(name => selects(declarations[name].cli, flags, declarations));
+  return (
+    selected.find(name => declarations[name].cli.modeFlag !== undefined) ??
+    selected.find(name => declarations[name].cli.selectedBy !== undefined) ??
+    selected[0]
   );
-  return byMode ?? names.find(name => selects(declarations[name].cli, flags));
 }
 
 /**

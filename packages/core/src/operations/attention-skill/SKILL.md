@@ -69,6 +69,17 @@ kind nothing stops another agent or a person acting on the same item while you d
 already ended, nothing left to withdraw) as someone else having acted, not as an error to work
 around.
 
+## Finding items and runs
+
+Three reads answer different questions, the first two through `operate_read`:
+
+- `itemList`: the work in flight on items. A run on no item is not in it.
+- `runList`: the runs, whatever their state and on an item or not, newest first, each with its
+  full id. It answers "what is running?": pass as `status` those its reference names for a run
+  that has not ended. An operation on a run, such as `runCancel`, takes the `id` it gives. When `next` is not null,
+  pass it as `after` for the following page.
+- `attentionFeed`, which `attention_list` runs: what needs someone.
+
 ## Naming a project
 
 An operation that names a project takes its id, its name or its project key. `projectList`

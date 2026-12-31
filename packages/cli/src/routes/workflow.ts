@@ -199,26 +199,13 @@ export async function runWorkflowWait(route: WorkflowRoute): Promise<CommandExit
   );
 }
 
+/** `workflow runs --item` and `--item-of`; every other `workflow runs` is an operator operation. */
 export async function runWorkflowRuns(route: WorkflowRoute): Promise<PlainExit> {
   const { values, json, effectiveCwd } = route;
-  const rawLimit = values.limit as string | undefined;
-  let limit: number | undefined;
-  if (rawLimit !== undefined) {
-    limit = Number(rawLimit);
-    if (!Number.isInteger(limit) || limit < 1) {
-      return await fail(json, `Error: --limit must be a positive integer, got '${rawLimit}'.`);
-    }
-  }
+  const itemOf = values['item-of'] as string | undefined;
   return await route.commands.workflowRunsCommand(route.host, effectiveCwd, {
     json,
-    all: values.all as boolean | undefined,
-    status: values.status as string | undefined,
-    limit,
-    open: values.open as boolean | undefined,
-    item: values.item as string | undefined,
-    itemOf: values['item-of'] as string | undefined,
-    verbose: values.verbose as boolean | undefined,
-    throughput: values.throughput as boolean | undefined,
+    ...(itemOf === undefined ? { item: values.item as string } : { itemOf }),
   });
 }
 

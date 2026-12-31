@@ -1813,8 +1813,6 @@ COMMENT ON COLUMN remote_agent_workflow_runs.conversation_id IS
   'Owning conversation. ON DELETE CASCADE erases the run rows on a hard conversation delete, silently dropping the live-run cleanup pin for its isolation environments (#2868); soft delete is the only supported path. A future hard-delete must resolve live runs first.';
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
-  ON remote_agent_workflow_runs(status);
 -- The dashboard lists one codebase's runs newest first, all of them or those in some statuses,
 -- and counts them by status. The second index replaces the one on (codebase_id, status).
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
@@ -1822,6 +1820,13 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status_started
   ON remote_agent_workflow_runs(codebase_id, status, started_at);
 DROP INDEX IF EXISTS idx_workflow_runs_codebase_status;
+-- The run list pages every run, or those in one status, newest start first and then by id,
+-- across the whole install. The second index replaces the one on (status).
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_started
+  ON remote_agent_workflow_runs(started_at, id);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_started
+  ON remote_agent_workflow_runs(status, started_at, id);
+DROP INDEX IF EXISTS idx_workflow_runs_status;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id

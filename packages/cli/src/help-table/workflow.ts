@@ -66,34 +66,40 @@ export const workflowHelp: HelpGroup = {
         'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, { runs, ownerFilter, scopeFallback, holds, heldStarts }',
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
+    operationEntry(
+      'runList',
+      "List this project's runs, newest start first; to ask what failed since a time, use --since"
+    ),
+    operationEntry(
+      'runListEnded',
+      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
     {
       kind: 'command',
       command: 'workflow',
       subcommand: 'runs',
-      spec: 'workflow runs [--json]',
-      description:
-        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
+      spec: 'workflow runs --item <key> [--json]',
+      description: 'Read one item of this project',
       prints:
-        "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
+        "the item's runs, questions, answers and merge; with --json, the item as one JSON document",
       scopedFlags: [
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per run and model across listed runs',
-        },
-        {
-          spec: '--verbose, -v',
-          description: "With --json: add each run's per-node state and attention",
-        },
+        { spec: '--item <key>', description: "Read the item's runs, open questions and answers" },
+      ],
+    },
+    {
+      kind: 'command',
+      command: 'workflow',
+      subcommand: 'runs',
+      spec: 'workflow runs --item-of <run-id> [--json]',
+      description: 'Read the item a run belongs to',
+      prints: 'what --item prints',
+      scopedFlags: [
         {
           spec: '--item-of <run-id>',
           description: "Read the item a run belongs to (its root run's item), as --item reads it",
         },
       ],
     },
-    operationEntry(
-      'runListEnded',
-      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
-    ),
     {
       kind: 'command',
       command: 'workflow',

@@ -43,8 +43,8 @@ test('a workflow that includes or runs another declaring its resource holds one 
   expect(readFileSync(join(f.project, 'inner-ran'), 'utf8')).toBe('inner\n');
   const listed = await workflow(f, ['runs'], { json: true });
   expect(
-    JSON.parse(listed.output).runs.map((r: { workflow_name: string; status: string }) => [
-      r.workflow_name,
+    JSON.parse(listed.output).runs.map((r: { workflow: string; status: string }) => [
+      r.workflow,
       r.status,
     ])
   ).toContainEqual(['outer', 'completed']);
@@ -100,7 +100,7 @@ test('a sub-run whose parent holds no slot on its resource waits for one', async
   const listed = await workflow(f, ['runs'], { json: true });
   expect(
     JSON.parse(listed.output)
-      .runs.map((r: { workflow_name: string; status: string }) => `${r.workflow_name}:${r.status}`)
+      .runs.map((r: { workflow: string; status: string }) => `${r.workflow}:${r.status}`)
       .sort()
   ).toEqual(['block:completed', 'held:completed', 'orchestrate:completed']);
   expect(readFileSync(join(f.project, 'inner-ran'), 'utf8')).toBe('inner\n');

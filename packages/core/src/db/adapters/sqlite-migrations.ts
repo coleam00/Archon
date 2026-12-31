@@ -425,6 +425,15 @@ function addWorkflowRunColumns(db: Database): void {
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status_started ON remote_agent_workflow_runs(codebase_id, status, started_at)'
   );
   db.run('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status');
+  // The run list (`listRunsSql`) pages every run, or those in one status, newest start first and
+  // then by id, across the whole install. The second replaces the index on (status).
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_started ON remote_agent_workflow_runs(started_at, id)'
+  );
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_started ON remote_agent_workflow_runs(status, started_at, id)'
+  );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_status');
   // Live runs only, so admission's reads inside its write transaction and the checkout rule's
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.

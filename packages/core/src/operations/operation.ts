@@ -210,8 +210,8 @@ export interface CliAddress<Input = FlaggedInput> {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
   };
   /**
-   * When the command has another mode, the input flag that selects this operation; it is
-   * selected by that flag or by `--data-file`. Absent: the command always runs it.
+   * When the command has another mode, the input flag that selects this operation. `--data-file`
+   * does too, unless the command has a default operation, one without this field, whose it is.
    */
   selectedBy?: InputKey<Input>;
   /**
