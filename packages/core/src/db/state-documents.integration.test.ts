@@ -98,3 +98,37 @@ test('a pre-writer_via database gains the column and reads CLI-era rows as the C
     await removeTempTree(root);
   }
 });
+
+test('a stored revision that does not fit is refused by its document, without its contents', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'state-unreadable-')));
+  const db = new SqliteAdapter(join(root, 'state.db'));
+  try {
+    const store = createSqlStateDocumentStore(() => db);
+    const scope = { kind: 'install' } as const;
+    const writer = { kind: 'surface', via: 'cli' } as const;
+    await store.putStateDocument({ scope, name: 'ledger', writer, value: 1, ifRevision: 0 });
+    const refused = new Error(
+      "State document 'ledger' cannot be read: its stored revision 1 is not valid"
+    );
+    const setColumn = async (column: string, text: string): Promise<void> => {
+      await db.query(`UPDATE remote_agent_state_revisions SET ${column} = $1`, [text]);
+    };
+    for (const [column, text] of [
+      ['operation', '{"op":"future"}'],
+      ['value', '{"secret":'],
+    ] as const) {
+      await setColumn('operation', '{"op":"put"}');
+      await setColumn(column, text);
+      await expect(store.getStateDocument(scope, 'ledger')).rejects.toThrow(refused);
+      await expect(store.listStateRevisions(scope, 'ledger')).rejects.toThrow(refused);
+      await expect(store.getStateDocuments(scope)).rejects.toThrow(refused);
+      await expect(store.deleteStateDocument({ scope, name: 'ledger', writer })).rejects.toThrow(
+        refused
+      );
+    }
+    await setColumn('created_at', 'yesterday');
+    await expect(store.listStateDocuments(scope)).rejects.toThrow(refused);
+  } finally {
+    await db.close();
+  }
+});

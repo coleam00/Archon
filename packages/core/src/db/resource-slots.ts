@@ -20,7 +20,7 @@ import {
   preparedWorkflowLaunchSchema,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
-import type { RunLimit } from '@archon/workflows/schemas/run-limit';
+import type { CountedRunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
 import type { ReusableCheckout } from '@archon/workflows/checkout-keys';
 import {
@@ -211,18 +211,17 @@ export async function countedTrees(query: TransactionQuery): Promise<string[]> {
 }
 
 /**
- * The run limit (`concurrency.runs`) in `config`, how many run trees count against it
- * (`countedTrees`) and the oldest one's root. Null when no limit is set. The trees are read
- * under `lockAdmission` by every admission point.
+ * The run limit (`concurrency.runs`) in `config` with the run trees that count against it
+ * (`countedTrees`). Null when no limit is set. The trees are read under `lockAdmission` by
+ * every admission point.
  */
 export async function readRunLimit(
   query: TransactionQuery,
   config: AdmissionConfig
-): Promise<(RunLimit & { oldest: string | undefined }) | null> {
+): Promise<CountedRunLimit | null> {
   const limit = config.runLimit();
   if (limit === undefined) return null;
-  const trees = await countedTrees(query);
-  return { limit, live: trees.length, oldest: trees[0] };
+  return { limit, trees: await countedTrees(query) };
 }
 
 /**

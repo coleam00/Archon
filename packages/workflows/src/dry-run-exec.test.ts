@@ -7,6 +7,7 @@ import { buildExecNodeEnvironment } from './exec-environment';
 import { join, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
+import { dryRunResultSchema, formatDryRunTrace } from './dry-run';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
@@ -671,7 +672,7 @@ process.exit(9);`,
               id: 'code',
               runtime: 'bun',
               script:
-                'console.log(`${process.env.POSTHOG_HOST} ${process.env.ARCHON_TELEMETRY_PARENT_OFF}`)',
+                "console.log(process.env.POSTHOG_HOST === 'https://repo.test', process.env.ARCHON_TELEMETRY_PARENT_OFF)",
             },
           ],
         }),
@@ -687,7 +688,7 @@ process.exit(9);`,
         ),
         execCode: true,
       });
-      expect(result).toMatchObject({ outcome: 'completed', summary: 'https://repo.test 1' });
+      expect(result).toMatchObject({ outcome: 'completed', summary: 'true 1' });
     }
   );
 
@@ -717,6 +718,136 @@ process.exit(9);`,
       if (previous === undefined) delete process.env.ARCHON_DRY_RUN_TEST_SECRET;
       else process.env.ARCHON_DRY_RUN_TEST_SECRET = previous;
     }
+  });
+
+  test('shows no secret in what executed code returned, and hands it on as written', async () => {
+    // Shell text splits the `'` of an earlier output, and JSON in it has escaped the `"` first.
+    const secret = `synthetic-it's-"output"-4353`;
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'secret-output',
+        nodes: [
+          { id: 'say', bash: 'printf "got %s" "$PROJECT_VALUE"' },
+          {
+            id: 'compare',
+            bash: '[ $say.output = "got $PROJECT_VALUE" ] && printf same',
+            depends_on: ['say'],
+          },
+          {
+            id: 'ask',
+            depends_on: ['compare'],
+            wait: { attention: 'Use $say.output?', labels: { seen: '$say.output' } },
+          },
+          {
+            id: 'json',
+            script: 'console.log(JSON.stringify({ password: process.env.PROJECT_VALUE }))',
+            runtime: 'bun',
+            depends_on: ['ask'],
+          },
+          { id: 'reads', bash: 'printf "%s" $json.output >/dev/null', depends_on: ['json'] },
+          { id: 'last', bash: 'printf "%s" "$PROJECT_VALUE"', depends_on: ['reads'] },
+        ],
+      }),
+      stubs: { ask: { text: 'yes' } },
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret }
+      ),
+      execCode: true,
+    });
+    const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
+    expect(entry('compare')).toMatchObject({ state: 'completed', output: 'same' });
+    expect(entry('say')?.output).toBe('got [REDACTED]');
+    expect(entry('ask')?.attentionAsk?.labels).toEqual({ seen: 'got [REDACTED]' });
+    expect(entry('reads')?.resolvedText).toContain('{"password":"[REDACTED]"}');
+    expect(result.summary).toBe('[REDACTED]');
+    for (const shown of [JSON.stringify(result), formatDryRunTrace(result)]) {
+      expect(shown).not.toContain('synthetic-it');
+      expect(shown).not.toContain('-4353');
+    }
+  });
+
+  test('shows no secret a failure reason quotes, and keeps the exit code readable', async () => {
+    const secret = 'synthetic-until-4353';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'quoted-secret',
+        nodes: [
+          { id: 'say', bash: 'printf "%s" "$PROJECT_VALUE"' },
+          { id: 'code', bash: 'printf "flag=%s" "$FLAG"; exit 1' },
+          { id: 'pause', depends_on: ['say'], wait: { until: '$say.output' } },
+        ],
+      }),
+      stubs: { pause: { status: 'satisfied', waited_ms: 0 } },
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret, FLAG: '1' }
+      ),
+      execCode: true,
+    });
+    const reason = (id: string) => result.trace.find(({ nodeId }) => nodeId === id)?.reason;
+    expect(reason('pause')).toContain("'[REDACTED]'");
+    expect(reason('code')).toContain('[exit 1]');
+    expect(reason('code')).toContain('flag=[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  test('an option id that is a secret is masked in a result its schema still reads', async () => {
+    const secret = 'synthetic-option-4353';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'secret-option',
+        nodes: [
+          {
+            id: 'decide',
+            bash: `printf '{"options":[{"id":"%s"},{"id":"hold"}],"take":{"option":"%s","why":"w"}}' "$PROJECT_VALUE" "$PROJECT_VALUE"`,
+            output_format: {
+              type: 'object',
+              properties: {
+                options: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { id: { type: 'string' } },
+                    required: ['id'],
+                    additionalProperties: false,
+                  },
+                },
+                take: {
+                  type: 'object',
+                  properties: { option: { type: 'string' }, why: { type: 'string' } },
+                  required: ['option', 'why'],
+                  additionalProperties: false,
+                },
+              },
+              required: ['options', 'take'],
+            },
+          },
+          {
+            id: 'ask',
+            depends_on: ['decide'],
+            wait: {
+              attention: 'Which?',
+              form: 'select',
+              options: '$decide.output.options',
+              recommendation: '$decide.output.take',
+            },
+          },
+        ],
+      }),
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret }
+      ),
+      execCode: true,
+    });
+    expect(result.outcome).toBe('paused');
+    const read = dryRunResultSchema.parse(JSON.parse(JSON.stringify(result)));
+    expect(read.trace.at(-1)?.attentionAsk).toMatchObject({
+      options: [{ id: '[REDACTED]' }, { id: 'hold' }],
+      recommendation: { option: '[REDACTED]' },
+    });
+    expect(JSON.stringify(result)).not.toContain(secret);
   });
 
   test('an executed code node is held to its output_format like a real run', async () => {

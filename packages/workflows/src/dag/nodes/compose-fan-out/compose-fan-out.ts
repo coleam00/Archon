@@ -1,8 +1,9 @@
 import { readUnknownOutcomes, type UnknownOutcome } from '../../../unknown-outcome';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
-import { type NodeExecutionRecord, type NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
+import { withMaskedError } from '../../../failure-text';
 import { discoverWorkflowsWithConfig } from '../../../workflow-discovery';
 import { resolveWorkflowCommandContents } from '../../../workflow-discovery/command-scan';
 import { findWorkflowLoadError, type WorkflowLoadError } from '../../../schemas/workflow';
@@ -153,12 +154,12 @@ async function preflightComposedBody(
     throw error;
   }
   if ('unresolved' in resolved) {
-    return blocked(
-      node,
-      `composed fan-out node '${node.id}': cannot resolve the composed block '${node.include}' — ` +
+    return {
+      error:
+        `composed fan-out node '${node.id}': cannot resolve the composed block '${node.include}' — ` +
         `${resolved.unresolved}. Fix the include target name.`,
-      'config'
-    );
+      failureKind: 'config',
+    };
   }
   const bodySuspensions = collectComposedSuspensionPaths(resolved.definition, resolved.definitions);
   if (bodySuspensions.length > 0) {
@@ -167,28 +168,16 @@ async function preflightComposedBody(
       { parentRunId: ctx.workflowRun.id, nodeId: node.id, include: node.include },
       'workflow.compose_fan_out_suspension_rejected'
     );
-    return blocked(
-      node,
-      `composed fan-out node '${node.id}': the composed block '${node.include}' contains ` +
+    return {
+      error:
+        `composed fan-out node '${node.id}': the composed block '${node.include}' contains ` +
         `suspension-capable path${bodySuspensions.length === 1 ? '' : 's'} ${names}. An in-parent ` +
         'fan-out has no per-instance pause cursor, so it cannot safely resume a partly completed ' +
         "body. Remove the suspension path, or invoke the block once through 'include:' or 'workflow:'.",
-      'config'
-    );
+      failureKind: 'config',
+    };
   }
   return { definition: resolved.definition, commandContents: resolved.commandContents };
-}
-
-function blocked(
-  node: ComposeFanOutNode,
-  error: string,
-  failureKind: NodeFailureKind
-): ComposeFanOutFailure {
-  return {
-    error,
-    failureKind,
-    notice: `❌ **Composed fan-out blocked** (node \`${node.id}\`): ${error}`,
-  };
 }
 
 /**
@@ -238,14 +227,18 @@ export async function executeComposeFanOutNode(
   let costPartial = false;
   await recordNodeState({ store: deps.store, logDir: ctx.logDir }, execution);
 
-  const failResult = async (
-    error: string,
-    failureKind: NodeFailureKind,
+  const notify = async (text: string): Promise<void> => {
+    await safeSendMessage(platform, conversationId, text, msgContext);
+  };
+
+  /** Record the failure, then tell the chat what was recorded. */
+  const fail = async (
+    { error, failureKind }: ComposeFanOutFailure,
     costUsd?: number,
     tokens?: TokenUsage,
     forwarded: ForwardedFailure = {}
   ): Promise<NodeExecutionResult> => {
-    return recordNodeState(
+    const failed = await recordNodeState(
       { store: deps.store, logDir: ctx.logDir },
       finishNodeExecution(
         execution,
@@ -265,6 +258,10 @@ export async function executeComposeFanOutNode(
         }
       )
     );
+    await notify(
+      `❌ **Composed fan-out failed** (node \`${node.id}\`): ${recordedNodeError(failed)}`
+    );
+    return failed;
   };
 
   // Written ONLY when the join is satisfied, mirroring executeFanOutWorkflowNode — so
@@ -292,15 +289,6 @@ export async function executeComposeFanOutNode(
     );
   };
 
-  const notify = async (text: string): Promise<void> => {
-    await safeSendMessage(platform, conversationId, text, msgContext);
-  };
-
-  const failWith = async (failure: ComposeFanOutFailure): Promise<NodeExecutionResult> => {
-    await notify(failure.notice);
-    return failResult(failure.error, failure.failureKind);
-  };
-
   // Load the durable plan before touching the live item producer. Once a plan exists,
   // it owns the instance set; current output is only a best-effort drift diagnostic.
   const fanOutScopeName =
@@ -323,16 +311,15 @@ export async function executeComposeFanOutNode(
       { err: err as Error, parentRunId: parentRun.id, nodeId: node.id },
       'workflow.compose_fan_out_resume_snapshot_failed'
     );
-    return failWith(blocked(node, msg, 'unknown'));
+    return fail({ error: msg, failureKind: 'unknown' });
   }
   const persistedSnapshots = resumeSnapshot.fanOutSnapshots.get(fanOutScopeName);
 
   const currentItems = resolveFanOutItems(node, ctx, fanOut);
   if ('error' in currentItems && persistedSnapshots === undefined) {
-    return failWith({
+    return fail({
       error: currentItems.error,
       failureKind: 'config',
-      notice: `❌ **Composed fan-out failed** (node \`${node.id}\`): ${currentItems.error}`,
     });
   }
   if ('error' in currentItems) {
@@ -343,7 +330,7 @@ export async function executeComposeFanOutNode(
   }
 
   const body = await preflightComposedBody(node, ctx);
-  if ('error' in body) return failWith(body);
+  if ('error' in body) return fail(body);
 
   const plan = await planComposeInstances(
     node,
@@ -353,7 +340,7 @@ export async function executeComposeFanOutNode(
     currentItems,
     persistedSnapshots
   );
-  if ('error' in plan) return failWith(plan);
+  if ('error' in plan) return fail(plan);
   const { snapshots } = plan;
 
   if (snapshots.length === 0) {
@@ -378,7 +365,7 @@ export async function executeComposeFanOutNode(
     { stop: async () => ctx.operatorPause?.stopsHere() }
   );
   const claimed = settled.filter(result => result !== undefined);
-  const outcomes = settledValuesOrThrow(claimed, parentRun.id);
+  const outcomes = settledValuesOrThrow(claimed, parentRun.id).map(withMaskedError);
 
   const totalCostUsd = sumReportedCost(outcomes);
   const totalTokens = sumFanOutTokens(outcomes);
@@ -420,14 +407,7 @@ export async function executeComposeFanOutNode(
     ctx.providerLimitDeadline
   );
   if (joined.status === 'failed') {
-    await notify(joined.notice);
-    return failResult(
-      joined.error,
-      joined.failureKind,
-      totalCostUsd,
-      totalTokens,
-      joined.forwarded
-    );
+    return fail(joined, totalCostUsd, totalTokens, joined.forwarded);
   }
   const completed = await writeCompleted(
     JSON.stringify(joined.elements),

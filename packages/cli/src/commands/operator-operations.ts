@@ -326,8 +326,9 @@ async function readInput(
   const source = await readDataFile(dataFile);
   try {
     return JSON.parse(source) as unknown;
-  } catch (error) {
-    throw new UsageError(`--data-file is not JSON: ${(error as Error).message}`);
+  } catch {
+    // The parser's message quotes a part of the text, and a node can pass its own output here.
+    throw new UsageError(`--data-file is not JSON: ${String(source.length)} characters read`);
   }
 }
 

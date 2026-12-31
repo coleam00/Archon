@@ -24,12 +24,14 @@ export interface UsageLimitedStart {
 
 /**
  * A queued start that waits for runs now, as the next drain of its host decides it
- * (`decideHostStarts`): what they hold, and every run whose end it waits for.
+ * (`decideHostStarts`): what they hold, and every run whose end it waits for. For the run limit
+ * those are the roots of the run trees that count against it, and the starts that drain admits
+ * first.
  */
 export interface RunHeldStart {
   requestId: string;
   resource: string;
-  holds: Exclude<StartBlocker['holds'], 'turn'>;
+  holds: Exclude<StartBlocker['holds'], 'turn'> | 'run-limit';
   runs: readonly string[];
 }
 
@@ -43,7 +45,7 @@ export interface IDrainReportStore {
   /**
    * The queued starts that wait for a run now, in no particular order, as the next drain decides
    * them, each with the runs it waits for. The blocker a request stores is only what it queued
-   * behind. One a hold, a usage limit or the run limit keeps is not listed.
+   * behind. One a hold or a usage limit keeps is not listed.
    */
   listRunHeldStarts(): Promise<RunHeldStart[]>;
   /**

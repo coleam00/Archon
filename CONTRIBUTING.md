@@ -37,7 +37,9 @@ Packages using the shared test runner discover tests under `src` automatically
 A package's legacy `testGroups` pin the files their selectors name into fixed processes;
 discovery groups every other test, so a new test needs no manifest edit. A test that uses `mock.module()`, directly
 or through a helper, must start with the exact line `// @archon-test-isolated`;
-discovery fails on a direct call without it. The line isolates only a discovered test: a file a
+discovery fails without it on a direct call and on a call that a module the test imports makes
+while loading, and names that module. It does not see a call inside a helper's function, so a
+test that runs such a function must add the line itself. The line isolates only a discovered test: a file a
 directory selector such as `src/` covers stays in that selector's group until the selector is
 narrowed to leave it out.
 Use the same directive for any other test requiring a fresh process. Unmarked tests

@@ -15,13 +15,14 @@ import {
 } from './resource-start-store';
 import type { UsageLimit } from './provider-usage-limits';
 import { readAdmissionCheckoutGuard } from './schemas/prepared-launch';
+import type { CountedRunLimit } from './schemas/run-limit';
 import { decideStart, slotOccupants } from './start-admission';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
- * the run limit's room (`run-limit`), a provider's usage limit (`usage-limit`, with the limit
- * that holds it), or for its resource's capacity, a checkout or its item (`resource`, with what
- * is held and the runs that hold it, a start this walk admitted among them).
+ * a provider's usage limit (`usage-limit`, with the limit that holds it), or for runs (`run`,
+ * with what they hold: its resource, a checkout, its item or the run limit's places). A start
+ * this walk admitted is among those runs.
  */
 export type HostStartVerdict = { start: QueuedStart; resource: string } & (
   | { verdict: 'admit' }
@@ -29,8 +30,7 @@ export type HostStartVerdict = { start: QueuedStart; resource: string } & (
 );
 
 type HeldBy =
-  | { by: 'run-limit' }
-  | ({ by: 'resource' } & Pick<RunHeldStart, 'holds' | 'runs'>)
+  | ({ by: 'run' } & Pick<RunHeldStart, 'holds' | 'runs'>)
   | { by: 'usage-limit'; usageLimit: UsageLimit };
 
 /** One host's drain of its queued requests on one resource (`drainResourceStarts`). */
@@ -55,9 +55,9 @@ interface SlotState {
 /**
  * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids by queue
  * position) across every resource it queues on, and decide each as a drain would
- * (`decideStart`). An admitted start takes a unit of its resource's capacity, one of the run
- * limit's `room` (`Infinity` without a limit), its item, and its checkout: on its own resource, and as a
- * foreign holder on every other, as the stores read an admitted run's row afterwards. A start
+ * (`decideStart`). An admitted start takes a unit of its resource's capacity, a place in
+ * `runLimit` (absent without a limit), its item, and its checkout: on its own resource, and as
+ * a foreign holder on every other, as the stores read an admitted run's row afterwards. A start
  * whose checkout or item a live run or an earlier admit holds keeps its place and is passed
  * over. A start that is not a valid queued start of the host on one of `slots` is left out,
  * as a drain leaves it.
@@ -66,7 +66,7 @@ export function decideHostStarts(input: {
   hostId: string;
   slots: ReadonlyMap<string, ResourceSlotOccupancy>;
   order: readonly string[];
-  room: number;
+  runLimit?: CountedRunLimit;
 }): HostStartVerdict[] {
   const states = new Map<string, SlotState>();
   const queued = new Map<
@@ -87,19 +87,19 @@ export function decideHostStarts(input: {
       if (start.hostId === input.hostId)
         queued.set(start.id, { entry: { start, resource }, state });
   }
-  let admitted = 0;
+  // An admitted start is a run tree of its own.
+  let runLimit = input.runLimit;
   const verdicts: HostStartVerdict[] = [];
   for (const id of input.order) {
     const found = queued.get(id);
     if (found === undefined) continue;
     const { entry, state } = found;
-    // The room as a limit of that many more starts, of which the walk took `admitted`.
-    const held = heldBy(state, heldItems, entry.start, { limit: input.room, live: admitted });
+    const held = heldBy(state, heldItems, entry.start, runLimit);
     if (held) {
       verdicts.push({ ...entry, verdict: 'held', ...held });
       continue;
     }
-    admitted += 1;
+    if (runLimit) runLimit = { ...runLimit, trees: [...runLimit.trees, id] };
     admit(states, heldItems, entry);
     verdicts.push({ ...entry, verdict: 'admit' });
   }
@@ -111,7 +111,7 @@ function heldBy(
   state: SlotState,
   heldItems: ReadonlyMap<string, string>,
   start: QueuedStart,
-  runLimit: { limit: number; live: number }
+  runLimit: CountedRunLimit | undefined
 ): HeldBy | null {
   const slot = {
     ...state.slot,
@@ -132,10 +132,10 @@ function heldBy(
   });
   if (!blocker) return null;
   if (blocker.holds === 'usage-limit') return { by: 'usage-limit', usageLimit: blocker.usageLimit };
-  if (blocker.holds === 'run-limit') return { by: 'run-limit' };
+  if (blocker.holds === 'run-limit') return { by: 'run', holds: 'run-limit', runs: blocker.trees };
   const { holds, id } = blocker;
   return {
-    by: 'resource',
+    by: 'run',
     holds,
     runs: holds === 'slot' ? slotOccupants(slot).map(run => run.id) : [id],
   };
@@ -183,7 +183,6 @@ export function drainDecision(
     hostId,
     slots: new Map([[resource, slot]]),
     order: slot.queue.map(start => start.id).filter(id => only?.has(id) ?? true),
-    room: Infinity,
   });
 }
 
@@ -204,7 +203,7 @@ export function admittedStarts(verdicts: readonly HostStartVerdict[]): QueuedSta
 /** The starts `verdicts` hold for runs, each with what those hold and which runs they are. */
 export function runHeldStarts(verdicts: readonly HostStartVerdict[]): RunHeldStart[] {
   return verdicts.flatMap(verdict =>
-    verdict.verdict === 'held' && verdict.by === 'resource'
+    verdict.verdict === 'held' && verdict.by === 'run'
       ? [
           {
             requestId: verdict.start.id,

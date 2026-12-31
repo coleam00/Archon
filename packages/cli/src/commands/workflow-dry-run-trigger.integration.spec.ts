@@ -44,7 +44,7 @@ nodes:
       import { emit, trigger } from 'archon:script';
       const { receiptId, disposition } = trigger.fire(
         { rule: 'sweep' },
-        { change: 42 },
+        { change: 42, key: process.env.SCRATCH_TOKEN },
         { item: 'issue-42', deliveryId: 'sweep-42' }
       );
       emit({ simulated: receiptId.startsWith('dry-run-'), disposition });
@@ -80,7 +80,13 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
   await git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'start');
 
   // The nodes call this checkout's CLI, as they do when its own process entry starts them.
-  const env: NodeJS.ProcessEnv = { ARCHON_HOME: home, WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
+  const secret = 'synthetic-fire-4353';
+  const env: NodeJS.ProcessEnv = {
+    ARCHON_HOME: home,
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    SCRATCH_TOKEN: secret,
+  };
   publishArchonCliCommand(env);
   const cli = (...args: string[]) => captureCli([...args, '--cwd', project], env);
   const installStarts = async (): Promise<unknown[]> => {
@@ -111,7 +117,7 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
     {
       node: 'decide',
       target: { kind: 'rule', pack: 'kit', rule: 'sweep', project: null },
-      inputs: { change: 42 },
+      inputs: { change: 42, key: '[REDACTED]' },
       item: { kind: 'key', key: 'issue-42' },
       deliveryId: 'sweep-42',
       priority: false,
@@ -135,9 +141,10 @@ test('code in a dry run or fixture fires rules that are listed and start nothing
       ]),
     },
   ]);
+  expect(dryRun.output).not.toContain(secret);
   const printed = formatDryRunTrace(result);
   expect(printed).toContain(
-    'Fire (not sent) from decide: rule "kit/sweep", inputs {"change":42}, item "issue-42", delivery id "sweep-42"\n  not checked: '
+    'Fire (not sent) from decide: rule "kit/sweep", inputs {"change":42,"key":"[REDACTED]"}, item "issue-42", delivery id "sweep-42"\n  not checked: '
   );
   expect(printed).toContain(
     'Fire (not sent) from by-file: file "rules/by-hand.json", inputs {"change":"43"}, no item, no delivery id\n  not checked: '
