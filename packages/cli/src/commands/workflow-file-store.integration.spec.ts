@@ -5,7 +5,7 @@ import {
   resourceStartDispositionSchema,
   type ResourceStartDisposition,
 } from '@archon/workflows/schemas/resource-start';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event';
 import { expect, test, setSystemTime } from 'bun:test';

@@ -5,6 +5,7 @@
  * that is already loaded, but a `const` export of one loaded later keeps its real value.
  */
 import { setPlatformPolicies } from '../../platforms/registry';
+import { clearOpenPullRequestSource } from '../open-pull-requests';
 import { mock } from 'bun:test';
 import {
   ISOLATION_PROVIDER_TYPES,
@@ -231,6 +232,8 @@ mock.module('@archon/git', () => ({
 export const mockDestroy = mock<IIsolationProvider['destroy']>();
 export const mockGetPrsForCommit = mock<typeof Isolation.getPrsForCommit>();
 export const mockGetPrState = mock<typeof Isolation.getPrState>();
+/** Which forge the remote is on: GitHub unless a test says otherwise. */
+export const mockGithubRemote = mock<typeof Isolation.githubRemote>();
 export const mockContainerDestroy = mock<ContainerBackend['destroy']>();
 export const mockContainerOptions =
   mock<(options: ConstructorParameters<typeof Isolation.ContainerBackend>[0]) => void>();
@@ -280,6 +283,7 @@ mock.module('@archon/isolation', () => ({
   }),
   getPrState: mockGetPrState,
   getPrsForCommit: mockGetPrsForCommit,
+  githubRemote: mockGithubRemote,
   ContainerBackend: MockContainerBackend,
 }));
 
@@ -453,6 +457,12 @@ export function resetCleanupMocks(): void {
   mockExecFileAsync.mockReset().mockResolvedValue({ stdout: 'a'.repeat(40), stderr: '' });
   mockGetPrsForCommit.mockReset().mockResolvedValue({ state: 'NONE' });
   mockGetPrState.mockReset().mockResolvedValue(NO_PR);
+  mockGithubRemote.mockReset().mockReturnValue({
+    kind: 'repo',
+    hostname: 'github.com',
+    selector: 'github.com/test/repo',
+  });
+  clearOpenPullRequestSource();
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);
   mockContainerOptions.mockReset();
   mockListAllActiveWithCodebase.mockReset().mockResolvedValue([]);

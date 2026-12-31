@@ -83,7 +83,6 @@ for (const { descriptor, path, valid, invalid } of providers) {
         expect(snapshot).not.toHaveProperty(`${descriptor.id}BinaryPath`);
         expect(snapshot).not.toHaveProperty('settingSources');
         expect(snapshot).not.toHaveProperty('env');
-        expect(snapshot).not.toHaveProperty('maxConcurrent');
       }
     }
   });

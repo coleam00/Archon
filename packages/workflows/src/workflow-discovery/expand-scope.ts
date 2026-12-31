@@ -14,7 +14,7 @@ import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
 import { droppedByIncludes } from '../include/workflow-scope';
 import { attachHomeMcpDirectory } from '../compiled-command';
-import { emptyCommandProblems, resolveCatalogCommandContents } from './command-scan';
+import { emptyCommandProblems, resolveWorkflowCommandContents } from './command-scan';
 import type { DiscoveryContext } from './context';
 import type { ScopeFile } from './load-dir';
 import { validateNamedScripts } from './named-scripts';
@@ -50,11 +50,7 @@ export async function expandScope(
   }
   // Pre-resolve every command node's file contents: the expander compiles included
   // blocks from them, and the flattened graph check reads their output references.
-  const commandContents = await resolveCatalogCommandContents(
-    context.roots,
-    rawByName,
-    context.commandScan
-  );
+  const commandContents = await resolveWorkflowCommandContents(context.roots, rawByName.values());
   const { workflows: expandedByName, errors: expansionErrors } = expandWorkflowIncludes(
     rawByName,
     commandContents,

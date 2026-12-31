@@ -36,6 +36,9 @@ export interface AttentionSequenceConnection {
   listener: DbNotificationListener | null;
 }
 
+/** How long after a failed read of the next deadline every subscriber wakes and it is read again. */
+const DEADLINE_RETRY_MS = 5000;
+
 /** The longest delay `setTimeout` keeps; a longer one fires at once. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -123,17 +126,25 @@ export function createAttentionSequenceWatcher(
         do {
           rearmAgain = false;
           let deadline: number | undefined;
+          let failed = false;
           try {
             deadline = await nextDeadline(new Date(now()));
           } catch (err) {
-            // Arms nothing: the next wake reads again, and each waiter's timeout returns the
-            // current list, so a missed deadline delays an item and never loses it.
             getLog().warn({ err }, 'db.attention_deadline_read_failed');
-            continue;
+            failed = true;
           }
           if (stopped) return;
           cancelDeadline?.();
           cancelDeadline = undefined;
+          if (failed) {
+            // An event stream has no timeout of its own, so only this makes up for the read. It
+            // wakes too: a deadline that passes meanwhile is not the next one any more.
+            cancelDeadline = setTimer(() => {
+              cancelDeadline = undefined;
+              moved();
+            }, DEADLINE_RETRY_MS);
+            continue;
+          }
           if (deadline === undefined) continue;
           const at = deadline;
           cancelDeadline = setTimer(
@@ -170,7 +181,7 @@ export function createAttentionSequenceWatcher(
         seen = value;
         if (wake) moved();
       } catch (err) {
-        // A failed read wakes nothing; the next read or each waiter's timeout covers it.
+        // A failed read wakes nothing: the next one still compares with the last value seen.
         getLog().warn({ err }, 'db.attention_sequence_read_failed');
       }
     };

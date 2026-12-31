@@ -1,3 +1,4 @@
+// @archon-test-postgres
 /**
  * OAuth grants end to end on PostgreSQL, the one store that holds them: a hosted client signs a
  * person in through a real Better Auth on a scratch database, an admin lists and revokes the

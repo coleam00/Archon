@@ -31,6 +31,8 @@ const project = (id: string, itemPacks: string[]): Project => ({
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks,
+  duplicateOf: null,
+  problem: null,
 });
 
 /** An item whose one run of `stage` (a workflow of pack `flow`, or of no pack) stands as `state`. */

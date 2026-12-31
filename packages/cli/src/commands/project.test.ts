@@ -65,6 +65,24 @@ describe('archon project list', () => {
     );
   });
 
+  it('names, after the table, the project that stands for the remote of a second checkout', async () => {
+    const row = { kind: 'repo' as const, key: null, baseBranch: null };
+    const web = { id: 'cb-1', name: 'acme/web' };
+    const text = await PROJECT_OPERATION_TEXT.projectList.text(
+      {
+        projects: [
+          { ...row, ...web, path: '/web' },
+          { ...row, id: 'cb-2', name: 'acme/web-2', path: '/web-2', duplicateOf: web },
+        ],
+      },
+      NO_STORE
+    );
+    expect(text.split('\n').slice(3)).toEqual([
+      '',
+      'acme/web-2 is a second checkout of the repository acme/web stands for.',
+    ]);
+  });
+
   it('prints a row it cannot use in the table, and its problem after the table', async () => {
     const row = { id: 'cb-old', name: 'old', kind: 'folder' as const, key: '_folder/old' };
     const message = 'Project "old" has a stored default_cwd that is not absolute: rel.';

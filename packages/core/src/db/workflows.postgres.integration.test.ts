@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { toolCallAttentionContract } from './tool-call-attention.contract';
 /**
  * Integration tests: workflow-run queries that behave differently on a REAL Postgres

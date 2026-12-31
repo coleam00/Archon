@@ -477,18 +477,24 @@ async function handleDeterministicCommand(
   command: commandHandler.ChatCommandRoute | undefined,
   context: MessageContext
 ): Promise<boolean> {
-  const { actor } = context;
+  const { actor, operatorDeps } = context;
   if (!command) return false;
   getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
-  const result = await commandHandler.handleCommand(conversation, message, actor, platform);
+  const result = await commandHandler.handleCommand(
+    conversation,
+    message,
+    actor,
+    operatorDeps,
+    platform
+  );
   if (result.workflow === undefined) {
     await platform.sendMessage(conversationId, result.message);
     return true;
   }
   // No line of our own before the start: the table's answer is the first word on it.
   await handleWorkflowRunCommand(platform, conversationId, conversation, result.workflow, actor, {
-    operatorDeps: context.operatorDeps,
+    operatorDeps,
     onRunStarted: context.onRunStarted,
     pullRequest: context.pullRequest,
   });

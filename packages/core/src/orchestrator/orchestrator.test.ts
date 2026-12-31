@@ -103,13 +103,6 @@ const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
@@ -499,6 +492,7 @@ function clearAllMocks(): void {
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
   mockLoadConfig.mockClear();
+  mockLoadConfig.mockImplementation(() => Promise.resolve(baseConfig));
   mockExistsSync.mockClear();
   mockUpdateCodebase.mockClear();
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
@@ -630,6 +624,7 @@ describe('orchestrator-agent handleMessage', () => {
           expect.anything(),
           `/${name}`,
           operator,
+          unusedOperatorDeps,
           platform
         );
       }
@@ -973,9 +968,14 @@ describe('orchestrator-agent handleMessage', () => {
         Promise.resolve('/workspace/canonical')
       );
 
-      const seenRoots: (string | undefined)[] = [];
+      mockLoadConfig.mockImplementation(async cwd => ({
+        ...baseConfig,
+        commands: cwd === '/workspace/canonical' ? { folder: 'source-commands' } : {},
+      }));
+
+      const seenRoots: unknown[] = [];
       mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, roots) => {
-        if (cwd === '/workspace/project') seenRoots.push(roots?.project ?? undefined);
+        if (cwd === '/workspace/project') seenRoots.push(roots);
         return { workflows: [], errors: [] };
       });
 
@@ -985,8 +985,13 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith('/workspace/project');
-      // Discovery is pointed at the canonical repo's source, not the worktree's.
-      expect(seenRoots).toEqual(['/workspace/canonical']);
+      // Discovery is pointed at the canonical repo's source, under that repo's own settings.
+      expect(seenRoots).toEqual([
+        expect.objectContaining({
+          project: '/workspace/canonical',
+          config: expect.objectContaining({ command_folder: 'source-commands' }),
+        }),
+      ]);
     });
 
     test('handles workflow discovery failure gracefully', async () => {

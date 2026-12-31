@@ -12,6 +12,7 @@ import {
   onConversationClosed,
   SESSION_RETENTION_DAYS,
 } from './cleanup-service';
+import { setOpenPullRequestSource } from './open-pull-requests';
 import { reapContainerEnvironments } from './cleanup/containers';
 import { removeEnvironment } from './cleanup/remove-environment';
 import {
@@ -44,6 +45,7 @@ import {
   mockCountCommitsNotReachedBy,
   mockDestroy,
   mockGetPrState,
+  mockGithubRemote,
   mockGetPrsForCommit,
   mockContainerDestroy,
   mockListAllActiveWithCodebase,
@@ -499,6 +501,31 @@ describe('runScheduledCleanup', () => {
     ]);
     // The staleness sweep reads the last commit date; it never got that far.
     expect(mockGetLastCommitDate).not.toHaveBeenCalled();
+  });
+
+  // The scheduler drops the report, so the log line is what tells the server's operator.
+  test('opens the forge plugin reads once for a cycle and logs why a worktree was kept', async () => {
+    scheduledSweepFinds(sweptWorktreeEnv('one'), sweptWorktreeEnv('two'));
+    mockWorktreeExists.mockResolvedValue(true);
+    mockGithubRemote.mockReturnValue({ kind: 'none' });
+    let opened = 0;
+    setOpenPullRequestSource(() => {
+      opened += 1;
+      return async () => ({ failure: { kind: 'timeout', message: 'forge plugin timed out' } });
+    });
+
+    const report = await runScheduledCleanup();
+
+    const reason = 'PR state lookup failed (forge plugin timed out) — merge state unverifiable';
+    expect(report.skipped).toEqual([
+      { id: 'env-one', reason },
+      { id: 'env-two', reason },
+    ]);
+    expect(opened).toBe(1);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'timeout', reason: 'forge plugin timed out' }),
+      'cleanup.kept_pr_lookup_failed'
+    );
   });
 
   test('keeps a recent environment that no signal calls merged', async () => {

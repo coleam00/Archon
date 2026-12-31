@@ -50,7 +50,6 @@ These profiles exist in a clone. The downloaded compose file has only the app.
 | none | Only the app, with SQLite in its data volume |
 | `with-db` | PostgreSQL 17. Only used when `DATABASE_URL` is set too |
 | `cloud` | Caddy with HTTPS for `DOMAIN` |
-| `auth` | A login page, see below |
 
 Use the same profiles in every later `docker compose` command.
 
@@ -124,24 +123,7 @@ CADDY_BASIC_AUTH='basic_auth @protected {
 
 Keep the single quotes, so that the `$` signs in the hash survive.
 
-### Form login sidecar
-
-One shared password with a login page. Make a hash, then set it with every `$` written twice:
-
-```bash
-docker compose --profile auth run --rm auth-service \
-  node -e "require('bcryptjs').hash('YOUR_PASSWORD', 12).then(h => console.log(h))"
-```
-
-```ini
-AUTH_USERNAME=admin
-AUTH_PASSWORD_HASH=$$2b$$12$$REPLACE_WITH_YOUR_HASH
-COOKIE_SECRET=<openssl rand -hex 32>
-```
-
-In `Caddyfile`, uncomment the "Option A" block and comment out the "No auth" block. Start with `--profile auth` added.
-
-With both of these, everyone who knows the password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
+Everyone who knows this password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
 
 ## Work in the container
 

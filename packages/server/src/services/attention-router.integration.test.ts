@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { Pool } from 'pg';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useProxyHeader } from '../test-support/proxy-identity';

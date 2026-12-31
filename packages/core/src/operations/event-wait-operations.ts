@@ -121,7 +121,10 @@ async function signalWait(
       code: 'run_deleted',
       message: `The run of event wait '${ref}' was deleted, so the wait takes no signal.`,
     });
-  return waitOver(ref, 'it was signaled, expired or ended meanwhile');
+  return waitOver(
+    ref,
+    'it was signaled, expired or ended, or its run was asked to stop, meanwhile'
+  );
 }
 
 /**
