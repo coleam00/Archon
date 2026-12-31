@@ -66,10 +66,11 @@ around.
 
 ## Naming a project
 
-An operation that names a project takes its id or name, and the hold, attention and state
-operations also take its project key. `projectList` (through `operate_read`) lists every
-registered project with all three. When a project you were given is not found, list the
-projects; never widen what you act on because a name did not match.
+An operation that names a project takes its id, its name or its project key. `projectList`
+(through `operate_read`) lists every registered project with all three. A text that matches
+several projects is refused with `project_ambiguous` and the `candidates`: name the one you
+mean by its id. When a project you were given is not found, list the projects; never widen
+what you act on because a name did not match.
 
 ## Holds
 

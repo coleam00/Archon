@@ -12,7 +12,7 @@ import { quoteCommandArg } from '../utils/command-args';
  * warning that offers a move names it through here. Without `path` only the CLI spelling shows a
  * placeholder; the half every surface reads says in words what to give.
  */
-export function moveProjectRemedy(project = '<id|name>', path?: string): string {
+export function moveProjectRemedy(project = '<id|name|key>', path?: string): string {
   const { name, cli } = operatorDeclarations.projectMove;
   const destination =
     path === undefined

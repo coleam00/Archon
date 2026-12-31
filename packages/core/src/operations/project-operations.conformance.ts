@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { storageKeyToRecord } from '@archon/paths/archon-paths';
 import type { Codebase } from '../schemas/codebase';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -236,6 +237,70 @@ export function projectConformance(host: ConformanceHost): void {
         );
       } finally {
         projectsDeps.codebases = codebases;
+      }
+    });
+
+    test('a renamed project is named by its key for each change to it', async () => {
+      const project = await registered('repo');
+      const key = storageKeyToRecord(project);
+      if (key === null) throw new Error('the project has no key');
+      expect(key).not.toBe(project.name);
+      const renamed = { id: project.id, name: `by-key-${project.name}` };
+      expect(await call('projectRename', { project: key, name: renamed.name })).toEqual({
+        ok: true,
+        result: { project: renamed },
+      });
+      expect(await call('projectSet', { project: key, baseBranch: 'main' })).toEqual({
+        ok: true,
+        result: { project: renamed, baseBranch: 'main' },
+      });
+      expect(await call('projectMove', { project: key, path: project.default_cwd })).toMatchObject({
+        ok: true,
+        result: { project: renamed },
+      });
+      expect(await call('projectRemove', { project: key })).toEqual({
+        ok: true,
+        result: { removed: renamed },
+      });
+    });
+
+    test("a text that is one project's name and another's key changes neither, and each id works", async () => {
+      const [keyed, named] = [await registered('repo'), await registered('repo')];
+      const text = storageKeyToRecord(keyed);
+      if (text === null) throw new Error('the project has no key');
+      expect(await call('projectRename', { project: named.id, name: text })).toMatchObject({
+        ok: true,
+      });
+      const { getCodebase } = await import('../db/codebases');
+      const rows = async () => [await getCodebase(keyed.id), await getCodebase(named.id)];
+      const before = await rows();
+      const ambiguous = refused('project_ambiguous', {
+        candidates: expect.arrayContaining([
+          { id: keyed.id, name: keyed.name },
+          { id: named.id, name: text },
+        ]),
+      });
+      const target = realpathSync(await mkdtemp(join(host.home, 'clash-')));
+      for (const [operation, input] of [
+        ['projectSet', { baseBranch: 'main' }],
+        ['projectRename', { name: 'clash-renamed' }],
+        ['projectMove', { path: target }],
+        ['projectRemove', {}],
+      ] as const)
+        expect(await call(operation, { project: text, ...input })).toEqual(ambiguous);
+      expect(await rows()).toEqual(before);
+
+      for (const { id, default_cwd } of [keyed, named]) {
+        expect(await call('projectSet', { project: id, baseBranch: 'main' })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectMove', { project: id, path: default_cwd })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectRename', { project: id, name: `freed-${id}` })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectRemove', { project: id })).toMatchObject({ ok: true });
       }
     });
 

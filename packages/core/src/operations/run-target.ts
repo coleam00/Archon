@@ -11,9 +11,9 @@
  *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
- * schemas, their kinds and meanings, and the unknown- and ambiguous-project refusal values. Each operation
- * resolves the spec by its own rule and refuses with these, so one decision has one code, one
- * shape and one message.
+ * schemas, their kinds and meanings, and the unknown- and ambiguous-project refusal values, and
+ * the one lookup that answers with them (`resolveProjectClaim`), so one decision has one code,
+ * one shape and one message.
  *
  * The engine never chooses between runs: an item with no matching run, or several without
  * `all`, is refused with its runs listed.
@@ -30,8 +30,13 @@ import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { startNamed } from '../workflows/start-state';
-import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
-import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
+import {
+  ambiguousProjectNameMessage,
+  resolveProjectReference,
+  unknownProjectMessage,
+} from '../services/project-reference';
+import type { Codebase } from '../schemas/codebase';
+import { projectRefForCodebase, type RegisteredProjectRef } from './attention-queue';
 import type { DeclaredRefusal } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 
@@ -120,18 +125,12 @@ export const itemTargetRefusals = {
   unknown_item: { kind: 'unknown', meaning: 'The project has no item with this key.' },
 } as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], DeclaredRefusal>;
 
-/**
- * The refusal for a project spec that names no project. `accepts.byKey` is whether the
- * operation's selector takes a project key (see {@link unknownProjectMessage}).
- */
-export function unknownProjectRefusal(
-  spec: string,
-  accepts: { byKey: boolean }
-): z.infer<typeof unknownProjectRefusalSchema> {
-  return { code: 'unknown_project', message: unknownProjectMessage(spec, accepts) };
+/** The refusal for a project spec that names no project. */
+export function unknownProjectRefusal(spec: string): z.infer<typeof unknownProjectRefusalSchema> {
+  return { code: 'unknown_project', message: unknownProjectMessage(spec) };
 }
 
-/** The refusal for a project name `candidates` all share. */
+/** The refusal for a project spec that `candidates` all match, by name or key. */
 export function projectAmbiguousRefusal(
   spec: string,
   candidates: readonly { id: string; name: string }[]
@@ -217,8 +216,24 @@ export function targetRun(run: WorkflowRun): TargetRun {
 }
 
 /**
+ * The registered project `spec` names by id, name or key ({@link resolveProjectReference}), as
+ * its row is stored: a project whose stored path is broken, or that has no key, is still found,
+ * so that it can be moved or removed.
+ */
+export async function resolveProjectClaim(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): Promise<{ ok: true; project: Codebase } | Refused<'unknown_project' | 'project_ambiguous'>> {
+  const reference = resolveProjectReference(await codebases.listCodebaseClaims(), spec);
+  if (reference.kind === 'not_found') return { ok: false, refusal: unknownProjectRefusal(spec) };
+  if (reference.kind === 'ambiguous')
+    return { ok: false, refusal: projectAmbiguousRefusal(spec, reference.candidates) };
+  return { ok: true, project: reference.project };
+}
+
+/**
  * The project a target names by project id, project name or project key: always a
- * registered one ({@link projectRefOf}). Admission registers a project before it writes an
+ * registered one ({@link resolveProjectClaim}). Admission registers a project before it writes an
  * item, so an item is only ever in a registered project, and a hold keeps starts in one; a key
  * with no codebase is a mistake, and acting on it would read as "no item", list attention as
  * empty, or write an item or hold nothing ever reads. Item operations, holds, attention and
@@ -231,12 +246,8 @@ export async function resolveTargetProject(
 ): Promise<
   { ok: true; project: RegisteredProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>
 > {
-  const project = await projectRefOf(codebases, spec);
-  if (project.kind === 'not_found')
-    return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
-  if (project.kind === 'ambiguous')
-    return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
-  return { ok: true, project: project.project };
+  const claim = await resolveProjectClaim(codebases, spec);
+  return claim.ok ? { ok: true, project: projectRefForCodebase(claim.project) } : claim;
 }
 
 /** The refusal for a key that names no item in `project`. */

@@ -3,6 +3,7 @@
  * registered and moved through the `projectAdd` and `projectMove` operations.
  */
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
+import type { Codebase } from '../schemas/codebase';
 import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
@@ -26,14 +27,14 @@ import { toError } from '../utils/error';
 export const REGISTER_PROJECT_HINT =
   'ask the assistant to register its directory, or run `archon project add --path <dir>`';
 
-/** The refusal for a name more than one project shares; `remedy` is how to name one by id. */
-function sharedNameReply(
-  projectName: string,
-  candidates: readonly { id: string; path: string }[],
+/** The refusal for a text several projects match, by name or key; `remedy` is how to name one by id. */
+function ambiguousProjectReply(
+  spec: string,
+  candidates: readonly Pick<Codebase, 'id' | 'name' | 'default_cwd'>[],
   remedy: string
 ): string {
-  const lines = candidates.map(c => `  - ${c.id} (${c.path})`).join('\n');
-  return `Project name "${projectName}" is shared by more than one project:\n${lines}\n${remedy}`;
+  const lines = candidates.map(c => `  - ${c.id}: ${c.name} (${c.default_cwd})`).join('\n');
+  return `"${spec}" matches more than one project:\n${lines}\n${remedy}`;
 }
 
 /**
@@ -44,7 +45,7 @@ function sharedNameReply(
 export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /remove-project <id|name>';
+    return 'Usage: /remove-project <id|name|key>';
   }
   try {
     if (!(await adminMay(actor, userDb.getUserById)))
@@ -59,25 +60,18 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
 
   const projectName = args[0];
 
-  const reference = resolveProjectReference(
-    await codebaseDb.listCodebaseRegistrations(),
-    projectName
-  );
+  const reference = resolveProjectReference(await codebaseDb.listCodebaseClaims(), projectName);
   if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
   if (reference.kind === 'ambiguous')
-    return sharedNameReply(
+    return ambiguousProjectReply(
       projectName,
-      reference.candidates.map(c => ({ id: c.id, path: c.stored_default_cwd })),
+      reference.candidates,
       'Name one by id: /remove-project <id>'
     );
   const codebase = reference.project;
 
   try {
-    await deleteProject({
-      id: codebase.id,
-      name: codebase.name,
-      default_cwd: codebase.stored_default_cwd,
-    });
+    await deleteProject(codebase);
   } catch (error) {
     const refusal = projectRemovalRefusalOf(error);
     if (!refusal) throw error;
@@ -86,7 +80,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
     return refusal.message;
   }
   getLog().info({ name: codebase.name, id: codebase.id }, 'project.remove_completed');
-  return `Project "${codebase.name}" removed.\nPath was: ${codebase.stored_default_cwd}`;
+  return `Project "${codebase.name}" removed.\nPath was: ${codebase.default_cwd}`;
 }
 
 /**
@@ -97,9 +91,9 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
  * 3. Clears `isolation_env_id` — the old project's worktree no longer applies.
  * 4. Deactivates the active AI session ('project-changed'), so the next
  *    message starts fresh in the new project's context.
- * The argument is a project id or exact name (resolveProjectReference); a name
- * two projects share, or a project whose stored path is not absolute, is refused. Updates by the DB primary key
- * (conversation.id), never the platform conversation id.
+ * The argument is a project id, name or key (resolveProjectReference); a text several
+ * projects match, or a project whose stored path is not absolute, is refused. Updates by the
+ * DB primary key (conversation.id), never the platform conversation id.
  *
  * On a surface with `projectChoice` no later message reads this conversation, so the command
  * refuses before any write instead of reporting a choice that has no effect.
@@ -114,7 +108,7 @@ export async function handleSetProject(
   }
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /setproject <id|name>';
+    return 'Usage: /setproject <id|name|key>';
   }
 
   const projectName = args.join(' ');
@@ -128,9 +122,9 @@ export async function handleSetProject(
       : `Project "${projectName}" not found. No projects registered — to register one, ${REGISTER_PROJECT_HINT}.`;
   }
   if (reference.kind === 'ambiguous') {
-    return sharedNameReply(
+    return ambiguousProjectReply(
       projectName,
-      reference.candidates.map(c => ({ id: c.id, path: c.default_cwd })),
+      reference.candidates,
       'Use /setproject <id> to pick one.'
     );
   }
@@ -182,7 +176,7 @@ export async function handleDetachProject(
   parentPlatformId?: string
 ): Promise<string> {
   if (args.length !== 1 || !args[0].trim()) {
-    return 'Usage: /detach-project "<current-project-name>". Supply the exact project name; quote names containing spaces.';
+    return 'Usage: /detach-project <id|name|key>. Name the project currently bound to this conversation; quote names containing spaces.';
   }
   if (!platform.capabilities.canDetachProject) {
     return 'Project detachment is not supported on this conversation surface.';
@@ -191,7 +185,7 @@ export async function handleDetachProject(
   if (!conversation) return 'Cannot detach: this conversation does not exist.';
   const result = await chatWriters.detachConversationProject({
     conversationId: conversation.id,
-    projectName: args[0],
+    project: args[0],
     platformType: platform.getPlatformType(),
     parentPlatformId,
   });
@@ -212,8 +206,14 @@ export async function handleDetachProject(
           return 'Cannot detach: the parent conversation changed during validation. Retry the command.';
         case 'neutral':
           return 'This conversation is already neutral.';
-        case 'name':
-          return 'Cannot detach: supply the exact, unambiguous name of the project currently bound to this conversation.';
+        case 'not-bound':
+          return 'Cannot detach: supply the id, name or key of the project currently bound to this conversation.';
+        case 'ambiguous':
+          return ambiguousProjectReply(
+            args[0],
+            result.candidates,
+            'Name one by id: /detach-project <id>'
+          );
       }
   }
 }

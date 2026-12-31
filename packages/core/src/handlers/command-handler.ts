@@ -88,16 +88,16 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'remove-project',
-    args: '<id|name>',
-    summary: 'Remove a registered project',
+    args: '<id|name|key>',
+    summary: 'Remove a registered project, by id, name or key',
     group: 'projects',
     phase: 'conversation',
     handler: ({ message, actor }) => projectReply(handleRemoveProject(message, actor)),
   },
   {
     name: 'setproject',
-    args: '<id|name>',
-    summary: 'Bind this conversation to a registered project',
+    args: '<id|name|key>',
+    summary: 'Bind this conversation to a registered project, by id, name or key',
     group: 'projects',
     choosesProject: true,
     phase: 'conversation',
@@ -109,9 +109,9 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'detach-project',
-    args: '"<current-project-name>"',
+    args: '<id|name|key>',
     summary:
-      'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
+      'Make this conversation neutral, naming its project by id, name or key, after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
     phase: 'before-conversation',
     handler: async ({ platform, conversationId, args, parentConversationId }) => ({

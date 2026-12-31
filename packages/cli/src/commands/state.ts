@@ -197,7 +197,7 @@ async function resolveNamedProjectKey(host: StateHost, spec: string): Promise<st
       // Documents of a removed or never registered project stay reachable by its key.
       const key = stateProjectKeySchema.safeParse(spec);
       if (key.success) return key.data;
-      throw new StateProjectResolutionError(unknownProjectMessage(spec, { byKey: true }));
+      throw new StateProjectResolutionError(unknownProjectMessage(spec));
     }
   }
 }

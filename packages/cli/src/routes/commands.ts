@@ -444,7 +444,7 @@ export async function runSetup({ values, cwd, inheritedEnv }: CliRouteContext): 
   });
 }
 
-export async function runProject({ positionals, json }: CliRouteContext): Promise<PlainExit> {
+export async function runProject({ positionals, json }: CliRouteContext): Promise<CliExit> {
   // It validates assistant settings and resolves tier defaults against the provider registry,
   // as the server does.
   const { projectCommand } = await loadRoute(() => import('../commands/project'), {

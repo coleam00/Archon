@@ -294,7 +294,7 @@ describe('handleMessage — /setproject dispatch', () => {
   });
 });
 
-// ─── Project references: id, then exact name; a shared name is refused ────────
+// ─── Project references: id, name or key; an ambiguous text is refused ────────
 
 describe('handleMessage — project references on /setproject and /remove-project', () => {
   const acmeWeb = makeNamedCodebase('acme/web');
@@ -352,6 +352,31 @@ describe('handleMessage — project references on /setproject and /remove-projec
     nothingChanged();
   });
 
+  test.each(surfaces)(
+    "/%s: a name that is another project's key is refused, listing both",
+    async (command, args) => {
+      const renamed = { ...makeNamedCodebase('shop'), storage_key: 'acme/web' };
+      mockListCodebaseClaims.mockResolvedValue([renamed, acmeWeb]);
+      const reply = await send(command, args('acme/web'));
+      expect(reply).toContain('id-shop: shop');
+      expect(reply).toContain('id-acme/web: acme/web');
+      nothingChanged();
+    }
+  );
+
+  test('a renamed project resolves by its key on each command', async () => {
+    const renamed = { ...makeNamedCodebase('shop'), storage_key: 'acme/app' };
+    mockListCodebaseClaims.mockResolvedValue([renamed, acmeWeb]);
+    await send('setproject', ['acme/app']);
+    expect(mockSelectConversationProject).toHaveBeenCalledWith(
+      expect.any(String),
+      'id-shop',
+      'clear'
+    );
+    await send('remove-project', ['acme/app']);
+    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-shop');
+  });
+
   test('/setproject refuses a project whose stored path is not absolute with its repair, and still selects another', async () => {
     const broken = { ...makeNamedCodebase('broken'), default_cwd: 'code/broken' };
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, broken]);
@@ -401,7 +426,7 @@ describe('handleMessage — /detach-project dispatch', () => {
     });
     expect(mockDetachConversationProject).toHaveBeenCalledWith({
       conversationId: 'database-id',
-      projectName: 'My App',
+      project: 'My App',
       platformType,
       parentPlatformId: 'parent-id',
     });
@@ -433,7 +458,7 @@ describe('handleMessage — /detach-project dispatch', () => {
   });
 
   for (const message of ['/detach-project', '/detach-project "  "', '/detach-project My App']) {
-    test(`requires one nonempty name: ${message}`, async () => {
+    test(`requires one project: ${message}`, async () => {
       const platform = makePlatform();
       await handleMessage(platform, 'platform-id', message, {
         operatorDeps: unusedOperatorDeps,
@@ -489,14 +514,24 @@ describe('handleMessage — /detach-project dispatch', () => {
     expect(mockUpdateConversation).not.toHaveBeenCalled();
   });
 
-  for (const [reason, reply] of [
-    ['parent-bound', 'inherit'],
-    ['parent-changed', 'Retry'],
-    ['name', 'exact, unambiguous'],
-    ['neutral', 'already neutral'],
+  for (const [refusal, reply] of [
+    [{ reason: 'parent-bound' }, 'inherit'],
+    [{ reason: 'parent-changed' }, 'Retry'],
+    [{ reason: 'not-bound' }, 'currently bound'],
+    [{ reason: 'neutral' }, 'already neutral'],
+    [
+      {
+        reason: 'ambiguous',
+        candidates: [
+          { id: 'id-shop', name: 'shop', default_cwd: '/repos/shop' },
+          { id: 'id-app', name: 'My App', default_cwd: '/repos/app' },
+        ],
+      },
+      '  - id-shop: shop (/repos/shop)\n  - id-app: My App (/repos/app)\n',
+    ],
   ] as const) {
-    test(`explains ${reason} refusal before inheritance`, async () => {
-      mockDetachConversationProject.mockResolvedValue({ status: 'refused', reason });
+    test(`explains ${refusal.reason} refusal before inheritance`, async () => {
+      mockDetachConversationProject.mockResolvedValue({ status: 'refused', ...refusal });
       const platform = {
         ...makePlatform(),
         capabilities: { ...makePlatform().capabilities, canDetachProject: true as const },

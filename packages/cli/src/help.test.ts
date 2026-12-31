@@ -1270,19 +1270,20 @@ Commands:
                              Print who the call acts as: the name its writes record and its role
   project list [--data-file <path|->] [--json]
                              List registered projects (id, kind, name, key, path)
-  project config <id|name> [--json] Show a project's merged config with secrets removed (env key names only)
+  project config <id|name|key> [--json]
+                             Show a project's merged config, by id, name or key, with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
                              (--folder for a directory to run in place, with or without git). A taken name or storage folder
                              is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
                              for a repository without an owner, or <name>-2 for a folder project
-  project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
+  project rename --project <id|name|key> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
-  project move --project <id|name> --path <path> [--data-file <path|->] [--json]
+  project move --project <id|name|key> --path <path> [--data-file <path|->] [--json]
                              Move a project to another checkout path; refused on a held checkout or a storage move
-  project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
+  project set --project <id|name|key> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
-  project remove --project <id|name> [--force] [--data-file <path|->] [--json]
+  project remove --project <id|name|key> [--force] [--data-file <path|->] [--json]
                              Remove a project and its worktrees; refused while work holds its checkouts
   trigger <list|fire|drain|add|remove|check|retry-hand-off|schedule|whoami>
                              Start configured workflows and inspect durable resource admission
@@ -1619,9 +1620,9 @@ Examples:
   archon workflow artifacts <run-id> plan.md
   archon project list --json
   archon project add --path . --json
-  archon project config <id|name> --json
-  archon project set --project <id|name> --clear-base-branch
-  archon project remove --project <id|name> --json
+  archon project config <id|name|key> --json
+  archon project set --project <id|name|key> --clear-base-branch
+  archon project remove --project <id|name|key> --json
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json

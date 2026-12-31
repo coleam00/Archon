@@ -473,8 +473,7 @@ async function resolveStart(
   if (!target.ok) return target;
   const codebase = await runStart.codebases.getCodebase(target.project.codebaseId);
   // Removed since the lookup above: refused as a project that names nothing.
-  if (codebase === null)
-    return { ok: false, refusal: unknownProjectRefusal(input.project, { byKey: true }) };
+  if (codebase === null) return { ok: false, refusal: unknownProjectRefusal(input.project) };
   let declared: ResolvedRunContinuation | undefined;
   try {
     declared = await resolveRunContinuation({

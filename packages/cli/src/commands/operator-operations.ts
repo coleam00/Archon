@@ -67,7 +67,8 @@ import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
-import { operationExit, refusalExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { printRefusal } from '../utils/print-refusal';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
   ATTENTION_OPERATION_TEXT,
@@ -349,17 +350,6 @@ function namingMeantKeys<R extends Refusal>(
   if (meant.length === 0) return refusal;
   const hint = `the JSON keys are the input names, not their flag spellings: ${meant.join(', ')}`;
   return { ...refusal, message: `${refusal.message}; ${hint}` };
-}
-
-/** Print a refusal and return its exit code. */
-async function printRefusal<R extends Refusal>(
-  refusal: R,
-  json: boolean | undefined,
-  text: ((refusal: R) => string) | undefined
-): Promise<CliExit> {
-  if (json) await writeJsonLine({ ok: false, refusal });
-  else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
-  return refusalExit();
 }
 
 /** Print a result, then follow it when the host does, and give the command's exit code. */

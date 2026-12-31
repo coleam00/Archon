@@ -113,7 +113,7 @@ export function rejectExistingChoice(existing: Codebase, options: RegistrationOp
     );
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      `baseBranch applies only to initial registration; this project is already registered. Change it with ${set.name} (on the CLI: \`archon ${set.cli.command.join(' ')} --project <id|name> --base-branch <name>\`), or set a run's base for one run.`
+      `baseBranch applies only to initial registration; this project is already registered. Change it with ${set.name} (on the CLI: \`archon ${set.cli.command.join(' ')} --project <id|name|key> --base-branch <name>\`), or set a run's base for one run.`
     );
 }
 
