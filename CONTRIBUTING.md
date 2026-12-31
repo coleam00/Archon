@@ -43,9 +43,9 @@ narrowed to leave it out.
 Use the same directive for any other test requiring a fresh process. Unmarked tests
 share one process. Run package test scripts to preserve isolation; requested selectors
 retain Bun's substring-filter meaning and run only matching files, preserving the same
-isolation groups. Every requested group runs, and any failed group makes the command
-fail. Discovery errors stop the request before any group starts. Test flags apply to each selected group; JUnit output
-is combined across groups and, from the repository root, across every started owner.
+isolation groups. Every selected group runs, in a full run too, and any failed group makes
+the command fail. Discovery errors stop the request before any group starts. Test flags apply to each selected group; JUnit output
+is combined across groups and, from the repository root, across every owner.
 Name filters (`-t` or `--test-name-pattern`) are supported only when the request selects
 one isolation group, preserving Bun's native exit result. Requests selecting multiple
 groups with a name filter fail before tests load, with a diagnostic naming the groups.
@@ -54,15 +54,17 @@ groups could omit selected files. Root requests with name filters or `--shard` m
 also select one test owner; multi-owner requests fail before any tests start and name
 the owners. Select files from one group or run each group separately. Load and hook
 failures remain failures. An unreadable or invalid private report fails its group and
-contributes a runner error; later requested groups still run. Bun can omit JUnit output on successful
+contributes a runner error; later groups still run. Bun can omit JUnit output on successful
 zero-file runs. An absent report after exit 0 emits a diagnostic and contributes no
 results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
 Every package group writes a private JUnit report, and when a group fails the runner prints
-a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
-report names no failing test or was never written. A root-owned request with
-`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
-output can be missing from the CI log; the runner's own lines arrive. A request that names
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying why
+no test is named. Runs of root-owned tests print the same lines. On Windows the end of Bun's
+console output can be missing from the CI log; the runner's own lines arrive.
+A failed test stops no other group, package or root run. A failed run ends with
+`=== Failing tests ===`: the `✖` lines of every package and root run, and one for each package
+whose runner ended before it finished. A request that names
 a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
 only the last `--reporter`.
 
@@ -71,6 +73,7 @@ CI is the full validation gate. While working and before you push, run
 with `origin/dev` (`--base <ref>` for another), adds every package that depends on them
 through the manifests, type-checks those packages and the root script and pack projects the
 change reaches in one `tsc -b` build, runs their `test` scripts, then lint and the ratchet.
+Only a failed type-check stops it; any other failure is listed at the end, with every failing test.
 Lint runs the `bun run lint` checks scoped to that set: the `mock.module()` check reads only
 the packages in scope (and `scripts/` when root scripts are), the workflow persistence check
 runs only when core, cli or server is in scope, and the other checks run whole. A change to a
