@@ -9,6 +9,7 @@ import { substituteTemplate, templateToken } from '../output-ref';
 import { formatHostSpawnFailure, formatSubprocessFailure } from '../executor-shared';
 import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
 import {
+  configCredentialValues,
   hostSpawnFailure,
   execOwnedProcessGroup,
   isSubprocessTimeout,
@@ -27,7 +28,6 @@ import {
 import { writeDryRunInvocationListings } from './invocation-listings';
 import { loopIterationCompletes, type SimulatedCompletion } from './loop-completion';
 import { prepareCodeExecution } from './nodes/exec';
-import { dryRunCredentialValues } from './shown-result';
 import {
   assertAuthoredBindings,
   assertAuthoredOutput,
@@ -70,7 +70,7 @@ export async function evaluateLoopCompletion(
     return completion;
   const label = `Node '${node.id}' ${node.kind === 'loop' ? 'loop' : 'loop_group'}.until_bash`;
   const timeout = node.timeout ?? 300_000;
-  let credentialValues = dryRunCredentialValues(ctx);
+  let credentialValues = configCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(
       node,

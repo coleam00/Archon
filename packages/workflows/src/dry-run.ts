@@ -48,6 +48,8 @@ import { formatDryRunFire } from './dry-run/fires';
 import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 import { shownDryRunResult } from './dry-run/shown-result';
+import { runWithFailureSecrets } from './failure-text';
+import { configCredentialValues } from './subprocess';
 
 export {
   dryRunResultSchema,
@@ -273,8 +275,8 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
 }
 
 /**
- * The simulation as it ran, outputs unmasked, for a caller that compares values. Outputs
- * and resolved text it shows go through `shownDryRunResult` first.
+ * The simulation as it ran, for a caller that compares values: failure reasons are masked, and
+ * outputs and resolved text are not. What it shows of those goes through `shownDryRunResult`.
  */
 export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
@@ -308,8 +310,9 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
     const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
-    await runWithRunRepository(repository, () =>
-      simulateNodes(options.workflow.plan, outputs, ctx)
+    const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
+    await runWithFailureSecrets(secrets, () =>
+      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
     );
     notices = await ctx.store.notices();
     fires = await ctx.store.fires();

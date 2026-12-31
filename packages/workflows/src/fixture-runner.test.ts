@@ -2333,6 +2333,37 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     }
   );
 
+  it('shows no secret when a failure reason quotes an upstream output', async () => {
+    const secret = 'synthetic-quoted-fixture-4353';
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: a script named by an output',
+        'nodes:',
+        '  - id: choose',
+        '    bash: printf "%s" "$PROJECT_VALUE"',
+        '  - id: run',
+        '    depends_on: [choose]',
+        '    runtime: bun',
+        '    script: $choose.output',
+      ].join('\n'),
+      body: 'fixture:\n  expect: failed\n  fail-node: run\nexec-code: true',
+    });
+    callerFrom(trackedOnlyRepo, cwd);
+    const report = await runFixtures({
+      workflows: workflowsOnDisk(cwd, ['test-wf']),
+      cwd,
+      resolveExecConfig: async () =>
+        applyRunEnvironment(
+          { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+          { PROJECT_VALUE: secret }
+        ),
+    });
+    expect(report.results[0].pass).toBe(true);
+    expect(report.results[0].nodeFailures?.[0].reason).toContain('[REDACTED]');
+    expect(JSON.stringify(report)).not.toContain(secret);
+  });
+
   it('keeps executed writes out of the caller checkout (#2851)', async () => {
     const { cwd } = writeTempProject({
       workflowName: 'writer-wf',

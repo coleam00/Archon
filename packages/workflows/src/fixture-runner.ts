@@ -61,7 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
-import { dryRunCredentialValues } from './dry-run/shown-result';
+import { configCredentialValues } from './subprocess';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
@@ -592,7 +592,7 @@ async function checkFixture(
         { result, computed },
         parsed.declaration,
         ws.workflow.returns,
-        dryRunCredentialValues(config)
+        configCredentialValues(config ?? {})
       );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)

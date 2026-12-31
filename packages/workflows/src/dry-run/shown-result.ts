@@ -7,7 +7,7 @@ import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import type { WorkflowConfig } from '../deps';
 import { shellQuote } from '../dag/shell-quote';
 import type { JsonValue } from '../output-ref';
-import { subprocessCredentialValues } from '../subprocess';
+import { configCredentialValues } from '../subprocess';
 import type { DryRunFire } from './fires';
 import type { DryRunResult, DryRunTraceEntry } from './schemas';
 
@@ -15,18 +15,6 @@ type DryRunCredentials = Pick<
   WorkflowConfig,
   'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'
 >;
-
-/** The credential values a dry run's executed code can see, resolved as a run resolves a node's. */
-export function dryRunCredentialValues(config: DryRunCredentials = {}): string[] {
-  return subprocessCredentialValues(
-    { kind: 'host' },
-    {
-      env: config.envVars ?? {},
-      protectedEnvKeys: config.protectedEnvKeys,
-      protectedCredentialValues: config.protectedCredentialValues,
-    }
-  );
-}
 
 type Mask = (text: string) => string;
 
@@ -52,7 +40,7 @@ function maskRecord(
 }
 
 function maskLabels(labels: Readonly<Record<string, string>>, mask: Mask): Record<string, string> {
-  return Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, mask(value)]));
+  return Object.fromEntries(Object.entries(labels).map(([key, value]) => [mask(key), mask(value)]));
 }
 
 function shownAsk(
@@ -117,13 +105,16 @@ function shownFire(fire: DryRunFire, mask: Mask): DryRunFire {
 
 /**
  * `result` with the secrets Archon knows masked in every text a node or its code can write.
- * Names, states and causes come from the workflow file and stay. So does a failed node's
- * reason: `runSubprocess` and `certifyExecOutput` masked the output it quotes, and masking
- * Archon's own words around it would, for a project variable set to `1`, hide the exit code.
+ * Names, states and causes come from the workflow file and stay. A reason was masked when it
+ * was recorded, by the rule for failure text (`failure-text.ts`), which keeps an exit code
+ * readable; masking it again here, by every value, would not.
  */
-export function shownDryRunResult(result: DryRunResult, config?: DryRunCredentials): DryRunResult {
+export function shownDryRunResult(
+  result: DryRunResult,
+  config: DryRunCredentials = {}
+): DryRunResult {
   // Resolved shell text holds an upstream output in quotes, which splits a value at each `'`.
-  const values = dryRunCredentialValues(config).flatMap(value => [
+  const values = configCredentialValues(config).flatMap(value => [
     value,
     shellQuote(value).slice(1, -1),
   ]);

@@ -9,6 +9,7 @@ import {
   collectCredentialValues,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
+import type { WorkflowConfig } from './deps';
 import { logExecOutput } from './logger';
 import { endKeptTrees, forgetRunTrees, keepForRun, outputEnds } from './run-trees';
 import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
@@ -388,6 +389,16 @@ export function subprocessCredentialValues(
     options.protectedEnvKeys,
     options.protectedCredentialValues
   );
+}
+
+/**
+ * The credential values a run or dry run of `config` can show: those its host processes see.
+ * For text no one process printed, such as a failure message.
+ */
+export function configCredentialValues(
+  config: Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'>
+): string[] {
+  return subprocessCredentialValues({ kind: 'host' }, { ...config, env: config.envVars ?? {} });
 }
 
 function execHostSubprocess(
