@@ -182,7 +182,7 @@ async function simulateNode(
       (error as Error).message,
       undefined,
       iteration,
-      error instanceof DryRunProbeOperationalError ? 'operational' : undefined
+      error instanceof DryRunProbeOperationalError ? { kind: 'operational' } : {}
     );
   }
 }

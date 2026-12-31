@@ -294,7 +294,7 @@ export function recordFailed(
   reason: string,
   resolvedText?: string,
   iteration?: number,
-  kind?: 'operational'
+  details: Pick<Extract<DryRunTraceEntry, { state: 'failed' }>, 'kind' | 'lastCheck'> = {}
 ): void {
   // Masked before a later node can quote it, as a real run records it.
   const error = maskFailureText(reason);
@@ -304,7 +304,7 @@ export function recordFailed(
     nodeType: nodeTypeName(node),
     state: 'failed',
     reason: error,
-    ...(kind !== undefined ? { kind } : {}),
+    ...details,
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),
     // A node that failed for want of a stub is exactly the one an author is inspecting,
