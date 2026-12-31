@@ -1398,6 +1398,11 @@ describe('runFixtures', () => {
     ['a duration', { duration_ms: 86_400_000 }, { status: 'satisfied', waited_ms: 86_400_000 }],
     ['a timestamp', { until: '2026-08-25T22:00:00Z' }, { status: 'satisfied', waited_ms: 0 }],
     [
+      'a time without seconds',
+      { until: '2026-08-25T22:00Z' },
+      { status: 'satisfied', waited_ms: 0 },
+    ],
+    [
       'an event that arrives',
       { event: 'checks.done', deadline_ms: 60_000 },
       { status: 'satisfied', waited_ms: 5, event: 'checks.done', payload: { green: true } },

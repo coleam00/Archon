@@ -4,21 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
-const CANCELLED = Symbol('cancelled');
+const prompts = await import('@clack/prompts');
 const noop = (): void => undefined;
+const cancelled = async (): Promise<symbol> => prompts.CANCEL_SYMBOL;
 mock.module('@clack/prompts', () => ({
+  ...prompts,
   intro: noop,
   outro: noop,
   note: noop,
   cancel: noop,
   log: { info: noop, warn: noop, error: noop, success: noop, message: noop, step: noop },
   spinner: () => ({ start: noop, stop: noop, message: noop }),
-  select: async () => CANCELLED,
-  multiselect: async () => CANCELLED,
-  text: async () => CANCELLED,
-  password: async () => CANCELLED,
-  confirm: async () => CANCELLED,
-  isCancel: (value: unknown) => value === CANCELLED,
+  select: cancelled,
+  multiselect: cancelled,
+  text: cancelled,
+  password: cancelled,
+  confirm: cancelled,
 }));
 
 const { setupCommand } = await import('./setup');

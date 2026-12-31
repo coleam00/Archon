@@ -1,9 +1,6 @@
 import { canonicalValueText, parseWholeInputsRef, type JsonValue } from '../output-ref';
-import {
-  waitUntilTimestampSchema,
-  type WaitCondition,
-  type WorkflowNodeWaitContext,
-} from '../schemas';
+import type { WaitCondition, WorkflowNodeWaitContext } from '../schemas';
+import { utcTimeSchema } from '../schemas/iso-time';
 import { isAttentionExpiry } from '../schemas/run-wait';
 import {
   substituteNodeOutputRefs,
@@ -73,7 +70,7 @@ function renderUntil(
   } else {
     rendered = substituteNodeOutputRefs(timestamp, sources.nodeOutputs, sources.loopBodyScopes);
   }
-  if (!waitUntilTimestampSchema.safeParse(rendered).success) {
+  if (!utcTimeSchema.safeParse(rendered).success) {
     throw new Error(
       `Wait node '${nodeId}' has an invalid 'until' timestamp after substitution: '${rendered}'`
     );

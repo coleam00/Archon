@@ -24,9 +24,9 @@
     "@archon/paths": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@hono/zod-openapi": "^1.4.0",
+    "@hono/zod-openapi": "^1.7.3",
     "@octokit/rest": "^22.0.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

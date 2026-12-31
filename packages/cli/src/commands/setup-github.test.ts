@@ -466,7 +466,7 @@ describe('GitHub setup wizard', () => {
   );
 
   it('cancelling the App allowlist prompt leaves the env file untouched', async () => {
-    fixture.allowedUsers = fixture.cancelled;
+    fixture.allowedUsers = prompts.CANCEL_SYMBOL;
     const original = 'CUSTOM_KEY=keep\n';
     writeFileSync(fixture.target, original);
     expect(await fixture.run()).toBe(0);
@@ -572,7 +572,7 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it.each([false, fixture.cancelled])(
+  it.each<typeof fixture.switchAnswer>([false, prompts.CANCEL_SYMBOL])(
     'leaves the target untouched when switching is declined or cancelled (%s)',
     async answer => {
       fixture.switchAnswer = answer;

@@ -101,6 +101,8 @@ async function initClient(): Promise<{ client: PostHog; abortController: AbortCo
       flushAt: 20,
       flushInterval: 10000,
       disableGeoip: true,
+      // Off, or the client adds an `$is_server` property to every event; Archon also runs as a CLI.
+      isServer: false,
       fetch: (url, options): Promise<PostHogFetchResponse> =>
         silentFetch(url, {
           ...options,
@@ -162,10 +164,14 @@ export async function shutdownTelemetry(timeoutMs = TELEMETRY_SHUTDOWN_TIMEOUT_M
   try {
     const initialized = await clientInit;
     if (initialized) {
+      // The client's own shutdown deadline prints to the console when it passes, so this one
+      // ends the wait. Aborting then ends the fetch, which completes the client's flush.
+      const deadline = Promise.withResolvers<void>();
+      const timer = setTimeout(deadline.resolve, timeoutMs);
       try {
-        await initialized.client.shutdown(timeoutMs);
+        await Promise.race([initialized.client.shutdown(), deadline.promise]);
       } finally {
-        // The SDK deadline only races its flush; it leaves fetch running.
+        clearTimeout(timer);
         initialized.abortController.abort();
       }
     }

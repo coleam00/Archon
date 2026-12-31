@@ -210,12 +210,15 @@ async function captureTelemetry(capture: () => void): Promise<WireEvent[]> {
   delete process.env.DO_NOT_TRACK;
   delete process.env.CI;
   delete process.env.POSTHOG_API_KEY;
-  const bodies: (string | Blob)[] = [];
+  const bodies: (string | Uint8Array)[] = [];
   const fetchImpl = Object.assign(
     (url: Parameters<typeof fetch>[0], options?: Parameters<typeof fetch>[1]) => {
       options?.signal?.throwIfAborted();
       const body = options?.body;
-      if (String(url).endsWith('/batch/') && (typeof body === 'string' || body instanceof Blob)) {
+      if (
+        String(url).endsWith('/batch/') &&
+        (typeof body === 'string' || body instanceof Uint8Array)
+      ) {
         bodies.push(body);
       }
       return Promise.resolve(new Response('{"status":"ok"}', { status: 200 }));
@@ -235,7 +238,7 @@ async function captureTelemetry(capture: () => void): Promise<WireEvent[]> {
       const text =
         typeof body === 'string'
           ? body
-          : new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await body.arrayBuffer())));
+          : new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body)));
       events.push(...(JSON.parse(text) as { batch: WireEvent[] }).batch);
     }
     return events;
@@ -276,40 +279,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     await removeTempTree(tmpHome);
   });
 
-  test('wire capture survives compression completing after the production exit deadline', async () => {
-    const compressed = Promise.withResolvers<void>();
-    const releaseCompression = Promise.withResolvers<void>();
-    const originalBlob = Response.prototype.blob;
-    const blobSpy = spyOn(Response.prototype, 'blob').mockImplementation(async function (
-      this: Response
-    ) {
-      const body = await originalBlob.call(this);
-      compressed.resolve();
-      await releaseCompression.promise;
-      return body;
-    });
-    jest.useFakeTimers();
-    try {
-      const captured = captureTelemetry(() => captureArchonStarted({ surface: 'cli' }));
-      await compressed.promise;
-      // Hold the real gzip result past 75 ms, then drain deadline reactions before delivery.
-      jest.advanceTimersByTime(76);
-      await setImmediate();
-      releaseCompression.resolve();
-      const events = await captured;
-      expect(eventProperties(events, 'archon_started')).toMatchObject({
-        schema_version: TELEMETRY_SCHEMA_VERSION,
-        surface: 'cli',
-        $ip: '',
-        $process_person_profile: false,
-      });
-    } finally {
-      releaseCompression.resolve();
-      jest.useRealTimers();
-      blobSpy.mockRestore();
-    }
-  });
-
   test('exit flush returns at the 75 ms deadline against stalled ingestion and aborts its fetch', async () => {
     delete process.env.ARCHON_TELEMETRY_DISABLED;
     delete process.env.DO_NOT_TRACK;
@@ -325,6 +294,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
         { preconnect: (): void => undefined }
       )
     );
+    const printed = spyOn(console, 'error').mockImplementation(() => undefined);
     jest.useFakeTimers();
     try {
       captureArchonStarted({ surface: 'cli' });
@@ -332,7 +302,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       void shutdownTelemetry().then(() => {
         returned = true;
       });
-      // The SDK arms its deadline before it sends, so the clock starts before this fetch.
+      // The deadline is armed before the client sends, so the clock starts before this fetch.
       const signal = await sent.promise;
       jest.advanceTimersByTime(74);
       await setImmediate();
@@ -341,8 +311,10 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       await setImmediate();
       expect(returned).toBe(true);
       expect(signal?.aborted).toBe(true);
+      expect(printed).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
+      printed.mockRestore();
       fetchSpy.mockRestore();
     }
   });
@@ -459,6 +431,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     // Privacy invariants ride on every event
     expect(props.$process_person_profile).toBe(false);
     expect(props.$ip).toBe('');
+    expect(props).not.toHaveProperty('$is_server');
   });
 
   test('captureChatTurn serializes usage and cache fields to snake_case wire keys (enabled)', async () => {

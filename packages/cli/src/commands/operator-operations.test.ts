@@ -260,6 +260,8 @@ test('every choice of an operator command names the flags left out, and refuses 
     ['projectAdd', {}, '--url <url>, or --path <path>'],
     ['holdSet', { reason: 'x' }, '--project <id|name|key>, or --install'],
     ['holdSet', { item: 'k' }, '--project <id|name|key>'],
+    // Only one variant takes the until flag, and it is the one that lacks a key.
+    ['holdSet', { project: 'p', 'until-item': 'x' }, '--item <key>'],
     ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
     ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
     ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
@@ -301,6 +303,13 @@ const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
   document: {},
 };
 
+/** What each variant of the input finds wrong in `raw`; a flat input is one variant. */
+function refusedVariants({ input }: AnyOperation, raw: unknown) {
+  const issues = input.safeParse(raw).error?.issues ?? [];
+  const choice = issues.find(issue => issue.code === 'invalid_union' && !issue.path.length);
+  return choice?.code === 'invalid_union' ? choice.errors : [issues];
+}
+
 test('at every operator operation, a call that leaves a flag out names flags that complete it', () => {
   const unnamed: string[] = [];
   for (const operation of Object.values<AnyOperation>(operatorOperations)) {
@@ -318,9 +327,11 @@ test('at every operator operation, a call that leaves a flag out names flags tha
       // A way that asks for a key no flag carries cannot be completed, so it is not walked.
       const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
       calls.push(...ways.map(way => [...given, ...way]));
-      // Naming no flag is right only when every complaint is about a value the call gave.
-      const issues = operation.input.safeParse(raw).error?.issues ?? [];
-      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      // Naming no flag is right only when some variant of the input complains of nothing but
+      // values the call gave.
+      const onlyMalformed = refusedVariants(operation, raw).some(variant =>
+        variant.every(({ path }) => given.includes(String(path[0])))
+      );
       const named =
         parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
       if (!named)

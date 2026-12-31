@@ -7,6 +7,7 @@ import {
 } from '../output-ref';
 import { AGENT_ID_REGEX, dagNodeBaseSchema } from './dag-node-base';
 import { MAX_DURABLE_WAIT_MS } from './durable-wait';
+import { utcTimeSchema } from './iso-time';
 
 /**
  * How an attention wait is answered; it fixes the node's output contract, so it is
@@ -227,7 +228,6 @@ export const ATTENTION_OUTPUT_FORMATS = {
   },
 } as const satisfies Record<AttentionForm, Record<string, unknown>>;
 
-export const waitUntilTimestampSchema = z.string().datetime();
 const waitUntilValueSchema = z
   .string()
   .min(1, "'wait.until' must not be empty")
@@ -235,7 +235,7 @@ const waitUntilValueSchema = z
     value =>
       new RegExp(OUTPUT_REF_SOURCE).test(value) ||
       parseWholeInputsRef(value) !== undefined ||
-      waitUntilTimestampSchema.safeParse(value).success,
+      utcTimeSchema.safeParse(value).success,
     "'wait.until' must be an ISO-8601 timestamp or contain a runtime reference"
   );
 

@@ -63,7 +63,7 @@
     "@types/bun": "1.4.5",
     "bun-types": "^1.4.5",
     "husky": "^9.1.7",
-    "pino-pretty": "^13",
+    "pino-pretty": "^13.2.0",
     "saxes": "^6.0.0",
     "typescript": "^5.3.0",
     "typescript-native": "npm:typescript@7.0.2"
@@ -72,14 +72,12 @@
     "bun": "1.4.5"
   },
   "overrides": {
-    "test-exclude": "^7.0.1",
-    "axios": "^1.15.2",
-    "follow-redirects": "^1.16.0",
+    "axios": "^1.23.0",
+    "follow-redirects": "^1.16.3",
     "path-to-regexp": "^8.4.2",
-    "qs": "^6.15.2",
-    "flatted": "^3.4.2",
-    "@hono/node-server": "^1.19.15",
-    "ws": "^8.21.0",
-    "sharp": "^0.35.0"
+    "qs": "^6.17.2",
+    "@hono/node-server": "^1.19.20",
+    "ws": "^8.23.4",
+    "sharp": "^0.35.6"
   }
 }

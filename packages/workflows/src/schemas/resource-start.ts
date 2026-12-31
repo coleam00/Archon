@@ -14,6 +14,7 @@ import { clockTriggerSchema, refineClock } from './clock-trigger';
 import { itemLinkKindSchema } from './item-link';
 import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
+import { utcTimeSchema } from './iso-time';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
@@ -284,8 +285,8 @@ export const sourceReceiptInputSchema = z
     sourceInstanceId: z.string().min(1),
     deliveryId: z.string().min(1).nullable(),
     contentDigest: z.string().min(1),
-    receivedAt: z.string().datetime(),
-    occurredAt: z.string().datetime().nullable(),
+    receivedAt: utcTimeSchema,
+    occurredAt: utcTimeSchema.nullable(),
     sourceActor: z
       .object({
         source: z.string().min(1),
