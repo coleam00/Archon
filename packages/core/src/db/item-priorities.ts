@@ -8,7 +8,7 @@
  */
 import type { ItemPriority, ItemPriorityTarget } from '@archon/workflows/schemas/item-priority';
 import { getDatabase, getDatabaseType, pool } from './connection';
-import { ensureItemInProject } from './items';
+import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
 import type { TransactionQuery } from './resource-slots';
 
 /**
@@ -83,24 +83,16 @@ export function itemPrioritySql(): string {
        SELECT l.to_item_id FROM remote_agent_item_links l${active}
          JOIN up u ON l.from_item_id = u.item_id
         WHERE l.kind = 'part_of' AND l.ended_at IS NULL)
-     SELECT DISTINCT i.id, i.project_key, i.key, i.title FROM up
+     SELECT DISTINCT ${ITEM_COLUMNS} FROM up
        JOIN remote_agent_item_priorities p ON p.item_id = up.item_id
        JOIN remote_agent_items i ON i.id = p.item_id
       ORDER BY i.key, i.id`;
 }
 
 async function readPriority(query: TransactionQuery, itemId: string): Promise<ItemPriority | null> {
-  const rows = await query<{ id: string; project_key: string; key: string; title: string | null }>(
-    itemPrioritySql(),
-    [itemId]
-  );
+  const rows = await query<ItemRow>(itemPrioritySql(), [itemId]);
   if (rows.rows.length === 0) return null;
-  const sources = rows.rows.map(row => ({
-    id: String(row.id),
-    projectKey: row.project_key,
-    key: row.key,
-    title: row.title,
-  }));
+  const sources = rows.rows.map(itemOf);
   return {
     own: sources.some(source => source.id === itemId),
     inheritedFrom: sources.filter(source => source.id !== itemId),

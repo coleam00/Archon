@@ -21,6 +21,8 @@ export interface RemoteLocation {
   host: string;
   /** `host[:port]` for comparing servers: the port is left out when it is the scheme's default. */
   endpoint: string;
+  /** The port as written, also when it is the scheme's default. Undefined when none is written. */
+  port: number | undefined;
   /**
    * The repository path without the leading slash of a URL, trailing slashes and a
    * trailing `.git`. The query and fragment of an http(s) or `other` remote are
@@ -131,6 +133,7 @@ function location(parts: {
   return {
     host,
     endpoint: port === undefined || port === parts.defaultPort ? host : `${host}:${port}`,
+    port,
     repository,
     segments: repository.split('/').filter(segment => segment !== ''),
   };

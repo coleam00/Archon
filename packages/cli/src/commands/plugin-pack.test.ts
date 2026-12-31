@@ -988,6 +988,49 @@ describe('archon plugin: workflow packs', () => {
       await refuse(other, [folder]);
     });
 
+    test('packs whose owners differ only in case all work, from a folder and from GitHub', async () => {
+      const env = await environment();
+      const folderOf = async (owner: string, name: string): Promise<string> =>
+        (await packFolder({ 'archon-plugin.json': packManifest({ owner, name }) })).folder;
+      const add = async (target: string): Promise<void> => {
+        const { code, err } = await run(env, 'add', target);
+        expect(code, err).toBe(0);
+      };
+      const usable = async (): Promise<string[]> => {
+        const { packs, errors } = await listInstalledPacks({
+          kind: 'receipts',
+          pluginsDir: env.pluginsDir,
+        });
+        expect(errors).toEqual([]);
+        return packs.map(pack => installedWorkflowName(pack, 'review')).sort();
+      };
+
+      const second = await folderOf('acme', 'b');
+      await add(await folderOf('Acme', 'a'));
+      await add(second);
+      expect(await usable()).toEqual(['Acme/a:review', 'acme/b:review']);
+      expect((await run(env, 'list')).out).not.toContain('unreadable');
+
+      await writeFile(join(second, 'new.md'), 'x');
+      expect((await run(env, 'update', 'acme/b')).out).toContain('Updated acme/b');
+
+      // The unrelated owner's pack goes in, and then GitHub's `owner` beside it.
+      await add(await folderOf('Owner', 'c'));
+      await add(ID);
+      expect(await usable()).toEqual([
+        'Acme/a:review',
+        'Owner/c:review',
+        'acme/b:review',
+        'owner/review-kit:review',
+      ]);
+
+      // Removing both leaves a folder spelled `Acme` that the next `acme` install lands in.
+      expect((await run(env, 'remove', 'Acme/a')).code).toBe(0);
+      expect((await run(env, 'remove', 'acme/b')).code).toBe(0);
+      await add(second);
+      expect(await usable()).toContain('acme/b:review');
+    });
+
     test('nothing about a pack from a folder goes to telemetry', async () => {
       const capture = spyOn(telemetry, 'capturePluginInstalled').mockImplementation(
         () => undefined

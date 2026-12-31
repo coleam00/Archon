@@ -150,11 +150,6 @@ export async function resolveRunDispatch(
   logRunModelOverrides(workflow, prepared);
   await resolveWorkflowProvider(deps, platform, conversationId, workflow, prepared);
 
-  const configuredCommandFolder = config.commands.folder;
-  if (configuredCommandFolder) {
-    getLog().debug({ configuredCommandFolder }, 'command_folder_configured');
-  }
-
   return {
     stopped: false,
     value: {

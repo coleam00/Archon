@@ -116,43 +116,14 @@ mock.module('../db/codebases', () => ({
 }));
 
 const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() => Promise.resolve(null));
-const mockCreateSession = mock<typeof SessionDb.createSession>(() =>
-  Promise.resolve({
-    id: 'session-abc',
-    conversation_id: 'conv-123',
-    codebase_id: null,
-    ai_assistant_type: 'claude',
-    assistant_session_id: null,
-    active: true,
-    metadata: {},
-    started_at: new Date(),
-    ended_at: null,
-    parent_session_id: null,
-    transition_reason: null,
-    ended_reason: null,
-  })
-);
 const mockUpdateSession = mock<typeof SessionDb.updateSession>(() => Promise.resolve());
 const mockDeactivateSession = mock<typeof SessionDb.deactivateSession>(() => Promise.resolve());
-const mockTransitionSession = mock<typeof SessionDb.transitionSession>(
-  async (conversationId, reason, data) => {
-    const current = await mockGetActiveSession(conversationId);
-    if (current) {
-      await mockDeactivateSession(current.id, reason);
-    }
-    return mockCreateSession({
-      conversation_id: conversationId,
-      codebase_id: data.codebase_id,
-      ai_assistant_type: data.ai_assistant_type,
-      parent_session_id: current?.id,
-      transition_reason: reason,
-    });
-  }
+const mockTransitionSession = mock<typeof SessionDb.transitionSession>(() =>
+  Promise.resolve(mockSession)
 );
 
 mock.module('../db/sessions', () => ({
   getActiveSession: mockGetActiveSession,
-  createSession: mockCreateSession,
   updateSession: mockUpdateSession,
   deactivateSession: mockDeactivateSession,
   transitionSession: mockTransitionSession,
@@ -513,7 +484,6 @@ function clearAllMocks(): void {
   mockListCodebaseClaims.mockClear();
   mockCreateCodebase.mockClear();
   mockGetActiveSession.mockClear();
-  mockCreateSession.mockClear();
   mockUpdateSession.mockClear();
   mockDeactivateSession.mockClear();
   mockTransitionSession.mockClear();
@@ -529,6 +499,7 @@ function clearAllMocks(): void {
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
   mockLoadConfig.mockClear();
+  mockLoadConfig.mockImplementation(() => Promise.resolve(baseConfig));
   mockExistsSync.mockClear();
   mockUpdateCodebase.mockClear();
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
@@ -552,7 +523,6 @@ describe('orchestrator-agent handleMessage', () => {
     mockGetOrCreateConversation.mockResolvedValue(mockConversation);
     mockListCodebaseClaims.mockResolvedValue([]);
     mockGetActiveSession.mockResolvedValue(null);
-    mockCreateSession.mockResolvedValue(mockSession);
     mockTransitionSession.mockResolvedValue(mockSession);
     mockGetAgentProvider.mockReturnValue(mockClient);
     mockGetProviderCapabilities.mockReturnValue(providerCapabilities);
@@ -1004,9 +974,14 @@ describe('orchestrator-agent handleMessage', () => {
         Promise.resolve('/workspace/canonical')
       );
 
-      const seenRoots: (string | undefined)[] = [];
+      mockLoadConfig.mockImplementation(async cwd => ({
+        ...baseConfig,
+        commands: cwd === '/workspace/canonical' ? { folder: 'source-commands' } : {},
+      }));
+
+      const seenRoots: unknown[] = [];
       mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, roots) => {
-        if (cwd === '/workspace/project') seenRoots.push(roots?.project ?? undefined);
+        if (cwd === '/workspace/project') seenRoots.push(roots);
         return { workflows: [], errors: [] };
       });
 
@@ -1016,8 +991,13 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith('/workspace/project');
-      // Discovery is pointed at the canonical repo's source, not the worktree's.
-      expect(seenRoots).toEqual(['/workspace/canonical']);
+      // Discovery is pointed at the canonical repo's source, under that repo's own settings.
+      expect(seenRoots).toEqual([
+        expect.objectContaining({
+          project: '/workspace/canonical',
+          config: expect.objectContaining({ command_folder: 'source-commands' }),
+        }),
+      ]);
     });
 
     test('handles workflow discovery failure gracefully', async () => {

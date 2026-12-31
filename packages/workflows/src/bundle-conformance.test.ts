@@ -53,7 +53,9 @@ mock.module('./defaults/bundled-defaults', () => ({
   ...records,
   isBinaryBuild: () => binary,
 }));
-const { captureWorkflowSource } = await import('./workflow-source');
+const { captureWorkflowSource, DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } = await import(
+  './workflow-source'
+);
 
 async function files(root: string, prefix = ''): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
@@ -115,14 +117,7 @@ test('CHECK-22 INTEG-6 source and binary discovery compile the same shared comma
       throw new Error('Expected a packaged command');
     expect(
       await loadCommandPrompt(
-        {
-          loadConfig: async () => ({
-            assistant: 'claude',
-            assistants: { claude: {}, codex: {} },
-            commands: {},
-          }),
-        },
-        root,
+        liveSourceRoots(root, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         command.source.name
       )
     ).toEqual({ success: true, content: 'Run the shared check.\n' });
@@ -150,7 +145,6 @@ test('the embedded pack prefers a workflow own command over the shared one, as l
   const { resolvePackagedCommand, resolveEmbeddedPackagedCommand } = await import(
     './packaged-command'
   );
-  const { liveSourceRoots } = await import('./workflow-discovery');
   const { parsePackagedResourceReference, formatPackagedResourceReference } = await import(
     './packaged-workflow'
   );
@@ -160,7 +154,7 @@ test('the embedded pack prefers a workflow own command over the shared one, as l
       'both'
     )
   )!;
-  const roots = liveSourceRoots(root);
+  const roots = liveSourceRoots(root, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   expect(resolveEmbeddedPackagedCommand(both)).toMatchObject({ content: 'Own wins.\n' });
   expect(await resolvePackagedCommand(roots, both)).toMatchObject({ content: 'Own wins.\n' });
   binary = true;

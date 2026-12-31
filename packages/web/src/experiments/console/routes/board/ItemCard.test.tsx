@@ -250,6 +250,32 @@ test('an item that waits on a question with no open ask shows its state label, n
   }
 });
 
+test('a card says its run waits for an answer only for a run that asks, and links to that run', async () => {
+  const base = READS[0]!;
+  const card = (key: string, questions: object[]): ItemRead =>
+    ({
+      ...base,
+      item: { ...base.item, id: `id-${key}`, key },
+      questions,
+    }) as unknown as ItemRead;
+  const limited = { kind: 'usage_limit', run: { id: 'limited' } };
+  const view = await mount([
+    card('issue-14', [limited]),
+    card('issue-15', [limited, { kind: 'ask', run: { id: 'asking' } }]),
+  ]);
+  try {
+    expect(view.container.querySelector('[data-item="issue-14"]')?.textContent).not.toContain(
+      'waits for an answer'
+    );
+    const link = [
+      ...view.container.querySelectorAll('[data-item="issue-15"] [data-card-actions] a'),
+    ].find(action => action.textContent === 'Its run waits for an answer');
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/asking');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a card whose run lost its owner says so and offers no answer', async () => {
   const base = READS[0]!;
   const runId = base.runs[0]?.id ?? 'run';
