@@ -10,10 +10,14 @@
   `EXTERNAL_CONTEXT` and `ISSUE_CONTEXT`. A script under `set -u` that reads one
   without setting it now fails.
 
-Runs that have already started can still be resumed.
+Runs that have already started can still be resumed. But such a run fails when it
+reaches a child workflow it has not started yet and that child names one of the
+three. Correct the child's file in the run's own worktree, or in the project folder
+when the run has no worktree, and resume the run.
 
 **What to do.** Run `archon validate workflows`. In each workflow it names, declare
-an input and use that. It does not check `bash:` nodes, so search those yourself.
+an input and use that. It does not check `bash:` or `until_bash:`, so search
+those yourself.
 
 Before:
 
