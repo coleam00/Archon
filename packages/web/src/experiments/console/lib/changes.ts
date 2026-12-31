@@ -13,7 +13,10 @@ export function attentionChanged(refresh: Refresh = invalidate): void {
   refresh('board');
 }
 
-/** A node of the run moved: that opens or closes nothing that waits, so the attention lists stay. */
+/**
+ * A node of the run, or a loop's iteration, moved: that opens or closes nothing that waits, so the
+ * attention lists stay.
+ */
 export function runProgressed(runId: string, refresh: Refresh): void {
   refresh('runs');
   // Node outputs record metrics.

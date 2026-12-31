@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { goneOwner, makeDeps, makePlatform } from './child-runs/test-utils';
+import { goneOwner, makeDeps, makePlatform, makeProvider } from './child-runs/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -8,6 +8,9 @@ import { join } from 'path';
 import { executeWorkflow } from './executor';
 import { createFileWorkflowStore } from './file-store/store';
 import { hydrateResumableRun } from './run-resume';
+import { readRunLimit } from './node-record-reader';
+import { settlingProvider } from './test-settling-provider';
+import type { WorkflowDeps } from './deps';
 import { ownerlessResumeCursor } from './store';
 import { testRunOwnerLease } from './store-conformance/fixtures';
 import { splitAttentionRead } from './schemas/attention-degraded';
@@ -34,6 +37,7 @@ type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
 describe('an operator pause inside a fan-out', () => {
   let cwd: string;
   let store: FileStore;
+  let depsOf = makeDeps;
   const originalArchonHome = process.env.ARCHON_HOME;
 
   beforeEach(async () => {
@@ -41,6 +45,7 @@ describe('an operator pause inside a fan-out', () => {
     await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
     process.env.ARCHON_HOME = join(cwd, 'home');
     store = await openStore();
+    depsOf = makeDeps;
   });
 
   afterEach(async () => {
@@ -100,7 +105,7 @@ describe('an operator pause inside a fan-out', () => {
   }
 
   const launch = async () =>
-    executeWorkflow(makeDeps(store), makePlatform(), 'c', cwd, await discover('list'), 'goal', {
+    executeWorkflow(depsOf(store), makePlatform(), 'c', cwd, await discover('list'), 'goal', {
       conversationId: 'conv-db',
     });
 
@@ -112,7 +117,7 @@ describe('an operator pause inside a fan-out', () => {
     store = await openStore(...opened);
     const candidate = await store.getWorkflowRun(runId);
     if (!candidate) throw new Error('Missing run');
-    const deps = makeDeps(store);
+    const deps = depsOf(store);
     // A run left `running` by a crash is claimed as a resume by hand claims it.
     const cursor =
       candidate.status === 'running'
@@ -332,6 +337,51 @@ describe('an operator pause inside a fan-out', () => {
       expect(await ran()).toEqual(['a', 'b']);
     });
   }
+
+  it('include: an item that hit a usage limit before the pause names its provider for the wait after it', async () => {
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const asked: string[] = [];
+    depsOf = opened => ({
+      ...makeDeps(opened),
+      getAgentProvider: () =>
+        settlingProvider({
+          ...makeProvider(),
+          sendQuery: async function* (prompt: string) {
+            const item = prompt.includes('limited') ? 'limited' : 'fine';
+            asked.push(item);
+            if (item === 'fine') yield { type: 'agent_message_chunk', text: 'done' };
+            yield item === 'fine'
+              ? { type: 'result', sessionId: 'sess' }
+              : {
+                  type: 'result',
+                  isError: true,
+                  failure: { class: 'quota_exhausted', evidence: 'session limit', resetAt },
+                };
+          },
+        }) as unknown as ReturnType<WorkflowDeps['getAgentProvider']>,
+    });
+    await writeList('include', ['limited', 'fine'], 1, 'all_success');
+    await writeWorkflow(
+      'one',
+      'inputs:\n  item:\n    type: string\n    required: true\nnodes:\n  - id: item\n    prompt: do $INPUTS.item\n'
+    );
+    store = await openStore(1);
+    await launch();
+    const paused = await unfinishedRun('list');
+    expect(operatorPause(paused)?.state).toBe('paused');
+
+    await resume(paused.id, 'list');
+    // The limited item was kept, not run again, and the wait is for its limit.
+    expect(asked).toEqual(['limited', 'fine']);
+    const waiting = await store.getWorkflowRun(paused.id);
+    if (!waiting) throw new Error('Missing run');
+    expect(waiting.metadata.wait).toMatchObject({
+      kind: 'quota',
+      nodeId: 'work',
+      resumeAt: resetAt,
+    });
+    expect((await readRunLimit(store, waiting))?.provider).toBe('claude');
+  });
 
   it('answering a waiting child does not continue a run its operator paused with items left', async () => {
     await writeList('workflow', ['a', 'b'], 1);

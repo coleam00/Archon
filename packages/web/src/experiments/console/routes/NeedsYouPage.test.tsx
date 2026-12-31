@@ -4,7 +4,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { NeedsYouPage } from './NeedsYouPage';
 import { ProjectNeedsYouPage } from './ProjectNeedsYouPage';
-import { toRun, type TextEntry, type ItemAsk, type RunsAttention } from '../primitives/run';
+import {
+  type TextEntry,
+  type ItemAsk,
+  type Run,
+  type RunsAttention,
+  toAttentionRun,
+} from '../primitives/run';
+import { attentionRun } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -38,17 +45,19 @@ const entry = (kind: TextEntry['kind'], key: string): TextEntry => ({
 const paused = (
   id: string,
   itemKey: string,
-  attention: NonNullable<Parameters<typeof toRun>[0]['attention']>
+  attention: NonNullable<Run['attention']>
 ): RunsAttention['runs'][number] =>
-  toRun({
-    id,
-    workflow_name: id,
-    codebase_id: 'web',
-    item_key: itemKey,
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-    attention,
-  });
+  toAttentionRun(
+    attentionRun({
+      id,
+      workflow_name: id,
+      codebase_id: 'web',
+      item_key: itemKey,
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+      attention,
+    })
+  );
 
 /** One of every kind of thing that waits, all in the project `web`. */
 const web: RunsAttention = {

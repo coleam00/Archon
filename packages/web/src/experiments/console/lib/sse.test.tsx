@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { NeedsYouLink } from '../components/ProjectRail';
+import { attentionRun } from '../primitives/run.test-fixtures';
 import { NeedsYouPage } from '../routes/NeedsYouPage';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
@@ -346,6 +347,31 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
   }
 });
 
+test("a loop's iteration refetches its run and reports it changed", async () => {
+  const loadRun = mock(async () => 'run');
+  const onRunChanged = mock((_runId: string) => undefined);
+  function Page(): ReactElement {
+    useDashboardSSE(onRunChanged);
+    useEntity(K.run('looping'), loadRun);
+    return <div />;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(<Page />));
+    expect(loadRun).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      TestEventSource.instances
+        .at(-1)
+        ?.send({ type: 'workflow_step', runId: 'looping', status: 'completed', iteration: 2 })
+    );
+    expect(onRunChanged.mock.calls).toEqual([['looping']]);
+    expect(loadRun).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    invalidate(K.run('looping'));
+  }
+});
+
 test("the rail's badge counts every kind, and follows the attention stream and run status", async () => {
   const entry = (ref: string) => ({
     kind: 'stopped',
@@ -363,13 +389,12 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     run: { id: 'lost-1', workflow: 'build' },
     observedStatus: 'running',
   };
-  const paused = {
+  const paused = attentionRun({
     id: 'paused-1',
     workflow_name: 'plan',
-    codebase_id: null,
     status: 'paused',
     started_at: '2026-12-01T00:00:00.000Z',
-  };
+  });
   const stopped = { ...entry('stopped:1'), stoppedIn: { runId: 'r-1', workflow: 'build' } };
   let items: object[] = [ask, lost, stopped];
   let reads = 0;
@@ -418,6 +443,7 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     items = [stopped];
     const before = reads;
     dashboard?.send({ type: 'dag_node', runId: 'lost-1' });
+    dashboard?.send({ type: 'workflow_step', runId: 'lost-1', iteration: 2 });
     await wait(0);
     expect(reads).toBe(before);
     dashboard?.send({ type: 'workflow_status', runId: 'lost-1' });

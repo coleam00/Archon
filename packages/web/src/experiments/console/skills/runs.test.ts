@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
-import { detailFixture } from '../primitives/run.test-fixtures';
-import { toRun } from '../primitives/run';
+import { attentionRun, detailFixture, listedRun } from '../primitives/run.test-fixtures';
+import { toAttentionRun } from '../primitives/run';
 import { HttpError } from '../lib/http';
 import {
   abandonRun,
@@ -66,9 +66,6 @@ describe('run responses', () => {
   });
 
   test('listRuns retains dashboard enrichment without a terminal record', async () => {
-    const { terminal_record, supplied_inputs, ...dashboardRun } = detailFixture.run;
-    void terminal_record;
-    void supplied_inputs;
     const progress: components['schemas']['RunProgress'] = {
       steps: [{ node_id: 'a', state: 'running' }],
       silent_by_design: false,
@@ -79,19 +76,14 @@ describe('run responses', () => {
     };
     const response: components['schemas']['DashboardRunsResponse'] = {
       runs: [
-        {
-          ...dashboardRun,
+        listedRun({
           codebase_name: 'Archon',
           progress,
           item_key: 'crusader/crusader-engine#138',
           item_title: '#138 Tune the engine',
-          start_origin: null,
           platform_type: 'cli',
-          worker_platform_id: null,
-          parent_platform_id: null,
           active_nodes: ['a', 'b'],
-          queued_nodes: [],
-        },
+        }),
       ],
       total: 1,
       counts: { all: 1, running: 0, completed: 1, failed: 0, cancelled: 0, pending: 0, paused: 0 },
@@ -170,8 +162,9 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },
   };
+  const row = attentionRun({ status: 'paused' });
   respond({
-    runs: [detailFixture.run],
+    runs: [row],
     items: [ask, held],
     answerRefusals: { 'ask:a1': 'No.' },
     lines: { 'ask:a1': ['Keep it?'] },
@@ -179,7 +172,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
     askedAt: expect.any(Number),
     // The row names no item, as a sub-run's does not; the queue item does.
-    runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
+    runs: [{ ...toAttentionRun(row), itemKey: 'issues/8' }],
     stuck: [],
     asks: [ask],
     entries: [],

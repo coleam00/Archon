@@ -21,7 +21,7 @@ export const K = {
   workflows: (cwd: string): string => `workflows:${cwd}`,
   /**
    * The install's attention list, which the rail reads on every page. Outside `runs`, so node
-   * events do not refetch it (`lib/changes.ts` says what does).
+   * and iteration events do not refetch it (`lib/changes.ts` says what does).
    */
   attention: ATTENTION,
   /**

@@ -23,6 +23,7 @@ import {
   runStopRequestWrite,
   PendingClaimRefusedError,
   RunLimitError,
+  WorkflowRunStateError,
   type FanOutCancelReason,
   type RunEndUsage,
   type OperatorPauseRequest,
@@ -71,8 +72,10 @@ import {
   claimCheckoutReleased,
   lockRunCheckout,
   getLog,
+  isPassedStoreError,
   lockedRunRow,
   serializeRunMetadata,
+  storeFailure,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
@@ -210,10 +213,10 @@ export async function createWorkflowRun(data: WorkflowRunInsert): Promise<Workfl
       return insertWorkflowRun(query, data);
     });
   } catch (error) {
-    if (error instanceof RunLimitError) throw error;
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_create_failed');
-    throw err;
+    if (isPassedStoreError(error)) throw error;
+    // `insertWorkflowRun` already worded the failure and kept its cause.
+    getLog().error({ err: error as Error }, 'db.workflow_run_create_failed');
+    throw error;
   }
 }
 
@@ -390,10 +393,13 @@ export async function cancelResumableRunsForConversation(
       return resumable.map(run => normalizeWorkflowRun(run));
     });
   } catch (error) {
-    const err = error as Error;
     if (refusedByCaller) throw error;
-    getLog().error({ err, conversationId }, 'db.workflow_run_cancel_resumable_for_conv_failed');
-    throw new Error(`Failed to cancel resumable runs for conversation: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_cancel_resumable_for_conv_failed',
+      'Failed to cancel resumable runs for conversation',
+      { conversationId }
+    );
   }
   for (const run of cancelledRuns) await reportRunTerminal(run.id);
   return cancelledRuns;
@@ -413,65 +419,58 @@ export async function completeWorkflowRun(
     outcome?.kind === 'boolean' ? outcome.value : null,
     outcome?.value ?? null,
   ];
-  let written: {
-    update: Awaited<ReturnType<IDatabase['query']>>;
-    started: SourceReceiptAcceptance[];
-  };
+  let started: SourceReceiptAcceptance[];
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
-    written = await getDatabase().withTransaction(async query => {
+    started = await getDatabase().withTransaction(async query => {
       await takeItemTurnsOf(query, 'id = $1', [id]);
-      const started: SourceReceiptAcceptance[] = [];
+      const params: unknown[] = [id, ...outcomeValues];
+      const merge = metadata
+        ? `, metadata = ${dialect.jsonMerge('metadata', params.push(JSON.stringify(mutableRunMetadata(metadata))))}`
+        : '';
+      const completeSql = `UPDATE remote_agent_workflow_runs
+         SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3${merge}
+         WHERE id = $1 AND status = 'running'`;
       const update = metadata
-        ? await mergeMetadata(
-            { table: 'remote_agent_workflow_runs', id },
-            `UPDATE remote_agent_workflow_runs
-             SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3, metadata = ${dialect.jsonMerge('metadata', 4)}
-             WHERE id = $1 AND status = 'running'`,
-            [id, ...outcomeValues, JSON.stringify(mutableRunMetadata(metadata))],
-            { query }
-          )
-        : await query(
-            `UPDATE remote_agent_workflow_runs
-             SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3
-             WHERE id = $1 AND status = 'running'`,
-            [id, ...outcomeValues]
-          );
-      if ((update.rowCount ?? 0) > 0) {
-        await insertTerminalWorkflowEvent(
-          query,
-          {
-            workflow_run_id: id,
-            event_type: 'workflow_completed',
-            data: completion,
-          },
-          artifacts
+        ? await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, completeSql, params, {
+            query,
+          })
+        : await query(completeSql, params);
+      if ((update.rowCount ?? 0) === 0) {
+        // Throws first for a status this version cannot read.
+        await lockedRunRow(query, id);
+        throw new WorkflowRunStateError(
+          id,
+          `Workflow run not found or not in running state (id: ${id})`
         );
-        // A limit that resets on this workflow starts its count again from this end.
-        await recordStartLimitReset(query, id);
-        // The starts this end causes commit with it, and only when this write won.
-        started.push(...(await insertCausedStarts(query, result?.startReceipts ?? [])));
-        started.push(...(await insertLinkedStarts(query, result?.linkedStarts ?? [])));
-        // The asks, waits and end it leaves on its item, with it too.
-        await recordCompletedItemFacts(query, id, result);
-        // A start refused at the hand-off is recorded on this run, as the stop it causes.
-        await recordRefusedHandoffStops(query, started);
-        await endFailuresAfter(query, id, 'completed');
-        await recordOutlasted(query, id);
       }
-      return { update, started };
+      await insertTerminalWorkflowEvent(
+        query,
+        { workflow_run_id: id, event_type: 'workflow_completed', data: completion },
+        artifacts
+      );
+      // A limit that resets on this workflow starts its count again from this end.
+      await recordStartLimitReset(query, id);
+      // The starts this end causes commit with it, and only when this write won.
+      const caused = [
+        ...(await insertCausedStarts(query, result?.startReceipts ?? [])),
+        ...(await insertLinkedStarts(query, result?.linkedStarts ?? [])),
+      ];
+      // The asks, waits and end it leaves on its item, with it too.
+      await recordCompletedItemFacts(query, id, result);
+      // A start refused at the hand-off is recorded on this run, as the stop it causes.
+      await recordRefusedHandoffStops(query, caused);
+      await endFailuresAfter(query, id, 'completed');
+      await recordOutlasted(query, id);
+      return caused;
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_complete_failed');
-    throw new Error(`Failed to complete workflow run: ${err.message}`);
-  }
-  if (written.update.rowCount === 0) {
-    getLog().warn({ workflowRunId: id }, 'db.workflow_run_complete_no_match');
-    throw new Error(`Workflow run not found or not in running state (id: ${id})`);
+    if (error instanceof WorkflowRunStateError)
+      getLog().warn({ workflowRunId: id }, 'db.workflow_run_complete_no_match');
+    throw storeFailure(error, 'db.workflow_run_complete_failed', 'Failed to complete workflow run');
   }
   await reportRunTerminal(id);
-  return { startReceipts: written.started };
+  return { startReceipts: started };
 }
 
 /**
@@ -566,9 +565,7 @@ export async function failWorkflowRun(
       return update;
     });
   } catch (dbError) {
-    const err = dbError as Error;
-    getLog().error({ err }, 'db.workflow_run_mark_failed_error');
-    throw new Error(`Failed to fail workflow run: ${err.message}`);
+    throw storeFailure(dbError, 'db.workflow_run_mark_failed_error', 'Failed to fail workflow run');
   }
   if (result.rowCount === 0) {
     if (pendingOnly || pendingLaunchToken !== undefined || expectedExecutionClaim !== undefined)
@@ -576,7 +573,10 @@ export async function failWorkflowRun(
     const status = await getWorkflowRunStatus(id);
     if (TERMINAL_WORKFLOW_STATUSES.some(terminal => terminal === status)) return { failed: false };
     getLog().warn({ workflowRunId: id }, 'db.workflow_run_fail_no_match');
-    throw new Error(`Workflow run not found or not in pending/running state (id: ${id})`);
+    throw new WorkflowRunStateError(
+      id,
+      `Workflow run not found or not in pending/running state (id: ${id})`
+    );
   }
   await reportRunTerminal(id);
   return {
@@ -632,9 +632,7 @@ export async function cancelWorkflowRun(
       return { cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_cancel_failed');
-    throw new Error(`Failed to cancel workflow run: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_run_cancel_failed', 'Failed to cancel workflow run');
   }
   if (!result.cancelled) {
     // Idempotent no-op: the run was already terminal. Returned so callers can
@@ -680,9 +678,12 @@ export async function cancelFanOutRun(
       return true;
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id, reason }, 'db.workflow_run_fan_out_cancel_failed');
-    throw new Error(`Failed to cancel fan-out run: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_fan_out_cancel_failed',
+      'Failed to cancel fan-out run',
+      { workflowRunId: id, reason }
+    );
   }
   if (cancelled) await reportRunTerminal(id);
   else getLog().info({ workflowRunId: id, reason }, 'db.workflow_run_fan_out_cancel_noop');
@@ -718,70 +719,66 @@ export async function releaseRunForUnreadableSource(
       return { released: true };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_source_release_failed');
-    throw new Error(`Failed to release workflow run for unreadable source: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_source_release_failed',
+      'Failed to release workflow run for unreadable source',
+      { workflowRunId: id }
+    );
+  }
+}
+
+/** Merge what `decide` asks of the locked run into its metadata, and return the request it then holds. */
+async function recordRunRequest<T>(
+  id: string,
+  decide: (
+    run: Pick<WorkflowRun, 'status' | 'metadata'>
+  ) => { request: T; metadata?: Record<string, unknown> } | undefined,
+  event: string,
+  message: string
+): Promise<T | undefined> {
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const row = await lockedRunRow(query, id);
+      const write = row && decide({ status: row.status, metadata: row.metadata });
+      if (write?.metadata)
+        await mergeMetadata(
+          { table: 'remote_agent_workflow_runs', id },
+          `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
+          [id, JSON.stringify(write.metadata)],
+          { query }
+        );
+      return write?.request;
+    });
+  } catch (error) {
+    throw storeFailure(error, event, message, { workflowRunId: id });
   }
 }
 
 /** Record an operator's pause request on a running run (see `IWorkflowStore`). */
-export async function requestOperatorPause(
+export function requestOperatorPause(
   id: string,
   requested: OperatorPauseRequest['requested']
 ): Promise<OperatorPauseRequest | undefined> {
-  const dialect = getDialect();
-  try {
-    return await getDatabase().withTransaction(async query => {
-      const row = await lockedRunRow(query, id);
-      const write =
-        row && operatorPauseRequestWrite({ status: row.status, metadata: row.metadata }, requested);
-      if (write?.metadata) {
-        await mergeMetadata(
-          { table: 'remote_agent_workflow_runs', id },
-          `UPDATE remote_agent_workflow_runs
-           SET metadata = ${dialect.jsonMerge('metadata', 2)}
-           WHERE id = $1 AND status = 'running'`,
-          [id, JSON.stringify(write.metadata)],
-          { query }
-        );
-      }
-      return write?.request;
-    });
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_operator_pause_request_failed');
-    throw new Error(`Failed to record an operator's pause request: ${err.message}`);
-  }
+  return recordRunRequest(
+    id,
+    run => operatorPauseRequestWrite(run, requested),
+    'db.workflow_run_operator_pause_request_failed',
+    "Failed to record an operator's pause request"
+  );
 }
 
 /** Record an operator's stop request, decided on the locked row (see `IWorkflowStore`). */
-export async function requestRunStop(
+export function requestRunStop(
   id: string,
   requested: RunStopRequest
 ): Promise<RunStopRequest | undefined> {
-  const dialect = getDialect();
-  try {
-    return await getDatabase().withTransaction(async query => {
-      const row = await lockedRunRow(query, id);
-      const write =
-        row && runStopRequestWrite({ status: row.status, metadata: row.metadata }, requested);
-      if (write?.metadata) {
-        await mergeMetadata(
-          { table: 'remote_agent_workflow_runs', id },
-          `UPDATE remote_agent_workflow_runs
-           SET metadata = ${dialect.jsonMerge('metadata', 2)}
-           WHERE id = $1`,
-          [id, JSON.stringify(write.metadata)],
-          { query }
-        );
-      }
-      return write?.request;
-    });
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_stop_request_failed');
-    throw new Error(`Failed to record an operator's stop request: ${err.message}`);
-  }
+  return recordRunRequest(
+    id,
+    run => runStopRequestWrite(run, requested),
+    'db.workflow_run_stop_request_failed',
+    "Failed to record an operator's stop request"
+  );
 }
 
 /** Pause a running run for its operator's pending request (see `IWorkflowStore`). */
@@ -818,8 +815,11 @@ export async function pauseWorkflowRunForOperator(
       return { paused: true };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_operator_pause_failed');
-    throw new Error(`Failed to pause workflow run for an operator: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_operator_pause_failed',
+      'Failed to pause workflow run for an operator',
+      { workflowRunId: id }
+    );
   }
 }

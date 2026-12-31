@@ -23,6 +23,7 @@
     "./record": "./src/record.ts",
     "./credential-redaction": "./src/credential-redaction.ts",
     "./logger": "./src/logger.ts",
+    "./log-error-serializer": "./src/log-error-serializer.ts",
     "./strip-cwd-env": "./src/strip-cwd-env.ts",
     "./turn-credential-env": "./src/turn-credential-env.ts",
     "./strip-cwd-env-boot": "./src/strip-cwd-env-boot.ts",

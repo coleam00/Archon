@@ -11,8 +11,8 @@ import { ItemAsksSection, NO_ITEM_ASKS } from '../components/ItemAsksSection';
 import { NeedsYouLink } from '../components/ProjectRail';
 import { RunActionBar } from '../components/RunActionBar';
 import { installDom } from '../factory/test-dom.test-helpers';
-import { toRun, type ItemAsk, type Run } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { toDetailRun, type ItemAsk, type Run } from '../primitives/run';
+import { detailFixture, detailRun, type DetailRun } from '../primitives/run.test-fixtures';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -42,17 +42,11 @@ const question: Extract<NonNullable<Run['attention']>, { kind: 'attention' }> = 
   options: [{ id: 'go', label: 'Go on' }],
 };
 
-const row = {
-  id: 'run-1',
-  workflow_name: 'build',
-  codebase_id: null,
-  started_at: '2026-12-01T00:00:00.000Z',
-} as const;
-const paused = toRun({ ...row, status: 'paused', attention: question });
-const running = toRun({ ...row, status: 'running' });
-const failed = toRun({ ...row, status: 'failed' });
-const stalled = toRun({
-  ...row,
+const run = (over: Partial<DetailRun>): Run => toDetailRun(detailRun(over));
+const paused = run({ status: 'paused', attention: question });
+const running = run({ status: 'running' });
+const failed = run({ status: 'failed' });
+const stalled = run({
   status: 'running',
   metadata: {
     tool_call_attention: [

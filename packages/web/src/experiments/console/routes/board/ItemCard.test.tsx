@@ -8,7 +8,8 @@ import type { RunRecord } from '../../factory/api';
 import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
-import { toRun, type ItemAsk } from '../../primitives/run';
+import { type ItemAsk, toAttentionRun } from '../../primitives/run';
+import { attentionRun } from '../../primitives/run.test-fixtures';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -528,14 +529,16 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
   // issue-7 also has a paused run, which the tab lists beside its ask.
-  const paused = toRun({
-    id: 'paused-7',
-    workflow_name: 'build',
-    codebase_id: 'web',
-    item_key: 'issue-7',
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-  });
+  const paused = toAttentionRun(
+    attentionRun({
+      id: 'paused-7',
+      workflow_name: 'build',
+      codebase_id: 'web',
+      item_key: 'issue-7',
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+    })
+  );
   const attention = {
     runs: [paused],
     stuck: [],

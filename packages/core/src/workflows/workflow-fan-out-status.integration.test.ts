@@ -266,3 +266,126 @@ test.each([false, true])(
     }
   }
 );
+
+/** Set `id`'s stored status to one this version does not know. */
+const storeUnknownStatus = (id: string) =>
+  db.query('UPDATE remote_agent_workflow_runs SET status = $1 WHERE id = $2', ['unsupported', id]);
+
+const ENDS = ['workflow_failed', 'workflow_cancelled', 'workflow_completed'];
+
+/** A store over the test database, and an engine that runs `workflow` on it in a scratch home. */
+async function withEngine(
+  use: (engine: {
+    store: ReturnType<typeof createWorkflowStore>;
+    deps: WorkflowDeps;
+    run: (
+      workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+      options?: NonNullable<Parameters<typeof executeWorkflow>[7]>
+    ) => ReturnType<typeof executeWorkflow>;
+  }) => Promise<void>
+): Promise<void> {
+  const root = track(await mkdtemp(join(tmpdir(), 'unknown-status-')));
+  const originalHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  try {
+    registerBuiltinProviders();
+    await mkdir(join(root, '.archon', 'workflows'), { recursive: true });
+    await writeFile(
+      join(root, '.archon', 'workflows', 'child.yaml'),
+      'name: child\ndescription: deterministic failing child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: exit 1\n'
+    );
+    const store = createWorkflowStore();
+    const deps: WorkflowDeps = {
+      store,
+      providers: providerRegistry,
+      getAgentProvider: (): never => {
+        throw new Error('Unexpected provider call');
+      },
+      loadConfig: async () => ({
+        assistant: 'claude',
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+        defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
+      }),
+    };
+    const platform: IWorkflowPlatform = {
+      sendMessage: async () => {},
+      getPlatformType: () => 'test',
+      getStreamingMode: () => 'batch',
+    };
+    await use({
+      store,
+      deps,
+      run: (workflow, options = { resolvedBaseBranch: 'main' }) =>
+        executeWorkflow(deps, platform, 'test', root, workflow, '', undefined, options),
+    });
+  } finally {
+    if (originalHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalHome;
+  }
+}
+
+test('a child whose status becomes unknown as it is resumed ends neither run', async () => {
+  await withEngine(async ({ store, deps, run }) => {
+    const workflow = makeTestResolvedWorkflow({
+      name: 'parent',
+      mutates_checkout: false,
+      nodes: [{ id: 'sub', workflow: 'child' }],
+    });
+    const first = await run(workflow);
+    if (!first.workflowRunId) throw new Error('Missing parent run ID');
+    const parent = await store.getWorkflowRun(first.workflowRunId);
+    if (!parent) throw new Error('Missing parent');
+    const [child] = await store.findChildRuns(parent.id);
+    if (!child) throw new Error('Missing child');
+    expect([parent.status, child.status]).toEqual(['failed', 'failed']);
+    const hydrated = await hydrateResumableRun(deps, parent);
+    if (!hydrated) throw new Error('Missing recovery state');
+    const ended = async (id: string) =>
+      (await store.listWorkflowEvents(id)).filter(event => ENDS.includes(event.event_type));
+    const before = [await ended(parent.id), await ended(child.id)];
+
+    const resume = store.resumeWorkflowRun.bind(store);
+    const resumed = spyOn(store, 'resumeWorkflowRun').mockImplementation(async (id, ...rest) => {
+      await storeUnknownStatus(id);
+      return resume(id, ...rest);
+    });
+    const result = run(workflow, hydrated);
+    await expect(result).rejects.toBeInstanceOf(WorkflowStatusReadError);
+    await expect(result).rejects.toMatchObject({ workflowRunId: child.id });
+    expect(resumed.mock.calls.map(([id]) => id)).toEqual([child.id]);
+    expect([await ended(parent.id), await ended(child.id)]).toEqual(before);
+    expect((await store.getWorkflowRun(parent.id))?.status).toBe('running');
+    await expect(store.getWorkflowRunStatus(child.id)).rejects.toBeInstanceOf(
+      WorkflowStatusReadError
+    );
+  });
+});
+
+test('a run whose own status becomes unknown as it pauses is not ended', async () => {
+  await withEngine(async ({ store, run }) => {
+    let runId: string | undefined;
+    const pause = store.pauseWorkflowRunForWait.bind(store);
+    spyOn(store, 'pauseWorkflowRunForWait').mockImplementation(async (id, ...rest) => {
+      runId = id;
+      await storeUnknownStatus(id);
+      return pause(id, ...rest);
+    });
+    const result = run(
+      makeTestResolvedWorkflow({
+        name: 'waits',
+        mutates_checkout: false,
+        nodes: [{ id: 'hold', wait: { duration_ms: 60_000 } }],
+      })
+    );
+    await expect(result).rejects.toBeInstanceOf(WorkflowStatusReadError);
+    if (!runId) throw new Error('The run never paused');
+    await expect(result).rejects.toMatchObject({ workflowRunId: runId });
+    expect(
+      (await store.listWorkflowEvents(runId)).filter(event => ENDS.includes(event.event_type))
+    ).toEqual([]);
+    await expect(store.getWorkflowRunStatus(runId)).rejects.toMatchObject({
+      storedStatus: 'unsupported',
+    });
+  });
+});

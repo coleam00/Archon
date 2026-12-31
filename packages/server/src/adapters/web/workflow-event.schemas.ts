@@ -30,3 +30,27 @@ export const dagNodeSseEventSchema = z
   .openapi('DagNodeSseEvent');
 
 export type DagNodeSseEvent = z.infer<typeof dagNodeSseEventSchema>;
+
+export const workflowStepSseEventSchema = z
+  .object({
+    type: z.literal('workflow_step'),
+    runId: z.string(),
+    nodeId: z.string().openapi({
+      description: "The loop node, by the id this stream's `dag_node` messages give it.",
+    }),
+    step: z.number().int().nonnegative().openapi({ description: '`iteration` minus 1.' }),
+    total: z.number().int().nonnegative().openapi({
+      description: "The loop's iteration limit on `running`; 0, for not given, on the others.",
+    }),
+    name: z.string(),
+    status: z.enum(['running', 'completed', 'failed']),
+    duration: z.number().optional(),
+    iteration: z.number().int().positive().openapi({ description: 'Counts from 1.' }),
+    error: z.string().optional(),
+    timestamp: z.number(),
+  })
+  .openapi('WorkflowStepSseEvent', {
+    description: 'One iteration of a loop started, completed or failed; the loop node goes on.',
+  });
+
+export type WorkflowStepSseEvent = z.infer<typeof workflowStepSseEventSchema>;

@@ -376,7 +376,7 @@ describe('limitFailure', () => {
     expect(limitFailure(events, 'run', 'refine')).toEqual({ provider: 'claude', credential: work });
   });
 
-  it('names no provider for a fan-out, even when another record holds an equal limit', () => {
+  it('names no provider for a fan-out record that carries none, even when another record holds an equal limit', () => {
     const events = new Map([
       [
         'run',
