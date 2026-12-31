@@ -9,6 +9,9 @@ settings:
   test_policy: .archon/factory/policy/tests.md
   product_policy: .archon/factory/policy/product.md
   host_policy: .archon/factory/policy/host.md
+  # Starts what a pull request skips, on the change's own branch, before the change lands. The
+  # host policy says which changes need it.
+  full_run_command: gh workflow run before-merge.yml --ref "$FULL_RUN_BRANCH"
   # Which items may start without an ask (admit): a shadow here, it records its judgment
   # and nothing acts on it.
   admit_policy: .archon/factory/policy/admit.md

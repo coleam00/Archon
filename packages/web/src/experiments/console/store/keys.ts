@@ -49,6 +49,14 @@ export const K = {
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
   runs: (scope: Scope): string => `runs:${scopeKey(scope)}`,
   run: (id: string): string => `run:${id}`,
+  /**
+   * The graph of the workflow a run ran. Not under `run:`, which every live event refetches.
+   * `sourceRoot` is where the run detail says its source is recorded, null while it names none:
+   * some starts create the run shortly before they record it, and a graph read in between comes
+   * from the live definition, so it must not stand once the record is there.
+   */
+  runGraph: (runId: string, sourceRoot: string | null): string =>
+    `run-graph:${runId}:${sourceRoot ?? 'live'}`,
   metrics: (scope: Scope, since: string): string => `metrics:${scopeKey(scope)}:${since}`,
   metricViews: (scope: Scope): string => `metric-views:${scopeKey(scope)}`,
   projectForge: (projectId: string): string => `project-forge:${projectId}`,

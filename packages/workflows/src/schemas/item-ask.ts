@@ -290,22 +290,23 @@ export function itemAsksJsonSchema(declaration: AskDeclaration = {}): Record<str
 }
 
 /**
- * `value` as a list of asks, or why it is not one, naming the first problem's path. `value`
- * is read as a node of a workflow with this declaration writes it, and each ask gets the
- * declared options.
+ * `value` as a list of asks, or every reason it is not one, each naming its path, so a writer
+ * asked to correct it can fix them all at once. `value` is read as a node of a workflow with
+ * this declaration writes it, and each ask gets the declared options.
  */
 export function parseItemAsks(
   value: unknown,
   declaration: AskDeclaration = {}
-): { readonly asks: ItemAsk[] } | { readonly problem: string } {
+): { readonly asks: ItemAsk[] } | { readonly problems: readonly string[] } {
   const parsed = writtenAsksSchema(declaration).safeParse(value);
   if (parsed.success) return { asks: parsed.data.map(ask => openedAsk(ask, declaration)) };
-  const issue = parsed.error.issues[0];
-  if (issue === undefined) return { problem: 'is not a list of asks' };
-  const path = issue.path
-    .map(part => (typeof part === 'number' ? `[${String(part)}]` : `.${String(part)}`))
-    .join('');
-  return { problem: path === '' ? issue.message : `${path} ${issue.message}` };
+  const problems = parsed.error.issues.map(issue => {
+    const path = issue.path
+      .map(part => (typeof part === 'number' ? `[${String(part)}]` : `.${String(part)}`))
+      .join('');
+    return path === '' ? issue.message : `${path} ${issue.message}`;
+  });
+  return { problems };
 }
 
 /** How an ask closed: answered, withdrawn, or replaced by a newer set from its workflow. */

@@ -41,7 +41,7 @@ import {
 import { parseDagNodes } from './loader/node-parse';
 import { withoutDisplayProblems } from './loader/display-contract';
 import { validateDagStructure } from './loader/dag-structure';
-import { locateYamlError, parseYaml } from './loader/yaml';
+import { locateYamlError, numbersAsWritten, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
 import { sessionInputNames } from './workflow-inputs';
@@ -156,7 +156,7 @@ export function parseWorkflow(
 ): ParseResult {
   try {
     const raw = parseYaml(content) as Record<string, unknown>;
-    return parseWorkflowDocument(raw, filename, context, pack);
+    return parseWorkflowDocument(raw, content, filename, context, pack);
   } catch (error) {
     return yamlParseFailure(filename, content, error as Error);
   }
@@ -165,6 +165,7 @@ export function parseWorkflow(
 /** Header, nodes and graph first, then the workflow-level fields, then whole-workflow contracts. */
 function parseWorkflowDocument(
   raw: Record<string, unknown>,
+  content: string,
   filename: string,
   context: ParseContext,
   pack: PackParseContext | undefined
@@ -217,7 +218,11 @@ function parseWorkflowDocument(
   if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
-  const inputs = parseInputs(raw.inputs, filename);
+  const inputs = parseInputs(raw.inputs, filename, {
+    settings: pack?.pack.settings,
+    asWritten: numbersAsWritten(content),
+    admittedRun: context.admittedRun,
+  });
   if ('error' in inputs) return reject(inputs.error);
   const sessionInputs = sessionInputNames(inputs.value);
   const graphError =

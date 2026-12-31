@@ -1,5 +1,9 @@
+import { isRecord } from '@archon/paths/record';
 // ajv MUST resolve to ^8 — a transitive ajv@6 has a different API/draft.
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
+import { readEngineAsks } from './compiled-command';
+import type { AuthoredDagNode } from './schemas';
+import { parseItemAsks } from './schemas/item-ask';
 import { metricOutputSchema } from './schemas/metric';
 
 // ─── Schema validation (ajv) ─────────────────────────────────────────────────
@@ -104,8 +108,8 @@ export function compileOutputSchema(schema: Record<string, unknown>): string | n
 export type StructuredValidationResult = { valid: true } | { valid: false; errors: string[] };
 
 /**
- * Validate a parsed structured-output value against the node's declared JSON
- * Schema. Used for EVERY provider that declares `output_format` — even
+ * Validate a parsed structured-output value against a declared JSON Schema.
+ * {@link validateNodeOutput} runs it for EVERY provider that declares `output_format` — even
  * SDK-enforced ones (Claude/Codex) need this net for the refusal /
  * `max_tokens`-truncation edges that bypass grammar-constrained decoding.
  *
@@ -128,6 +132,28 @@ export function validateStructuredOutput(
 ): StructuredValidationResult {
   const validated = validateJsonSchema(value, schema, onCompileError);
   return validated.valid ? validateMetricRecords(value) : validated;
+}
+
+/**
+ * Whether `value` is an output `node` may leave: its `output_format`, then, on each property
+ * that holds engine asks, the ask rules a JSON Schema cannot express (a reserved or repeated
+ * option id, a recommendation of a missing option, a repeated name). Every gate that accepts a
+ * node's output calls this, so a bad ask fails the node that wrote it, while its agent can
+ * still correct it. An ordinary property that happens to be named `asks` is not recorded on
+ * the node and stays the author's.
+ */
+export function validateNodeOutput(
+  node: Pick<AuthoredDagNode, 'output_format'>,
+  value: unknown,
+  onCompileError?: (message: string) => void
+): StructuredValidationResult {
+  const validated = validateStructuredOutput(value, node.output_format ?? {}, onCompileError);
+  if (!validated.valid || !isRecord(value)) return validated;
+  const errors = Object.entries(readEngineAsks(node) ?? {}).flatMap(([field, declaration]) => {
+    const parsed = parseItemAsks(value[field], declaration);
+    return 'problems' in parsed ? parsed.problems.map(problem => `/${field}: ${problem}`) : [];
+  });
+  return errors.length === 0 ? validated : { valid: false, errors };
 }
 
 /** The schema check alone, for a value that is not a node's output: a tool call's input. */

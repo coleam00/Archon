@@ -28,6 +28,7 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
+import { packGraphNodeSchema } from '@archon/workflows/pack-graph-nodes';
 import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
@@ -463,6 +464,11 @@ export const itemReadQuerySchema = z.object({
 
 /** GET /api/packs/{pack}/graph response: the pack's stages and run-ended arrows. */
 export const packGraphResponseSchema = packGraphSchema.meta({ id: 'PackGraph' });
+
+/** GET /api/workflows/runs/{runId}/graph response: the nodes of the workflow the run ran. */
+export const workflowRunGraphResponseSchema = z
+  .object({ nodes: z.array(packGraphNodeSchema) })
+  .openapi('WorkflowRunGraph');
 
 /** GET /api/items response: the item, its runs, open questions and answers. */
 export const itemReadResponseSchema = itemReadSchema.meta({ id: 'ItemRead' });

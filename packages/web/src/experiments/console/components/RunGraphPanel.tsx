@@ -1,6 +1,7 @@
 import { useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
 import dagre from '@dagrejs/dagre';
 import { useEntity } from '../store/cache';
+import { K } from '../store/keys';
 import * as skill from '../skills';
 import {
   deriveNodeStatuses,
@@ -10,12 +11,14 @@ import {
   type WorkflowNodeStatus,
 } from '../primitives/workflow-graph';
 import type { RunNodeState } from '../primitives/event';
+import type { KnownPath } from '../lib/run-paths';
 import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
 
 interface RunGraphPanelProps {
-  workflowName: string;
-  projectCwd: string;
+  runId: string;
+  /** The run detail's paths; the recorded workflow source among them keys the graph (`K.runGraph`). */
+  knownPaths: readonly KnownPath[];
   /** The engine's node states (`run.nodes`). */
   nodes: readonly RunNodeState[];
   /** False once the run's owner is not observed live: running nodes stop pulsing. */
@@ -184,20 +187,19 @@ const KIND_GLYPH = {
  * outer flex container (no internal border/aside).
  */
 export function RunGraphPanel({
-  workflowName,
-  projectCwd,
+  runId,
+  knownPaths,
   nodes: nodeStates,
   live,
   selectedNodeId,
   onNodeSelect,
 }: RunGraphPanelProps): ReactElement {
+  const sourceRoot = knownPaths.find(p => p.kind === 'workflow_source')?.path ?? null;
   const {
     data: rawNodes,
     error,
     refetch,
-  } = useEntity<WorkflowGraphNode[]>(`workflow-graph:${workflowName}:${projectCwd}`, () =>
-    skill.getWorkflowGraph(workflowName, projectCwd)
-  );
+  } = useEntity<WorkflowGraphNode[]>(K.runGraph(runId, sourceRoot), () => skill.getRunGraph(runId));
 
   const withStatus = useMemo(
     () => (rawNodes === undefined ? null : deriveNodeStatuses(rawNodes, nodeStates)),
