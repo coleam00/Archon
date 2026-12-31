@@ -52,10 +52,6 @@ const schedule_differs = {
   meaning:
     'An installed job differs from this one. The message says in what, and how to remove it first.',
 };
-const fire_refused = {
-  meaning:
-    'The binding cannot start as asked, so nothing was recorded or started. The message says why.',
-};
 
 export const commandRefusals = {
   'event add': {
@@ -123,7 +119,10 @@ export const commandRefusals = {
       meaning: 'No registered file is this rule. The message lists the rules that come close.',
     },
     rule_ambiguous: { meaning: 'Several registered files are this rule. The message lists them.' },
-    fire_refused,
+    fire_refused: {
+      meaning:
+        'The rule cannot start as asked, so nothing was recorded or started. The message says why. A rule that takes the checkout of a run that ended, failed or left asks is always refused, and the message says what to run instead.',
+    },
     delivery_conflict: {
       meaning: 'The delivery id was used before with other inputs. Nothing was started.',
     },
@@ -148,7 +147,10 @@ export const commandRefusals = {
     not_schedulable: {
       meaning: 'The binding has a clock or no schedule, so it needs no timer.',
     },
-    fire_refused,
+    fire_refused: {
+      meaning:
+        'The binding cannot start as asked, so nothing was recorded or started. The message says why.',
+    },
     schedule_differs,
   },
   'validate workflows': {

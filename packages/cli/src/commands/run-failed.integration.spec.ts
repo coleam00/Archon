@@ -127,6 +127,34 @@ test('a failed run on no item starts nothing', async () => {
   expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-fail']);
 });
 
+test("a fire refuses a rule that takes the failed run's checkout, and starts it without", async () => {
+  const fixture = await makeFixture(track, 'failed-fire');
+  const runFailed = { workflowName: 'stage-fail' };
+  const file = join(fixture.archonHome, 'triggers', 'repair-after-failure.json');
+  const fire = ['trigger', 'fire', '--binding', file, '--json'];
+  fixture.bind(
+    'repair-after-failure',
+    { runFailed: { ...runFailed, checkout: 'ended-run' } },
+    { workflowName: 'repair', isolation: { kind: 'default' } }
+  );
+  const refused = await fixture.attempt(route.trigger, fire);
+  expect(refused.exitCode, refused.stderr).toBe(2);
+  expect(JSON.parse(refused.stdout)).toMatchObject({
+    refusal: {
+      code: 'fire_refused',
+      message: expect.stringContaining('on.runFailed.checkout'),
+    },
+  });
+  expect(fixture.rows('SELECT id FROM remote_agent_start_receipts')).toEqual([]);
+
+  fixture.bind('repair-after-failure', { runFailed }, { workflowName: 'repair' });
+  await fixture.cli(route.trigger, fire);
+  await fixture.settle();
+  expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
+    ['repair', 'completed'],
+  ]);
+});
+
 test("following attention's first command for a failed run does not repeat its completed step", async () => {
   const fixture = await makeFixture(track, 'failed-resume');
   // `fix` acts outside the run: each time it runs adds a line to the run's own file.
