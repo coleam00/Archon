@@ -287,6 +287,10 @@ describe('workflow run config', () => {
       'assistants.pi.maxConcurrent has been removed. ' +
       'Set concurrency.providers.pi in ~/.archon/config.yaml instead, and delete this line.';
     expect(refusals()).toEqual([refusal, refusal]);
+    // An inline layer is no file, so none is named.
+    expect(() => parseWorkflowRunConfig({ assistants }, { kind: 'http', label: 'inline' })).toThrow(
+      "Invalid run config at 'assistants.pi.maxConcurrent': "
+    );
 
     const registered = getRegisteredProviders();
     clearRegistry();

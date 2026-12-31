@@ -195,9 +195,9 @@ export function parseWorkflowRunConfig(
   // otherwise never be told where the Pi limit goes.
   const retiredPiCap = retiredPiCapError(value.assistants);
   if (retiredPiCap) {
-    throw new Error(
-      `Invalid run config '${source.label}' at 'assistants.pi.maxConcurrent': ${retiredPiCap}`
-    );
+    // Only a `cli` source is a file; an inline layer's label is no name an operator gave.
+    const file = source.kind === 'cli' ? ` '${source.label}'` : '';
+    throw new Error(`Invalid run config${file} at 'assistants.pi.maxConcurrent': ${retiredPiCap}`);
   }
   assertRunConfigKeys(value);
   const docs = value.docs;
