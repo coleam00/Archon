@@ -78,6 +78,12 @@ text, and `message` is gone.
 | `event add`, `event set`, `event source add`, `event source set`, the source's plugin does not accept it | `source_refused` |
 | `event move`, two files differ about one entry | `files_differ` |
 
+`workflow run` and `workflow try`, while they follow their start, now exit 2 and not
+1 when the start gets no run: it waits for the calling node's own run, was refused,
+withdrawn, replaced or skipped, matched nothing, or does not read. The text on stderr
+is the same. There is no `refusal.code`, because `--json` does not follow. A run that
+started and failed still exits 1, and `archon chat` still exits 1 for all of these.
+
 **Workflows and packs** (before: exit 1)
 
 | Call | Before | Now (all exit 2) |
@@ -102,7 +108,8 @@ text, and `message` is gone.
 **How to see it.** Search your scripts and workflows for `not_found`, `no_project`,
 `other_project`, `workflow_events_unavailable` and `.reason` next to an `archon`
 command, and for tests of exit code 1 after `workflow get`, `workflow wait`,
-`workflow result`, `workflow runs --item`, `trigger fire`, `metrics` and `validate`.
+`workflow result`, `workflow runs --item`, `workflow run`, `workflow try`,
+`trigger fire`, `metrics` and `validate`.
 
 **What to do.**
 
