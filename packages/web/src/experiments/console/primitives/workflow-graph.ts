@@ -7,7 +7,7 @@
 import type { components } from '@/lib/api.generated';
 import type { RunNodeState } from './event';
 
-/** A node's kind as the server serves it, on the pack graph and the workflow list. */
+/** A node's kind as the server serves it, on the pack graph and a run's graph. */
 export type WorkflowNodeKind = components['schemas']['WorkflowNodeKind'];
 
 export type WorkflowNodeStatus = RunNodeState['state'];

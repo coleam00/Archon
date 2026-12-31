@@ -4,6 +4,7 @@ export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
 import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
 
@@ -90,6 +91,16 @@ export async function getRun(
     nodes: res.run.nodes,
     knownPaths: res.run.known_paths,
   };
+}
+
+/** The top-level nodes of the workflow the run ran, from the source it recorded. */
+export async function getRunGraph(runId: string): Promise<WorkflowGraphNode[]> {
+  const { nodes } = await requestJson('/api/workflows/runs/{runId}/graph', 'get', {
+    params: { runId },
+  });
+  return nodes
+    .filter(node => node.loopGroup === null)
+    .map(({ id, dependsOn, kind }) => ({ id, dependsOn, kind }));
 }
 
 /** The fields in which a cancel or an abandon answers what it left behind. */

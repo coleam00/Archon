@@ -111,13 +111,14 @@ describe('the text of a failure', () => {
   it('of a completed run whose result does not read shows no secret', async () => {
     const texts = await runFailing({
       returns: 'last',
-      result: { asks: 'asks' },
+      result: { waits: 'waits' },
       nodes: [
         {
           ...say,
           id: 'last',
-          script: `printf '{"asks":[{"question":"Which?","context":"c","options":[{"id":"a","does":"d","cost":"c"},{"id":"b","does":"d","cost":"c"}],"recommendation":{"option":"%s","why":"w"},"artifacts":[]}]}' "$PROJECT_VALUE"`,
-          output_format: { type: 'object', properties: { asks: { type: 'array' } } },
+          // Two waits on one event: only the completion refuses that, and its message names the event.
+          script: `printf '{"waits":[{"event":"%s","about":"a","within_minutes":1},{"event":"%s","about":"b","within_minutes":1}]}' "$PROJECT_VALUE" "$PROJECT_VALUE"`,
+          output_format: { type: 'object', properties: { waits: { type: 'array' } } },
         },
       ],
     });

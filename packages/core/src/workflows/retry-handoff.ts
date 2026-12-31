@@ -29,7 +29,7 @@ import { inItemProject, readSettledSet, settledReceipts } from './asks-settled';
 import { readItemAnswers } from './item-answers';
 import { checkoutNow, hostEndedCheckout } from './retry-start';
 import { runEndStarts, type RunEndedStartsDependencies } from './run-ended';
-import { endedRunWorkflow, rebuildReads } from './rebuild-reads';
+import { workflowOfRun, rebuildReads } from './rebuild-reads';
 import {
   getTriggersPath,
   readOnBindings,
@@ -155,12 +155,12 @@ function handOffEvaluation(
 
 /**
  * The end of `run` as its completion read it: the outcome it recorded in its declared form,
- * its result and inputs, read through the workflow it ran (`endedRunWorkflow`), which
+ * its result and inputs, read through the workflow it ran (`workflowOfRun`), which
  * alone knows the inputs it declares. A run that recorded no outcome ends with none.
  */
 async function runEndOf(host: Host, run: WorkflowRun): Promise<RunEnd | { refused: string }> {
   if (run.completed_outcome === null) return { run };
-  const resolved = await endedRunWorkflow(host, run);
+  const resolved = await workflowOfRun(host, run);
   if ('refused' in resolved) return resolved;
   const declared = declaredOutcome(resolved.workflow);
   const outcome =
