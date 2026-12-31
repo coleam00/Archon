@@ -283,6 +283,21 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     ).toEqual([[replaced(id), 'db.metadata_not_object']]);
   });
 
+  test('a merge on its own holds its row lock until it writes', async () => {
+    const { mergeMetadata } = await import('./metadata-merge');
+    const id = await seed('running', {});
+    // The lock writes its transaction's id to the row's xmax, so the UPDATE finds its own id
+    // there only when the read and the write share a transaction.
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
+      `UPDATE remote_agent_workflow_runs
+          SET metadata = jsonb_build_object('locked', xmax::text = pg_current_xact_id()::text)
+        WHERE id = $1`,
+      [id]
+    );
+    expect(await storedMetadata(id)).toEqual({ locked: true });
+  });
+
   test("a merge inside a caller's transaction is undone with it", async () => {
     const id = await seed('running', { kept: true });
     const undone = new Error('the caller failed');
