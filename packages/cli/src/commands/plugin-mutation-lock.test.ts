@@ -49,22 +49,37 @@ test('a live owner is refused, however long it has held the lock', async () => {
   }
 });
 
-// On such a file two commands would both get the SQLite transaction. Root can write any file.
+// On a file neither can write, two commands would both get the SQLite transaction. Root can write
+// anything.
 test.skipIf(process.getuid?.() === 0)(
-  'a lock file this user cannot write is refused, whether or not a command holds the lock',
+  'a lock file or folder this user cannot use is refused with the repair, also beside a live owner',
   async () => {
     const pluginsDir = await pluginsFolder();
     const file = join(pluginsDir, '.mutation-lock.db');
-    await command(pluginsDir);
-    await chmod(file, 0o444);
-    await expect(command(pluginsDir)).rejects.toThrow(file);
+    const expectRepair = () =>
+      expect(command(pluginsDir)).rejects.toThrow(`${pluginsDir} and everything in it must belong`);
+    /** Refused while the folder cannot be written. Windows has no such mode. */
+    const expectRepairInFolder = async () => {
+      if (process.platform === 'win32') return;
+      await chmod(pluginsDir, 0o555);
+      await expectRepair();
+      await chmod(pluginsDir, 0o755);
+    };
+    await expectRepairInFolder();
+    expect(await command(pluginsDir)).toBe('ran');
+    await expectRepairInFolder();
+    for (const mode of [0o444, 0o000]) {
+      await chmod(file, mode);
+      await expectRepair();
+      await expectRepairInFolder();
+    }
 
     await chmod(file, 0o644);
     const child = await holder(pluginsDir);
     try {
       const held = await readdir(pluginsDir);
       await chmod(file, 0o444);
-      await expect(command(pluginsDir)).rejects.toThrow(file);
+      await expectRepair();
       expect(await readdir(pluginsDir)).toEqual(held);
     } finally {
       child.kill('SIGKILL');

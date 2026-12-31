@@ -19,6 +19,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { isSqliteBusy } from '@archon/core/db/adapters/sqlite-busy';
+import { pathExists } from '@archon/core/plugins/common';
 import { publishOnce } from '@archon/paths/publish-once';
 import { clearMutationWork, mutationWorkPath, settleInterruptedChange } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
@@ -43,9 +44,9 @@ export async function withPluginMutationLock<T>(
   await mkdir(pluginsDir, { recursive: true });
   // Never written to and never deleted: two processes could then lock two different files.
   const lockFile = join(pluginsDir, '.mutation-lock.db');
+  await assertUsable(pluginsDir, lockFile);
   const lock = new Database(lockFile);
   try {
-    await assertWritable(lockFile);
     takeSqliteLock(lock, pluginsDir);
     const record = join(pluginsDir, '.mutation-lock');
     await claimRecord(record);
@@ -63,12 +64,17 @@ export async function withPluginMutationLock<T>(
   }
 }
 
-async function assertWritable(lockFile: string): Promise<void> {
+/**
+ * Refuses a lock this user cannot take, before SQLite opens it: SQLite would share the lock on a
+ * file it cannot write, and its other errors name neither the path nor the repair.
+ */
+async function assertUsable(pluginsDir: string, lockFile: string): Promise<void> {
   try {
-    await access(lockFile, constants.W_OK);
+    await access(pluginsDir, constants.W_OK | constants.X_OK);
+    if (await pathExists(lockFile)) await access(lockFile, constants.R_OK | constants.W_OK);
   } catch (error) {
     throw new Error(
-      `Cannot lock the plugins folder, because this user cannot write ${lockFile}: ${(error as Error).message}. A plugin command run as another user, such as root, probably created it. Change its owner to the user that runs plugin commands, then retry. Do not delete it: a running command may hold it.`,
+      `Cannot lock the plugins folder: ${(error as Error).message}. ${pluginsDir} and everything in it must belong to the user that runs plugin commands; a command run as another user, such as root, probably created some of it. Change the owner of the whole folder, then retry. In the Archon container, a restart does this too. Do not delete ${lockFile}: a running command may hold it.`,
       { cause: error }
     );
   }
