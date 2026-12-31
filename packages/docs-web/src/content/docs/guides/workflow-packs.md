@@ -93,7 +93,7 @@ inputs:
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here and in the project's file: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes, so quote a `default:` in a pack that must load there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 
