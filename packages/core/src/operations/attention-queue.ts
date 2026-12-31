@@ -83,6 +83,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { overdueClockRules } from '../workflows/clock-rules';
 import {
+  boundEnd,
   type ClockBinding,
   getTriggersPath,
   readClockBindings,
@@ -191,21 +192,19 @@ export function attentionQueueSource<Store extends QueueStore>(
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
-      (await readOnBindings(getTriggersPath())).bindings.flatMap(file =>
-        file.binding.limit === undefined
-          ? []
-          : [
-              {
-                limit: file.binding.limit.name,
-                bindingId: file.binding.bindingId,
-                workflow: file.binding.launch.workflowName,
-                runEnded:
-                  'runEnded' in file
-                    ? { workflowName: file.runEnded.workflowName, outcome: file.runEnded.outcome }
-                    : null,
-              },
-            ]
-      ),
+      (await readOnBindings(getTriggersPath())).bindings.flatMap(file => {
+        const { limit, bindingId, launch } = file.binding;
+        if (limit === undefined) return [];
+        const end = boundEnd(file);
+        return [
+          {
+            limit: limit.name,
+            bindingId,
+            workflow: launch.workflowName,
+            runEnded: end && { workflowName: end.workflowName, outcome: end.outcome },
+          },
+        ];
+      }),
   };
 }
 

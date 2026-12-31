@@ -109,13 +109,15 @@ describe('rebuilt waiting starts', () => {
     file: 'build.json',
     sourceInstanceId: config.sourceInstanceId,
     binding: config.binding,
-    runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
+    kind: 'runEnded',
+    trigger: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
   };
   const asksSettled: OnBinding = {
     file: 'build-after-answers.json',
     sourceInstanceId: config.sourceInstanceId,
     binding: config.binding,
-    asksSettled: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
+    kind: 'asksSettled',
+    trigger: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
   };
   const endedReceipt = {
     sourceActor: {
@@ -1126,13 +1128,15 @@ describe('the outcomes after which an item stops', () => {
           file: 'b.json',
           sourceInstanceId: 'b',
           binding,
-          runEnded: { workflowName: 'deliver', outcome: 'approve' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'approve' },
         },
         {
           file: 'l.json',
           sourceInstanceId: 'l',
           binding: { ...binding, bindingId: 'l' },
-          runEnded: {
+          kind: 'runEnded',
+          trigger: {
             workflowName: 'deliver',
             outcome: 'replan',
             linked: { kind: 'part_of' as const, holder: 'to' as const },
@@ -1146,7 +1150,8 @@ describe('the outcomes after which an item stops', () => {
             bindingId: 'm',
             launch: { ...binding.launch, workflowName: 'gone' },
           },
-          runEnded: { workflowName: 'review', outcome: 'approve' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'review', outcome: 'approve' },
         },
         {
           file: 's.json',
@@ -1156,13 +1161,15 @@ describe('the outcomes after which an item stops', () => {
             bindingId: 's',
             launch: { ...binding.launch, workflowName: 'shadow' },
           },
-          runEnded: { workflowName: 'deliver', outcome: 'advise' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'advise' },
         },
         {
           file: 'u.json',
           sourceInstanceId: 'u',
           binding: { ...binding, bindingId: 'u', runAsUserId: 'alice' },
-          runEnded: { workflowName: 'deliver', outcome: 'replan' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'replan' },
         },
       ],
       [],

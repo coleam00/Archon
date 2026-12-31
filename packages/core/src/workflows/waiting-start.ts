@@ -82,7 +82,7 @@ export function registeredStartFile(
     };
   if ('unreadable' in entry) return { unknown: entry.unreadable };
   const file = entry.binding;
-  if (!file || !(form in file) || file.binding.bindingId !== intent.bindingId)
+  if (!file || file.kind !== form || file.binding.bindingId !== intent.bindingId)
     return {
       refused: {
         reason: 'launch_preparation_failed',
@@ -195,7 +195,12 @@ export function rebuildStart(
   start: WaitingStart,
   reads: RebuildReads
 ): Promise<RebuiltStart> {
-  if ('runEnded' in file) return rebuildRunEndedStart(file, start.receipt, start.intent, reads);
-  if ('runFailed' in file) return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
-  return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
+  switch (file.kind) {
+    case 'runEnded':
+      return rebuildRunEndedStart(file, start.receipt, start.intent, reads);
+    case 'runFailed':
+      return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
+    case 'asksSettled':
+      return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
+  }
 }

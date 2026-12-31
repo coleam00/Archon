@@ -1,15 +1,14 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
-import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
+import { triggerChecks } from '@archon/core/workflows/on-binding-checks';
 import {
   bindingFix,
+  fileOn,
   readClockBindings,
   readUnknownTriggerKeys,
 } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
-import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
-import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
 import { type BindingCheck, knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
@@ -17,6 +16,7 @@ import {
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
+import type { OnKind } from '@archon/workflows/schemas/resource-start';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { checkFireBindings } from '../triggers/fire-binding-check';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
@@ -83,22 +83,13 @@ export async function checkTriggers(
     isKnownUser: knownUserIn(host.records.users),
     githubDeps: () => host.deps,
   });
-  const runEnded = bindings.filter(entry => 'runEnded' in entry);
-  const runFailed = bindings.filter(entry => 'runFailed' in entry);
-  const asksSettled = bindings.filter(entry => 'asksSettled' in entry);
-  const runEndedChecks = await runEndedTriggerCheck(runEnded, deps);
-  const runFailedChecks = await runFailedTriggerCheck(runFailed, deps);
-  const asksSettledChecks = await asksSettledTriggerCheck(asksSettled, deps);
+  const checks = await triggerChecks(bindings, deps);
   const listed = (entry: OnBinding, { problems, fix }: BindingCheck) => ({
     file: entry.file,
     sourceInstanceId: entry.sourceInstanceId,
     bindingId: entry.binding.bindingId,
     hostId: entry.binding.hostId,
-    ...('runEnded' in entry
-      ? { runEnded: entry.runEnded }
-      : 'runFailed' in entry
-        ? { runFailed: entry.runFailed }
-        : { asksSettled: entry.asksSettled }),
+    ...fileOn(entry),
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
     problems,
@@ -106,6 +97,13 @@ export async function checkTriggers(
     // unless the check says the binding is not what is broken.
     ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
   });
+  const listedOf = (kind: OnKind) =>
+    bindings.flatMap((entry, index) => (entry.kind === kind ? [listed(entry, checks[index])] : []));
+  const on = {
+    runEnded: listedOf('runEnded'),
+    runFailed: listedOf('runFailed'),
+    asksSettled: listedOf('asksSettled'),
+  } satisfies Record<OnKind, unknown>;
   const fire = await checkFireBindings(deps, schedules, new Set(unread.map(({ file }) => file)));
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
@@ -121,20 +119,15 @@ export async function checkTriggers(
       ),
     options.settleMs ?? 2 * WAKE_PASS_INTERVAL_MS
   );
-  const checked = {
-    runEnded: runEnded.map((entry, index) => listed(entry, runEndedChecks[index])),
-    runFailed: runFailed.map((entry, index) => listed(entry, runFailedChecks[index])),
-    asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledChecks[index])),
-    bindings: fire.checked,
-  };
+  const checked = { ...on, bindings: fire.checked };
   await writeJsonLine({
     directory: triggersPath,
     directoryExists: directory.exists,
     counts: {
-      runEnded: runEnded.length,
-      runFailed: runFailed.length,
-      asksSettled: asksSettled.length,
-    },
+      runEnded: on.runEnded.length,
+      runFailed: on.runFailed.length,
+      asksSettled: on.asksSettled.length,
+    } satisfies Record<OnKind, number>,
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
       "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
@@ -164,12 +157,9 @@ export async function checkTriggers(
       : noBindingsLine(triggersPath, directory.exists);
   // With --require-bindings the same line is the error, so it is said once.
   if (none !== undefined && !options.requireBindings) await writeStderr(`${none}\n`);
-  const broken = [
-    ...checked.runEnded,
-    ...checked.runFailed,
-    ...checked.asksSettled,
-    ...checked.bindings,
-  ].filter(entry => entry.problems.length > 0).length;
+  const broken = Object.values(checked)
+    .flat()
+    .filter(entry => entry.problems.length > 0).length;
   // One line naming every reason the check fails, so a broken fire-only file does not hide
   // that no `on` binding is registered. The report is already printed, so the check returns
   // its status rather than throwing: a thrown error would add a second document under --json.
