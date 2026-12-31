@@ -6,13 +6,12 @@
  * the JSON envelope, the exit code of a refusal, and the host's own part (`OperationHost`): an
  * input default from where it runs. Text is optional per operation; without it, text mode prints the result.
  */
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
-import { setOpenPullRequestSource } from '@archon/core/services/open-pull-requests';
+import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -61,8 +60,9 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
-import { readDataFile } from '../utils/data-file';
+import { pairsValue, wholeNumber } from '../utils/command-flags';
+import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
+import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
@@ -78,7 +78,8 @@ import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
-import { scopedToCwd } from './cwd-project-scope';
+import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
+import { runListHost } from './run-list-text';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -112,6 +113,7 @@ export type OperationTextStore = Pick<
   | 'findChildRuns'
   | 'listQueuedStartsOffHosts'
   | 'getProjectByKey'
+  | 'listEventsForRuns'
   | QueuedStartRead
 >;
 
@@ -132,11 +134,18 @@ export type OperationTexts<T extends OperationTable> = {
   [N in keyof T]?: OperationText<T[N], N>;
 };
 
+/** The call a result answers: its input as the operation ran it, and the flags typed. */
+export interface OperationCall<Op extends AnyOperation> {
+  input: InputOf<Op>;
+  flags: OperationFlags;
+}
+
 /**
  * This host's part in one operation: `input` fills a default the host knows and core does
  * not, such as the working directory's project, into the parsed input. `settle` reads the
  * result before it is printed, and may refuse it instead, by the address's switches (a start
- * `--no-queue` withdrew); `follow` goes on after it is printed and gives the exit code, such
+ * `--no-queue` withdrew); `text` is the result as text where that depends on the call too, by its
+ * switches or its input, in place of an `OperationText`; `follow` goes on after it is printed and gives the exit code, such
  * as a start followed to its run's end.
  */
 export interface OperationHost<Op extends AnyOperation, N = never> {
@@ -145,6 +154,7 @@ export interface OperationHost<Op extends AnyOperation, N = never> {
     result: ResultOf<Op>,
     flags: OperationFlags
   ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
+  text?(result: ResultOf<Op>, store: OperationTextStore, call: OperationCall<Op>): Promise<string>;
   follow?(
     result: ResultOf<Op>,
     flags: OperationFlags,
@@ -193,53 +203,15 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 
-class UsageError extends Error {}
-
-/**
- * A `pairs` flag's values as the map it fills: each `key=value` split at its first `=`. A
- * value without `=`, or a key given twice, is a usage error; whether a key or value is valid
- * is the operation's input schema's to say.
- */
-function pairsOf(flag: string, values: unknown): Record<string, string> {
-  // A Map, so a `__proto__` key stays a key for the input schema to refuse.
-  const pairs = new Map<string, string>();
-  for (const value of Array.isArray(values) ? values : [values]) {
-    const pair = String(value);
-    const at = pair.indexOf('=');
-    if (at === -1) throw new UsageError(`--${flag} takes key=value, not '${pair}'.`);
-    const key = pair.slice(0, at);
-    if (pairs.has(key)) throw new UsageError(`--${flag} names '${key}' twice.`);
-    pairs.set(key, pair.slice(at + 1));
-  }
-  return Object.fromEntries(pairs);
-}
-
 /**
  * A flag's value as its input key takes it: a path flag's relative path resolved against
  * `cwd` (one starting with `~` is left for the operation to expand), and an integer flag's
- * text, an optional sign and decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
- * naming the flag and its unit; whether the number is in range is the operation's input
- * schema's to say.
+ * text as a whole number, whose range is the operation's input schema's to say.
  */
 function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string): unknown {
   if (typeof value !== 'string') return value;
   if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
-  if (input.kind !== 'integer') return value;
-  const number = Number(value);
-  if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
-    throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
-  return number;
-}
-
-/** The text of the file at `path`, relative to `cwd`, or a usage error naming `what` reads it. */
-async function fileText(path: string, cwd: string, what: string): Promise<string> {
-  const file = resolve(cwd, path);
-  try {
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    throw new UsageError(`${what} cannot read '${file}': ${err.code ?? err.message}`);
-  }
+  return input.kind === 'integer' ? wholeNumber(inputFlagSpec(key, input), value) : value;
 }
 
 /** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
@@ -250,29 +222,6 @@ async function documentValue(flag: string, path: string, cwd: string): Promise<u
   } catch (error) {
     throw new UsageError(`--${flag} is not YAML or JSON: ${(error as Error).message}`);
   }
-}
-
-/**
- * A pairs flag's map: its `key=value` pairs, and the `key=path` pairs of its `files` flag
- * with each file's exact content as the value. A key given by both is a usage error.
- */
-async function pairsValue(
-  input: CliInputFlag,
-  flag: string,
-  values: unknown,
-  files: unknown,
-  cwd: string
-): Promise<Record<string, string>> {
-  const pairs = values === undefined ? {} : pairsOf(flag, values);
-  if (files === undefined || input.files === undefined) return pairs;
-  const filesFlag = input.files.flag;
-  const entries = Object.entries(pairs);
-  for (const [key, path] of Object.entries(pairsOf(filesFlag, files))) {
-    if (Object.hasOwn(pairs, key))
-      throw new UsageError(`'${key}' is given by both --${flag} and --${filesFlag}: give it once.`);
-    entries.push([key, await fileText(path, cwd, `--${filesFlag} ${key}`)]);
-  }
-  return Object.fromEntries(entries);
 }
 
 /** The value of input `key` from its flags, or undefined when none of them is given. */
@@ -323,7 +272,7 @@ async function readInput(
   if (dataFile === undefined) return flagInput(operation, Object.fromEntries(given));
   if (given.length > 0)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
-  const source = await readDataFile(dataFile);
+  const source = await readDataFile(dataFile, cwd);
   try {
     return JSON.parse(source) as unknown;
   } catch {
@@ -341,13 +290,14 @@ async function finish<Op extends AnyOperation, N extends string>(
     text: OperationText<Op, N> | undefined;
     host: OperationHost<Op, N> | undefined;
     store: OperationTextStore;
-    flags: OperationFlags;
+    call: OperationCall<Op>;
   }
 ): Promise<CliExit> {
-  const { json, text, host, store, flags } = context;
-  await printResult(result, json, text, store);
+  const { json, text, host, store, call } = context;
+  if (json || host?.text === undefined) await printResult(result, json, text, store);
+  else console.log(await host.text(result, store, call));
   if (host?.follow !== undefined)
-    return operationExit(name, await host.follow(result, flags, json));
+    return operationExit(name, await host.follow(result, call.flags, json));
   return text?.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
 }
 
@@ -397,13 +347,14 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     return 1;
   }
   const actor = cliActor(string(flags.as), caller, env);
+  let input: InputOf<T[N]> | undefined;
   const invoked = await invokeOperation(
     operation,
     depsOf(table, deps, name),
     raw,
     actor,
     'cli',
-    host?.input
+    async parsed => (input = host?.input === undefined ? parsed : await host.input(parsed))
   ).catch((error: unknown) => {
     throw explainCallingRunUnknown(error);
   });
@@ -413,11 +364,18 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
     return printRefusal(refusal, json, { text: text?.refusal?.(refusal) });
   }
-  return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
+  // An operation that answered ran, and it runs on the input it was handed above.
+  const call = { input: input as InputOf<T[N]>, flags };
+  return finish(name, outcome.result, { json, text, host, store: deps.store, call });
 }
 
 /** The CLI host's part in the operator operations. */
-function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
+function cliHosts(
+  host: WorkflowHost,
+  cwd: string,
+  flags: OperationFlags,
+  json: boolean | undefined
+): OperationHosts<OperatorOperations> {
   return {
     runStart: {
       settle: async (result, flags) =>
@@ -445,13 +403,22 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           host,
           cwd,
           input,
+          attentionProject,
           '--wait',
           '`archon workflow attention` without --wait lists its runs from here.'
         ),
     },
+    runList: runListHost(host, cwd, flags, json),
     runListEnded: {
       input: input =>
-        scopedToCwd(host, cwd, input, '--since', 'or name another project with --project.'),
+        scopedToCwd(
+          host,
+          cwd,
+          input,
+          runsProject,
+          '--since',
+          'or name another project with --project.'
+        ),
     },
   };
 }
@@ -558,7 +525,7 @@ export async function cliOperatorDeps(
   const hostWaking = 'wakes_none';
   // Set here and not in `loadRoute`: only the caller knows the environment that may name the
   // plugins, and every CLI path to a worktree cleanup builds these deps.
-  setOpenPullRequestSource(cliOpenPullRequestReads(forgeTrustedEnv));
+  setBranchPullRequestSource(cliBranchPullRequestReads(forgeTrustedEnv));
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
@@ -587,7 +554,7 @@ export async function cliOperatorDeps(
     drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
-    endedRuns: { store: host.deps.store },
+    runLists: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     startRepairs: { store: host.deps.store },
     holds: {
@@ -628,11 +595,11 @@ export async function cliOperatorDeps(
 }
 
 /**
- * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
- * a workflow host of its own. An operation that continues a run in this process (`workflow
- * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
- * that prepares only, so a misconfigured GitHub App fails before anything is written.
+ * Operator operation `name` from its CLI route, on a workflow host of its own. A signal
+ * continues the run it is recorded on in this process, so it builds a host that executes
+ * workflows. A start this process prepares (`workflow run` and `item order`, whose preparation
+ * fetches the project's base with the forge credential) builds one that prepares only. Either
+ * way a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
   name: OperatorOperationName,
@@ -641,20 +608,17 @@ export async function cliOperatorOperation(
   context: {
     forgeTrustedEnv: NodeJS.ProcessEnv;
     cwd: string;
-    subcommand: string | undefined;
     caller: CliCaller;
   }
 ): Promise<CliExit> {
-  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../dispatch-guards'),
-  ]);
-  const { forgeTrustedEnv, cwd, subcommand, caller } = context;
-  const execution = isContinueSubcommand(subcommand)
-    ? { forgeTrustedEnv }
-    : name === 'runStart' || name === 'itemOrder'
-      ? { forgeTrustedEnv, preparesOnly: true as const }
-      : undefined;
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, caller } = context;
+  const execution =
+    name === 'waitSignal'
+      ? { forgeTrustedEnv }
+      : name === 'runStart' || name === 'itemOrder'
+        ? { forgeTrustedEnv, preparesOnly: true as const }
+        : undefined;
   const host = await createCliWorkflowHost(execution);
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd, caller);
 }
@@ -720,7 +684,7 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd),
+    cliHosts(host, cwd, flags, json),
     cwd,
     caller
   );
@@ -756,7 +720,7 @@ export async function workflowTryCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd),
+    cliHosts(host, cwd, flags, json),
     cwd
   );
 }

@@ -21,6 +21,8 @@ import { describeEventFeedConformance } from './store-conformance/event-feed';
 import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-conformance/fixtures';
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
 import { describeListingConformance } from './store-conformance/listing';
+import { describeNodeSessionConformance } from './store-conformance/node-sessions';
+import { describeRunListConformance } from './store-conformance/run-list';
 import { describeListingFilterConformance } from './store-conformance/listing-filters';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describeOpenRestartConformance } from './store-conformance/open-restarts';
@@ -101,6 +103,8 @@ export function describeWorkflowStoreConformance(
     describeGatesAndTerminalsConformance(current);
     describeResumeReductionConformance(current);
     describeListingConformance(current);
+    describeNodeSessionConformance(current);
+    describeRunListConformance(current);
     describeListingFilterConformance(current);
     describeMetricRecordsConformance(current);
     describeUnknownOutcomeConformance(current);

@@ -110,7 +110,7 @@ function IncompleteRead({
       </p>
       <button
         type="button"
-        onClick={() => invalidate(K.runsAttention)}
+        onClick={() => invalidate(K.attention)}
         className="rounded border border-border px-3 py-1 text-console-12 hover:bg-surface-hover"
       >
         Try again

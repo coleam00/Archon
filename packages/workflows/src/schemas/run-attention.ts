@@ -73,8 +73,7 @@ export function replaceStreamToolCallAttention(
 /**
  * Why a run cannot be described, or why nothing will continue it unless someone looks.
  * An enum rather than prose alone because the reasons are not interchangeable to a
- * reader: a run an older version paused at a removed pause shape is offered only
- * `abandon`, while the others may also be resumed.
+ * reader: `unreadableMoves` (`stuck-run.ts`) says for each what can be done.
  *
  * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
@@ -347,7 +346,9 @@ export function removedPauseRefusal(run: RunAttentionInput): string | undefined 
 }
 
 /** Whether an unreadable reason names a pause shape this build removed. */
-export function isRemovedPauseReason(reason: RunAttentionUnreadableReason): boolean {
+export function isRemovedPauseReason(
+  reason: RunAttentionUnreadableReason
+): reason is 'removed_approval_gate' | 'wait_without_pause_id' {
   return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
 }
 

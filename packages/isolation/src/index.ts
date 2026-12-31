@@ -70,10 +70,6 @@ export {
   type BaseBranchSource,
 } from './providers/worktree/create';
 
-// --- PR state lookup ---
-export { getPrState, getPrsForCommit, githubRemote } from './pr-state';
-export type { PrLookup } from './pr-state';
-
 // --- Worktree copy utility ---
 export { copyWorktreeFiles, copyWorktreeFile } from './worktree-copy';
 

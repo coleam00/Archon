@@ -520,7 +520,7 @@ interface GraphInput {
 }
 
 /**
- * One key per arrow, as `runEndedTriggerCheck` keys a duplicate within a project. The kind
+ * One key per arrow, as `triggerChecks` keys a duplicate within a project. The kind
  * of origin is its own element, so an outcome spelled like a settlement never matches one.
  */
 const arrowKey = (from: PackGraphArrowFrom, to: string): string =>

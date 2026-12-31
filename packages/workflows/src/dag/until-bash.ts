@@ -42,14 +42,13 @@ export async function runUntilBash(
   const bashPath = resolveBashPath();
   const listings = await writeInvocationListings(ctx);
   try {
-    const { prompt: script } = substituteWorkflowVariables(
+    const script = substituteWorkflowVariables(
       check.script,
       workflowRun.id,
       workflowRun.user_message,
       artifactsDir,
       baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
       undefined,
       {
         shellSafe: true,
@@ -94,7 +93,6 @@ export async function runUntilBash(
             baseBranch,
             userMessage: workflowRun.user_message,
             loopPrevOutput: check.loopPrevOutput,
-            issueContext: ctx.issueContext,
             adoptedRunDir: currentAdoptedRunDir(),
             ...listings,
             nodeExecution: check.execution,

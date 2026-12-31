@@ -26,12 +26,13 @@ import {
   COMMAND_OPERATIONS,
   type CommandMode,
   commandModesOf,
+  flagModesOf,
   modeOf,
   openToDryRun,
   openToMember,
 } from './accepted-flags';
 import type { CallerRefusal } from './help-table/command-refusals';
-import { operationFlags } from './routes/operator-operations';
+import { operationFlags, takesDataFile } from './routes/operator-operations';
 import { kebab } from '@archon/core/operations/operation-names';
 import { SHARED_FLAGS } from './args';
 import { flagsIn, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
@@ -248,27 +249,39 @@ export interface FlagGroup {
 
 /**
  * The flag that selects an operation where its command has other modes, and how help names the
- * mode: its mode flag alone, or its selecting input flag or `--data-file`. Undefined for an
+ * mode: its mode flag alone, or its selecting input flag, or `--data-file` where that selects it
+ * too (`takesDataFile`). Undefined for an
  * operation its command runs without one.
  */
 function selectorOf(name: OperatorOperationName): { flag: string; mode: string } | undefined {
-  const { selectedBy, modeFlag }: CliAddress = operatorDeclarations[name].cli;
+  const cli: CliAddress = operatorDeclarations[name].cli;
+  const { selectedBy, modeFlag } = cli;
   if (modeFlag !== undefined) return { flag: modeFlag.flag, mode: `with --${modeFlag.flag}` };
   if (selectedBy === undefined) return undefined;
   const flag = kebab(selectedBy);
-  return { flag, mode: `with --${flag} or --data-file` };
+  return { flag, mode: `with --${flag}${takesDataFile(cli) ? ' or --data-file' : ''}` };
+}
+
+/** The rows `mode` accepts: every flag a row's spec names is one the mode reads. */
+function acceptedBy(mode: CommandMode, rows: FlagHelp[]): FlagHelp[] {
+  return rows.filter(row => flagsIn(row.spec).every(flag => mode.flags.has(flag)));
 }
 
 /**
- * The rows `mode` accepts: every flag a row's spec names is one the mode reads. An operation
- * takes the shared flags (`SHARED_FLAGS`) only as every command does, so a command's own account
- * of one (`workflow runs --verbose`) is not a row of the operations beside it.
+ * The command modes of `path` that a flag selects and `rows` describe, whose flag the bare
+ * command does not read, so that help shows each as a mode beside it (`workflow runs --item`).
  */
-function acceptedBy(mode: CommandMode, rows: FlagHelp[]): FlagHelp[] {
-  const shared: readonly string[] = mode.kind === 'operation' ? SHARED_FLAGS : [];
-  return rows.filter(row =>
-    flagsIn(row.spec).every(flag => mode.flags.has(flag) && !shared.includes(flag))
-  );
+function flagModesShown(
+  path: readonly string[],
+  rows: FlagHelp[]
+): { title: string; mode: CommandMode }[] {
+  const bareMode = modeOf(path, {});
+  return flagModesOf(path.join(' ')).flatMap(flag => {
+    const mode = bareMode?.flags.has(flag) ? undefined : modeOf(path, { [flag]: true });
+    return mode === undefined || acceptedBy(mode, rows).length === 0
+      ? []
+      : [{ title: `Options with --${flag}:`, mode }];
+  });
 }
 
 /**
@@ -298,12 +311,12 @@ function flagGroupsFor(
       ? []
       : [{ title: `Options ${selector.mode}:`, mode }];
   });
-  const commandMode = modeOf(path, {});
-  if (operationModes.length === 0 || commandMode === undefined)
-    return [{ title: 'Options:', flags: rows }];
+  const bareMode = modeOf(path, {});
+  const modes = [...operationModes, ...flagModesShown(path, rows)];
+  if (modes.length === 0 || bareMode === undefined) return [{ title: 'Options:', flags: rows }];
   return [
-    { title: 'Options:', flags: acceptedBy(commandMode, selectFlagsFor(entries, 'command')) },
-    ...operationModes.map(({ title, mode }) => ({ title, flags: acceptedBy(mode, rows) })),
+    { title: 'Options:', flags: acceptedBy(bareMode, selectFlagsFor(entries, bareMode.kind)) },
+    ...modes.map(({ title, mode }) => ({ title, flags: acceptedBy(mode, rows) })),
   ];
 }
 
@@ -423,7 +436,13 @@ function commandFor(
   const [entry] = entries;
   if (command === undefined || entry === undefined || !isOneCommand(entries)) return undefined;
   const path = pathOf(entry).join(' ');
-  const modes = selected === undefined ? commandModesOf(path) : [selected];
+  const modes =
+    selected === undefined
+      ? [
+          ...commandModesOf(path),
+          ...flagModesShown(pathOf(entry), selectFlagsFor([...entries])).map(({ mode }) => mode),
+        ]
+      : [selected];
   if (!modes.some(({ kind }) => kind === 'command')) return undefined;
   const byCaller: HelpCommand['byCaller'] = [
     ...(modes.every(openToMember) ? [] : (['not_permitted'] as const)),

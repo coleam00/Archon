@@ -1,6 +1,6 @@
 /**
  * Unit tests for the once-per-process Bedrock backend registration
- * (`ensureBedrockProviderRegistered`) that lets a compiled Archon binary load
+ * (`ensureBedrockProviderRegistered`) that lets the compiled Pi plugin load
  * `amazon-bedrock/*` Pi models (issue #2154).
  *
  * The real registration dynamically imports `@earendil-works/pi-ai/compat` and

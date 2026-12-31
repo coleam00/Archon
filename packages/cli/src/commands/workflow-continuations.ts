@@ -23,7 +23,7 @@ import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
 import { takeFollowWake } from '../utils/follow-wake';
-import { writeStdout } from '../utils/stdout';
+import { writeNdjsonLine } from '../utils/stdout';
 import {
   drainFailureReasons,
   type QueuedStartDrain,
@@ -46,10 +46,6 @@ import {
 import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
-
-function writeJsonLine(value: unknown): Promise<void> {
-  return writeStdout(`${JSON.stringify(value)}\n`);
-}
 
 type Values = Record<string, unknown>;
 function errorMessage(error: unknown): string {
@@ -200,7 +196,8 @@ async function report(
 ): Promise<boolean> {
   const ok = outcomes.every(successful) && drain.errors.length === 0;
   const accepted = outcomes.filter(outcome => outcome.kind === 'accepted').length;
-  if (json) await writeJsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
+  if (json)
+    await writeNdjsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
   else {
     console.log(
       `wake: ${String(accepted)} continuation(s) accepted${ok ? '' : '; errors reported'}`
@@ -290,7 +287,7 @@ export async function workflowContinuationCommand(
   } catch (error) {
     onFailure?.(errorMessage(error));
     if (values.watch === true) await recordWakeStartFailure(errorMessage(error));
-    if (json) await writeJsonLine({ ok: false, action: 'wake', error: errorMessage(error) });
+    if (json) await writeNdjsonLine({ ok: false, action: 'wake', error: errorMessage(error) });
     else console.error(errorMessage(error));
     return 1;
   }
@@ -366,7 +363,7 @@ async function reportObserved(
   } = report;
   const ok = error === undefined;
   if (json)
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok,
       action: 'observe',
       source,
@@ -449,7 +446,7 @@ async function reportOwedDrain(
   const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
   if (json) {
     const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok: failure === undefined && refusedStarts.length === 0,
       action: 'observe',
       drain: hostId,
@@ -521,7 +518,7 @@ function wakeControl(
         if (change) {
           changed = true;
           stop();
-          if (json) await writeJsonLine({ ok: true, action: 'wake', ...change });
+          if (json) await writeNdjsonLine({ ok: true, action: 'wake', ...change });
           else console.log(`wake: ${change.stop} (${change.path}), stopping`);
           return true;
         }
@@ -532,7 +529,7 @@ function wakeControl(
         inputs[inputs.findIndex(entry => entry.path === input.path)] = input;
         if (json) {
           const { stop: warning, path } = input;
-          await writeJsonLine({ ok: true, action: 'wake', warning, path });
+          await writeNdjsonLine({ ok: true, action: 'wake', warning, path });
         } else
           console.log(
             input.stop === 'env_changed'
@@ -597,7 +594,7 @@ async function observeLoop(
       passOk = await observePass(host, observation, reportSet, owed, json, errors);
     } catch (error) {
       errors.push(errorMessage(error));
-      if (json) await writeJsonLine({ ok: false, action: 'observe', error: errorMessage(error) });
+      if (json) await writeNdjsonLine({ ok: false, action: 'observe', error: errorMessage(error) });
       else console.error(`observe: ${errorMessage(error)}`);
     }
     ok = passOk && ok;
@@ -630,7 +627,7 @@ async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<str
 /** A pass that threw: one failed result, with the runs it started and the drain's errors. */
 async function reportPassError(error: unknown, drain: PassDrain, json: boolean): Promise<void> {
   if (json)
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok: false,
       action: 'wake',
       error: errorMessage(error),

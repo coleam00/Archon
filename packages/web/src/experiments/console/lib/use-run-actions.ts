@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import * as skill from '../skills';
 import { errorDetail } from './http';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
+import { runChanged } from './changes';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
 import { restartName, restartReplacing } from './open-restart';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
@@ -207,9 +206,7 @@ export function useRunActions(run: ActionRun): RunActions {
       setBusy(null);
     }
     // After a refusal too: it can mean that what the page shows of the run is out of date.
-    invalidate('runs');
-    invalidate(K.railAttention);
-    invalidate(K.run(run.id));
+    runChanged(run.id);
   };
 
   return { busy, ...result, cancelOffersAbandon, call };

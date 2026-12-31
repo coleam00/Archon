@@ -2,7 +2,8 @@
 import { spyOn, mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import { testTimeout } from '@archon/paths/test-utils';
-import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery } from '../test/mocks/database';
+import { postgresDialect } from '../db/adapters/postgres';
 
 const paths = await import('@archon/paths');
 const mockLogger = createMockLogger();
@@ -14,7 +15,7 @@ process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 const mockQuery = createMockQuery();
 mock.module('../db/connection', () => ({
   pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabase: () => {
     throw new Error('getDatabase is not used by a credential save');
   },

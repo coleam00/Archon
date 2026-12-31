@@ -42,7 +42,6 @@ import {
 import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
-  operationOf,
   operatorCliOperations,
   runOperation,
   type CliOperations,
@@ -551,7 +550,7 @@ function requiresGitRepo(
   // --project-of` read, which `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
-  if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
+  if (modeOf(positionals, values, operations.declarations)?.kind === 'operation') return false;
   if (command !== 'workflow') return true;
   if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
@@ -640,10 +639,10 @@ async function dispatchGatedCommand(
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
   // each over a workflow host it builds.
-  const operation = operationOf(operations.declarations, ctx.positionals, ctx.values);
-  if (operation !== undefined) {
+  const mode = modeOf(ctx.positionals, ctx.values, operations.declarations);
+  if (mode?.kind === 'operation') {
     const route = await workflowRoutes.loadWorkflowCommands(ctx);
-    return await runOperation(route, operations, operation);
+    return await runOperation(route, operations, mode.name);
   }
   switch (command) {
     case 'state':

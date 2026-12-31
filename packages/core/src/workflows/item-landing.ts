@@ -6,6 +6,7 @@
  * behind `archon landing record --from`, does, from a start point its caller names.
  */
 import {
+  commitOf,
   execFileAsync,
   fetchWithRetry,
   getDefaultRemote,
@@ -193,24 +194,12 @@ export async function createLandingBranch(
   if (await read()) return { remote, status: 'exists' };
 
   await fetchWithRetry(repoPath, ['--no-tags', remote], { timeout: 60000 });
-  let commit: string;
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`],
-      { timeout: 10000 }
-    );
-    commit = stdout.trim();
-  } catch (error) {
-    // Git ran and could not resolve it; a spawn failure or timeout is not a bad start point.
-    if (!(error instanceof GitFailure) || typeof error.code !== 'number' || error.killed)
-      throw error;
+  const commit = await commitOf(repoPath, startPoint);
+  if (commit === undefined)
     throw new LandingBranchCreateError(
       `Start point '${startPoint}' does not name a commit in project '${codebase.name}'.`,
-      'start_point',
-      { cause: error }
+      'start_point'
     );
-  }
   // The lease with an empty expected value makes git refuse a ref the remote already has; a
   // plain push would fast-forward an existing branch to a descendant start point.
   const ref = `refs/heads/${branch}`;

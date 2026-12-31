@@ -2,7 +2,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import { endedRuns, olderRun, serveRuns, type ListedRun } from '../routes/runs-api.test-helpers';
+import type { ListedRun } from '../primitives/run.test-fixtures';
+import { endedRuns, olderRun, serveRuns } from '../routes/runs-api.test-helpers';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -13,12 +14,12 @@ let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
-  invalidate('runs');
+  for (const prefix of ['runs', 'attention']) invalidate(prefix);
 });
 
 async function trayOver(rows: readonly ListedRun[]): Promise<HTMLElement> {
   const served = serveRuns(() => rows);
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mount(
     <MemoryRouter>
       <WorkflowDock projectId="p1" />

@@ -112,13 +112,17 @@ describe('the item of a fire that has no install to read', () => {
     expect(await fireItemWithoutInstall({ eventInputs, ...fired })).toEqual(expected);
   });
 
-  test('refuses priority on no item, and a file that needs an ended run', async () => {
+  test('refuses priority on no item, and a file that needs the checkout of an ended or a failed run', async () => {
     await expect(
       fireItemWithoutInstall({ ...rule, eventInputs, noItem: true, priority: true })
     ).rejects.toThrow('--priority needs an item');
     const ended = { ...unmapped, on: { runEnded: { checkout: 'continue' } } } as never;
     await expect(fireItemWithoutInstall({ ...file(ended), eventInputs })).rejects.toThrow(
       'on.runEnded.checkout'
+    );
+    const failed = { ...unmapped, on: { runFailed: { checkout: 'ended-run' } } } as never;
+    await expect(fireItemWithoutInstall({ ...file(failed), eventInputs })).rejects.toThrow(
+      'on.runFailed.checkout'
     );
   });
 });

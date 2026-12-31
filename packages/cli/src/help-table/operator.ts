@@ -445,7 +445,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--cwd <checkout>',
           description:
-            'The checkout the runs launch in and the pack is read from (default: the checkout of --repo you are in)',
+            'The checkout the runs launch in and the pack is read from (default: the checkout of --repo you are in).\nThe relative paths of the other flags are read from it, or from the current directory without it',
         },
         {
           spec: '--config <file>',

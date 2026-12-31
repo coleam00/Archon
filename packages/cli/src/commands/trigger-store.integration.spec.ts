@@ -1192,7 +1192,7 @@ async function rewriteBinding(
   await writeFile(path, JSON.stringify(document));
 }
 
-/** What following `start` printed as it ended with exit 1. */
+/** What following `start` printed as it ended with exit 2. */
 async function followFailure(
   host: WorkflowHost,
   start: Parameters<typeof followStartedRun>[1],
@@ -1200,7 +1200,7 @@ async function followFailure(
 ): Promise<string> {
   const printed = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await followStartedRun(host, start, cwd, undefined)).toBe(1);
+    expect(await followStartedRun(host, start, cwd, undefined)).toBe(2);
     return printed.mock.calls.join('\n');
   } finally {
     printed.mockRestore();

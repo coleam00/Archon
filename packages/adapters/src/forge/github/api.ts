@@ -4,12 +4,37 @@ import { z } from 'zod';
 import type { ForgeError, ForgeRequest, ForgeResponse } from '@archon/forge/operations';
 import { parseRemoteUrl, type RepoRef } from '@archon/forge';
 import { githubRequest, GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
-import { parseGitHubHost, resolveGitHubHost, type GitHubHost } from '@archon/git';
+import {
+  GITHUB_COM_HOST,
+  parseGitHubHost,
+  readGitHubHost,
+  resolveGitHubHost,
+  type GitHubHost,
+} from '@archon/git';
+import { parseGitRemote } from '@archon/paths/git-remote';
 
 export const githubRemoteAliases: ReadonlyMap<string, string> = new Map([
   ['ssh.github.com', 'github.com'],
   ['ssh.github.com:443', 'github.com'],
 ]);
+
+/**
+ * The GitHub host a Git remote is on, by its name alone: github.com under any of its names, or
+ * the server `GITHUB_URL` names. It holds for a remote this plugin does not read, such as one
+ * with a port, so that a remote without a plugin is told from a plain Git server.
+ */
+export function githubHostOfRemote(
+  remote: string,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const parsed = parseGitRemote(remote);
+  if (parsed.kind !== 'git') return undefined;
+  const { host } = parsed.remote;
+  const named = githubRemoteAliases.get(host) ?? host.replace(/^www\.(?=github\.com$)/, '');
+  if (named === GITHUB_COM_HOST.host) return named;
+  const configured = readGitHubHost(env);
+  return configured && new URL(configured.webUrl).hostname === host ? host : undefined;
+}
 
 /** The wait between repeated reads; tests replace it so they do not sleep. */
 export type Sleep = (ms: number) => Promise<unknown>;

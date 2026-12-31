@@ -163,14 +163,6 @@ export type ExecuteWorkflowOptions = ResumePayload &
      * worktree from the override while reporting the configured branch here.
      */
     baseOverride?: string;
-    /**
-     * GitHub issue/PR context. When provided:
-     * - Stored in `WorkflowRun.metadata` as `{ github_context }`
-     * - Substituted into `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` variables
-     * - Appended to prompts that reference none of those variables
-     * Expected format: Markdown with title, author, labels, and body.
-     */
-    issueContext?: string;
     /** Worktree / branch metadata for isolation-aware nodes. */
     isolationContext?: {
       branchName?: string;
@@ -658,7 +650,6 @@ function dagArgs(
     baseBranch,
     docsDir: dispatch.docsDir,
     config,
-    issueContext: opts.issueContext,
     priorCompletedNodes: opts.priorCompletedNodes,
     // Only a run continued after a pause has moved past its earlier failures.
     replayedFailures:

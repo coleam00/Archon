@@ -12,6 +12,7 @@ import { useEntity, invalidate } from '../store/cache';
 import { ReadFailure } from './ReadFailure';
 import { K } from '../store/keys';
 import * as skill from '../skills';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { startFailure } from '../lib/start-refusal';
 import { orderWithRecommended } from '../lib/recommended';
 import { collectSuppliedInputs, messageBoxValue } from '../lib/workflow-inputs';
@@ -36,22 +37,6 @@ interface InputDraft {
 }
 
 const NO_INPUTS: InputDraft = { workflow: '', values: {} };
-
-function readLastWorkflow(): string {
-  try {
-    return localStorage.getItem(LAST_WORKFLOW_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeLastWorkflow(name: string): void {
-  try {
-    localStorage.setItem(LAST_WORKFLOW_KEY, name);
-  } catch {
-    /* ignore */
-  }
-}
 
 /**
  * DraftRunCard — the "start a run" primitive, rendered as a card that lives
@@ -161,7 +146,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   const [mode, setMode] = useState<Mode>('collapsed');
   const [draftTarget, setDraftTarget] = useState<{ workflow: string; adoptRunId: string | null }>(
     () => ({
-      workflow: readLastWorkflow(),
+      workflow: readPreference(LAST_WORKFLOW_KEY) ?? '',
       adoptRunId: null,
     })
   );
@@ -330,7 +315,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       return;
     }
     try {
-      writeLastWorkflow(workflowName);
+      writePreference(LAST_WORKFLOW_KEY, workflowName);
       const runId = await skill.startRun({
         projectId,
         workflow: workflowName,

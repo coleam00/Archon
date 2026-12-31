@@ -1,5 +1,4 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { resolve } from 'node:path';
 import {
   assertKnownRunAsUser,
   fireBinding,
@@ -57,6 +56,7 @@ import {
   receiptHolds,
 } from './trigger-receipt';
 
+import { wholeNumber } from '../utils/command-flags';
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
@@ -120,7 +120,7 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
-    options.limit === undefined ? undefined : Number(options.limit)
+    options.limit === undefined ? undefined : wholeNumber('--limit <n>', options.limit)
   );
   const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();
@@ -321,7 +321,7 @@ async function scheduleTrigger(
   await scheduleTimer({
     operation,
     config,
-    configPath: resolve(bindingFile),
+    configPath: bindingFile,
     schedules,
     assertKnownRunAsUser: () => assertKnownRunAsUser(host, config),
   });
@@ -330,8 +330,8 @@ async function scheduleTrigger(
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new WrongUse();
-  const added = await addTriggerFile(host.deps.store, resolve(file));
-  await recordByHand(resolve(file));
+  const added = await addTriggerFile(host.deps.store, file);
+  await recordByHand(file);
   await writeJsonLine({ added, ...(await addedClock(added)) });
 }
 

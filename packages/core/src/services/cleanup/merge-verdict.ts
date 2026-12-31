@@ -1,7 +1,10 @@
-import { getPrState, getPrsForCommit, githubRemote } from '@archon/isolation';
-import type { PrLookup } from '@archon/isolation';
-import type { ReadOpenPullRequest } from '@archon/workflows/pull-request-read';
+import type {
+  BranchPullRequests,
+  EndedPullRequest,
+  ReadBranchPullRequests,
+} from '@archon/workflows/pull-request-read';
 import {
+  commitOf,
   execFileAsync,
   GitFailure,
   getDefaultBranch,
@@ -83,17 +86,17 @@ export async function resolveMergeRemote(
  * What the evidence says about a branch. For `merged` and `pr-closed`, Git integration or one
  * eligible PR head covers every existing local tip. `unmerged` is ordinary unmerged work: every
  * tip was found and no open PR was seen. `kept` and `unjudgeable` carry the reason the operator
- * reads; `unjudgeable` alone means that the branch ref is gone and no PR was found.
+ * reads; `unjudgeable` alone means that the branch ref is gone and no PR was found. `unread` says
+ * that the forge plugin could not be asked about the commits, so a merge only it knows is not seen.
  */
 export type MergeVerdict =
   | { kind: 'merged' }
   | { kind: 'pr-closed' }
-  | { kind: 'unmerged' }
+  | { kind: 'unmerged'; unread?: string }
   | { kind: 'unjudgeable'; reason: string }
   | { kind: 'kept'; reason: string };
 
 export interface MergeJudgmentInput extends BranchPrEvidenceInput {
-  prStateCache: Map<string, PrLookup>;
   includeClosed?: boolean;
 }
 
@@ -114,18 +117,16 @@ export async function readLocalTips(
   };
 }
 
-type AnsweredPrLookup = Exclude<PrLookup, { state: 'UNAVAILABLE' }>;
-
 /** What the forge says about the branch and its local tips. Only NO_OPEN permits removal. */
 export type BranchPrEvidence =
-  /** `reason` says why a forge plugin could not answer; null when the GitHub lookup could not. */
-  | { state: 'UNAVAILABLE'; reason: string | null }
+  | { state: 'UNAVAILABLE'; reason: string }
   | { state: 'OPEN' }
   | {
       state: 'NO_OPEN';
-      branchPr: AnsweredPrLookup;
-      candidates: AnsweredPrLookup[];
-      hasUnknownCommit: boolean;
+      /** Merged and closed PRs; each proves something only when its head covers every local tip. */
+      candidates: readonly EndedPullRequest[];
+      /** Null when nobody serves the remote's host, so nobody was asked. */
+      commits: Extract<BranchPullRequests, { state: 'none_open' }>['commits'] | null;
     };
 
 interface BranchPrEvidenceInput {
@@ -133,58 +134,22 @@ interface BranchPrEvidenceInput {
   branchName: BranchName;
   remote: string;
   worktreePath: WorktreePath;
-  prStateCache?: Map<string, PrLookup>;
-  /** The project whose credential a forge plugin's read takes. */
+  /** The project whose credential the forge read takes. */
   codebaseId: string;
-  readOpenPullRequest: ReadOpenPullRequest;
-}
-
-/** What keeps the branch by a forge plugin's answer; null leaves it to GitHub and Git. */
-type PluginPrEvidence = Exclude<BranchPrEvidence, { state: 'NO_OPEN' }> | null;
-
-/**
- * Asks the forge plugin that serves `remote` for the branch's open pull request, unless the
- * remote is on a GitHub host, which `getPrState` and `getPrsForCommit` answer for. The scheduler
- * drops its report, so the log line is what a server's operator reads.
- */
-async function readPluginPrEvidence(input: BranchPrEvidenceInput): Promise<PluginPrEvidence> {
-  const { repoPath, branchName, remote, codebaseId } = input;
-  let remoteUrl: string;
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote', 'get-url', remote], {
-      timeout: 10000,
-    });
-    remoteUrl = stdout.trim();
-  } catch (error) {
-    // The error can hold the remote's credentials; log only its code.
-    const { code } = error as { code?: unknown };
-    getLog().warn({ codebaseId, branchName, code }, 'cleanup.pr_remote_read_failed');
-    return { state: 'UNAVAILABLE', reason: null };
-  }
-  if (githubRemote(remoteUrl).kind !== 'none') return null;
-  const answer = await input.readOpenPullRequest(remoteUrl, branchName, codebaseId);
-  if ('failure' in answer) {
-    const { kind, message } = answer.failure;
-    getLog().warn(
-      { codebaseId, branchName, kind, reason: message },
-      'cleanup.kept_pr_lookup_failed'
-    );
-    return { state: 'UNAVAILABLE', reason: message };
-  }
-  if (answer.state !== 'open') return null;
-  getLog().info({ codebaseId, branchName, url: answer.url }, 'cleanup.kept_open_pr');
-  return { state: 'OPEN' };
+  readBranchPullRequests: ReadBranchPullRequests;
 }
 
 /**
- * Asks the forge on `remote` about the branch and, on GitHub, every local tip. An open PR on
- * any of them keeps the environment, whatever proves the work merged, because its review may
- * still need the checkout. A lookup that cannot run keeps it too: it cannot rule an open PR out.
- * Cleanup's verdict and `archon isolation complete` both apply this rule. A tip that cannot be
- * resolved throws.
+ * Asks the forge on `remote` about the branch and every local tip, through the forge plugin that
+ * serves it. An open PR on any of them keeps the environment, whatever proves the work merged,
+ * because its review may still need the checkout. A lookup that cannot run keeps it too: it
+ * cannot rule an open PR out. Cleanup's verdict and `archon isolation complete` both apply this
+ * rule. A tip that cannot be resolved throws. The scheduler drops its report, so the log line is
+ * what a server's operator reads.
  *
- * On another forge the plugin is asked only for an open PR of the branch, so only Git can prove
- * a merge there. With no plugin for the remote's host nobody is asked, and Git alone decides.
+ * A plugin that cannot look up a commit is asked only for an open PR of the branch, so only Git
+ * can prove a merge there. With no plugin for the remote's host nobody is asked, and Git alone
+ * decides, except on a GitHub host, where a missing plugin is a lookup that cannot run.
  *
  * Boundary: for a tip already on GitHub's default branch, the commit lookup lists only the
  * merged PR that introduced it, so an open PR on another branch containing it (a promotion
@@ -197,30 +162,42 @@ export async function readBranchPrEvidence(
   input: BranchPrEvidenceInput,
   tips: LocalTips
 ): Promise<BranchPrEvidence> {
-  const pluginEvidence = await readPluginPrEvidence(input);
-  if (pluginEvidence) return pluginEvidence;
-  const { repoPath, branchName, prStateCache, remote } = input;
-  const branchPr = await getPrState(branchName, repoPath, prStateCache, remote);
-  if (branchPr.state === 'UNAVAILABLE') return { state: 'UNAVAILABLE', reason: null };
-  const candidates: AnsweredPrLookup[] = [branchPr];
-  let hasUnknownCommit = false;
-  for (const sha of await resolveTips(input, tips)) {
-    const found = await getPrsForCommit(sha, repoPath, remote);
-    switch (found.state) {
-      case 'UNAVAILABLE':
-        return { state: 'UNAVAILABLE', reason: null };
-      case 'UNKNOWN_COMMIT':
-        hasUnknownCommit = true;
-        break;
-      case 'NONE':
-        break;
-      case 'FOUND':
-        candidates.push(...found.prs);
-        break;
-    }
+  const { repoPath, branchName, remote, codebaseId } = input;
+  let remoteUrl: string;
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote', 'get-url', remote], {
+      timeout: 10000,
+    });
+    remoteUrl = stdout.trim();
+  } catch (error) {
+    // The error can hold the remote's credentials; log only its code.
+    const { code } = error as { code?: unknown };
+    getLog().warn({ codebaseId, branchName, code }, 'cleanup.pr_remote_read_failed');
+    return { state: 'UNAVAILABLE', reason: `Git could not read the URL of remote ${remote}` };
   }
-  if (candidates.some(candidate => candidate.state === 'OPEN')) return { state: 'OPEN' };
-  return { state: 'NO_OPEN', branchPr, candidates, hasUnknownCommit };
+  const answer = await input.readBranchPullRequests({
+    remote: remoteUrl,
+    branch: branchName,
+    commits: [...(await resolveTips(input, tips))],
+    codebaseId,
+  });
+  if ('failure' in answer) {
+    const { kind, message } = answer.failure;
+    getLog().warn(
+      { codebaseId, branchName, kind, reason: message },
+      'cleanup.kept_pr_lookup_failed'
+    );
+    return { state: 'UNAVAILABLE', reason: message };
+  }
+  switch (answer.state) {
+    case 'open':
+      getLog().info({ codebaseId, branchName, url: answer.url }, 'cleanup.kept_open_pr');
+      return { state: 'OPEN' };
+    case 'no_forge':
+      return { state: 'NO_OPEN', candidates: [], commits: null };
+    case 'none_open':
+      return { state: 'NO_OPEN', candidates: answer.ended, commits: answer.commits };
+  }
 }
 
 /**
@@ -239,9 +216,10 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
   const { repoPath, branchName, remote, worktreePath } = input;
   // One pull request must cover both tips by itself. Two that cover one tip each do not add up:
   // neither merge proves the other tip's commits landed.
-  async function candidateVerdict(candidate: PrLookup): Promise<'merged' | 'pr-closed' | null> {
-    if (candidate.state !== 'MERGED' && !(candidate.state === 'CLOSED' && input.includeClosed))
-      return null;
+  async function candidateVerdict(
+    candidate: EndedPullRequest
+  ): Promise<'merged' | 'pr-closed' | null> {
+    if (candidate.state === 'closed' && !input.includeClosed) return null;
     try {
       if (
         tips.hasWorktree &&
@@ -253,35 +231,47 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
         !(await isRevCoveredBy(repoPath, `refs/heads/${branchName}`, candidate.headSha, remote))
       )
         return null;
-      return candidate.state === 'CLOSED' ? 'pr-closed' : 'merged';
+      return candidate.state === 'closed' ? 'pr-closed' : 'merged';
     } catch (error) {
       throw coverageError(error);
     }
   }
   const evidence = await readBranchPrEvidence(input, tips);
-  if (evidence.state === 'UNAVAILABLE') {
-    const why = evidence.reason === null ? '' : ` (${evidence.reason})`;
-    return { kind: 'kept', reason: `PR state lookup failed${why} — merge state unverifiable` };
-  }
+  if (evidence.state === 'UNAVAILABLE')
+    return {
+      kind: 'kept',
+      reason: `PR state lookup failed (${evidence.reason}) — merge state unverifiable`,
+    };
   if (evidence.state === 'OPEN') return { kind: 'kept', reason: 'PR is open (active review)' };
   if (gitMerged) return { kind: 'merged' };
   for (const candidate of evidence.candidates) {
     const kind = await candidateVerdict(candidate);
     if (kind) return { kind };
   }
-  if (evidence.hasUnknownCommit)
+  return unprovenVerdict(input, tips, evidence);
+}
+
+/** The verdict when neither Git nor one PR covers every local tip. */
+function unprovenVerdict(
+  { codebaseId, branchName }: MergeJudgmentInput,
+  tips: LocalTips,
+  { candidates, commits }: Extract<BranchPrEvidence, { state: 'NO_OPEN' }>
+): MergeVerdict {
+  if (commits?.kind === 'answered' && commits.unknown)
     return {
       kind: 'kept',
       reason:
         'no pull request covers all local work — a local commit was not found in the configured repository',
     };
-  const hasClosedPr = evidence.candidates.some(candidate => candidate.state === 'CLOSED');
-  return hasClosedPr || evidence.branchPr.state !== 'NONE' || tips.refExists
-    ? { kind: 'unmerged' }
-    : {
-        kind: 'unjudgeable',
-        reason: 'branch ref is gone and no PR was found — merge state unverifiable',
-      };
+  const unread = commits?.kind === 'unsupported' ? commits.reason : undefined;
+  if (unread !== undefined)
+    getLog().info({ codebaseId, branchName, reason: unread }, 'cleanup.commit_prs_unread');
+  if (candidates.length > 0 || tips.refExists)
+    return { kind: 'unmerged', ...(unread === undefined ? {} : { unread }) };
+  return {
+    kind: 'unjudgeable',
+    reason: `branch ref is gone and no PR was found — merge state unverifiable${unread === undefined ? '' : `; ${unread}`}`,
+  };
 }
 
 async function gitProvesMerged(input: MergeJudgmentInput, tips: LocalTips): Promise<boolean> {
@@ -302,18 +292,16 @@ async function resolveTips(
   input: Pick<BranchPrEvidenceInput, 'repoPath' | 'branchName' | 'worktreePath'>,
   tips: LocalTips
 ): Promise<Set<string>> {
-  const revisions: { path: string; rev: string }[] = [];
+  const revisions: { path: RepoPath | WorktreePath; rev: string }[] = [];
   if (tips.hasWorktree) revisions.push({ path: input.worktreePath, rev: 'HEAD' });
   if (tips.refExists)
     revisions.push({ path: input.repoPath, rev: `refs/heads/${input.branchName}` });
   const shas = await Promise.all(
     revisions.map(async ({ path, rev }) => {
-      const { stdout } = await execFileAsync(
-        'git',
-        ['-C', path, 'rev-parse', '--verify', `${rev}^{commit}`],
-        { timeout: 10000 }
-      );
-      return stdout.trim();
+      const commit = await commitOf(path, rev);
+      if (commit === undefined)
+        throw new Error(`${rev} of branch '${input.branchName}' names no commit in ${path}`);
+      return commit;
     })
   );
   return new Set(shas);

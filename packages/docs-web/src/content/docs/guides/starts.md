@@ -64,7 +64,7 @@ When the end of a run or an answer made the start, a retry works only while its 
 archon trigger fire --binding <trigger-file> --item <key> --inputs inputs.json
 ```
 
-A fire refuses a rule that takes another run's checkout. For one of those, use `archon workflow run --workflow <name> --project <project> --item <key> --adopt <run-id>`, naming the run whose branch holds the work.
+A fire refuses a rule that takes the checkout of another run: one that ended, failed or left asks. For one of those, use `archon workflow run --workflow <name> --project <project> --item <key> --adopt <run-id>`, naming the run whose branch holds the work.
 
 A start refused at its limit needs `--grant`, which allows one more.
 

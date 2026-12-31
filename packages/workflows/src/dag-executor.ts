@@ -143,7 +143,6 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
     workflow,
     workflowRun,
     logDir,
-    issueContext,
     priorCompletedNodes,
     execContext = { kind: 'host' },
     containerCtx,
@@ -171,8 +170,6 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
       workflowName: workflow.name,
       nodeCount: workflow.nodes.length,
       layerCount: workflow.plan.layers.length,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'dag_workflow_starting'
   );
@@ -610,7 +607,6 @@ async function createRunContext(
     baseBranch,
     docsDir,
     config,
-    issueContext,
     priorCompletedNodes,
     replayedFailures,
     aiProfile,
@@ -672,7 +668,6 @@ async function createRunContext(
     logDir,
     baseBranch,
     docsDir,
-    issueContext,
     persistScope,
     itemScope,
     workflowPersistSessions: workflow.persist_sessions === true,

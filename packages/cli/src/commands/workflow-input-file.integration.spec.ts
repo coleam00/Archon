@@ -162,4 +162,20 @@ describe('workflow run --input-file', () => {
     expect(twice.stderr).toContain("'big' is given by both --input and --input-file");
     expect(fx.runs()).toEqual([]);
   }, 90_000);
+
+  test('a run, a try and a dry run refuse a name no workflow can declare alike, and record nothing', async () => {
+    const fx = await fixture();
+    const given = ['--input', 'big=x', '--input', '1x=v'];
+    const refused = await Promise.all([
+      fx.cli([...start, ...given]),
+      fx.cli(['workflow', 'try', '--workflow', 'take', '--project', 'take', ...given]),
+      fx.cli(['workflow', 'dry-run', 'take', ...given]),
+    ]);
+    for (const { exitCode, stderr } of refused) {
+      expect(exitCode).not.toBe(0);
+      expect(stderr).toContain("Invalid input name '1x': a name must start with a letter");
+    }
+    const listed = await fx.cli(['trigger', 'list']);
+    expect(JSON.parse(listed.stdout)).toEqual([]);
+  }, 90_000);
 });

@@ -4128,7 +4128,7 @@ export interface paths {
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_running`: Only a running run can be paused, and this one is not running. The message says where it stands.
          *     - `sub_run`: The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.
-         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.
+         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it; only abandon it when it was asked to stop.
          *     - `owner_unreachable`: The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
          */
@@ -4762,6 +4762,85 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List runs, newest start first, a page at a time: every run, those in some statuses, or the failed ones nobody took over */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunListInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -11534,6 +11613,26 @@ export interface components {
             workflow: string;
           };
         };
+    /** @description One iteration of a loop started, completed or failed; the loop node goes on. */
+    WorkflowStepSseEvent: {
+      /** @enum {string} */
+      type: 'workflow_step';
+      runId: string;
+      /** @description The loop node, by the id this stream's `dag_node` messages give it. */
+      nodeId: string;
+      /** @description `iteration` minus 1. */
+      step: number;
+      /** @description The loop's iteration limit on `running`; 0, for not given, on the others. */
+      total: number;
+      name: string;
+      /** @enum {string} */
+      status: 'running' | 'completed' | 'failed';
+      duration?: number;
+      /** @description Counts from 1. */
+      iteration: number;
+      error?: string;
+      timestamp: number;
+    };
     MessagesStoredSseEvent: {
       /** @enum {string} */
       type: 'messages_stored';
@@ -12463,6 +12562,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -13117,7 +13218,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. With reason `requirement_unmet` the user the run runs as has to connect an account, which `detail` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13168,8 +13269,18 @@ export interface components {
         | 'continuation_given_up'
         | 'requirement_unmet';
       detail: string;
+      cause?: string;
+      moves?: components['schemas']['RunMove'][];
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
+    /** @description One move open on a run now. `via` is `server` when an operation of the server can make it, and `terminal` when it has to be made on a machine with `command`: the one that has the container of a run, or the host of an admitted start. `command` is the CLI command either way. */
+    RunMove: {
+      /** @enum {string} */
+      action: 'resume' | 'abandon' | 'execute';
+      /** @enum {string} */
+      via: 'server' | 'terminal';
+      command: string;
+    };
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: `cause` says why it is stuck, `moves` what can be done now (`runResume`, `runAbandon`, or running the start on its machine). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /** @enum {string} */
       kind: 'owner_lost';
@@ -13219,6 +13330,8 @@ export interface components {
         at: string;
         by: string | null;
       };
+      cause?: string;
+      moves?: components['schemas']['RunMove'][];
     };
     /** @description A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends. */
     AttentionQueueOwnerElsewhereItem: {
@@ -18362,6 +18475,206 @@ export interface components {
     RunReleaseContainerInput: {
       run: string;
     };
+    RunListResult: {
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      runs: components['schemas']['RunSummary'][];
+      total: number;
+      counts: {
+        all: number;
+        pending: number;
+        running: number;
+        completed: number;
+        failed: number;
+        cancelled: number;
+        paused: number;
+      };
+      next: string | null;
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+    };
+    RunSummary: {
+      id: string;
+      workflow: string;
+      pack: {
+        key: string;
+        workflow: string;
+      } | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: string | null;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      completedAt: string | null;
+      cancelledByNode: {
+        nodeId: string;
+        reason: string;
+      } | null;
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      item: {
+        project: string;
+        key: string;
+        title: string | null;
+      } | null;
+      parentRunId: string | null;
+      /** Format: date-time */
+      lastActivityAt: string | null;
+      activeNodes: string[];
+      queuedNodes: {
+        nodeId: string;
+        provider: string;
+      }[];
+      origin: {
+        bindingId: string;
+        cause:
+          | {
+              /** @enum {string} */
+              kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'asks_settled';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_fired';
+              runId: string;
+              node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'receipt';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | null;
+        text: string;
+      } | null;
+      subject: string | null;
+      /** @enum {string|null} */
+      owner: 'reachable' | 'unreachable' | 'unknown' | null;
+      spend: {
+        usd: number | null;
+        inputTokens: number | null;
+        outputTokens: number | null;
+      };
+      operatorPause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      stopRequested: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
+    };
+    RunListRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunListRefusal'];
+    };
+    RunListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunListInput: {
+      /** @description One project, by id, name or key; without it, the whole install */
+      project?: string;
+      /**
+       * @description The whole install
+       * @enum {boolean}
+       */
+      all?: true;
+      /** @description Only the runs in one of these statuses; without it, every status. A run that has not ended is pending, running, paused */
+      status?: ('pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused')[];
+      /**
+       * @description Only the failed runs nobody took over: no other run adopted or superseded them, and their item was not ended
+       * @enum {boolean}
+       */
+      open?: true;
+      /** @description How many runs to list, newest start first (default 20, at most 500); total counts every match */
+      limit?: number;
+      /** @description next of the page before, with the same project, status and open */
+      after?: string;
+    };
     RunListEndedResult: {
       /** Format: date-time */
       since: string;
@@ -18408,7 +18721,11 @@ export interface components {
         nodeId: string;
         reason: string;
       } | null;
-      project: string | null;
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
       item: {
         key: string;
         title: string | null;
@@ -23428,6 +23745,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -23678,6 +24000,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -23693,6 +24020,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -24531,6 +24863,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -24781,6 +25118,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -24796,6 +25138,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -25610,6 +25957,13 @@ export interface components {
           /** @enum {string} */
           observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           item?: string | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
+          cause?: string;
+          moves?: components['schemas']['RunMove'][];
         }
       | {
           /** @enum {string} */
@@ -25826,6 +26180,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -25977,6 +26333,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
@@ -26955,6 +27313,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
     };
     WorkflowEvent: {
       id: string;

@@ -3,12 +3,13 @@
  * Only this list reads start receipts; the attention rows stay plain `DashboardWorkflowRun`.
  */
 import { z } from '@hono/zod-openapi';
-import { runStartOriginSchema, startCauseSchema } from '@archon/workflows/schemas/resource-start';
+import { startCauseSchema } from '@archon/workflows/schemas/resource-start';
+import { startOriginWithTextSchema } from '@archon/workflows/schemas/start-origin-text';
 import { dashboardWorkflowRunSummarySchema } from './workflow.schemas';
 
 export const START_CAUSE_SCHEMA_NAME = 'StartCause';
 export const startCauseApiSchema = startCauseSchema.meta({ id: START_CAUSE_SCHEMA_NAME });
-const startOriginFieldSchema = runStartOriginSchema
+const startOriginFieldSchema = startOriginWithTextSchema
   .extend({
     // The same null arm as `attention`: without it the generated union erases to `unknown`.
     cause: z.union([startCauseApiSchema, z.literal(null)]).openapi({
@@ -17,9 +18,6 @@ const startOriginFieldSchema = runStartOriginSchema
         { type: 'object', nullable: true, enum: [null] },
       ],
     }),
-    // The wording `startOriginText` renders, so the console shows the CLI's words for the
-    // run instead of restating them.
-    text: z.string(),
   })
   .openapi('RunStartOrigin')
   .nullable();

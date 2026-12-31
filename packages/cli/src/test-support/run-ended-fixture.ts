@@ -83,7 +83,7 @@ export interface Fixture {
   bind: (
     name: string,
     file: Record<string, unknown>,
-    launch?: { workflowName?: string; cwd?: string },
+    launch?: { workflowName?: string; cwd?: string; isolation?: { kind: 'default' } },
     /** More binding fields, such as `limit` or `grants`. */
     binding?: Record<string, unknown>
   ) => void;

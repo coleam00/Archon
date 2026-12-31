@@ -48,6 +48,7 @@ import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './stor
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type { IEndedRunStore } from './run-ended-list';
+import type { IRunListStore } from './run-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
@@ -195,6 +196,7 @@ export interface IWorkflowStore
     IUsageHistoryStore,
     IWorkflowEventFeed,
     IEndedRunStore,
+    IRunListStore,
     IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
@@ -208,12 +210,6 @@ export interface IWorkflowStore
   }): Promise<{ deleted: number }>;
   findWorkflowRunsByIdPrefix(prefix: string, codebaseId: string): Promise<WorkflowRun[]>;
   listWorkflowRuns(options?: ListDashboardRunsOptions): Promise<DashboardRunsResult>;
-
-  /** Failed, unadopted open-work candidates, newest first. A null limit reads every candidate. */
-  findOpenWorkRuns(options?: {
-    codebaseId?: string;
-    limit?: number | null;
-  }): Promise<WorkflowRun[]>;
   findAdoptingRuns(runId: string): Promise<WorkflowRun[]>;
   /**
    * The item `itemKey` names in a project, with every run whose `item_id` is that item, in
@@ -683,7 +679,8 @@ export interface IWorkflowStore
   recordOwnerSeen(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;
   /**
-   * Atomically complete the run and persist its matching lifecycle event.
+   * Atomically complete the run and persist its matching lifecycle event. A run that is not
+   * running throws `WorkflowRunStateError` and writes nothing.
    *
    * Every terminal writer (complete, fail, cancel, fan-out cancel, and the failure of a
    * paused attention wait) also owes terminal telemetry: after its write commits and
@@ -695,12 +692,11 @@ export interface IWorkflowStore
    * `completed_outcome` to its value, and `outcome` to it for the boolean form; both are
    * null when it is absent, replacing anything an older binary wrote while the run ran.
    *
-   * `result.startReceipts` are the starts this end causes (run-ended bindings). They are
-   * accepted in the same transaction, and only when this call wins the change from
-   * `running` to `completed`, so a start exists exactly when the end does: a crash
-   * after the commit leaves them pending for their host's next drain, and a second
-   * completion is refused before it can write them again. A store without items refuses
-   * a non-empty list.
+   * `result.startReceipts` are the starts this end causes (run-ended bindings). They are accepted
+   * in the same transaction, and only when this call wins the change from `running` to
+   * `completed`, so a start exists exactly when the end does: a crash after the commit leaves them
+   * pending for their host's next drain, and a second completion is refused before it can write
+   * them again. A store without items refuses a non-empty list.
    *
    * `result.linkedStarts` are run-ended bindings whose stage starts on the items linked to
    * the ended run's item. The store resolves them in the same transaction, after the
@@ -739,8 +735,8 @@ export interface IWorkflowStore
   /**
    * Atomically fail a pending or running run and persist its matching lifecycle event.
    * `failed` is false when the run was already terminal: a no-op that leaves the winning
-   * outcome in place, so the caller must not announce its own failure. Missing runs and
-   * other start states reject unless a supplied failure condition mismatches.
+   * outcome in place, so the caller must not announce its own failure. Missing runs and other
+   * start states throw `WorkflowRunStateError` unless a supplied failure condition mismatches.
    * `pendingOnly` refuses claimed, settled, or missing runs without writing.
    * `exitReason` is the run's categorical failure cause, recorded with `preflightRefusal` on that
    * event and, with the `signal` that stopped the run at its owning process, on the run row as
@@ -787,8 +783,8 @@ export interface IWorkflowStore
    */
   requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
   /**
-   * Pause a running run on a wait, committing `wait_started` for a new wait or
-   * `wait_continued` (`waitContinuedEvent`) for one a resume reached again.
+   * Pause a running run on a wait, committing `wait_started` for a new wait or `wait_continued`
+   * for one a resume reached again. Any other run throws `WorkflowRunPauseConflictError`.
    */
   pauseWorkflowRunForWait(
     id: string,

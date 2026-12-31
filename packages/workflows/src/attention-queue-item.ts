@@ -4,6 +4,7 @@
  */
 import { unmetHoldSchema } from './schemas/hold';
 import { runTimerSchema } from './schemas/item-role';
+import { wayOutFields } from './schemas/run-move';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { restartFromSchema } from './schemas/restart-from';
@@ -231,11 +232,12 @@ const unreadableItemSchema = z
     run: z.object(heldRunFields),
     reason: runAttentionUnreadableReasonSchema,
     detail: z.string(),
+    ...wayOutFields,
   })
   .meta({
     id: 'AttentionQueueUnreadableItem',
     description:
-      'A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. With reason `requirement_unmet` the user the run runs as has to connect an account, which `detail` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume.',
+      'A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume.',
   });
 
 const ownerLostItemSchema = z
@@ -250,16 +252,14 @@ const ownerLostItemSchema = z
      * host `archon start execute <startId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
-    /**
-     * Set when the run, running or paused, was asked to stop (`runStopRequestSchema`): its executor, which
-     * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
-     */
+    /** Set when the run, running or paused, was asked to stop. */
     stopRequested: runStopRequestSchema.optional(),
+    ...wayOutFields,
   })
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
-      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
+      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: `cause` says why it is stuck, `moves` what can be done now (`runResume`, `runAbandon`, or running the start on its machine). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
   });
 
 const ownerElsewhereItemSchema = z

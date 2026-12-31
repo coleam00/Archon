@@ -16,7 +16,7 @@ import { receiptBindingsSql } from '../start-receipt-reads';
 import { heldStartsQuery, preparingBindingsSql } from '../install-hold';
 import { withdrawnBindingsSql } from '../withdrawn-starts';
 import { refusedStartBindingsSql } from '../refused-starts';
-import { dashboardRunsSql, endedRunsSql } from '../workflow-run-lists';
+import { dashboardRunsSql, endedRunsSql, listRunsSql } from '../workflow-run-lists';
 import { liveAdmissionRunsSql } from '../live-admission-runs';
 import { countedTrees, liveItemRuns } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
@@ -329,6 +329,8 @@ describe('dashboard run list indexes', () => {
    * The console's run list is the dashboard: one codebase's runs newest first, plus the counts
    * the filter bar shows. Without them the listing is a full scan and the counts fetch a run
    * row per row to name one: 13 904 page reads per call on a 3 500-run registry instead of 729.
+   * The listing reads a run and its joined names, and no events: `listRunNodeActivity` reads
+   * those once per page, where a subquery in the list would read them once per run.
    */
   test('serve the list and its counts', async () => {
     const path = await upgradeFixturePath();
@@ -354,6 +356,8 @@ describe('dashboard run list indexes', () => {
     const reads = (options: Parameters<typeof dashboardRunsSql>[0]) => {
       const { list, counts } = dashboardRunsSql(options);
       const listPlan = plan(list.sql);
+      const read = listPlan.flatMap(row => /^(?:SEARCH|SCAN) (\S+)/.exec(row.detail)?.[1] ?? []);
+      expect(read.sort()).toEqual(['c', 'cb', 'i', 'pc', 'r']);
       return {
         list: listPlan.map(row => row.detail).find(detail => detail.includes(' r ')),
         sorts: listPlan.some(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE')),
@@ -387,6 +391,56 @@ describe('dashboard run list indexes', () => {
       const ended = reads({ ...scope, endedAfter: new Date() });
       for (const read of [ended.list, ended.counts])
         expect(read).toMatch(/^SEARCH r USING INDEX idx_workflow_runs_ended \(<expr>>/);
+    }
+  });
+});
+
+describe('run list indexes', () => {
+  /**
+   * Whatever the filter, the page's ids are read in order from an index and the read stops at the
+   * page's size: no sort of the matching runs, and no whole row read but the page's own.
+   */
+  test('serve every page in its order, after an upgrade', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const older = new Database(path);
+    try {
+      for (const index of ['started', 'status_started'])
+        older.run(`DROP INDEX idx_workflow_runs_${index}`);
+      older.run('CREATE INDEX idx_workflow_runs_status ON remote_agent_workflow_runs(status)');
+    } finally {
+      older.close();
+    }
+    await new SqliteAdapter(path).close();
+    // One index over the statuses, not two.
+    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_status');
+
+    const after = { startedAt: '2026-12-01 10:00:00', id: 'a' };
+    for (const [query, index, sortsWithinASecond] of [
+      [{}, 'idx_workflow_runs_started', false],
+      [{ after }, 'idx_workflow_runs_started ((started_at,id)<(?,?))', false],
+      [{ statuses: ['failed'] }, 'idx_workflow_runs_status_started (status=?)', false],
+      [
+        { statuses: ['failed', 'paused'], after },
+        'idx_workflow_runs_status_started (status=? AND (started_at,id)<(?,?))',
+        false,
+      ],
+      [{ codebaseId: 'a' }, 'idx_workflow_runs_codebase_started (codebase_id=?)', true],
+      [
+        { codebaseId: 'a', statuses: ['failed'], after },
+        'idx_workflow_runs_codebase_status_started (codebase_id=? AND status=? AND started_at<?)',
+        true,
+      ],
+    ] as const) {
+      const { sql } = listRunsSql({ ...query, limit: 20 });
+      const plan = (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[]).map(
+        row => row.detail
+      );
+      const pages = plan.filter(detail => detail.includes('idx_workflow_runs_'));
+      expect(pages).toHaveLength('statuses' in query ? query.statuses.length : 1);
+      for (const page of pages) expect(page).toEndWith(index);
+      // An index without the id leaves only runs of one second to order.
+      expect(plan.includes('USE TEMP B-TREE FOR LAST TERM OF ORDER BY')).toBe(sortsWithinASecond);
     }
   });
 });
@@ -540,7 +594,8 @@ describe('run indexes for admission, the checkout rule and the wake pass', () =>
     const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r|l)\b/;
     const bounded =
       /USING (COVERING )?INDEX (idx_workflow_runs_(live|live_path|wake)\b|sqlite_autoindex_remote_agent_workflow_runs_1 \(id=\?\))/;
-    const liveStatusSearch = /USING (COVERING )?INDEX idx_workflow_runs_status \(status=\?\)$/;
+    const liveStatusSearch =
+      /USING (COVERING )?INDEX idx_workflow_runs_status_started \(status=\?\)$/;
     const historyReads = (): string[] =>
       Object.entries(reads).flatMap(([name, sql]) =>
         (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])

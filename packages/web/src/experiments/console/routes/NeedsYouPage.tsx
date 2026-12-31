@@ -6,15 +6,10 @@
 import type { ReactElement } from 'react';
 import { useItemAsks } from '../components/ItemAsksSection';
 import { NeedsYouBody, waitingStatus } from '../components/NeedsYouBody';
-import * as skill from '../skills';
-import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { useInstallAttention } from '../lib/pending-input';
 
 export function NeedsYouPage(): ReactElement {
-  const { data: attention, error } = useEntity<skill.RunsAttention>(
-    K.runsAttention,
-    skill.listRunsNeedingAttention
-  );
+  const { data: attention, error } = useInstallAttention();
   const itemAsks = useItemAsks(attention);
   return (
     <section className="flex h-full min-h-0 flex-col">

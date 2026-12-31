@@ -434,19 +434,26 @@ describe('aiTierSetCommand', () => {
 
   it('unknown provider → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'bogus-provider', 'x', undefined)).toBe(1);
-    expect(out()).toContain('Unknown provider');
+    expect(out()).toContain("tier 'large': Unknown provider: 'bogus-provider'");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
   it('invalid effort for the provider → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'claude', 'opus', 'extreme')).toBe(1);
-    expect(out()).toContain('Invalid effort');
+    expect(out()).toContain(
+      `tier 'large': effort: Invalid option: expected one of "minimal"|"low"|`
+    );
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('empty effort → 1, no write', async () => {
+    expect(await aiTierSetCommand('large', 'claude', 'opus', '')).toBe(1);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
   it('effort for a provider without reasoning control → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'no-effort', 'some-model', 'high')).toBe(1);
-    expect(out()).toContain("Provider 'no-effort' does not support effort");
+    expect(out()).toContain("Provider 'no-effort' does not support effort (tier 'large').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
@@ -728,6 +735,21 @@ describe('aiAliasSetCommand', () => {
 
   it('unknown provider → 1, no write', async () => {
     expect(await aiAliasSetCommand('@fast', 'bogus', 'x', undefined, undefined)).toBe(1);
+    expect(out()).toContain("alias '@fast': Unknown provider: 'bogus'");
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('invalid effort → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@fast', 'claude', 'haiku', 'extreme', undefined)).toBe(1);
+    expect(out()).toContain(
+      `alias '@fast': effort: Invalid option: expected one of "minimal"|"low"|`
+    );
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('effort for a provider without reasoning control → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@fast', 'no-effort', 'x', 'high', undefined)).toBe(1);
+    expect(out()).toContain("Provider 'no-effort' does not support effort (alias '@fast').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 });

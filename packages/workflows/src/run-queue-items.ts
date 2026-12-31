@@ -25,6 +25,7 @@ import {
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
 import { limitFields } from './attention-queue-item';
+import { unreadableAnswer } from './stuck-run';
 import type { LimitFailure } from './node-record-reader';
 
 /**
@@ -184,6 +185,7 @@ function pausedRunItem(
         run: held,
         reason: attention.reason,
         detail: attention.detail,
+        ...unreadableAnswer(run, attention),
       };
   }
 }

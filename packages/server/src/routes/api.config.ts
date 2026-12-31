@@ -1,15 +1,13 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { GlobalConfig, TiersPatch } from '@archon/core';
+import type { GlobalConfig } from '@archon/core';
 import { getDatabaseType, loadConfig, toSafeConfig } from '@archon/core';
-import type { AliasesPatch } from '@archon/core';
 import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@archon/core/config';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { routeWriters } from '../services/route-writers';
-import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
+import { checkAliasesPatch, checkTiersPatch } from './api-preset-entry';
 import {
   apiError,
   getLog,
@@ -238,22 +236,10 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(patchTiersConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateTiersBodySchema);
+      const checked = checkTiersPatch(body.tiers);
+      if ('refusal' in checked) return apiError(c, 400, checked.refusal);
 
-      // Validate the provider of each tier we're SETTING (null = unset, skip).
-      const tiers: TiersPatch = {};
-      for (const tier of TIER_NAMES) {
-        const entry = body.tiers[tier];
-        if (entry === undefined) continue;
-        if (entry === null) {
-          tiers[tier] = null;
-          continue;
-        }
-        const errMsg = validatePresetEntry(`tier '${tier}'`, entry);
-        if (errMsg) return apiError(c, 400, errMsg);
-        tiers[tier] = toCleanEntry(entry);
-      }
-
-      await routeWriters.updateGlobalConfig({ tiers });
+      await routeWriters.updateGlobalConfig({ tiers: checked.patch });
 
       const config = await loadConfig();
       return c.json({
@@ -274,21 +260,10 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(patchAliasesConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateAliasesBodySchema);
-      const aliases: AliasesPatch = {};
-      for (const [name, entry] of Object.entries(body.aliases)) {
-        // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
-        const nameErr = entry === null && name === '@' ? null : aliasNameError(name);
-        if (nameErr) return apiError(c, 400, nameErr);
-        if (entry === null) {
-          aliases[name] = null;
-          continue;
-        }
-        const errMsg = validatePresetEntry(`alias '${name}'`, entry);
-        if (errMsg) return apiError(c, 400, errMsg);
-        aliases[name] = toCleanEntry(entry);
-      }
+      const checked = checkAliasesPatch(body.aliases);
+      if ('refusal' in checked) return apiError(c, 400, checked.refusal);
 
-      await routeWriters.updateGlobalConfig({ aliases });
+      await routeWriters.updateGlobalConfig({ aliases: checked.patch });
 
       const config = await loadConfig();
       return c.json({

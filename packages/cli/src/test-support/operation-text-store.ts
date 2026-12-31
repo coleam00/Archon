@@ -8,6 +8,7 @@ export const operationTextStore = (
   findChildRuns: async () => [],
   listQueuedStartsOffHosts: async () => [],
   getProjectByKey: async () => null,
+  listEventsForRuns: async () => new Map(),
   getResourceStartRequest: async () => null,
   listResourceSlots: async () => [],
   listHeldStarts: async () => [],

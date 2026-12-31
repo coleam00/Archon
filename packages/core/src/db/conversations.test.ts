@@ -1,492 +1,439 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-import * as configLoader from '../config/config-loader';
-
-const mockQuery = createMockQuery();
-
-// Mock the connection module before importing the module under test
-mock.module('./connection', () => ({
-  pool: {
-    query: mockQuery,
-  },
-  getDialect: () => mockPostgresDialect,
-}));
-
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { NoDefaultProviderError } from '@archon/provider-contract';
+import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import { clearConfigCache } from '../config/config-loader';
+import { setPlatformPolicies } from '../platforms/registry';
+import { useScratchHomeDatabase } from '../test/scratch-home-database';
+import type { Conversation } from '../types';
+import { ConversationNotFoundError } from '../types';
+import { getDatabase } from './connection';
 import {
   bindConversationCheckout,
+  findConversationByPlatformId,
+  getConversationById,
+  getConversationByPlatformId,
   getOrCreateConversation,
   selectConversationProject,
   updateConversation,
-  findConversationByPlatformId,
 } from './conversations';
-import { NoDefaultProviderError } from '@archon/provider-contract';
-import type { Conversation } from '../types';
-import { ConversationNotFoundError } from '../types';
+import { ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
 
-describe('conversations', () => {
-  beforeEach(() => {
-    mockQuery.mockClear();
+// Loading configuration needs what the host registers at start.
+setPlatformPolicies([]);
+registerBuiltinProviders();
+registerCommunityProviders();
+
+useScratchHomeDatabase();
+
+async function insertCodebase(assistant: string | null = null, folder = '/repo'): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    `INSERT INTO remote_agent_codebases (name, default_cwd, ai_assistant_type)
+     VALUES ('test', $1, $2) RETURNING id`,
+    [folder, assistant]
+  );
+  return rows[0].id;
+}
+
+async function insertUser(): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    'INSERT INTO remote_agent_users (id) VALUES ($1) RETURNING id',
+    [crypto.randomUUID()]
+  );
+  return rows[0].id;
+}
+
+async function readConversation(id: string): Promise<Conversation> {
+  const conversation = await getConversationById(id);
+  if (!conversation) throw new Error(`Conversation ${id} is not stored`);
+  return conversation;
+}
+
+/** A stored conversation, last updated in 2020 so that a write to it shows in `updated_at`. */
+async function insertConversation(values: Partial<Conversation> = {}): Promise<Conversation> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    `INSERT INTO remote_agent_conversations
+       (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd,
+        isolation_env_id, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, '2020-01-01 00:00:00') RETURNING id`,
+    [
+      values.platform_type ?? 'test',
+      values.platform_conversation_id ?? crypto.randomUUID(),
+      values.ai_assistant_type ?? 'claude',
+      values.codebase_id ?? null,
+      values.cwd ?? null,
+      values.isolation_env_id ?? null,
+    ]
+  );
+  return readConversation(rows[0].id);
+}
+
+/**
+ * Run `write` and check that it changed `before` to `expected`, moved its `updated_at`, and left
+ * every other column, and another conversation with the same values, as they were.
+ */
+async function expectOnlyChange(
+  before: Conversation,
+  write: () => Promise<unknown>,
+  expected: Partial<Conversation>
+): Promise<void> {
+  const other = await insertConversation({
+    ...before,
+    platform_conversation_id: crypto.randomUUID(),
   });
 
+  await write();
+
+  const after = await readConversation(before.id);
+  expect(after).toEqual({ ...before, ...expected, updated_at: after.updated_at });
+  expect(after.updated_at).not.toEqual(before.updated_at);
+  expect(await readConversation(other.id)).toEqual(other);
+}
+
+describe('conversations', () => {
   describe('getOrCreateConversation', () => {
-    const mergedConfig = (assistant: string | undefined) =>
-      ({ assistant }) as Awaited<ReturnType<typeof configLoader.loadConfig>>;
-    let loadConfigSpy: ReturnType<typeof spyOn>;
+    const inheritedAssistant = process.env.DEFAULT_AI_ASSISTANT;
 
     beforeEach(() => {
-      loadConfigSpy = spyOn(configLoader, 'loadConfig').mockResolvedValue(mergedConfig('claude'));
+      // It is a fallback for the configured default, and would hide an unset one.
+      delete process.env.DEFAULT_AI_ASSISTANT;
+      clearConfigCache();
     });
 
     afterEach(() => {
-      loadConfigSpy.mockRestore();
+      if (inheritedAssistant !== undefined) process.env.DEFAULT_AI_ASSISTANT = inheritedAssistant;
+      clearConfigCache();
     });
 
-    const existingConversation: Conversation = {
-      id: 'conv-123',
-      platform_type: 'telegram',
-      platform_conversation_id: 'chat-456',
-      ai_assistant_type: 'claude',
-      codebase_id: null,
-      cwd: null,
-      isolation_env_id: null,
-      title: null,
-      hidden: false,
-      deleted_at: null,
-      user_id: null,
-      last_activity_at: null,
-      created_at: new Date(),
-      updated_at: new Date(),
-    };
-
-    test('returns existing conversation when found', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([existingConversation]));
-
-      const result = await getOrCreateConversation('telegram', 'chat-456');
-
-      expect(result).toEqual(existingConversation);
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_conversations WHERE platform_type = $1 AND platform_conversation_id = $2',
-        ['telegram', 'chat-456']
+    async function configureDefaultAssistant(assistant: string): Promise<void> {
+      await writeFile(
+        join(process.env.ARCHON_HOME!, 'config.yaml'),
+        `defaultAssistant: ${assistant}\n`
       );
-    });
+    }
 
-    test('creates new conversation with default assistant type', async () => {
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'conv-new',
-      };
+    test('returns the existing conversation of that platform, with its first project and user', async () => {
+      await insertConversation({ platform_type: 'slack', platform_conversation_id: 'chat' });
+      const project = await insertCodebase('codex');
+      const user = await insertUser();
+      const first = await getOrCreateConversation('telegram', 'chat', project, undefined, user);
+      expect(first).toMatchObject({
+        platform_type: 'telegram',
+        platform_conversation_id: 'chat',
+        codebase_id: project,
+        user_id: user,
+      });
 
-      // First query returns empty (no existing)
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      // Second query creates new
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
-
-      const result = await getOrCreateConversation('telegram', 'chat-789');
-
-      expect(result).toEqual(newConversation);
-      expect(loadConfigSpy).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenCalledTimes(2);
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['telegram', 'chat-789', 'claude', null, null, null]
-      );
-    });
-
-    test('uses codebase assistant type when codebaseId provided', async () => {
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'conv-new',
-        ai_assistant_type: 'codex',
-        codebase_id: 'codebase-123',
-      };
-
-      // First query returns empty (no existing)
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      // Second query fetches codebase
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ ai_assistant_type: 'codex' }]));
-      // Third query creates new
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
-
-      const result = await getOrCreateConversation('telegram', 'chat-789', 'codebase-123');
-
-      expect(result).toEqual(newConversation);
-      expect(mockQuery).toHaveBeenCalledTimes(3);
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        'SELECT ai_assistant_type, default_cwd FROM remote_agent_codebases WHERE id = $1',
-        ['codebase-123']
-      );
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['telegram', 'chat-789', 'codex', 'codebase-123', null, null]
-      );
-      // The codebase-level assistant short-circuits the config chain.
-      expect(loadConfigSpy).not.toHaveBeenCalled();
-    });
-
-    test('resolves the configured default assistant when no codebase is scoped', async () => {
-      loadConfigSpy.mockResolvedValueOnce(mergedConfig('codex'));
-
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'conv-new',
-        ai_assistant_type: 'codex',
-      };
-
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
-
-      const result = await getOrCreateConversation('web', 'web-new-chat');
-
-      expect(result).toEqual(newConversation);
-      expect(loadConfigSpy).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['web', 'web-new-chat', 'codex', null, null, null]
-      );
-    });
-
-    test('rejects invalid configuration without recording a fallback provider', async () => {
-      loadConfigSpy.mockRejectedValueOnce(new Error('config unavailable'));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await expect(getOrCreateConversation('web', 'web-new-chat')).rejects.toThrow(
-        'config unavailable'
-      );
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-    });
-
-    test('an unset default refuses conversation creation before inserting a database row', async () => {
-      loadConfigSpy.mockResolvedValueOnce(mergedConfig(undefined));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await expect(getOrCreateConversation('web', 'web-new-chat')).rejects.toBeInstanceOf(
-        NoDefaultProviderError
-      );
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-    });
-
-    test('falls back to configured default when codebase not found', async () => {
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'conv-new',
-      };
-
-      // First query returns empty (no existing)
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      // Second query fetches codebase - not found
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      // Third query creates new
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
-
-      const result = await getOrCreateConversation('telegram', 'chat-789', 'non-existent-codebase');
-
-      expect(result).toEqual(newConversation);
-      // Missing row → falls through to the config chain.
-      expect(loadConfigSpy).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['telegram', 'chat-789', 'claude', 'non-existent-codebase', null, null]
-      );
-    });
-
-    test('inherits context from parent conversation', async () => {
-      const parentConversation: Conversation = {
-        ...existingConversation,
-        id: 'parent-conv',
-        platform_conversation_id: 'parent-channel',
-        codebase_id: 'codebase-123',
-        cwd: '/workspace/project',
-        ai_assistant_type: 'codex',
-      };
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'thread-conv',
-        platform_conversation_id: 'thread-123',
-        codebase_id: 'codebase-123',
-        cwd: '/workspace/project',
-        ai_assistant_type: 'codex',
-      };
-
-      // First query returns empty (no existing thread conversation)
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      // Second query fetches parent conversation
-      mockQuery.mockResolvedValueOnce(createQueryResult([parentConversation]));
-      // Third query creates new
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
-
-      const result = await getOrCreateConversation(
-        'discord',
-        'thread-123',
+      const second = await getOrCreateConversation(
+        'telegram',
+        'chat',
+        await insertCodebase('pi'),
         undefined,
-        'parent-channel'
+        await insertUser()
       );
 
-      expect(result).toEqual(newConversation);
-      expect(mockQuery).toHaveBeenCalledTimes(3);
-      // Verify parent lookup
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        `SELECT * FROM remote_agent_conversations WHERE platform_type = $1 AND platform_conversation_id = $2 AND id <> '00000000-0000-4000-8000-000000003640'`,
-        ['discord', 'parent-channel']
-      );
-      // Verify inherited values in INSERT
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['discord', 'thread-123', 'codex', 'codebase-123', '/workspace/project', null]
-      );
-      // Parent inheritance short-circuits the config chain.
-      expect(loadConfigSpy).not.toHaveBeenCalled();
+      expect(second).toEqual(first);
+      expect(await readConversation(first.id)).toEqual(first);
     });
 
-    test('an unpinned explicit project overrides the parent provider through project configuration', async () => {
-      loadConfigSpy.mockResolvedValueOnce(mergedConfig('pi'));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([{ ...existingConversation, ai_assistant_type: 'codex' }])
-      );
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([{ ai_assistant_type: null, default_cwd: '/project' }])
-      );
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([{ ...existingConversation, ai_assistant_type: 'pi' }])
-      );
+    test('takes the configured default assistant when no project is given', async () => {
+      await configureDefaultAssistant('codex');
 
-      await getOrCreateConversation('discord', 'new-thread', 'project-id', 'parent');
+      const created = await getOrCreateConversation('web', 'chat');
 
-      expect(loadConfigSpy).toHaveBeenCalledWith('/project');
-      expect(mockQuery).toHaveBeenNthCalledWith(4, expect.any(String), [
-        'discord',
-        'new-thread',
-        'pi',
-        'project-id',
-        null,
-        null,
-      ]);
-    });
-
-    test('does not inherit when parent has no context', async () => {
-      const parentConversation: Conversation = {
-        ...existingConversation,
-        id: 'parent-conv',
-        platform_conversation_id: 'parent-channel',
+      expect(created).toMatchObject({
+        platform_type: 'web',
+        platform_conversation_id: 'chat',
+        ai_assistant_type: 'codex',
         codebase_id: null,
         cwd: null,
-      };
-      const newConversation: Conversation = {
-        ...existingConversation,
-        id: 'thread-conv',
-        platform_conversation_id: 'thread-123',
-      };
+        user_id: null,
+      });
+      expect(await readConversation(created.id)).toEqual(created);
+    });
 
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([parentConversation]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([newConversation]));
+    test("takes the project's assistant over the configured default", async () => {
+      await configureDefaultAssistant('codex');
+      const project = await insertCodebase('pi');
 
-      const result = await getOrCreateConversation(
-        'discord',
-        'thread-123',
+      const created = await getOrCreateConversation('web', 'chat', project);
+
+      expect(await readConversation(created.id)).toMatchObject({
+        ai_assistant_type: 'pi',
+        codebase_id: project,
+      });
+    });
+
+    test('rejects invalid configuration without storing a conversation', async () => {
+      await configureDefaultAssistant('nope');
+
+      await expect(getOrCreateConversation('web', 'chat')).rejects.toThrow(
+        'Invalid defaultAssistant'
+      );
+
+      expect(await getConversationByPlatformId('web', 'chat')).toBeNull();
+    });
+
+    test('an unset default refuses the conversation without storing it', async () => {
+      await expect(getOrCreateConversation('web', 'chat')).rejects.toBeInstanceOf(
+        NoDefaultProviderError
+      );
+
+      expect(await getConversationByPlatformId('web', 'chat')).toBeNull();
+    });
+
+    test('refuses an unknown project without storing a conversation', async () => {
+      await configureDefaultAssistant('codex');
+
+      await expect(getOrCreateConversation('web', 'chat', 'unknown-project')).rejects.toThrow();
+
+      expect(await getConversationByPlatformId('web', 'chat')).toBeNull();
+    });
+
+    test("a thread inherits its parent's project, folder and assistant", async () => {
+      await configureDefaultAssistant('codex');
+      // The same id on another platform is not the parent.
+      await insertConversation({
+        platform_type: 'cli',
+        platform_conversation_id: 'channel',
+        codebase_id: await insertCodebase(),
+        cwd: '/other',
+        ai_assistant_type: 'claude',
+      });
+      const project = await insertCodebase();
+      await insertConversation({
+        platform_type: 'discord',
+        platform_conversation_id: 'channel',
+        codebase_id: project,
+        cwd: '/workspace/project',
+        ai_assistant_type: 'pi',
+      });
+
+      const thread = await getOrCreateConversation('discord', 'thread', undefined, 'channel');
+
+      expect(await readConversation(thread.id)).toMatchObject({
+        platform_conversation_id: 'thread',
+        codebase_id: project,
+        cwd: '/workspace/project',
+        ai_assistant_type: 'pi',
+      });
+    });
+
+    test("an explicit project overrides the parent's, with the assistant its own configuration names", async () => {
+      await configureDefaultAssistant('codex');
+      const folder = join(process.env.ARCHON_HOME!, 'project');
+      await mkdir(join(folder, '.archon'), { recursive: true });
+      await writeFile(join(folder, '.archon', 'config.yaml'), 'assistant: pi\n');
+      const project = await insertCodebase(null, folder);
+      await insertConversation({
+        platform_type: 'discord',
+        platform_conversation_id: 'channel',
+        codebase_id: await insertCodebase(),
+        ai_assistant_type: 'claude',
+      });
+
+      const thread = await getOrCreateConversation('discord', 'thread', project, 'channel');
+
+      expect(await readConversation(thread.id)).toMatchObject({
+        codebase_id: project,
+        ai_assistant_type: 'pi',
+      });
+    });
+
+    test('a thread of a parent without a project inherits only its assistant', async () => {
+      await configureDefaultAssistant('codex');
+      await insertConversation({
+        platform_type: 'discord',
+        platform_conversation_id: 'channel',
+        ai_assistant_type: 'pi',
+      });
+
+      const thread = await getOrCreateConversation('discord', 'thread', undefined, 'channel');
+
+      expect(await readConversation(thread.id)).toMatchObject({
+        codebase_id: null,
+        cwd: null,
+        ai_assistant_type: 'pi',
+      });
+    });
+
+    test('a thread inherits nothing from the reserved workflow origin anchor', async () => {
+      await configureDefaultAssistant('codex');
+      const anchor = await getDatabase().withTransaction(ensureWorkflowOriginAnchor);
+      const { rows } = await getDatabase().query<Conversation>(
+        'SELECT * FROM remote_agent_conversations WHERE id = $1',
+        [anchor]
+      );
+      expect(rows[0].ai_assistant_type).toBe('claude');
+
+      const thread = await getOrCreateConversation(
+        rows[0].platform_type,
+        'thread',
         undefined,
-        'parent-channel'
+        rows[0].platform_conversation_id
       );
 
-      expect(result).toEqual(newConversation);
-      // Should use inherited assistant type but null for codebase/cwd
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
-        'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        ['discord', 'thread-123', 'claude', null, null, null]
-      );
+      expect((await readConversation(thread.id)).ai_assistant_type).toBe('codex');
     });
   });
 
   describe('findConversationByPlatformId', () => {
-    const cliConversation: Conversation = {
-      id: 'conv-cli-1',
-      platform_type: 'cli',
-      platform_conversation_id: 'cli-1234-abc',
-      ai_assistant_type: 'claude',
-      codebase_id: null,
-      cwd: null,
-      isolation_env_id: null,
-      title: null,
-      hidden: false,
-      deleted_at: null,
-      user_id: null,
-      last_activity_at: null,
-      created_at: new Date(),
-      updated_at: new Date(),
-    };
+    test('returns the conversation with that platform id, and null when there is none', async () => {
+      await insertConversation({ platform_conversation_id: 'cli-1' });
+      const wanted = await insertConversation({ platform_conversation_id: 'cli-2' });
 
-    test('returns conversation when platform_conversation_id matches', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([cliConversation]));
-
-      const result = await findConversationByPlatformId('cli-1234-abc');
-
-      expect(result).toEqual(cliConversation);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `SELECT * FROM remote_agent_conversations WHERE platform_conversation_id = $1 AND id <> '00000000-0000-4000-8000-000000003640'`,
-        ['cli-1234-abc']
-      );
-    });
-
-    test('rejects a platform id shared by multiple platforms in either row order', async () => {
-      const slack = { ...cliConversation, id: 'conv-slack', platform_type: 'slack' };
-      for (const rows of [
-        [cliConversation, slack],
-        [slack, cliConversation],
-      ]) {
-        mockQuery.mockResolvedValueOnce(createQueryResult(rows));
-        await expect(findConversationByPlatformId('cli-1234-abc')).rejects.toThrow(
-          'Ambiguous conversation platform ID'
-        );
-      }
-    });
-
-    test('returns null when no conversation matches', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await findConversationByPlatformId('nonexistent');
-
-      expect(result).toBeNull();
+      expect(await findConversationByPlatformId('cli-2')).toEqual(wanted);
+      expect(await findConversationByPlatformId('cli-3')).toBeNull();
     });
   });
 
   describe('updateConversation', () => {
-    test('updates codebase_id only', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateConversation('conv-123', { codebase_id: 'codebase-456' });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET codebase_id = $1, updated_at = NOW() WHERE id = $2',
-        ['codebase-456', 'conv-123']
-      );
-    });
-
-    test('updates cwd only', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateConversation('conv-123', { cwd: '/workspace/project' });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET cwd = $1, updated_at = NOW() WHERE id = $2',
-        ['/workspace/project', 'conv-123']
-      );
-    });
-
-    test('updates both fields', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateConversation('conv-123', {
-        codebase_id: 'codebase-456',
-        cwd: '/workspace/project',
+    async function boundConversation(): Promise<Conversation> {
+      return insertConversation({
+        codebase_id: await insertCodebase(),
+        cwd: '/old',
+        isolation_env_id: 'env-old',
       });
+    }
 
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET codebase_id = $1, cwd = $2, updated_at = NOW() WHERE id = $3',
-        ['codebase-456', '/workspace/project', 'conv-123']
+    test('a new project leaves the folder and checkout as they were', async () => {
+      const before = await boundConversation();
+      const project = await insertCodebase();
+
+      await expectOnlyChange(
+        before,
+        () => updateConversation(before.id, { codebase_id: project }),
+        {
+          codebase_id: project,
+        }
       );
+    });
+
+    test('a new folder leaves the project and checkout as they were', async () => {
+      const before = await boundConversation();
+
+      await expectOnlyChange(before, () => updateConversation(before.id, { cwd: '/new' }), {
+        cwd: '/new',
+      });
+    });
+
+    test('changes project and folder together', async () => {
+      const before = await boundConversation();
+      const change = { codebase_id: await insertCodebase(), cwd: '/new' };
+
+      await expectOnlyChange(before, () => updateConversation(before.id, change), change);
+    });
+
+    test('clears the project', async () => {
+      const before = await boundConversation();
+
+      await expectOnlyChange(before, () => updateConversation(before.id, { codebase_id: null }), {
+        codebase_id: null,
+      });
     });
 
     test('does nothing when no updates provided', async () => {
-      await updateConversation('conv-123', {});
+      const before = await boundConversation();
 
-      expect(mockQuery).not.toHaveBeenCalled();
+      await updateConversation(before.id, {});
+
+      expect(await readConversation(before.id)).toEqual(before);
     });
 
-    test('allows setting codebase_id to null', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+    test('refuses an unknown conversation and names it', async () => {
+      const error = await updateConversation('unknown', { cwd: '/new' }).catch((e: unknown) => e);
 
-      await updateConversation('conv-123', { codebase_id: null });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET codebase_id = $1, updated_at = NOW() WHERE id = $2',
-        [null, 'conv-123']
-      );
-    });
-
-    test('throws ConversationNotFoundError when conversation not found (rowCount === 0)', async () => {
-      // Simulate UPDATE returning 0 rows affected
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
-
-      await expect(
-        updateConversation('non-existent-id', { codebase_id: 'codebase-456' })
-      ).rejects.toThrow(ConversationNotFoundError);
-
-      // Verify the error contains the conversation ID
-      try {
-        mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
-        await updateConversation('test-conv-id', { cwd: '/workspace' });
-      } catch (error) {
-        expect(error).toBeInstanceOf(ConversationNotFoundError);
-        expect((error as ConversationNotFoundError).conversationId).toBe('test-conv-id');
-        expect((error as ConversationNotFoundError).message).toBe(
-          'Conversation not found: test-conv-id'
-        );
-      }
+      expect(error).toBeInstanceOf(ConversationNotFoundError);
+      expect(error).toMatchObject({
+        conversationId: 'unknown',
+        message: 'Conversation not found: unknown',
+      });
     });
   });
 
   describe('selectConversationProject', () => {
-    test.each([
-      ['an operator switch drops the binding', 'clear', 'FALSE'],
-      [
-        'a start keeps the binding only on the project the conversation names',
-        'keep-same-project',
-        'codebase_id = $1',
-      ],
-    ] as const)('%s', async (_label, binding, kept) => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+    test('an operator switch drops the checkout, also on the same project', async () => {
+      const project = await insertCodebase();
+      const before = await insertConversation({
+        codebase_id: project,
+        cwd: '/wt/a',
+        isolation_env_id: 'env-a',
+      });
 
-      await selectConversationProject('conv-123', 'codebase-a', binding);
-
-      const [sql, params] = mockQuery.mock.calls[0] ?? [];
-      expect(sql).toContain(`cwd = CASE WHEN ${kept} THEN cwd ELSE NULL END`);
-      expect(sql).toContain(
-        `isolation_env_id = CASE WHEN ${kept} THEN isolation_env_id ELSE NULL END`
-      );
-      expect(params).toEqual(['codebase-a', 'conv-123']);
+      await expectOnlyChange(before, () => selectConversationProject(before.id, project, 'clear'), {
+        cwd: null,
+        isolation_env_id: null,
+      });
     });
 
-    test('throws ConversationNotFoundError when the conversation does not exist', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
+    test('a start on the project the conversation names keeps the checkout', async () => {
+      const project = await insertCodebase();
+      const before = await insertConversation({
+        codebase_id: project,
+        cwd: '/wt/a',
+        isolation_env_id: 'env-a',
+      });
 
-      await expect(selectConversationProject('missing', 'codebase-a', 'clear')).rejects.toThrow(
+      await expectOnlyChange(
+        before,
+        () => selectConversationProject(before.id, project, 'keep-same-project'),
+        {}
+      );
+    });
+
+    test('a start on another project drops the checkout', async () => {
+      const project = await insertCodebase();
+      const before = await insertConversation({
+        codebase_id: await insertCodebase(),
+        cwd: '/wt/a',
+        isolation_env_id: 'env-a',
+      });
+
+      await expectOnlyChange(
+        before,
+        () => selectConversationProject(before.id, project, 'keep-same-project'),
+        { codebase_id: project, cwd: null, isolation_env_id: null }
+      );
+    });
+
+    test('refuses an unknown conversation', async () => {
+      const project = await insertCodebase();
+
+      await expect(selectConversationProject('unknown', project, 'clear')).rejects.toBeInstanceOf(
         ConversationNotFoundError
       );
     });
   });
 
   describe('bindConversationCheckout', () => {
-    test('writes the checkout only while the conversation names the project, and says it did', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+    const checkout = { cwd: '/wt/a', isolation_env_id: 'env-a' };
 
-      const bound = await bindConversationCheckout('conv-123', 'codebase-a', {
-        cwd: '/wt/a',
-        isolation_env_id: 'env-a',
-      });
+    test('stores the checkout while the conversation names the project, and says it did', async () => {
+      const project = await insertCodebase();
+      const before = await insertConversation({ codebase_id: project });
 
-      expect(bound).toBe(true);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET cwd = $1, isolation_env_id = $2, updated_at = NOW() WHERE id = $3 AND codebase_id = $4',
-        ['/wt/a', 'env-a', 'conv-123', 'codebase-a']
+      await expectOnlyChange(
+        before,
+        async () => {
+          expect(await bindConversationCheckout(before.id, project, checkout)).toBe(true);
+        },
+        checkout
       );
     });
 
-    test('reports a skip when the conversation names another project', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
+    test('changes nothing when the conversation names another project, and says it skipped', async () => {
+      const project = await insertCodebase();
+      const before = await insertConversation({
+        codebase_id: await insertCodebase(),
+        cwd: '/wt/b',
+        isolation_env_id: 'env-b',
+      });
 
-      expect(
-        await bindConversationCheckout('conv-123', 'codebase-a', { isolation_env_id: null })
-      ).toBe(false);
+      expect(await bindConversationCheckout(before.id, project, checkout)).toBe(false);
+
+      expect(await readConversation(before.id)).toEqual(before);
     });
   });
 });

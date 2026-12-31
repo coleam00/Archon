@@ -35,7 +35,6 @@ export const mockRefuseUnappliedStartPoint = mock(
 const {
   worktreeRegistrationMetadata,
   generatedTaskBranch,
-  githubRemote,
   IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
@@ -54,10 +53,6 @@ mock.module('@archon/isolation', () => ({
   resolveWorktreeBase: mock(async () => {
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
-  githubRemote,
-  getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
-    state: 'NONE',
-  })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
   releaseRunVerificationImages: mock(async () => undefined),
@@ -113,6 +108,7 @@ mock.module('@archon/git', () => ({
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => undefined),
@@ -132,5 +128,5 @@ mock.module('@archon/git', () => ({
   toBranchName: mock((branch: string) => branch),
   getDefaultBranch: mock(() => Promise.resolve('dev')),
   getDefaultRemote: mock(() => Promise.resolve('origin')),
-  isAncestorOf: mock(() => Promise.resolve(true)),
+  isAncestor: mock(() => Promise.resolve(true)),
 }));

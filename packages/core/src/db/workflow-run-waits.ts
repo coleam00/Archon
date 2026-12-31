@@ -40,6 +40,7 @@ import {
   waitContinuedEvent,
   waitSignaledEvent,
   waitStartedEvent,
+  WorkflowRunPauseConflictError,
   type AttentionAnswerWrite,
   type AttentionLabelWrite,
   type NodeStateEventInput,
@@ -61,8 +62,7 @@ import {
   type WorkflowRunRow,
 } from './workflow-run-normalization';
 import { mergeMetadata } from './metadata-merge';
-import { getLog, lockedRunRow, validJson } from './workflow-run-shared';
-import { WorkflowStatusReadError } from './workflow-run-status';
+import { getLog, lockedRunRow, storeFailure, validJson } from './workflow-run-shared';
 
 /** A read outside any transaction, in the shape the transaction readers take. */
 const poolQuery: TransactionQuery = (sql, params) => pool.query(sql, params);
@@ -92,7 +92,9 @@ export async function pauseWorkflowRunForWait(
         [id, JSON.stringify(parsedWaitContext), pauseCauseOfWait(parsedWaitContext)]
       );
       if ((result.rowCount ?? 0) === 0) {
-        throw new Error(`Workflow run not found or not in running state (id: ${id})`);
+        // Throws first for a status this version cannot read.
+        await lockedRunRow(query, id);
+        throw new WorkflowRunPauseConflictError(id);
       }
       if (pause.kind === 'started') {
         await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
@@ -102,10 +104,12 @@ export async function pauseWorkflowRunForWait(
       }
     });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Workflow run not found')) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_wait_pause_failed');
-    throw new Error(`Failed to pause workflow run for wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_wait_pause_failed',
+      'Failed to pause workflow run for wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -131,10 +135,9 @@ export async function clearWorkflowWaitContext(
       return { cleared: true, nodeEvent: rows.node };
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_wait_clear_failed');
-    throw new Error(`Failed to clear workflow wait: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_wait_clear_failed', 'Failed to clear workflow wait', {
+      workflowRunId: id,
+    });
   }
 }
 
@@ -223,9 +226,11 @@ export async function listDueWorkflowContinuations(
       offset += result.rows.length;
     }
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_continuation_due_list_failed');
-    throw new Error(`Failed to list due workflow continuations: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_continuation_due_list_failed',
+      'Failed to list due workflow continuations'
+    );
   }
 }
 
@@ -364,9 +369,12 @@ export async function listWorkflowEventSignalCandidates(
     }
     return candidates;
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, event }, 'db.workflow_event_signal_candidates_list_failed');
-    throw new Error(`Failed to list workflow event signal candidates: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_event_signal_candidates_list_failed',
+      'Failed to list workflow event signal candidates',
+      { event }
+    );
   }
 }
 
@@ -399,10 +407,12 @@ export async function deferWorkflowContinuation(
       );
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_continuation_defer_failed');
-    throw new Error(`Failed to defer workflow continuation: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_continuation_defer_failed',
+      'Failed to defer workflow continuation',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -424,10 +434,12 @@ export async function answerAttentionWait(
       return { answered: true } as const;
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_answer_failed');
-    throw new Error(`Failed to answer attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_answer_failed',
+      'Failed to answer attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -447,10 +459,12 @@ export async function expireAttentionWait(
       return { expired: true };
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_expire_failed');
-    throw new Error(`Failed to expire attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_expire_failed',
+      'Failed to expire attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -481,10 +495,12 @@ export async function labelAttentionWait(
       return { labeled: true, wait: labeled } as const;
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_label_failed');
-    throw new Error(`Failed to label attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_label_failed',
+      'Failed to label attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -520,12 +536,9 @@ export async function signalWorkflowWait(
       return { signaled: true };
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error(
-      { err, workflowRunId: id, event: waitContext.event },
-      'db.workflow_wait_signal_failed'
-    );
-    throw new Error(`Failed to signal workflow wait: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_wait_signal_failed', 'Failed to signal workflow wait', {
+      workflowRunId: id,
+      event: waitContext.event,
+    });
   }
 }

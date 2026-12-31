@@ -338,16 +338,6 @@ export class WebAdapter implements IPlatformAdapter {
     };
   }
 
-  async emitRetract(conversationId: string): Promise<void> {
-    // Remove retracted text from persistence buffer so it doesn't get written to DB
-    this.persistence.retractLastSegment(conversationId);
-    const event = JSON.stringify({
-      type: 'retract',
-      timestamp: Date.now(),
-    });
-    await this.transport.emit(conversationId, event);
-  }
-
   async emitSSE(conversationId: string, event: string): Promise<void> {
     await this.transport.emit(conversationId, event);
   }

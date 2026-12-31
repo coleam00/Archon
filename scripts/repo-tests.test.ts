@@ -82,14 +82,14 @@ describe('planRequestedRuns', () => {
     const runs = planRequestedRuns([
       fromRoot('packages/isolation/src/resolver.test.ts'),
       fromRoot('packages/paths/src/skills.test.ts'),
-      fromRoot('packages/isolation/src/pr-state.test.ts'),
+      fromRoot('packages/isolation/src/factory.test.ts'),
     ]);
 
     expect(runs.map((run): string => run.owner.label)).toEqual([
       'packages/isolation',
       'packages/paths',
     ]);
-    expect(runs[0].args).toEqual(['src/resolver.test.ts', 'src/pr-state.test.ts']);
+    expect(runs[0].args).toEqual(['src/resolver.test.ts', 'src/factory.test.ts']);
     expect(runs[1].args).toEqual(['src/skills.test.ts']);
   });
 

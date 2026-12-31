@@ -85,6 +85,13 @@ describe('the checkout an ended run left', () => {
     const ended = await resolver(env({ working_path: worktree }))(run({ working_path: worktree }));
     expect(ended).toMatchObject({ refused: expect.stringContaining('ended-run') });
   });
+
+  test('a worktree whose branch has no commit is refused, naming the run', async () => {
+    const { worktree } = fixture();
+    git(worktree, 'update-ref', '-d', 'refs/heads/lane');
+    const ended = await resolver(env({ working_path: worktree }))(run({ working_path: worktree }));
+    expect(ended).toEqual({ refused: expect.stringContaining('ended-run') });
+  });
 });
 
 const offBranch = (found: IsolationEnvironmentRow | null) =>

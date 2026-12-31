@@ -47,6 +47,9 @@ export type {
   WorktreeLock,
 } from './worktree';
 
+// Commit lookups
+export { commitOf, isAncestor } from './commits';
+
 // Branch operations
 export {
   getDefaultBranch,
@@ -63,7 +66,6 @@ export {
   readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
-  isAncestorOf,
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';

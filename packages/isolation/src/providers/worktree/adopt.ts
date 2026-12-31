@@ -6,10 +6,10 @@
 import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   addSafeDirectory,
-  execFileAsync,
+  commitOf,
   findWorktreeByBranch,
   getCurrentBranchStrict,
-  isAncestorOf,
+  isAncestor,
   listWorktrees,
   mergeBase,
   toBranchName,
@@ -115,13 +115,15 @@ export async function refuseUnappliedStartPoint(
   branch: string,
   fromBranch: string
 ): Promise<void> {
-  const { stdout } = await execFileAsync(
-    'git',
-    ['-C', repoPath, 'rev-parse', '--verify', '--end-of-options', `${fromBranch}^{commit}`],
-    { timeout: 10000 }
-  );
-  const fromCommit = stdout.trim();
-  if (await isAncestorOf(worktreePath, fromCommit)) return;
+  const fromCommit = await commitOf(repoPath, fromBranch);
+  if (fromCommit === undefined)
+    throw new IsolationFailure(
+      'start_commit_missing',
+      `Cannot continue branch '${branch}' in the worktree at ${worktreePath}: --from ` +
+        `'${fromBranch}' names no commit in ${repoPath}. Pass an existing commit or branch, ` +
+        'or omit --from to continue in this worktree.'
+    );
+  if (await isAncestor(worktreePath, fromCommit, 'HEAD')) return;
 
   const base = await mergeBase(worktreePath, 'HEAD', fromCommit);
   throw new IsolationFailure(

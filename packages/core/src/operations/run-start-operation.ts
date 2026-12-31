@@ -22,6 +22,7 @@ import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance'
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
 import { isConversationVisible } from '../db/conversation-visibility';
@@ -173,7 +174,10 @@ export const runStartInputSchema = z
     item: itemKeySchema.optional(),
     message: z.string().optional(),
     /** Values for the workflow's declared inputs; a file's input is sent as its content. */
-    inputs: z.record(z.string(), jsonValueSchema).optional(),
+    inputs: z
+      .record(z.string(), jsonValueSchema)
+      .superRefine(checked(inputs => assertInputNames(Object.keys(inputs))))
+      .optional(),
     /** A sparse run config layer, as a `--config` file would hold it. */
     config: z
       .record(z.string(), z.unknown())

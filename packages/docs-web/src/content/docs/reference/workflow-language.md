@@ -126,7 +126,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
 | `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
-| `fan_out` | `include`, `workflow` | One copy for each item of a list |
+| `fan_out` | `include`, `workflow` | One copy for each item of a list. `items` is a JSON array from a step's output (`items: $files.output`) or a workflow input (`items: $INPUTS.areas`); see [run once per item](/guides/composition/#run-once-per-item-of-a-list) |
 
 ## Common node fields
 
@@ -209,7 +209,7 @@ An input takes these keys:
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
-Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
+Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts names it does not declare. `--input`, `--input-file`, `trigger fire --inputs` and `runStart` take only a name that starts with a letter or `_` and then has letters, digits, `_` and `-`; any other name is refused before the start is recorded. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
 `returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, [asks](/guides/asks/) `asks`, `names`, `options` and `other`, and [items and stages](/guides/items-and-stages/) the rest.
 

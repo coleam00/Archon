@@ -39,7 +39,7 @@ import {
   UNADVERTISED_PATHS,
 } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
-import { operationSpec } from './routes/operator-operations';
+import { operationSpec, takesDataFile } from './routes/operator-operations';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './utils/exit-codes';
@@ -84,14 +84,17 @@ function scopedHelpOptions(argv: string[], values: Record<string, unknown> = {})
   return end === -1 ? body : body.slice(0, end);
 }
 
-it('renders every scopedFlags entry in its own scoped --help Options block', () => {
+it("renders every scopedFlags entry in its command's own --help", () => {
   const owners = helpEntries.flatMap(entry =>
     entry.kind === 'command' && entry.scopedFlags ? [entry] : []
   );
   expect(owners.length).toBeGreaterThan(0);
   for (const { command, subcommand, scopedFlags = [] } of owners) {
     const argv = [command, ...(subcommand?.split(' ') ?? [])];
-    const options = scopedHelpOptions(argv);
+    // In the bare command's block, or in that of the mode the flag selects.
+    const options = helpOptionGroups(argv)
+      .flatMap(({ flags }) => flags)
+      .map(({ spec, description }) => formatSpecLine(spec, description));
     for (const flag of scopedFlags) {
       expect(options, `archon ${argv.join(' ')} --help`).toContain(
         formatSpecLine(flag.spec, flag.description)
@@ -279,8 +282,8 @@ describe('help shows only flags the command accepts', () => {
 
   /**
    * The flags that select an operation: its mode flag, its selecting input flag, or
-   * `--data-file`, which selects every operation that has no mode flag; and the title of its
-   * block in the overview, when the command has another mode.
+   * `--data-file` where that carries its input (`takesDataFile`); and the title of its block in
+   * the overview, when the command has another mode.
    */
   const selectionOf = (
     cli: OperationDeclaration['cli']
@@ -292,7 +295,8 @@ describe('help shows only flags the command accepts', () => {
       };
     if (cli.selectedBy === undefined) return { title: undefined, selector: { 'data-file': 'x' } };
     const flag = kebab(cli.selectedBy);
-    return { title: `Options with --${flag} or --data-file:`, selector: { [flag]: 'x' } };
+    const orDataFile = takesDataFile(cli) ? ' or --data-file' : '';
+    return { title: `Options with --${flag}${orDataFile}:`, selector: { [flag]: 'x' } };
   };
 
   it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
@@ -387,13 +391,6 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
     const shown = [...optionBlocks(argv, watch).values()].flat();
     for (const flag of refused) expect(shown).not.toContain(flag);
-  });
-
-  it("a command's own account of a global flag is not shown for the operation beside it", () => {
-    const showing = helpOptionGroups(['workflow', 'runs'])
-      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
-      .map(({ title }) => title);
-    expect(showing).toEqual(['Options:']);
   });
 
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
@@ -1019,7 +1016,6 @@ describe('CLI help output', () => {
     const workflowHelp = renderHelp('workflow');
     for (const verb of ['approve', 'reject', 'respond'])
       expect(workflowHelp).not.toContain(`workflow ${verb}`);
-    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
     expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
@@ -1301,7 +1297,7 @@ describe('CLI help output', () => {
     const expected: Record<string, unknown[]> = {
       'pr.view': [
         { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
-        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+        { selector: { kind: 'head', repo, head: '<head>' } },
       ],
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },

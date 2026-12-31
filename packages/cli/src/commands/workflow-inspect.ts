@@ -2,7 +2,6 @@ import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-sto
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
-import { printItemLine } from './workflow-run-items';
 import { existsSync } from 'node:fs';
 import * as archonPaths from '@archon/paths';
 import { listRunArtifacts, resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
@@ -10,7 +9,6 @@ import type { CliReaders } from '../utils/command-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
-  type RunOwnerObservation,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type {
@@ -32,7 +30,6 @@ import {
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
-  unreadableRunLines,
 } from '@archon/workflows/attention-text';
 import {
   firstFailedNodeState,
@@ -45,7 +42,9 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
+import { unreadableRunLines } from '@archon/workflows/stuck-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
@@ -87,24 +86,24 @@ function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   }
 }
 
+/** The item line of a printed run, or nothing for a run on none. */
+function printItemLine(itemKey: string | null | undefined): void {
+  if (itemKey != null) console.log(`  Item:   ${itemKey}`);
+}
+
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
   notice?: RecordedWorkflowNotice,
-  owner?: RunOwnerObservation | null
+  ownerText?: string
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
   console.log(`  Status: ${runStatusText(run)}`);
-  // Only a run reported unreachable has a move to name; `unknown` has none.
-  const ownerLine =
-    owner === 'unreachable'
-      ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
-      : (owner ?? null);
-  if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
+  if (ownerText !== undefined) console.log(`  Owner:  ${ownerText}`);
   const limit = await readRunLimit(host.deps.store, run);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   printEventWaitLine(run);
@@ -233,8 +232,8 @@ export function formatWaitOutcome(
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
-        'The run was not changed. After verifying its work has stopped, run: ' +
-        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
+        (result.lost.id === result.runId ? '' : `It ${waitsOnLostText(result.lost)}. `) +
+        `The run was not changed. After verifying its work has stopped, ${ownerLostMovesText(result.lost)}`
       );
     case 'owner_elsewhere':
       return waitedElsewhereText(watchedRunId, result.elsewhere);

@@ -30,7 +30,7 @@ archon workflow logs <run-id> --format text
 archon workflow resume --run <run-id>
 ```
 
-All six take the full run id, not the short one. `archon workflow runs --json` lists it. You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart` and `end-turn`.
+All six take the full run id, not the short one. `archon workflow runs --json` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart` and `end-turn`.
 
 `resume` and `restart` return while the run goes on in the background. Follow it with `archon workflow wait <run-id>`.
 
@@ -54,6 +54,8 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 2. If one process hangs, stop that process. The tool returns an error and the agent continues with everything it has done.
 3. If that is not possible, use `archon workflow end-turn --run <run-id>`. The command only records the request. The run acts on it at its next check, if the stall is still there.
 
+A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
+
 A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`.
 
 ## The process of a run is gone
@@ -64,7 +66,7 @@ After a crash or a reboot, a run can still say `running`. Archon does not end it
 archon workflow status --all --lost
 ```
 
-Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
+Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. A run that you had cancelled can only be abandoned: a `resume` drops the cancel and runs the work again. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
 
 If the run was in the middle of a child or a list, resume the parent. Completed items are kept. Failed items run again, and items that had not started start now. An interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
 

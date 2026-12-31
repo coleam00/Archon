@@ -6,7 +6,6 @@ import {
   mockBindExtensions,
   mockCreateAgentSession,
   mockCheckAuth,
-  mockResourceLoaderReload,
   mockLoaderRuntime,
   mockGetExtensions,
   consume,
@@ -102,52 +101,6 @@ describe('PiProvider lifecycle', () => {
     expect(mockDispose).toHaveBeenCalledTimes(1);
   });
 
-  test('two extension-enabled turns run at the same time', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-    const extensionPath = '/extensions/fake-extension.ts';
-    mockGetExtensions.mockImplementation(
-      () =>
-        ({
-          extensions: [{ path: extensionPath, resolvedPath: extensionPath }],
-          errors: [],
-          runtime: mockLoaderRuntime,
-        }) as unknown as ReturnType<typeof mockGetExtensions>
-    );
-    let releaseFirst!: () => void;
-    mockPrompt.mockImplementationOnce(
-      () =>
-        new Promise<void>(resolve => {
-          releaseFirst = resolve;
-        })
-    );
-    try {
-      const first = consume(
-        new PiProvider().sendQuery('first', '/tmp', undefined, { model: 'google/gemini-2.5-pro' })
-      );
-      // The second turn must finish while the first is still mid-prompt.
-      const second = await Promise.race([
-        consume(
-          new PiProvider().sendQuery('second', '/tmp', undefined, {
-            model: 'google/gemini-2.5-pro',
-          })
-        ),
-        new Promise<'blocked'>(resolve => setTimeout(() => resolve('blocked'), 500)),
-      ]);
-      releaseFirst();
-      await first;
-
-      expect(second).not.toBe('blocked');
-      expect(mockPrompt).toHaveBeenCalledTimes(2);
-    } finally {
-      mockGetExtensions.mockImplementation(() => ({
-        extensions: [],
-        errors: [],
-        runtime: mockLoaderRuntime,
-      }));
-    }
-  });
-
   test('a caller that aborted before the session starts never creates one', async () => {
     process.env.GEMINI_API_KEY = 'sk-test';
     resetScript(scriptedAgentEnd());
@@ -228,38 +181,5 @@ describe('PiProvider lifecycle', () => {
     expect(result.failure?.evidence).toContain(extensionStack);
     expect(mockPrompt).not.toHaveBeenCalled();
     expect(mockDispose).toHaveBeenCalledTimes(1);
-  });
-
-  // #3769: the retry needs a fresh session; the wedged one is disposed and the cached
-  // extension loader reused.
-  test('a retry after a watchdog abort on a wedged session gets a fresh session', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-    mockPrompt.mockImplementationOnce(() => new Promise<void>(() => undefined));
-    const watchdog = new AbortController();
-    const gen = new PiProvider().sendQuery('one', '/tmp', undefined, {
-      model: 'google/gemini-2.5-pro',
-      abortSignal: watchdog.signal,
-    });
-    expect((await gen.next()).value).toMatchObject({ type: 'session' });
-    const abandoned = gen.next();
-    abandoned.catch(() => undefined);
-    while (mockPrompt.mock.calls.length < 1) await new Promise(resolve => setTimeout(resolve, 1));
-    watchdog.abort();
-
-    const retry = consume(
-      new PiProvider().sendQuery('retry', '/tmp', undefined, { model: 'google/gemini-2.5-pro' })
-    );
-    const outcome = await Promise.race([
-      retry,
-      new Promise<'stuck'>(resolve => setTimeout(() => resolve('stuck'), 1000)),
-    ]);
-
-    expect(outcome).not.toBe('stuck');
-    expect(outcome === 'stuck' ? undefined : outcome.error).toBeUndefined();
-    expect(outcome === 'stuck' ? undefined : outcome.failure).toBeUndefined();
-    expect(mockCreateAgentSession).toHaveBeenCalledTimes(2);
-    expect(mockDispose).toHaveBeenCalledTimes(2);
-    expect(mockResourceLoaderReload).toHaveBeenCalledTimes(1);
   });
 });

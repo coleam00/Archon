@@ -136,7 +136,7 @@ export function missingInputsText(
  * re-shape the remediation for its own surface — a direct run must say
  * `--input name=value`, not "pass it through `with:`" — without parsing the message
  * string. Exactly one is non-empty for a contract violation; both are empty for the
- * grammar errors raised by {@link parseInputAssignments}.
+ * malformed name {@link assertInputNames} refuses.
  */
 export class WorkflowInputContractError extends Error {
   readonly undeclared: readonly string[];
@@ -289,52 +289,17 @@ export function defaultRunInputs(declared: DeclaredInputs): Record<string, JsonV
 }
 
 /**
- * Parse `name=value` assignments into a supplied-input map (#2554) — the grammar the
- * CLI's repeatable `--input` flag speaks, kept here so every surface that ever accepts
- * a textual assignment speaks exactly the same one.
+ * Refuse a supplied name that no workflow can declare ({@link INPUT_NAME_PATTERN}): the check
+ * every surface makes before it records a start. Which names one workflow declares is
+ * {@link resolveDeclaredInputs}'s to say. The message names the name, never its value.
  *
- * The split is on the FIRST `=` only: the value is the literal remainder, so
- * `msg=a=b` yields `a=b`. An empty value (`name=`) is a legitimate empty string. A
- * duplicate name is rejected rather than silently last-wins — a repeated assignment is
- * far more likely a mistake than an intent, and quietly picking one is the kind of
- * behaviour the fail-fast rule exists to prevent.
- *
- * Names are validated against the shared {@link INPUT_NAME_PATTERN} rather than a local
- * copy of the grammar; that constant's docblock explains why a second copy drifts
- * silently in the dangerous direction.
- *
- * `valueLabel` names what follows `=` in the missing-`=` message: `--input-file` speaks
- * the same grammar with a path in place of the value.
- *
- * @throws WorkflowInputContractError on a missing `=`, an invalid name, or a duplicate.
+ * @throws WorkflowInputContractError on the first such name.
  */
-export function parseInputAssignments(
-  assignments: readonly string[],
-  valueLabel: 'value' | 'path' = 'value'
-): Record<string, string> {
-  const parsed: Record<string, string> = {};
-  for (const [index, assignment] of assignments.entries()) {
-    const eq = assignment.indexOf('=');
-    if (eq === -1) {
-      throw new WorkflowInputContractError(
-        `Invalid input assignment at position ${index + 1}: expected 'name=${valueLabel}'.`
-      );
-    }
-    const name = assignment.slice(0, eq);
-    if (!INPUT_NAME_PATTERN.test(name)) {
-      // Names the offending NAME, never the whole assignment — the value after `=` is
-      // user content (often a secret) and the name alone identifies which flag to fix.
+export function assertInputNames(names: Iterable<string>): void {
+  for (const name of names)
+    if (!INPUT_NAME_PATTERN.test(name))
       throw new WorkflowInputContractError(
         `Invalid input name '${name}': a name must start with a letter or ` +
           'underscore and contain only letters, digits, underscores, and hyphens.'
       );
-    }
-    if (Object.hasOwn(parsed, name)) {
-      throw new WorkflowInputContractError(
-        `Duplicate input '${name}': supply each input at most once.`
-      );
-    }
-    parsed[name] = assignment.slice(eq + 1);
-  }
-  return parsed;
 }

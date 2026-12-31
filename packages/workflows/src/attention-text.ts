@@ -53,13 +53,7 @@ import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import { mappingFaultText } from './schemas/mapping-fault';
 import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import {
-  isRemovedPauseReason,
-  runAttention,
-  type RunAttention,
-  type RunAttentionInput,
-  type RunAttentionUnreadableReason,
-} from './schemas/run-attention';
+import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
@@ -75,6 +69,7 @@ import {
   withdrawCommand,
 } from './start-commands';
 import { drainCommand, retryHandOffCommand } from './trigger-commands';
+import { unreadableRunLines } from './stuck-run';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -83,7 +78,7 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * prompt and the refusal of an answer to the parent. The parent takes no answer and continues
  * by itself. Its row does not say whether a sub-run waits on an answer or is still running,
  * so the text points at attention, which says what a sub-run asks and how to answer it
- * (`pause-answer.ts`), or that one lost its process and how to resume it. It stays one size
+ * (`pause-answer.ts`), or that one lost its process and what moves it on. It stays one size
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
@@ -613,26 +608,6 @@ export function runAttentionLines(
     case 'unreadable':
       return [...lines, ...unreadableRunLines(surface, attention)];
   }
-}
-
-/**
- * What a paused run nothing can describe or will continue says, and what moves it. A run
- * an older version paused at a pause shape this build removed is offered only `abandon`:
- * nothing here can continue it, and a resume would run it from a workflow that no longer
- * loads. Any other may be resumed once someone has looked.
- */
-export function unreadableRunLines(
-  surface: WorkflowCommandSurface,
-  attention: { runId: string; reason: RunAttentionUnreadableReason; detail: string }
-): string[] {
-  const abandon = `Abandon: \`${spellRunCommand(surface, 'abandon', attention.runId)}\``;
-  if (isRemovedPauseReason(attention.reason))
-    return [`Needs the operator: ${attention.detail}; this version cannot continue it.`, abandon];
-  return [
-    `Needs a look: ${attention.detail}`,
-    `Resume: \`${spellRunCommand(surface, 'resume', attention.runId)}\``,
-    abandon,
-  ];
 }
 
 /** An item `isHeldByRun` turned away: no run holds it. */

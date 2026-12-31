@@ -18,7 +18,7 @@ export async function executeBashNode(
   ctx: RunLayersContext,
   node: ExecNode
 ): Promise<NodeExecutionResult> {
-  const { workflowRun, artifactsDir, stateDir, baseBranch, docsDir, issueContext } = ctx;
+  const { workflowRun, artifactsDir, stateDir, baseBranch, docsDir } = ctx;
   const nodeStartTime = Date.now();
   const execution = await startExecNode(ctx, node);
 
@@ -26,14 +26,13 @@ export async function executeBashNode(
   // observes the artifacts and node outcomes recorded before IT. A materialization failure propagates
   // to the retry/dispatch boundary as an explicit node provisioning error.
   const listings = await writeInvocationListings(ctx);
-  const { prompt: finalScript } = substituteWorkflowVariables(
+  const finalScript = substituteWorkflowVariables(
     node.script,
     workflowRun.id,
     workflowRun.user_message,
     artifactsDir,
     baseBranch,
     docsDir,
-    issueContext,
     undefined,
     {
       shellSafe: true,
@@ -58,7 +57,6 @@ export async function executeBashNode(
       baseBranch,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
-      issueContext,
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,

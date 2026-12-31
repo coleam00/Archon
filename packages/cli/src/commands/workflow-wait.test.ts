@@ -191,20 +191,48 @@ describe('workflowWaitCommand', () => {
     });
   });
 
-  it('renders owner loss as an unchanged non-terminal run with an abandon action', async () => {
+  it('renders owner loss as an unchanged non-terminal run with the moves that are left', async () => {
     mockWaitForRunAttention.mockResolvedValueOnce({
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'running',
+      lost: { id: FULL_ID, status: 'running' },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain(`archon workflow resume --run ${FULL_ID}`);
     expect(printed).toContain(`lost its execution owner while still running`);
     expect(printed).toContain('The run was not changed');
     expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
+  });
+
+  it('names only abandon for a run asked to stop, and for the sub-run a parent waits on', async () => {
+    const stopRequested = { at: '2026-12-01T10:00:00.000Z', by: null };
+    const lostRuns = [
+      { id: FULL_ID, status: 'running', stopRequested },
+      { id: 'child-1', status: 'running', stopRequested },
+      { id: 'child-1', status: 'pending' },
+    ] as const;
+    for (const lost of lostRuns) {
+      consoleSpy.mockClear();
+      mockWaitForRunAttention.mockResolvedValueOnce({
+        kind: 'owner_lost',
+        runId: FULL_ID,
+        observedStatus: lost.id === FULL_ID ? 'running' : 'paused',
+        lost,
+      });
+      expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+        0
+      );
+      const printed = consoleSpy.mock.calls.flat().join(' ');
+      expect(printed).toContain(`archon workflow abandon --run ${lost.id}`);
+      expect(printed).not.toContain('resume');
+      if (lost.id !== FULL_ID)
+        expect(printed).toContain(`waits on its sub-run child-1, which is ${lost.status}`);
+    }
   });
 
   it('emits owner_lost JSON without inventing attention or terminal status', async () => {
@@ -212,6 +240,11 @@ describe('workflowWaitCommand', () => {
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'paused',
+      lost: {
+        id: 'child-1',
+        status: 'running',
+        stopRequested: { at: '2026-12-01T10:00:00.000Z', by: null },
+      },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');

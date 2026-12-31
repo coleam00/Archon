@@ -559,7 +559,6 @@ describe('assistant command examples are ordinary text', () => {
         });
         const platform = {
           ...makePlatform(),
-          emitRetract: mock(async () => {}),
           sendStructuredEvent: mock<NonNullable<IPlatformAdapter['sendStructuredEvent']>>(
             async () => {}
           ),
@@ -578,7 +577,6 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain('Provider warning');
           expect(start.written).toHaveLength(0);
           expect(mockSelectConversationProject).not.toHaveBeenCalled();
-          expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
             expect(platform.sendStructuredEvent.mock.calls.map(c => c[1].type)).toEqual([

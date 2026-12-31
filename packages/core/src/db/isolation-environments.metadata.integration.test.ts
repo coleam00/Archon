@@ -3,19 +3,14 @@
  * Integration test: isolation-environment `metadata` normalization against a REAL
  * bun:sqlite database.
  *
- * The mock-based isolation-environments.test.ts injects rows straight through a
- * faked `pool`, so it can *simulate* the SQLite string shape but never proves that
- * a real SqliteAdapter actually hands `metadata` back as a JSON STRING. That exact
- * dialect mismatch (SQLite TEXT string vs Postgres parsed JSONB object) leaked a
- * container during Phase B smoke testing. This runs the store's read/write path
- * against a real SqliteAdapter so the round trip is exercised end-to-end: the raw
- * column comes back as a string, and the store's `normalizeEnvironmentRow` boundary
- * turns it into a real object for every consumer — including `created_at`, which
- * must arrive as the UTC `Date` the type promises, not zone-less TEXT.
+ * SQLite hands `metadata` back as a JSON string, PostgreSQL as a parsed object. A reader
+ * that missed the difference once leaked a container. These tests show that the raw column
+ * is a string and that `normalizeEnvironmentRow` turns it into an object for every
+ * consumer. The same goes for `created_at`, which must arrive as the UTC `Date` the type
+ * promises, not zone-less text.
  *
- * Runs in its own `bun test` invocation (declared by @archon-test-isolated) — it mock.module's
- * ./connection with a real adapter, conflicting with isolation-environments.test.ts's
- * fake.
+ * Runs in its own `bun test` invocation (declared by @archon-test-isolated) because it
+ * replaces ./connection with an adapter of its own.
  */
 import { afterAll, describe, test, expect, mock } from 'bun:test';
 import {
@@ -110,11 +105,35 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
   });
 
   test('list reads normalize metadata for every row', async () => {
-    const rows = await listByCodebase('cb-1');
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(typeof row.metadata).toBe('object');
-    }
+    await db.query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd)
+       VALUES ('cb-list', 'list', '/tmp/list')`,
+      []
+    );
+    const createListed = (name: string) =>
+      create({
+        codebase_id: 'cb-list',
+        workflow_type: 'task',
+        workflow_id: name,
+        provider: 'container',
+        working_path: '/tmp/list',
+        branch_name: toBranchName(name),
+        metadata: { containerName: name },
+      });
+    const first = await createListed('first');
+    const second = await createListed('second');
+    const corrupt = await createListed('corrupt');
+    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+      '{not json',
+      corrupt.id,
+    ]);
+
+    const rows = await listByCodebase('cb-list');
+    expect(Object.fromEntries(rows.map(row => [row.id, row.metadata]))).toEqual({
+      [first.id]: { containerName: 'first' },
+      [second.id]: { containerName: 'second' },
+      [corrupt.id]: {},
+    });
   });
 
   test('a corrupt metadata string normalizes to {} rather than throwing the read', async () => {
