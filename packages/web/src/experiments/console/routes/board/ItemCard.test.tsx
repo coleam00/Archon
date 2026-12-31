@@ -587,7 +587,8 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
       ['2', '2'],
     ]);
   } finally {
-    for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+    for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+      invalidate(prefix);
   }
 });
 

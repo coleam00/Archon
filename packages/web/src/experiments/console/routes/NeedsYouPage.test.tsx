@@ -9,7 +9,7 @@ import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  for (const prefix of ['projects', 'board', 'runs']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'runs', 'attention']) invalidate(prefix);
 });
 
 const ask = (ref: string, project: string): ItemAsk => ({
@@ -139,7 +139,7 @@ function page(path: string): {
 }
 
 function seed(install: RunsAttention, project: RunsAttention): void {
-  set(K.runsAttention, install);
+  set(K.attention, install);
   set(K.projectAttention('web'), project);
   set(K.projects, []);
   set(K.boardOrders('web'), []);

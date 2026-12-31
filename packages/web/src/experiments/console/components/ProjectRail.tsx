@@ -6,7 +6,7 @@ import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import { waitingCount } from '../lib/pending-input';
+import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
@@ -149,15 +149,10 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
 
 /**
  * The Needs you link with how many things wait: what the Needs you page lists, counted from
- * the same read by the same `waitingCount`. It is its own cache entry, outside the
- * `runs` keys every node event refetches: the attention stream and a run's status changes
- * refresh it. So the count costs one attention list request when the Console opens and one each
- * time a run changes status or something starts or stops waiting, whatever page is open.
+ * the same read by the same `waitingCount`.
  */
 export function NeedsYouLink(): ReactElement {
-  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data } = useInstallAttention();
   const count = data === undefined ? 0 : waitingCount(data);
   return (
     <RailNavLink

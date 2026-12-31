@@ -1,6 +1,6 @@
 /**
- * What waits on the operator: the one count every surface shows (`waitingCount`), a project's
- * list as the server selects it (`useProjectAttention`).
+ * What waits on the operator: the one count every surface shows (`waitingCount`), the install's
+ * list (`useInstallAttention`), a project's list as the server selects it (`useProjectAttention`).
  */
 import type { RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
@@ -31,6 +31,14 @@ export function waitingOn<List extends Waiting>(attention: List, wanted: readonl
     entries: attention.entries.filter(matches),
     asks: attention.asks.filter(matches),
   };
+}
+
+/**
+ * The install's attention list. The rail reads it on every page, so another reader costs no
+ * request of its own.
+ */
+export function useInstallAttention(): EntityView<RunsAttention> {
+  return useEntity<RunsAttention>(K.attention, () => skill.listRunsNeedingAttention());
 }
 
 /**

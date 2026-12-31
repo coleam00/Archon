@@ -22,7 +22,7 @@ let unmount = async (): Promise<void> => undefined;
 afterEach(async () => {
   // First, so no page is left to hear a later file's cache writes.
   await unmount();
-  for (const key of ['run', 'artifacts', 'rail', 'health']) invalidate(key);
+  for (const key of ['run', 'artifacts', 'attention', 'health']) invalidate(key);
 });
 
 type RawRun = Parameters<typeof toRun>[0];
@@ -74,7 +74,7 @@ async function page(
     degraded: [],
     askedAt: 0,
   };
-  set(K.railAttention, attention);
+  set(K.attention, attention);
   const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
       <Navigator />
@@ -255,7 +255,7 @@ test('a list that could not be read again does not hide the question the run ask
     [stuck({})]
   );
   expect(root.textContent).not.toContain('Ship it?');
-  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  await act(() => reload(K.attention, () => Promise.reject(new Error('offline'))));
   expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
   expect(root.textContent).toContain('Ship it?');
 });

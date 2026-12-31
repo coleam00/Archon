@@ -439,7 +439,7 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
   };
   const before = render(run);
   expect(before).toContain('Waiting until scheduled time');
-  set(K.railAttention, { runs: [], stuck: [stuck], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [stuck], entries: [], asks: [], degraded: [] });
   try {
     for (const html of [
       render(run),
@@ -463,6 +463,6 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
       expect(html).not.toContain('>Resume<');
     }
   } finally {
-    invalidate(K.railAttention);
+    invalidate(K.attention);
   }
 });
