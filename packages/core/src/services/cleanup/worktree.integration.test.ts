@@ -6,6 +6,8 @@
  * invocation (declared by @archon-test-isolated) because it mock.module's the DB connection.
  */
 import type { OperatorDeps } from '../../operations/operator-operations';
+import { MODEL_SURFACES } from '../../operations/model-surfaces';
+import type { OperationToolReply } from '../../orchestrator/operation-tools';
 import { setPlatformPolicies } from '../../platforms/registry';
 import { depsWith, operatorDepsWith } from '../../test/operator-deps';
 import * as gitModule from '@archon/git';
@@ -66,7 +68,7 @@ const { SqliteAdapter, sqliteDialect } = await import('../../db/adapters/sqlite'
 const db = new SqliteAdapter(':memory:');
 const connection = await import('../../db/connection');
 mock.module('../../db/connection', () => ({
-  // The operator table, which `/remove-project` loads, links more of it than these tests use.
+  // The operator table, which the chat tool's call loads, links more of it than these tests use.
   ...connection,
   pool: db,
   getDatabase: () => db,
@@ -2660,26 +2662,35 @@ describe('a checkout someone holds is never removed', () => {
     expect(await status()).toBe('active');
   });
 
-  /** Send a chat command that removes a project, over the real store and removal. */
-  async function chatRemove(message: string): Promise<string> {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  /** Remove the project as the assistant's `projectRemove` tool does, over the real store and removal. */
+  async function chatRemove(): Promise<OperationToolReply> {
+    const { invokeOperationTool } = await import('../../orchestrator/operation-tools');
+    const { operatorOperations } = await import('../../operations/operator-operations');
     const { deleteProject } = await import('../../operations/project-delete');
-    return handleRemoveProject(
-      message,
-      { id: 'conversation', platform_type: 'web' },
-      { kind: 'operator' },
+    return invokeOperationTool(
+      operatorOperations,
       operatorDepsWith({
         projects: depsWith<OperatorDeps['projects']>(
           { codebases: codebaseDb, deleteProject },
           'project dep'
         ),
-      })
+      }),
+      'projectRemove',
+      { project: 'test/repo' },
+      { kind: 'operator' },
+      MODEL_SURFACES.chat
     );
   }
 
-  test("chat /remove-project removes the project's worktrees from disk", async () => {
-    const reply = await chatRemove('/remove-project test/repo');
-    expect(reply).toContain('removed');
+  /** The refusal the assistant reads. */
+  function refusalMessage(reply: OperationToolReply): string {
+    if (reply.ok || !('refusal' in reply)) throw new Error('The removal was not refused.');
+    return reply.refusal.message;
+  }
+
+  test("the chat tool removes the project's worktrees from disk", async () => {
+    const reply = await chatRemove();
+    expect(reply).toMatchObject({ ok: true });
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
@@ -2743,11 +2754,11 @@ describe('a checkout someone holds is never removed', () => {
     };
   }
 
-  test("chat /remove-project removes Archon's clone with its worktrees and row", async () => {
+  test("the chat tool removes Archon's clone with its worktrees and row", async () => {
     const { restore } = await asManagedClone();
     try {
-      const reply = await chatRemove('/remove-project test/repo');
-      expect(reply).toContain('removed');
+      const reply = await chatRemove();
+      expect(reply).toMatchObject({ ok: true });
     } finally {
       restore();
     }
@@ -2756,12 +2767,12 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test("chat /remove-project keeps Archon's clone while a run works in it without a worktree", async () => {
+  test("the chat tool keeps Archon's clone while a run works in it without a worktree", async () => {
     const { clone, restore } = await asManagedClone();
     const holder = await seedRunAt(clone, 'running');
     try {
-      const reply = await chatRemove('/remove-project test/repo');
-      expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
+      const reply = await chatRemove();
+      expect(refusalMessage(reply)).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
     } finally {
       restore();
     }
@@ -2880,12 +2891,13 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test('chat /remove-project refuses while a run holds one of its worktrees', async () => {
+  test('the chat tool refuses while a run holds one of its worktrees', async () => {
     const holder = await seedRunAt(env.working_path, 'running');
-    const reply = await chatRemove('/remove-project test/repo');
-    expect(reply).toContain(`run ${holder.slice(0, 8)} is running`);
-    // `/remove-project` takes no force, so the refusal names the command that does.
-    expect(reply).toContain(`archon project remove --project ${codebaseId} --force`);
+    const reply = await chatRemove();
+    expect(refusalMessage(reply)).toContain(`run ${holder.slice(0, 8)} is running`);
+    expect(refusalMessage(reply)).toContain(
+      `archon project remove --project ${codebaseId} --force`
+    );
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();

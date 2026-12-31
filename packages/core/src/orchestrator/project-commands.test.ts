@@ -1,8 +1,7 @@
 // @archon-test-isolated
 /** Covers project-commands.ts through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { depsWith, operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
-import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
-import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
+import { unusedOperatorDeps } from '../test/operator-deps';
+import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import {
   DEFAULT_PROVIDER_CAPS,
   mockGetCodebase,
@@ -14,47 +13,18 @@ import {
   makePlatform,
   makeSession,
   mockDeactivateSession,
-  mockDeleteCodebase,
   mockDetachConversationProject,
   mockGetActiveSession,
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockListCodebaseClaims,
-  mockLogger,
   mockSelectConversationProject,
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
 import { startOperatorDeps } from '../test/start-operator-deps';
-import { handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
-import * as isolationEnvUsers from '../db/isolation-env-users';
-import type { OperatorDeps } from '../operations/operator-operations';
-import { deleteProject } from '../operations/project-delete';
-import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
-import type { UserRole } from '../schemas/user';
-import type { RunActor } from '../operations/run-authorization';
-import type { IPlatformAdapter } from '../types';
-
-// Project deletion reads the project's live runs; these projects have none.
-spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
-
-/** What `/remove-project` runs `projectRemove` over: the mocked projects and the real removal. */
-const removalDeps = (given: Partial<OperatorDeps> = {}): OperatorDeps =>
-  operatorDepsWith({
-    projects: depsWith<OperatorDeps['projects']>(
-      {
-        codebases: depsWith<OperatorDeps['projects']['codebases']>(
-          { listCodebaseClaims: mockListCodebaseClaims },
-          'codebase method'
-        ),
-        deleteProject,
-      },
-      'project dep'
-    ),
-    ...given,
-  });
 
 // ─── handleMessage — /setproject dispatch ─────────────────────────────────────
 
@@ -314,7 +284,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
 // ─── Project references: id, name or key; an ambiguous text is refused ────────
 
-describe('handleMessage — project references on /setproject and /remove-project', () => {
+describe('handleMessage — project references on /setproject', () => {
   const acmeWeb = makeNamedCodebase('acme/web');
   const twin = { ...makeNamedCodebase('acme/web'), id: 'id-twin', default_cwd: '/repos/twin' };
 
@@ -329,112 +299,75 @@ describe('handleMessage — project references on /setproject and /remove-projec
     mockUpdateConversation.mockReset();
     mockUpdateConversation.mockImplementation(() => Promise.resolve());
     mockSelectConversationProject.mockClear();
-    mockDeleteCodebase.mockClear();
   });
 
-  async function send(
-    command: string,
-    args: string[],
-    platform: IPlatformAdapter = makePlatform()
-  ): Promise<string> {
-    await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, {
-      operatorDeps: removalDeps(),
+  async function send(project: string): Promise<string> {
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', `/setproject ${project}`, {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
-    return (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
+    return platform.sendMessage.mock.calls[0]?.[1] as string;
   }
 
   function nothingChanged(): void {
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
-    expect(mockDeleteCodebase).not.toHaveBeenCalled();
   }
 
   test('a name part is not found', async () => {
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, makeNamedCodebase('web-tools')]);
-    expect(await send('setproject', ['web'])).toContain('"web" not found');
-    expect(await send('remove-project', ['web'])).toBe(unknownProjectMessage('web'));
+    expect(await send('web')).toContain('"web" not found');
     nothingChanged();
   });
 
   test('a shared name is refused, listing both ids', async () => {
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
-    const reply = await send('setproject', ['acme/web']);
+    const reply = await send('acme/web');
     expect(reply).toContain('id-acme/web');
     expect(reply).toContain('id-twin');
     expect(reply).toContain('/setproject <id>');
-    expect(await send('remove-project', ['acme/web'])).toBe(
-      ambiguousProjectNameMessage('acme/web', [acmeWeb, twin])
-    );
     nothingChanged();
   });
 
   test("a name that is another project's key is refused, listing both", async () => {
     const renamed = { ...makeNamedCodebase('shop'), storage_key: 'acme/web' };
     mockListCodebaseClaims.mockResolvedValue([renamed, acmeWeb]);
-    const reply = await send('setproject', ['acme/web']);
+    const reply = await send('acme/web');
     expect(reply).toContain('id-shop: shop');
     expect(reply).toContain('id-acme/web: acme/web');
-    expect(await send('remove-project', ['acme/web'])).toBe(
-      ambiguousProjectNameMessage('acme/web', [renamed, acmeWeb])
-    );
     nothingChanged();
   });
 
-  test('a renamed project resolves by its key on each command', async () => {
+  test('a renamed project resolves by its key', async () => {
     const renamed = { ...makeNamedCodebase('shop'), storage_key: 'acme/app' };
     mockListCodebaseClaims.mockResolvedValue([renamed, acmeWeb]);
-    await send('setproject', ['acme/app']);
+    await send('acme/app');
     expect(mockSelectConversationProject).toHaveBeenCalledWith(
       expect.any(String),
       'id-shop',
       'clear'
     );
-    await send('remove-project', ['acme/app']);
-    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-shop');
   });
 
   test('/setproject refuses a project whose stored path is not absolute with its repair, and still selects another', async () => {
     const broken = { ...makeNamedCodebase('broken'), default_cwd: 'code/broken' };
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, broken]);
-    const refused = await send('setproject', ['broken']);
+    const refused = await send('broken');
     expect(refused).toContain('archon project move --project broken');
     expect(refused).toContain('code/broken');
     nothingChanged();
-    expect(await send('setproject', ['acme/web'])).toContain('Project set to **acme/web**');
+    expect(await send('acme/web')).toContain('Project set to **acme/web**');
   });
 
-  test('an id resolves on each command', async () => {
+  test('an id resolves', async () => {
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
-    await send('setproject', ['id-twin']);
+    await send('id-twin');
     expect(mockSelectConversationProject).toHaveBeenCalledWith(
       expect.any(String),
       'id-twin',
       'clear'
     );
-    await send('remove-project', ['id-twin']);
-    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-twin');
-  });
-
-  test.each(['My App', '"My App"', 'id-My App'])(
-    '/remove-project %s removes the project whose name has a space',
-    async words => {
-      mockListCodebaseClaims.mockResolvedValue([acmeWeb, makeNamedCodebase('My App')]);
-      expect(await send('remove-project', [words])).toBe('Project "My App" removed.');
-      expect(mockDeleteCodebase.mock.calls).toEqual([['id-My App']]);
-    }
-  );
-
-  test('/remove-project removes a project whose stored path is not absolute', async () => {
-    const broken = { ...makeNamedCodebase('broken'), default_cwd: 'code/broken' };
-    mockListCodebaseClaims.mockResolvedValue([broken]);
-    expect(await send('remove-project', ['broken'])).toBe('Project "broken" removed.');
-    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-broken');
-  });
-
-  test('/remove-project without a name answers its usage', async () => {
-    expect(await send('remove-project', [])).toBe('Usage: /remove-project <id|name|key>');
-    nothingChanged();
   });
 });
 
@@ -604,82 +537,6 @@ describe('handleMessage — /detach-project dispatch', () => {
       'platform-id',
       expect.stringContaining('detach database unavailable')
     );
-  });
-});
-
-describe('handleMessage — project removal', () => {
-  beforeEach(() => {
-    mockGetOrCreateConversation.mockReset();
-    mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
-    mockListCodebaseClaims.mockReset();
-  });
-
-  test('remove-project renders the shared active-container refusal', async () => {
-    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
-    mockDeleteCodebase.mockRejectedValueOnce(
-      new ActiveContainerEnvironmentsError(['container-one'])
-    );
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/remove-project my-app', {
-      operatorDeps: removalDeps(),
-      actor: operator,
-    });
-    const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(call => call[1])
-      .join('\n');
-    expect(messages).toContain('container-one');
-    expect(messages).toContain('archon isolation cleanup --days 0');
-    expect(messages).not.toContain('removed.');
-  });
-
-  test('remove-project rethrows an unexpected error instead of replying with it', async () => {
-    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
-    const unexpected = new Error('internal: connection reset by peer');
-    mockDeleteCodebase.mockRejectedValueOnce(unexpected);
-    await expect(
-      handleRemoveProject('/remove-project my-app', makeConversation(), operator, removalDeps())
-    ).rejects.toBe(unexpected);
-  });
-
-  test('remove-project keeps role lookup diagnostics without exposing details or deleting', async () => {
-    const cause = new Error('synthetic role lookup failed');
-    mockDeleteCodebase.mockClear();
-    const reply = await handleRemoveProject(
-      '/remove-project my-app',
-      makeConversation(),
-      { kind: 'user', userId: 'user-1' },
-      removalDeps({ userOf: () => Promise.reject(cause) })
-    );
-    expect(reply).toContain('could not identify the user');
-    expect(reply).not.toContain(cause.message);
-    expect(mockDeleteCodebase).not.toHaveBeenCalled();
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      { err: cause },
-      'project.remove_caller_lookup_failed'
-    );
-  });
-
-  test('remove-project is refused to a member and to an unidentified sender, and an admin removes', async () => {
-    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
-    // Through chat dispatch, so the command receives the sender's actor as chat delivers it.
-    const send = async (actor: RunActor, role: UserRole) => {
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/remove-project my-app', {
-        operatorDeps: removalDeps({
-          userOf: async () => ({ role, display_name: null, email: null }),
-        }),
-        actor,
-      });
-      return platform.sendMessage.mock.calls[0]?.[1];
-    };
-    mockDeleteCodebase.mockClear();
-    const refused = expect.stringContaining('Only the operator or an admin can use projectRemove');
-    expect(await send({ kind: 'user', userId: 'user-1' }, 'member')).toEqual(refused);
-    expect(await send({ kind: 'unidentified' }, 'member')).toEqual(refused);
-    expect(mockDeleteCodebase).not.toHaveBeenCalled();
-
-    await send({ kind: 'user', userId: 'user-1' }, 'admin');
-    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
   });
 });
 
