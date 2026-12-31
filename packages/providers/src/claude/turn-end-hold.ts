@@ -94,12 +94,11 @@ function questionText(subtasks: OpenSubtasks, structuredOutput: boolean): string
     'Archon does not stop them, and this node does not end while they run.',
     'If you do not need a command, or it hangs, stop it, for example with TaskStop or by ending its process.',
     'If you need the output of a command, say so and end your turn again.',
-    ...(structuredOutput
-      ? [
-          'You will hear that a command has ended at the latest when none is open any more.',
-          'A result you give later replaces any earlier one.',
-        ]
-      : ['You will hear when a command ends.']),
+    structuredOutput
+      ? 'You will hear that a command has ended at the latest when none is open any more.'
+      : 'You will hear when a command ends.',
+    // The question asks for one more reply, and the engine takes the last one as the result.
+    "The last answer you give becomes this node's result and replaces any earlier one, even if it is only a short reply. When you are done, give your full answer again.",
   ].join('\n');
 }
 

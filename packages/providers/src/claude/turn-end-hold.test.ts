@@ -164,6 +164,8 @@ describe('askWhileIdle', () => {
     };
     await askedAfterMs();
     expect(sent).toEqual([expect.stringContaining('sh1 (Run the tests)')]);
+    // Its reply to the question becomes the node's result, so it has to know that.
+    expect(sent[0]).toContain('give your full answer again');
     expect(await askedAfterMs()).toBeGreaterThanOrEqual(GAP_MS * 2 - 2);
   });
 
