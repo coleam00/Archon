@@ -171,7 +171,7 @@ type GithubRemote =
  * https endpoints from it, so a server on http or a non-default port cannot be
  * asked.
  */
-function githubRemote(remoteUrl: string): GithubRemote {
+export function githubRemote(remoteUrl: string): GithubRemote {
   const parsed = parseGitRemote(remoteUrl);
   if (parsed.kind !== 'git') return { kind: 'none' };
   const remote = parsed.remote;

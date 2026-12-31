@@ -191,6 +191,8 @@ docker compose --profile with-db --profile cloud up -d --build
 
 The database is upgraded at the start.
 
+**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin.
+
 ## Images that runs build
 
 A workflow on a Docker host can build throwaway images. Archon removes them when the run completes only if the build has `--label "archon.run_id=$WORKFLOW_ID"` and `--iidfile "$ARTIFACTS_DIR/verification-images/<name>"` (create that folder first). A failed run keeps its images: abandon the run, or find them with `docker image ls --all --filter "label=archon.run_id=<run-id>"`.

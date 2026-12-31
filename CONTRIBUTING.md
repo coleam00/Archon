@@ -432,7 +432,9 @@ a site with no entry.
 
 ### Publishing the container image
 
-The `Publish` workflow checks provenance and SBOM attestations on the pushed image
+For a tag, `release.yml` calls the `Publish` workflow once the release has its binaries: the image
+carries the Slack plugin of its own release. To publish a release's image again, dispatch
+`Publish` on its tag. The workflow checks provenance and SBOM attestations on the pushed image
 digest. Keep `provenance: mode=max` and `sbom: true` enabled.
 Build arguments are published in the attestation; secrets must use `secrets:`, whose values are excluded.
 To inspect them, resolve the tag to a digest first, so the image cannot change in between:
@@ -445,7 +447,7 @@ docker buildx imagetools inspect "$image" --format '{{ json .SBOM }}'
 ```
 
 Both results must be non-empty for each platform, and the provenance names the release commit and
-`.github/workflows/publish.yml`. The attestations are unsigned, so they do not prove the publisher.
+`.github/workflows/release.yml` (`publish.yml` for an image published again). The attestations are unsigned, so they do not prove the publisher.
 
 ### Commit messages
 

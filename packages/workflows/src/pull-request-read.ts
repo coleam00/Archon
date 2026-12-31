@@ -2,8 +2,8 @@
  * How a pull request is read from its forge: which pull request a URL names (`resolve`), what
  * the forge shows of it (`pr.view`), and the facts of its merge. Every reader asks through here,
  * each over its own way to the forge (`AskForge`): a run's end through `archon forge`
- * (`observeItemMerge`), and a host through dispatch (`changeMergeState`, `pullRequestReader` in
- * `@archon/adapters`). A failure keeps the forge's own kind and message; no message is matched.
+ * (`observeItemMerge`), and a host through dispatch (`changeMergeState` and
+ * `pull-request-reader` in `@archon/adapters`). A failure keeps the forge's own kind and message; no message is matched.
  */
 import type { CliForgeResponse, ForgeRequest, PrRef } from '@archon/forge';
 import type { ForgeMergeFacts } from './item-merge-record';
@@ -59,6 +59,31 @@ export async function viewPullRequest(
     : { view: answer.result.value };
 }
 
+/**
+ * The pull request opened from branch `head` of `repo`, or a null view when the forge shows
+ * none. Without `state` it is the open one; `any` takes one in any state.
+ */
+export async function viewPullRequestOfHead(
+  ask: AskForge,
+  repo: PrRef['repo'],
+  head: string,
+  state?: 'any'
+): Promise<{ view: PullRequestView | null } | Failed> {
+  const answer = await ask({
+    op: 'pr.view',
+    selector: {
+      kind: 'head',
+      repo,
+      headRepo: repo,
+      head,
+      ...(state === undefined ? {} : { state }),
+    },
+  });
+  if ('failure' in answer) return answer;
+  if (answer.result.op !== 'pr.view') return answeredAnother('pr.view');
+  return { view: answer.result.value };
+}
+
 const UPDATE_PLUGIN =
   'Update the forge plugin: find its id with `archon plugin list`, then run `archon plugin update <id>`.';
 
@@ -100,3 +125,24 @@ export async function readPullRequestState(ask: AskForge, url: string): Promise<
  * person's. It never throws: what it could not do is the failure.
  */
 export type ReadPullRequest = (url: string, codebaseId: string) => Promise<PullRequestAnswer>;
+
+/**
+ * Whether a branch has an open pull request. `no_forge` means that no forge plugin claims the
+ * remote's host, so there was nobody to ask; `none` is a forge's own answer.
+ */
+export type OpenPullRequestAnswer =
+  | { state: 'open'; url: string }
+  | { state: 'none' }
+  | { state: 'no_forge' }
+  | Failed;
+
+/**
+ * Read whether `branch` has an open pull request on the forge that serves the git `remote` URL,
+ * with the credential of the registered project `codebaseId`, never a person's. It never
+ * throws: what it could not do is the failure.
+ */
+export type ReadOpenPullRequest = (
+  remote: string,
+  branch: string,
+  codebaseId: string
+) => Promise<OpenPullRequestAnswer>;
