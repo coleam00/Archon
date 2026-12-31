@@ -4,6 +4,7 @@ import { existsSync } from 'fs';
 import type { ChildIsolationResolver, ChildIsolationResult } from './child-isolation';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import { childOutcomeFromRun } from './dag/child-run';
+import { maskFailureText } from './failure-text';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import type { ResolvedRunModelOverrides } from './model-validation';
@@ -764,7 +765,7 @@ async function executeChildRun(
     // claimed, and the executor that claimed it already failed it with its own error;
     // otherwise it settled (a read-back failure can follow a pause). Either way
     // `pendingOnly` leaves it alone.
-    const reason = (err as Error).message;
+    const reason = maskFailureText((err as Error).message);
     await requireTerminalStatusWrite(
       deps.store.failWorkflowRun(start.runId, reason, { pendingOnly: true }),
       { workflowRunId: start.runId, site: 'executor.child_setup_failed' }

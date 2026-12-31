@@ -58,7 +58,7 @@ test('a start held by every step reports them in the one order, each in turn', (
       },
     ],
     resource: { slot, launch: start, hostId: 'host', itemId: 'item' },
-    runLimit: { limit: 1, live: 1, oldest: 'tree' },
+    runLimit: { limit: 1, trees: ['tree', 'newer-tree'] },
   };
   const held = () => {
     const blocker = decideStart(facts);
@@ -99,7 +99,8 @@ test('a start held by every step reports them in the one order, each in turn', (
   facts.runLimit = full;
   expect(decideStart(facts)).toEqual({
     holds: 'run-limit',
-    runLimit: { limit: 1, live: 1 },
+    runLimit: { limit: 1, live: 2 },
+    trees: ['tree', 'newer-tree'],
     blocker: { kind: 'run', id: 'tree' },
   });
   facts.runLimit = undefined;
@@ -123,7 +124,7 @@ test("a claim's or resume's facts follow the same order, the run limit last", ()
     itemHolder: 'item-run',
     checkoutHolder: 'checkout-run',
     resume: { slot, run: { id: 'failed', status: 'failed', metadata: {} } },
-    runLimit: { limit: 1, live: 1, oldest: 'tree' },
+    runLimit: { limit: 1, trees: ['tree', 'newer-tree'] },
   };
   const held = () => {
     const blocker = decideStart(facts);
@@ -156,11 +157,12 @@ test('the run limit holds a priority start only for an older priority start, not
   const ahead = [{ id: 'ordinary-older', itemId: 'plain' }];
   const facts = (itemId: string | null): StartFacts => ({
     resource: { slot, launch: launch('start', { kind: 'in-place' }), hostId: 'host', itemId },
-    runLimit: { limit: 2, live: 1, ahead },
+    runLimit: { limit: 2, trees: ['tree'], ahead },
   });
   const heldByOrdinary: StartHeldBy = {
     holds: 'run-limit',
     runLimit: { limit: 2, live: 1 },
+    trees: ['tree'],
     blocker: { kind: 'request', id: 'ordinary-older' },
   };
 
@@ -173,6 +175,7 @@ test('the run limit holds a priority start only for an older priority start, not
   expect(decideStart(facts('urgent'))).toEqual({
     holds: 'run-limit',
     runLimit: { limit: 2, live: 1 },
+    trees: ['tree'],
     blocker: { kind: 'request', id: 'urgent-older' },
   });
 });

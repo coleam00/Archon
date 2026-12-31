@@ -3,7 +3,7 @@ import { subprocessCredentialValues } from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
 import { readFile } from 'node:fs/promises';
 import {
   discoverScriptsForCwd,
@@ -244,7 +244,8 @@ function resolveScriptInvocation(
   );
   if (!resolved.ok && resolved.reason === 'runtime_mismatch') return { errorMsg: resolved.message };
   if (!resolved.ok) {
-    getLog().error({ nodeId: node.id, scriptName: finalScript }, 'script_not_found');
+    // Not the name: an upstream output can supply it. The node's failure says it, masked.
+    getLog().error({ nodeId: node.id }, 'script_not_found');
     return {
       errorMsg: `Script node '${node.id}': named script '${finalScript}' not found in .archon/scripts/ or ~/.archon/scripts/`,
     };
@@ -273,8 +274,7 @@ async function recordScriptConfigFailure(
   execution: NodeExecutionRecord,
   errorMsg: string
 ): Promise<NodeExecutionResult> {
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, execMessageContext(ctx, node));
-  return recordNodeState(
+  const failed = await recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(
       execution,
@@ -282,6 +282,13 @@ async function recordScriptConfigFailure(
       { output: { text: '' } }
     )
   );
+  await safeSendMessage(
+    ctx.platform,
+    ctx.conversationId,
+    recordedNodeError(failed),
+    execMessageContext(ctx, node)
+  );
+  return failed;
 }
 
 /**

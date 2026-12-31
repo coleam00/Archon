@@ -52,16 +52,12 @@ for (const node of [workflowNode, composeNode]) {
       expect(resolveFanOutItems(node, context(), { items: '[]' })).toEqual({ items: [] });
     });
 
-    it('keeps the malformed JSON error', () => {
-      let parseError = '';
-      try {
-        JSON.parse('broken');
-      } catch (err) {
-        parseError = (err as Error).message;
-      }
-      expect(resolveFanOutItems(node, context(), { items: 'broken' })).toEqual({
-        error: `fan_out.items on 'fan' could not be resolved to a JSON array: ${parseError}`,
-      });
+    it('names the reference of text that is not JSON, and quotes none of it', () => {
+      const ctx = context();
+      ctx.nodeOutputs.set('text', { state: 'completed', output: 'private value' });
+      const resolved = resolveFanOutItems(node, ctx, { items: '$text.output' });
+      expect(resolved).toEqual({ error: expect.stringContaining("'$text.output'") });
+      expect(JSON.stringify(resolved)).not.toContain('private');
     });
 
     it('keeps the non-array error including the source expression', () => {

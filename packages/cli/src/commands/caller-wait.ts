@@ -1,7 +1,9 @@
 /**
  * A start made from a workflow node whose follow waits for the run of that node, or for a run
  * that one is inside of, never moves: that run waits for its node, and the node for the follow.
- * The follow is the process that waits, so it ends the start and says why.
+ * The follow is the process that waits, so it ends the start and says why. Only the calling run
+ * and its parents are known here: a circle through a run that merely follows the caller is not
+ * seen.
  */
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -35,6 +37,13 @@ function waitFor(holds: RunHeldStart['holds'], runs: readonly string[], resource
     case 'slot':
       return {
         what: `resource '${resource}'`,
+        runs,
+        instead: `Use a \`workflow:\` node, or ${LATER}.`,
+      };
+    // The caller and its parents are one tree and take one place, so they fill only a limit of 1.
+    case 'run-limit':
+      return {
+        what: 'the only place in the run limit (`concurrency.runs`)',
         runs,
         instead: `Use a \`workflow:\` node, or ${LATER}.`,
       };

@@ -40,7 +40,6 @@ export function joinComposeOutcomes(
       status: 'failed',
       error,
       failureKind: 'unknown',
-      notice: `❌ **Composed fan-out blocked** (node \`${node.id}\`): ${error}`,
     };
   }
 
@@ -50,8 +49,6 @@ export function joinComposeOutcomes(
     settled,
     {
       subject: `composed fan_out node '${node.id}'`,
-      title: 'Composed fan-out',
-      nodeId: node.id,
       noun: 'instance',
       slotRef: index => `instance ${snapshots[index].identity}`,
     },

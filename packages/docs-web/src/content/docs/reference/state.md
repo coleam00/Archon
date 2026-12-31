@@ -77,7 +77,7 @@ nodes:
 
 A document that does not exist reads as `null` at revision 0. The first write creates it.
 
-A name is lower-case letters, digits, `.`, `_` and `-`, in parts split by `/`. In a shell, use the commands:
+A name is 1 to 200 characters: lower-case letters, digits, `.`, `_` and `-`, in parts split by single slashes. Change capitals and other characters first when you build a name from a branch or repository. In a shell, use the commands:
 
 ```bash
 archon state get review/ledger
@@ -115,7 +115,7 @@ When several runs take work from one list, make each piece a document and let a 
 | 1 | Wrong usage, or the store failed |
 | 2 | `claim` found nothing free |
 | 3 | The document changed, or another run has the lease. `reason` says which |
-| 4 | The value is too large, or the patch does not fit |
+| 4 | The value is `null` or too large, or the patch does not fit |
 | 5 | This `archon` opened another store than the one the run is in |
 
 `archon workflow cleanup` removes old revisions but always keeps the latest.
