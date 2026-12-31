@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, mock, beforeEach, afterEach, it, expect, spyOn } from 'bun:test';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { mkdir, writeFile, readFile, rm, symlink, readdir } from 'fs/promises';
 import { existsSync } from 'fs';
@@ -27,6 +27,7 @@ import {
   mockGetAgentProviderDag,
   mockClaudeCapabilities,
   mockLogFn,
+  readTranscript,
 } from './test-utils';
 
 // ---------------------------------------------------------------------------
@@ -805,6 +806,10 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       )
         .map(([event]) => event)
         .filter(event => event.event_type === 'workflow_cleanup_warning');
+    const notices = async (): Promise<string[]> =>
+      (await readTranscript(join(testDir, 'logs'), 'mc-run-id'))
+        .filter(row => row.type === 'notice')
+        .map(row => String(row.content));
     const scratchCopy = async (step: string, path: string): Promise<string> => {
       const root = join(testDir, 'artifacts', 'checkout-scratch', step);
       const [invocation, ...others] = await readdir(root);
@@ -836,6 +841,48 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(text).toContain('`stray.txt`');
       expect(text).toContain('`prev.json`');
       expect(text).toContain(copy);
+      const [notice, ...otherNotices] = await notices();
+      expect(otherNotices).toEqual([]);
+      for (const part of ['`guarded`', 'stray.txt', 'prev.json', dirname(copy)]) {
+        expect(notice).toContain(part);
+      }
+    });
+
+    it('a guarded node that leaves nothing behind writes no notice', async () => {
+      await initRepo(testDir);
+      await run([guarded('echo untouched')]);
+      expect(await notices()).toEqual([]);
+    });
+
+    it('many moved files give one shortened, single-line notice and a full event', async () => {
+      await initRepo(testDir);
+      const names = Array.from({ length: 12 }, (_, i) => `f${String(i).padStart(2, '0')}.txt`);
+      // Windows allows no newline in a file name.
+      if (process.platform !== 'win32') names[0] = 'a\nb.txt';
+      const deps = await run([guarded(`touch ${names.map(name => `'${name}'`).join(' ')}`)]);
+      expect(warnings(deps)[0]?.data?.warnings).toHaveLength(12);
+      const [notice, ...others] = await notices();
+      expect(others).toEqual([]);
+      expect(notice).toContain('12 ');
+      expect(names.filter(name => notice.includes(JSON.stringify(name)))).toEqual(
+        names.slice(0, 10)
+      );
+      expect(notice).toContain('and 2 more');
+      expect(notice).not.toContain('\n');
+    });
+
+    it('the notice is recorded before the first file is removed', async () => {
+      await initRepo(testDir);
+      const remove = spyOn(fsPromises, 'unlink').mockRejectedValue(new Error('denied'));
+      try {
+        const deps = await run([guarded('touch stray.txt')]);
+        expect(remove).toHaveBeenCalled();
+        expect(nodeFailedError(deps, 'guarded')).toContain('`stray.txt`');
+        expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+        expect(await notices()).toHaveLength(1);
+      } finally {
+        remove.mockRestore();
+      }
     });
 
     it('never touches scratch for a node that does not declare mutates_checkout: false', async () => {
@@ -1009,6 +1056,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         expect(nodeFailedError(deps, 'guarded')).toContain('`stray.txt`');
         expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
         expect(warnings(deps)).toEqual([]);
+        expect(await notices()).toEqual([]);
       } finally {
         copy.mockRestore();
       }
