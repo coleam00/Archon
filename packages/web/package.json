@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@better-auth/oauth-provider": "~1.7.32",
-    "@dagrejs/dagre": "^2.0.4",
+    "@dagrejs/dagre": "^3.1.5",
     "better-auth": "~1.7.32",
     "escape-string-regexp": "^5.0.0",
     "highlight.js": "^11.13.0",
