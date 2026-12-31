@@ -294,6 +294,16 @@ request or a push to `dev`) skips the marked files and prints how many it skippe
 `main`, on a pull request whose change runs every job, and on a dispatch; a failure there reaches the scheduled failure issue. Run the set
 with `bun run test --scheduled`; it runs one file at a time. A marked file you name, `bun run test <path>`, runs as usual.
 
+#### How a test joins the PostgreSQL set
+
+A test file that reads `ARCHON_TEST_PG_URL` carries `// @archon-test-postgres`, placed like the
+Windows marker, and CI's `postgres-parity` job runs it against a real server. Read the variable
+in the test file itself, not in a helper: `scripts/test-inventory.test.ts` looks for it there and
+names a file that lacks the marker. A normal run still includes the marked files; without a server
+their PostgreSQL cases skip or they use SQLite. Run the set with the command in the
+`postgres-parity` row [below](#what-bun-run-validate-deliberately-leaves-out). It runs one group at
+a time, and one run at a time per server.
+
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
 **macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. The root test runner (`scripts/repo-tests.ts`) uses the same gate: elsewhere pack tests run a CLI compiled once per run by `scripts/compile-archon.ts`, the release recipe, and on macOS they run the source CLI. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
@@ -307,7 +317,7 @@ drop; never run destructive verification against a configured live database.
 | CI job | Needs | Run it yourself |
 | --- | --- | --- |
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
-| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/cli test src/commands/state-update-race.postgres.integration.spec.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
+| `postgres-parity` | a scratch PostgreSQL server you start, with a user that has `CREATE DATABASE` permission; the tests create and drop their own databases | `ARCHON_TEST_PG_URL=postgres://<user>@<scratch host>:<port>/postgres bun run test --postgres`; with no server named it refuses |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
