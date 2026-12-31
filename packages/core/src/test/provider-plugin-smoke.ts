@@ -14,6 +14,9 @@
  *                                            installed in a temp ARCHON_HOME, reports a stored
  *                                            xAI and a stored ChatGPT OAuth grant usable, and
  *                                            neither usable with no grant stored
+ *   pi-extension <binary>                     a turn, its continuation and a turn beside a refused
+ *                                            registration run on a stub model that a Pi
+ *                                            extension registers, with the extension's key
  *   pi-image <binary>                         the plugin installed with its companion files
  *                                            sends a PNG its read tool opened to a stub model,
  *                                            and reports it omitted once the companion is gone
@@ -37,6 +40,11 @@ import type { MessageChunk } from '@archon/provider-contract';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { inspectProviderPlugin } from '../providers/inspect-provider-plugin';
 import { processProviderRegistration } from '../providers/process-registration';
+import {
+  checkPiExtensionProvider,
+  completionStream,
+  PiExtensionFixture,
+} from './pi-extension-provider';
 
 const CLAUDE_CODE_NOT_FOUND = 'Claude Code not found';
 const DUMMY_AWS_KEY_ID = 'AKIAARCHONSMOKEPROBE';
@@ -379,23 +387,28 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
   }
 }
 
+async function smokePiExtension(binary: string): Promise<void> {
+  const path = resolve(binary);
+  const descriptor = await inspectProviderPlugin(path);
+  if (descriptor.id !== 'pi') throw new Error(`${binary} is provider '${descriptor.id}'`);
+  const fixture = await PiExtensionFixture.create();
+  try {
+    await checkPiExtensionProvider(
+      fixture,
+      processProviderRegistration(descriptor, [path]).factory()
+    );
+    console.log('Pi ran three turns on the model an extension registered');
+  } finally {
+    await fixture.close();
+  }
+}
+
 /** A 2x2 red PNG, small enough that Pi only has to decode and re-encode it. */
 const SMOKE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==',
   'base64'
 );
 const IMAGE_OMITTED = '[Image omitted';
-
-/** One OpenAI chat-completions stream that answers with `delta`, then stops. */
-function completionStream(delta: Record<string, unknown>, finishReason: string): Response {
-  const chunk = (choice: Record<string, unknown>): string =>
-    `data: ${JSON.stringify({ id: 'smoke', object: 'chat.completion.chunk', created: 0, model: 'smoke', choices: [{ index: 0, ...choice }] })}\n\n`;
-  const body =
-    chunk({ delta: { role: 'assistant', ...delta }, finish_reason: null }) +
-    chunk({ delta: {}, finish_reason: finishReason }) +
-    'data: [DONE]\n\n';
-  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-}
 
 /**
  * What one turn sent the model after Pi's read tool opened a PNG: the stub model calls
@@ -500,10 +513,11 @@ if (import.meta.main) {
   else if (mode === 'pi-oauth' && args.length === 1) await smokePiOAuth(args[0]);
   else if (mode === 'pi-oauth-doctor' && args.length === 2)
     await smokePiOAuthDoctor(args[0], args[1]);
+  else if (mode === 'pi-extension' && args.length === 1) await smokePiExtension(args[0]);
   else if (mode === 'pi-image' && args.length === 1) await smokePiImage(args[0]);
   else {
     throw new Error(
-      'Usage: provider-plugin-smoke.ts initialize <version> <binary>... | claude-code <missing|installed> <binary> | pi-bedrock <binary> | pi-oauth <binary> | pi-oauth-doctor <archon> <pi binary> | pi-image <binary>'
+      'Usage: provider-plugin-smoke.ts initialize <version> <binary>... | claude-code <missing|installed> <binary> | pi-bedrock <binary> | pi-oauth <binary> | pi-oauth-doctor <archon> <pi binary> | pi-extension <binary> | pi-image <binary>'
     );
   }
 }

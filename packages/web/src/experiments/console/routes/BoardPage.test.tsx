@@ -19,7 +19,7 @@ import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  for (const prefix of ['projects', 'board', 'pack-graph', 'runs']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'pack-graph', 'runs', 'attention']) invalidate(prefix);
 });
 
 const project = (id: string, itemPacks: string[]): Project => ({
@@ -560,7 +560,7 @@ test("the Needs you tab counts the project's open asks, not another project's (#
     project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' },
   };
   // The tab counts the list the server selected for the project, not the install's.
-  set(K.runsAttention, attention([...own, docs]));
+  set(K.attention, attention([...own, docs]));
   set(K.projectAttention('web'), attention(own));
   const page = render('/console/p/web', <ProjectViewTabs projectId="web" active="runs" />);
   expect(page.querySelector('a[href$="/needs-you"] [data-needs-count]')?.textContent).toBe('2');

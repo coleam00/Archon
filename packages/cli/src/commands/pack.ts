@@ -27,7 +27,7 @@
  */
 import { createHash } from 'node:crypto';
 import { access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   defaultGithubSource,
   githubSourceBinding,
@@ -50,6 +50,7 @@ import {
   launchProjectKey,
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
+import { onBindingOf } from '@archon/core/workflows/trigger-files';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   asksSettledOptions,
@@ -412,12 +413,7 @@ function assertLoadable(
   }
   const result = triggerConfigSchema.safeParse(document);
   if (!result.success) return refuse('trigger file', problemsText(result.error));
-  const { sourceInstanceId, binding, on } = result.data;
-  if (on?.runEnded !== undefined)
-    return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
-  if (on?.asksSettled !== undefined)
-    return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
-  return undefined;
+  return onBindingOf(path, result.data);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -756,9 +752,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
 }
 
 async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const cwd = resolve(options.cwd ?? process.cwd());
-  const workflowSource =
-    options.workflowSource === undefined ? undefined : resolve(options.workflowSource);
+  const { cwd = process.cwd(), workflowSource } = options;
   const graph = await readPackGraph(
     cwd,
     packKey,

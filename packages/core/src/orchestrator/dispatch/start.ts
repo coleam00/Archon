@@ -12,26 +12,29 @@ import { operatorOperations } from '../../operations/operator-operations';
 import { choosesCheckout, type RunStarted } from '../../operations/run-start-operation';
 import { resolveTargetProject } from '../../operations/run-target';
 import { isNotBegunRefusal } from '../../operations/start-read-back';
-import type { Conversation } from '../../types';
+import type { StartActor } from '../../operations/run-authorization';
+import type { Conversation, HandleMessageContext, IPlatformAdapter } from '../../types';
 import { toError } from '../../utils/error';
 import { getLog } from '../agent-log';
 import { chatWriters } from '../chat-writers';
-import type { DispatchScope } from './scope';
 
 /** The conversation a start is asked for in, and what the message that asks carries. */
-type StartingChat = Pick<
-  DispatchScope,
-  'platform' | 'conversationId' | 'conversation' | 'actor' | 'options'
->;
+interface StartingChat {
+  readonly platform: IPlatformAdapter;
+  readonly conversationId: string;
+  readonly conversation: Conversation;
+  readonly actor: StartActor;
+  readonly options: Pick<HandleMessageContext, 'operatorDeps' | 'onRunStarted' | 'pullRequest'>;
+}
 
 /** A workflow as discovery read it: what `sendRunStartNotices` reports about it. */
-export type NoticedWorkflow = Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'>;
+type NoticedWorkflow = Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'>;
 
 type RunStart = (typeof operatorOperations)['runStart'];
 
 /**
  * Start a run for a conversation through the operator table's `runStart`: the one way a chat
- * message starts one, typed (`/workflow run`) or through the assistant's tool. It fills in the
+ * message starts one, called by the assistant's `runStart` tool. It fills in the
  * conversation and its pull request, moves the conversation to the run's project, and tells the
  * conversation what it must know even when the reply that asked fails: what the workflow
  * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
@@ -123,7 +126,7 @@ export async function startInConversation(
  * workflow drops the marker and the notice with it. Sent before the run starts, apart from its
  * output.
  */
-export async function sendRunStartNotices(
+async function sendRunStartNotices(
   chat: Pick<StartingChat, 'platform' | 'conversationId'>,
   { workflow, parseWarnings }: NoticedWorkflow
 ): Promise<void> {
@@ -155,8 +158,7 @@ async function postNotice(
   }
 }
 
-export const inspectIt = (start: StartName): string =>
-  `Inspect it: \`${inspectStartCommand(start)}\``;
+const inspectIt = (start: StartName): string => `Inspect it: \`${inspectStartCommand(start)}\``;
 
 /**
  * What the conversation is told of a start its host did not admit at once: what a queued

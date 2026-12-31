@@ -49,13 +49,7 @@ import {
 } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
-import {
-  getTriggersPath,
-  onForm,
-  readStartFiles,
-  refusedAcceptance,
-  type OnBinding,
-} from './run-ended';
+import { getTriggersPath, readStartFiles, refusedAcceptance, type OnBinding } from './run-ended';
 import { rebuildReads } from './rebuild-reads';
 import type { SourceAdmission } from './source-admission';
 import { rebuildStart, retryStartFile } from './waiting-start';
@@ -168,7 +162,7 @@ async function retryRecordedStart(
   const { file } = found;
   // A start refused at the hand-off recorded none; read the source run's checkout again.
   const checkout =
-    onForm(file).checkout !== undefined && intent.checkoutFrom === undefined
+    file.trigger.checkout !== undefined && intent.checkoutFrom === undefined
       ? await checkoutNow(host, file, receipt.sourceActor?.id ?? '')
       : undefined;
   if (checkout && 'refused' in checkout)
@@ -548,14 +542,19 @@ export async function checkoutNow(
   const { store } = host.deps;
   const endedCheckout = hostEndedCheckout(host);
   const run = await store.getWorkflowRun(runId);
-  if (!('asksSettled' in file))
-    return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
-  const recorded = recordedCheckout(runId, run, file.asksSettled.workflowName);
-  if (!run || 'handoff' in recorded) return recorded;
-  const now = await askingCheckoutNow(run, endedCheckout, id => store.getWorkflowRun(id));
-  if (!('handoff' in now)) return now;
-  await store.updateWorkflowRun(run.id, { metadata: asksCheckoutMetadata(now) });
-  return { handoff: now.handoff };
+  switch (file.kind) {
+    case 'runEnded':
+    case 'runFailed':
+      return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
+    case 'asksSettled': {
+      const recorded = recordedCheckout(runId, run, file.trigger.workflowName);
+      if (!run || 'handoff' in recorded) return recorded;
+      const now = await askingCheckoutNow(run, endedCheckout, id => store.getWorkflowRun(id));
+      if (!('handoff' in now)) return now;
+      await store.updateWorkflowRun(run.id, { metadata: asksCheckoutMetadata(now) });
+      return { handoff: now.handoff };
+    }
+  }
 }
 
 /** The checkout a run ended on, read through `host`'s isolation records (`createEndedCheckout`). */

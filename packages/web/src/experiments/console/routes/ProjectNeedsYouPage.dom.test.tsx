@@ -16,7 +16,12 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import {
+  abandonAnswer,
+  detailFixture,
+  detailRun,
+  type DetailRun,
+} from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -46,7 +51,8 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+    invalidate(prefix);
 });
 
 async function mount(
@@ -70,7 +76,7 @@ async function mount(
   };
   set(K.projectAttention('web'), listed);
   // The install's page, here with one project's items.
-  set(K.runsAttention, listed);
+  set(K.attention, listed);
   set(K.projects, []);
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
@@ -543,7 +549,7 @@ const STALLED_ENTRIES = STALLED_CALLS.map(
   })
 );
 /** Answers a read of the stalled run as `run` has it, and keeps the body of each end-turn request. */
-function serveStalledRun(run: object): { bodies: string[]; restore: () => void } {
+function serveStalledRun(run: Partial<DetailRun>): { bodies: string[]; restore: () => void } {
   const bodies: string[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -556,7 +562,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
         });
       }
       return Response.json({
-        run: {
+        run: detailRun({
           id: 'run-9',
           workflow_name: 'review',
           codebase_id: 'web',
@@ -564,9 +570,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
           started_at: minutesAgo(60),
           metadata: { tool_call_attention: STALLED_CALLS },
           ...run,
-          nodes: [],
-          known_paths: [],
-        },
+        }),
         events: [],
       });
     },
@@ -617,7 +621,7 @@ test("each stalled stream is a card with its open calls, and its action ends all
   }
 });
 
-test.each([
+test.each<[string, Partial<DetailRun>, RegExp]>([
   ['cleared', { metadata: { tool_call_attention: [] } }, /cleared/],
   ['was left by an owner that is gone', { owner_observation: 'unreachable' }, /owner is gone/],
 ])(
@@ -843,7 +847,7 @@ test('a restart answered after its card closed still shows its result', async ()
     const root = await mount('/console/needs-you', [], [failed]);
     await press(restartButton(root));
     // The attention stream announces the change before the restart request returns.
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     await listRead();
     expect(root.querySelector('[data-attention-entry]')).toBeNull();
     answer.resolve(Response.json(admittedRestart));
@@ -889,7 +893,7 @@ test.each([
       expect(root.querySelector('[data-attention-entry]')?.textContent).toContain(says);
 
       server.listed = nothingListed;
-      invalidate(K.runsAttention);
+      invalidate(K.attention);
       await listRead();
       expect(root.querySelector('[data-attention-entry]')).toBeNull();
       expect(root.querySelector('[data-action-result]')).toBeNull();
@@ -905,7 +909,7 @@ test('a list read sent before the restart was answered does not lose its result'
   server.listed = early.promise;
   try {
     const root = await mount('/console/needs-you', [], [observed]);
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     server.listed = nothingListed;
     await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Restart');
     early.resolve(listedFailure);

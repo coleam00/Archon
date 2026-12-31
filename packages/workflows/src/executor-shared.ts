@@ -6,7 +6,12 @@ import { existsSync } from 'node:fs';
 import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
-import type { ExecutionOutput, NodeFailureKind } from './schemas/node-execution';
+import type {
+  ExecutionBinding,
+  ExecutionOutput,
+  NodeExecutionMetadata,
+  NodeFailureKind,
+} from './schemas/node-execution';
 import { transitiveDepsLookup } from './depends-on';
 import type { hostSpawnFailure, RawSubprocessRejection } from './subprocess';
 
@@ -98,27 +103,64 @@ export function rootFailures(
   });
 }
 
+type FailedLifecycle = Extract<NodeExecutionMetadata['lifecycle'], { status: 'failed' }>;
+
+/** The provider that reported a failure and the credential it spent. */
+export type FailureSource = Pick<FailedLifecycle, 'failureProvider' | 'failureCredential'>;
+
+/** A provider failure together with its source, as an aggregate node records them. */
+export type ForwardedFailure = Pick<FailedLifecycle, 'providerFailure'> & FailureSource;
+
 /**
- * The typed provider failure an aggregate node (a loop group, a composed fan-out instance,
- * the fan-out itself) reports for its failed descendants; the provider-limit wait reads only
- * the aggregate's. Callers pass the {@link rootFailures} of a scope, or the fan-out's sibling
- * instances. A lone failure is the aggregate's, unchanged. Several are reported only when
- * every one is a provider limit, so the wait never pauses a run beside an unrelated root
- * failure that each continuation would repeat. Among limits, a usage limit without a reported
- * reset wins because the run cannot wait on it; otherwise the latest
- * deadline wins. The pass-owned resolver preserves that sample for enclosing aggregates
- * and the final wait.
+ * Whose failure a failed node's record holds: the source it forwarded, else the one it was
+ * bound to. The pair is read from one place, so a credential never names another provider's.
+ */
+export function failureSource(
+  forwarded: FailureSource,
+  binding: Pick<ExecutionBinding, 'provider' | 'credential'>
+): FailureSource {
+  return forwarded.failureProvider !== undefined
+    ? {
+        failureProvider: forwarded.failureProvider,
+        failureCredential: forwarded.failureCredential,
+      }
+    : { failureProvider: binding.provider, failureCredential: binding.credential };
+}
+
+/** The provider failure a failed node's output holds, with its source; empty when it holds none. */
+export function forwardedFailure(
+  output: Extract<NodeOutput, { state: 'failed' }>
+): ForwardedFailure {
+  const { providerFailure, execution } = output;
+  if (providerFailure === undefined) return {};
+  const lifecycle = execution?.lifecycle;
+  return {
+    providerFailure,
+    ...failureSource(lifecycle?.status === 'failed' ? lifecycle : {}, execution?.binding ?? {}),
+  };
+}
+
+/**
+ * The typed provider failure an aggregate node (a loop group, a composed fan-out instance, the
+ * fan-out itself) reports for its failed descendants, with the provider and credential that
+ * reported it; the provider-limit wait reads only the aggregate's. Callers pass the
+ * {@link rootFailures} of a scope, or the fan-out's sibling instances. A lone failure is the
+ * aggregate's, unchanged. Several are reported only when every one is a provider limit, so the
+ * wait never pauses a run beside an unrelated root failure that each continuation would
+ * repeat. Among limits, a usage limit without a reported reset wins because the run cannot
+ * wait on it; otherwise the latest deadline wins. The pass-owned resolver preserves that
+ * sample for enclosing aggregates and the final wait.
  */
 export function aggregateProviderFailure(
-  failures: readonly (ProviderFailure | undefined)[],
+  failures: readonly ForwardedFailure[],
   now: number,
   providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>
-): ProviderFailure | undefined {
-  if (failures.length <= 1) return failures[0];
-  const limits: { failure: ProviderLimitFailure; resumeAt: number | undefined }[] = [];
+): ForwardedFailure {
+  if (failures.length <= 1) return failures[0] ?? {};
+  const limits: { failure: ForwardedFailure; resumeAt: number | undefined }[] = [];
   for (const failure of failures) {
-    if (!isProviderLimit(failure)) return undefined;
-    limits.push({ failure, resumeAt: providerLimitDeadline(failure, now) });
+    if (!isProviderLimit(failure.providerFailure)) return {};
+    limits.push({ failure, resumeAt: providerLimitDeadline(failure.providerFailure, now) });
   }
   const unwaitable = limits.find(limit => limit.resumeAt === undefined);
   if (unwaitable !== undefined) return unwaitable.failure;

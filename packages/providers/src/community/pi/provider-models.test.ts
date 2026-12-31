@@ -116,6 +116,7 @@ describe('PiProvider models', () => {
       const r = runtime as MockModelRuntime;
       return {
         find: mockModelRegistryFind,
+        getRegisteredProviderIds: () => [],
         // The models.json load error means Pi has no provider entry to resolve.
         getProvider: () => undefined,
         hasConfiguredAuth: mock((model: Model<Api>) => r.hasConfiguredAuth(model.provider)),

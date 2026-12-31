@@ -19,6 +19,16 @@ function causeChain(error: Error): Error[] {
 }
 
 /**
+ * An error's message and its causes' messages, outermost first, as one text. A wrapper that
+ * already quotes its cause at its end does not have the cause repeated after it.
+ */
+export function joinCauseMessages(messages: readonly string[]): string {
+  return messages
+    .filter((message, index) => index === 0 || !messages[index - 1]?.endsWith(message))
+    .join(': ');
+}
+
+/**
  * Vendor SDK errors carry the request that failed: grammy's `payload` (a chat id,
  * which is the user's id in a private chat, and the message text), discord.js's
  * `requestBody` (message content) and an HTTP client's `request` (headers and body).
@@ -29,8 +39,9 @@ function causeChain(error: Error): Error[] {
  * drops those fields for every `err` and each error inside it. Message, code and status
  * remain.
  *
- * The causes are joined into `message` and `stack`. Anything that is not an error is returned
- * as it is.
+ * The causes are joined into `message` and `stack`, and an error without a `code` gets the first
+ * one a cause has: a wrapped database error is told apart by it. No other field of a cause is
+ * copied. Anything that is not an error is returned as it is.
  */
 export function serializeLoggedError(value: unknown): unknown {
   return serializeError(value, new Set());
@@ -43,7 +54,7 @@ function serializeError(value: unknown, seen: Set<Error>): unknown {
   const chain = causeChain(value);
   const serialized: Record<string, unknown> = {
     type: value.constructor?.name ?? value.name,
-    message: chain.map(error => error.message).join(': '),
+    message: joinCauseMessages(chain.map(error => error.message)),
     stack: chain.map(error => error.stack ?? '').join('\ncaused by: '),
   };
   if ('errors' in value && Array.isArray(value.errors)) {
@@ -61,5 +72,8 @@ function serializeError(value: unknown, seen: Set<Error>): unknown {
     // A cause is already in the message and the stack.
     else if (key !== 'cause' && !seen.has(field)) serialized[key] = serializeError(field, seen);
   }
+  serialized.code ??= chain
+    .map(error => ('code' in error ? error.code : undefined))
+    .find(code => code !== undefined);
   return serialized;
 }

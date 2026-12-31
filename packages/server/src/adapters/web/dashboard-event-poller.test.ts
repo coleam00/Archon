@@ -18,7 +18,9 @@ const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({ ...realPaths, createLogger: () => mockLog }));
 
 const { DashboardEventPoller, wakeOnLocalEvents } = await import('./dashboard-event-poller');
-const { DASHBOARD_SOURCE_EVENT_TYPES, mapWorkflowEventRow } = await import('./workflow-bridge');
+const { DASHBOARD_SOURCE_EVENT_TYPES, mapWorkflowEvent, mapWorkflowEventRow } = await import(
+  './workflow-bridge'
+);
 import type { DashboardEventFeed, DashboardTransport } from './dashboard-event-poller';
 import { DASHBOARD_STREAM, SSETransport } from './transport';
 
@@ -130,7 +132,7 @@ describe('mapWorkflowEventRow', () => {
     'source membership matches row mapping for %s',
     eventType => {
       expect(DASHBOARD_SOURCE_EVENT_TYPES.includes(eventType)).toBe(
-        mapWorkflowEventRow(row({ event_type: eventType })) !== null
+        mapWorkflowEventRow(row({ event_type: eventType, data: { iteration: 1 } })) !== null
       );
     }
   );
@@ -245,14 +247,55 @@ describe('mapWorkflowEventRow', () => {
     }
   });
 
-  test('loop_iteration_started → dag_node running', () => {
-    const e = JSON.parse(
-      mapWorkflowEventRow(
-        row({ event_type: 'loop_iteration_started', step_name: 'impl' })
-      ) as string
-    );
-    // The only frame a loop iteration produces on the dashboard, whichever process ran it.
-    expect(e).toMatchObject({ type: 'dag_node', status: 'running', nodeId: 'impl', name: 'impl' });
+  test.each([
+    {
+      live: { type: 'loop_iteration_started', iteration: 2, maxIterations: 5 },
+      data: { iteration: 2, maxIterations: 5, nodeId: 'impl' },
+      expected: { status: 'running', iteration: 2, total: 5 },
+    },
+    {
+      live: {
+        type: 'loop_iteration_completed',
+        iteration: 2,
+        duration: 40,
+        completionDetected: false,
+      },
+      data: {
+        iteration: 2,
+        duration: 40,
+        completionDetected: false,
+        nodeId: 'impl',
+        session_id: 's1',
+      },
+      expected: { status: 'completed', iteration: 2, duration: 40 },
+    },
+    {
+      live: { type: 'loop_iteration_failed', iteration: 2, error: 'boom' },
+      data: { iteration: 2, error: 'boom', duration: 40, nodeId: 'impl' },
+      expected: { status: 'failed', iteration: 2, error: 'boom' },
+    },
+  ] as const)('$live.type is the same message on both streams', ({ live, data, expected }) => {
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const stored = mapWorkflowEventRow(row({ event_type: live.type, step_name: 'impl', data }));
+      expect(JSON.parse(stored ?? '{}')).toMatchObject({
+        type: 'workflow_step',
+        runId: 'r1',
+        nodeId: 'impl',
+        ...expected,
+      });
+      expect(stored).toBe(mapWorkflowEvent({ ...live, runId: 'r1', nodeId: 'impl' }));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('an iteration of a nested loop names its node as that dag_node does', () => {
+    const nested = { step_name: 'outer.inner', data: { iteration: 1, nodeId: 'inner' } };
+    for (const event_type of ['node_started', 'loop_iteration_started']) {
+      const mapped = mapWorkflowEventRow(row({ ...nested, event_type }));
+      expect(JSON.parse(mapped ?? '{}')).toMatchObject({ nodeId: 'outer.inner' });
+    }
   });
 
   test.each([
@@ -357,6 +400,41 @@ describe('DashboardEventPoller', () => {
     expect(feed.requestedTypes.every(types => types === DASHBOARD_SOURCE_EVENT_TYPES)).toBe(true);
   });
 
+  test('a loop of three iterations ends its node once, after the last iteration', async () => {
+    const feed = makeFeed();
+    const t = makeTransport();
+    const poller = new DashboardEventPoller(feed);
+    await poller.start(t, 1e9);
+    const impl = (event_type: string, data: Record<string, unknown> = {}): WorkflowEventRow =>
+      row({ step_name: 'impl', event_type, data });
+
+    feed.write(
+      impl('node_started'),
+      ...[1, 2, 3].flatMap(iteration => [
+        impl('loop_iteration_started', { iteration, maxIterations: 3 }),
+        impl('loop_iteration_completed', { iteration, duration: 5 }),
+      ]),
+      impl('node_completed')
+    );
+    await poller.drainNow();
+    poller.stop();
+
+    const frames = t.emitted.map(({ event }) => {
+      const { type, nodeId, status, iteration } = JSON.parse(event) as Record<string, unknown>;
+      return [type, nodeId, status, iteration];
+    });
+    expect(frames).toEqual([
+      ['dag_node', 'impl', 'running', undefined],
+      ['workflow_step', 'impl', 'running', 1],
+      ['workflow_step', 'impl', 'completed', 1],
+      ['workflow_step', 'impl', 'running', 2],
+      ['workflow_step', 'impl', 'completed', 2],
+      ['workflow_step', 'impl', 'running', 3],
+      ['workflow_step', 'impl', 'completed', 3],
+      ['dag_node', 'impl', 'completed', undefined],
+    ]);
+  });
+
   test('a page of only filtered-out rows does not end the drain', async () => {
     const feed = makeFeed();
     const t = makeTransport();
@@ -380,7 +458,13 @@ describe('DashboardEventPoller', () => {
     await poller.start(transport, 1e9);
     const received: string[] = [];
     try {
-      feed.write(row({ workflow_run_id: 'while-away', event_type: 'loop_iteration_started' }));
+      feed.write(
+        row({
+          workflow_run_id: 'while-away',
+          event_type: 'loop_iteration_started',
+          data: { iteration: 1 },
+        })
+      );
       await poller.drainNow();
       transport.registerStream(DASHBOARD_STREAM, {
         closed: false,

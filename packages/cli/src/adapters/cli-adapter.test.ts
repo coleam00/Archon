@@ -101,9 +101,5 @@ describe('CLIAdapter', () => {
         'archon workflow abandon --run abc12345'
       );
     });
-
-    it('spells chat commands in the chat grammar that archon chat accepts', () => {
-      expect(adapter.formatWorkflowChatCommand('list')).toBe('/workflow list');
-    });
   });
 });

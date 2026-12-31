@@ -37,7 +37,9 @@ Packages using the shared test runner discover tests under `src` automatically
 A package's legacy `testGroups` pin the files their selectors name into fixed processes;
 discovery groups every other test, so a new test needs no manifest edit. A test that uses `mock.module()`, directly
 or through a helper, must start with the exact line `// @archon-test-isolated`;
-discovery fails on a direct call without it. The line isolates only a discovered test: a file a
+discovery fails without it on a direct call and on a call that a module the test imports makes
+while loading, and names that module. It does not see a call inside a helper's function, so a
+test that runs such a function must add the line itself. The line isolates only a discovered test: a file a
 directory selector such as `src/` covers stays in that selector's group until the selector is
 narrowed to leave it out.
 Use the same directive for any other test requiring a fresh process. Unmarked tests
@@ -83,7 +85,6 @@ the root manifest, the lockfile, CI, shared config or a file it cannot place run
 local set and says why. It leaves to CI the generated files, package boundaries, format, the
 installer, Windows and macOS, and couplings the manifests do not declare. For one test file,
 `bun run test <path>` is enough. Keep package tests isolated through their runners.
-The isolation PR lookup conformance test requires `jq` on PATH to execute the production `gh --jq` projection.
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,

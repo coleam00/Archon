@@ -3,9 +3,8 @@
  * detached owner, `workflow try` (a start from a local checkout, through `runStart`) and
  * `workflow dry-run` (a trace that starts nothing).
  */
-import { resolve } from 'path';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { fail } from './context';
+import { fail, pathFrom } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import { pairsValue } from '../utils/command-flags';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
@@ -57,7 +56,7 @@ export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<Pl
       execCode: values['exec-code'] as boolean | undefined,
       inputs: await pairsValue(inputs, inputs.flag, values.input, values[inputs.files.flag], cwd),
       modelAssignments: values.model as string[] | undefined,
-      configPath: typeof values.config === 'string' ? resolve(cwd, values.config) : undefined,
+      configPath: pathFrom(cwd, values.config),
     }
   );
 }

@@ -38,9 +38,8 @@ mock.module('../../db/isolation-env-users', () => ({
 
 const NO_OPEN_PR: MergeVerdict.BranchPrEvidence = {
   state: 'NO_OPEN',
-  branchPr: { state: 'NONE' },
   candidates: [],
-  hasUnknownCommit: false,
+  commits: { kind: 'answered', unknown: false },
 };
 const mockReadLocalTips = mock<typeof MergeVerdict.readLocalTips>();
 const mockReadBranchPrEvidence = mock<typeof MergeVerdict.readBranchPrEvidence>();
@@ -122,7 +121,7 @@ describe('readCompletionBlockers', () => {
         remote: 'origin',
         worktreePath: '/test/worktree',
         codebaseId: 'cb-123',
-        readOpenPullRequest: expect.any(Function),
+        readBranchPullRequests: expect.any(Function),
       },
       { refExists: true, hasWorktree: true }
     );
@@ -184,10 +183,6 @@ describe('readCompletionBlockers', () => {
   });
 
   it('refuses PR evidence it could not read', async () => {
-    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE', reason: null });
-    expect(await messages()).toEqual([
-      'could not check for open PRs on origin — refusing to delete unverified',
-    ]);
     const reason = 'forge plugin timed out';
     mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE', reason });
     expect(await messages()).toEqual([
@@ -392,7 +387,7 @@ describe('readCompletionBlockers', () => {
       holder: { reason: 'live_run', display: 'run r is failed', runId: 'r', runStatus: 'failed' },
       releasedRun: null,
     });
-    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE', reason: null });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE', reason: 'no login' });
     mockGetUniqueCommitCount.mockResolvedValue(2);
     expect(await reasons()).toEqual([
       'uncommitted_work',

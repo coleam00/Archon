@@ -7,7 +7,7 @@ import type { ItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { startText } from '@archon/workflows/start-commands';
-import { writeStdout } from '../utils/stdout';
+import { writeNdjsonLine } from '../utils/stdout';
 
 /**
  * Observes open item waits and the bindings' reads through the owned sources that declare
@@ -52,8 +52,7 @@ async function oweMergedStarts(
   for (const error of failed) {
     const reason = `awaited pull requests: ${error instanceof Error ? error.message : String(error)}`;
     errors.push(reason);
-    if (json)
-      await writeStdout(`${JSON.stringify({ ok: false, action: 'observe', error: reason })}\n`);
+    if (json) await writeNdjsonLine({ ok: false, action: 'observe', error: reason });
     else console.error(`observe: ${reason}`);
   }
   return failed.length === 0;
@@ -71,8 +70,7 @@ async function oweClockStarts(
   errors: string[]
 ): Promise<boolean> {
   const say = async (error: string, file?: string): Promise<void> => {
-    if (json)
-      await writeStdout(`${JSON.stringify({ ok: false, action: 'observe', file, error })}\n`);
+    if (json) await writeNdjsonLine({ ok: false, action: 'observe', file, error });
     else console.error(`observe: ${file === undefined ? 'clock times' : file}: ${error}`);
   };
   try {
@@ -80,7 +78,7 @@ async function oweClockStarts(
     for (const { hostId } of started) owed.add(hostId);
     errors.push(...failures.map(({ file, error }) => `${file}: ${error}`));
     if (json && started.length > 0)
-      await writeStdout(`${JSON.stringify({ ok: true, action: 'observe', clock: started })}\n`);
+      await writeNdjsonLine({ ok: true, action: 'observe', clock: started });
     else
       for (const start of started)
         console.log(
@@ -122,7 +120,7 @@ async function announceObserving(
     source: sourceInstanceId,
     everySeconds,
   }));
-  if (json) await writeStdout(`${JSON.stringify({ ok: true, action: 'wake', observe })}\n`);
+  if (json) await writeNdjsonLine({ ok: true, action: 'wake', observe });
   else
     for (const { source, everySeconds } of observe)
       console.log(`wake: observing source ${source} every ${String(everySeconds)}s`);
@@ -153,10 +151,7 @@ export function eventSetReporter(
     for (const { file, reason, fix } of reports) {
       errors.push(reason);
       if (told.has(reason)) continue;
-      if (json)
-        await writeStdout(
-          `${JSON.stringify({ ok: false, action: 'observe', file, error: reason, fix })}\n`
-        );
+      if (json) await writeNdjsonLine({ ok: false, action: 'observe', file, error: reason, fix });
       else console.error(`observe: ${reason}. Fix: ${fix}`);
     }
     told = new Set(reports.map(({ reason }) => reason));

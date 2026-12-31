@@ -3,7 +3,8 @@ import { Window } from 'happy-dom';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { toRun, type Run, type StuckRun } from '../primitives/run';
+import { type Run, type StuckRun, toListedRun } from '../primitives/run';
+import { listedRun } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunRows } from './ActiveRunRows';
@@ -18,6 +19,7 @@ const {
   parallelRun,
   quietRun,
   startingRun,
+  pausedRun,
   titledRun,
   unreportedRun,
 } = activeRuns();
@@ -28,6 +30,15 @@ function render(run: Run, expanded = false): string {
       <ActiveRunCard run={run} expanded={expanded} />
     </MemoryRouter>
   );
+}
+
+/** The classes of the card itself, not of anything inside it. */
+function cardClasses(html: string): string[] {
+  const document = new Window().document;
+  document.body.innerHTML = html;
+  const card = document.body.querySelector('article[data-run-id]');
+  if (card === null) throw new Error('no card was rendered');
+  return card.className.split(' ');
 }
 
 describe('a compact card', () => {
@@ -90,6 +101,7 @@ describe('a compact card', () => {
     expect(html).toContain('quiet 13m');
     expect(html).not.toContain('active 13m ago');
     expect(html).not.toContain('Running, but nothing has happened');
+    expect(cardClasses(html)).toContain('border-warning/50');
 
     const active = render({
       ...titledRun,
@@ -97,6 +109,7 @@ describe('a compact card', () => {
     });
     expect(active).toContain('active 9m ago');
     expect(active).not.toContain('quiet');
+    expect(cardClasses(active)).not.toContain('border-warning/50');
   });
 
   test('a run that has just started says so and keeps the strip as a placeholder', () => {
@@ -115,13 +128,13 @@ describe('a compact card', () => {
       'Log',
       '← medium',
       'archon/task-42',
-      'Reported cost',
       '/work/trees/task-42',
       'last message',
       'Reading the failing test.',
     ]) {
       expect(html).not.toContain(detail);
     }
+    expect(render(pausedRun)).not.toContain('Reported cost');
 
     // Step durations would sit under the strip. Read only the strip: the card's run timer
     // is drawn from the real clock and can read any time, a step's duration included.
@@ -148,7 +161,7 @@ describe('an expanded card', () => {
     expect(visible(html)).toContain('last message · implement · ');
   });
 
-  test('lists the branch, model, cost and origin, the actions, and the internals', () => {
+  test("lists the branch, model and origin, a paused run's cost, the actions, and the internals", () => {
     const html = render(
       { ...titledRun, parentRunId: 'parent-run-id', adoptedFromRunId: 'earlier-run-id' },
       true
@@ -156,7 +169,7 @@ describe('an expanded card', () => {
 
     expect(html).toContain('archon/task-42');
     expect(html).toContain('claude/opus ← large · high effort');
-    expect(html).toContain('Reported cost $1.50 (may be partial)');
+    expect(render(pausedRun, true)).toContain('Reported cost $1.50 (may be partial)');
     expect(html).toContain('Origin: CLI');
     expect(html).toContain('>Cancel<');
     expect(html).toContain('href="/console/r/0f3a9c1e-run"');
@@ -221,14 +234,16 @@ describe('an expanded card', () => {
   });
 
   test('a run from a plugin platform shows the platform it was recorded with', () => {
-    const run = toRun({
-      id: 'plugin-run',
-      workflow_name: 'review',
-      codebase_id: null,
-      status: 'running',
-      started_at: '2026-12-07T00:00:00.000Z',
-      platform_type: 'matrix',
-    });
+    const run = toListedRun(
+      listedRun({
+        id: 'plugin-run',
+        workflow_name: 'review',
+        codebase_id: null,
+        status: 'running',
+        started_at: '2026-12-07T00:00:00.000Z',
+        platform_type: 'matrix',
+      })
+    );
     const html = render(run, true);
     expect(html).toContain('title="Origin: matrix"');
     expect(html).toContain('>matrix</span>');
@@ -409,23 +424,25 @@ test('an expanded card for a run on no item has no Item row', () => {
 });
 
 test('a run no host continues reads as Needs you reads it, in a card and a row, with no resume time', () => {
-  const run = toRun({
-    id: 'given-up',
-    workflow_name: 'review',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-12-07T00:00:00.000Z',
-    metadata: {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'hold',
-        waitingSince: '2026-12-07T00:00:00.000Z',
-        resumeAt: '2026-12-07T01:00:00.000Z',
-        pauseId: 'p1',
+  const run = toListedRun(
+    listedRun({
+      id: 'given-up',
+      workflow_name: 'review',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T00:00:00.000Z',
+      metadata: {
+        wait: {
+          owner: 'node',
+          kind: 'time',
+          nodeId: 'hold',
+          waitingSince: '2026-12-07T00:00:00.000Z',
+          resumeAt: '2026-12-07T01:00:00.000Z',
+          pauseId: 'p1',
+        },
       },
-    },
-  });
+    })
+  );
   const stuck: StuckRun = {
     runId: 'given-up',
     workflow: 'review',
@@ -439,7 +456,7 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
   };
   const before = render(run);
   expect(before).toContain('Waiting until scheduled time');
-  set(K.railAttention, { runs: [], stuck: [stuck], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [stuck], entries: [], asks: [], degraded: [] });
   try {
     for (const html of [
       render(run),
@@ -463,6 +480,6 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
       expect(html).not.toContain('>Resume<');
     }
   } finally {
-    invalidate(K.railAttention);
+    invalidate(K.attention);
   }
 });

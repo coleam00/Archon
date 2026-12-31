@@ -23,8 +23,7 @@ import {
 import tierDefaults from './defaults/tier-defaults.json';
 import { effortNotOfferedMessage, type EffortNotOfferedIssue } from './effort-binding';
 import { RunPreflightRefusedError } from './run-preflight-refusal';
-import { EFFORT_LEVELS } from './schemas/dag-node';
-import type { EffortLevel } from './schemas/dag-node';
+import { EFFORT_LEVELS, effortLevelSchema, type EffortLevel } from './schemas/effort';
 import {
   runModelBindingsMetadataSchema,
   TIER_NAMES,
@@ -70,11 +69,9 @@ export type {
   ResolvedAiProfile,
   ResolvedRunModelOverrides,
   RunModelBindingsMetadata,
+  RunModelOverrides,
   TierName,
 };
-
-/** Sparse transport shape accepted by one workflow invocation. */
-export type { RunModelOverrides };
 
 export const RUN_MODEL_BINDINGS_METADATA_KEY = 'model_bindings';
 
@@ -725,21 +722,38 @@ export function isLiteralSpec(spec: ResolvedModelSpec): spec is { literal: strin
 }
 
 /**
- * The reasoning-depth vocabulary a provider accepts, or `null` when it has no
- * reasoning control at all.
+ * The efforts a provider accepts, or `null` when it has no reasoning control at all.
  *
- * There is one vocabulary now, not one per provider (#2556): every provider
- * with `effortControl` takes the whole ladder and clamps any rung its SDK lacks
- * to the nearest one it has. So this answers "does effort reach this provider",
- * and the ladder answers "is this a rung" — which is what the tier-config write
- * paths (`PATCH /api/config/tiers`, `archon ai tier set --effort`) need to
- * reject `--effort extreme` up front instead of accepting a no-op.
+ * Every provider with `effortControl` takes the whole ladder and clamps any rung its SDK
+ * lacks to the nearest one it has (#2556), so this answers only whether effort reaches this
+ * provider. `checkPresetEntry` decides which effort may be stored.
  */
 export function validEffortsForProvider(
   providers: ProviderRegistry,
   provider: string
 ): readonly EffortLevel[] | null {
   return providers.get(provider)?.capabilities.effortControl ? EFFORT_LEVELS : null;
+}
+
+/**
+ * Whether a tier or alias entry may be stored, for `archon ai tier|alias set` and the settings
+ * routes: the entry with only its own fields, or the refusal, in which `label` names the entry
+ * (`tier 'large'`). A wrong effort is refused in the effort schema's own words, which a route's
+ * body schema answers with.
+ */
+export function checkPresetEntry(
+  providers: ProviderRegistry,
+  label: string,
+  { provider, model, effort }: { provider: string; model: string; effort?: string }
+): { ok: true; entry: ModelAliasPreset } | { ok: false; error: string } {
+  if (providers.get(provider) === undefined)
+    return { ok: false, error: `${label}: ${missingProviderMessage(providers, provider)}` };
+  const parsed = effortLevelSchema.optional().safeParse(effort);
+  if (!parsed.success)
+    return { ok: false, error: `${label}: effort: ${parsed.error.issues[0]?.message}` };
+  if (parsed.data !== undefined && validEffortsForProvider(providers, provider) === null)
+    return { ok: false, error: `Provider '${provider}' does not support effort (${label}).` };
+  return { ok: true, entry: toModelAliasPreset({ provider, model, effort: parsed.data }) };
 }
 
 /**

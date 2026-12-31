@@ -1203,3 +1203,61 @@ describe('a reference reads only an upstream node (#8605)', () => {
     });
   });
 });
+
+describe('a variable Archon no longer fills (#8977)', () => {
+  const getRoot = useTempWorkflowRoot();
+  const yaml = (name: string, nodes: unknown[], extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({ name, description: 'Retired variables', nodes, ...extra });
+  const refused = (subject: string, name = 'CONTEXT'): string =>
+    `${subject} names '$${name}', which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead`;
+  const prompt = 'Fix this: $CONTEXT';
+
+  it('refuses only the workflows that name one, wherever Archon fills the text', async () => {
+    const root = getRoot();
+    await mkdir(join(root, '.archon', 'commands'), { recursive: true });
+    await writeFile(join(root, '.archon', 'commands', 'plan.md'), prompt);
+    const loop = { until_bash: 'true', max_iterations: 1 };
+    const { workflows, errors } = await discoverFiles(root, {
+      'prompt.yaml': yaml('prompt', [{ id: 'fix', prompt }]),
+      'external.yaml': yaml('external', [{ id: 'fix', prompt: 'See $EXTERNAL_CONTEXT' }]),
+      'issue.yaml': yaml('issue', [{ id: 'fix', prompt: 'See $ISSUE_CONTEXT' }]),
+      'command.yaml': yaml('command', [{ id: 'fix', command: 'plan' }]),
+      'loop.yaml': yaml('loop', [{ id: 'fix', loop: { command: 'plan', ...loop } }]),
+      'body.yaml': yaml('body', [
+        { id: 'group', loop_group: { nodes: [{ id: 'fix', prompt }], ...loop } },
+      ]),
+      'include.yaml': yaml('include', [{ id: 'inc', include: 'fine', with: { x: '$CONTEXT' } }]),
+      'fine.yaml': yaml('fine', [{ id: 'fix', prompt: 'Fix $INPUTS.x' }], {
+        inputs: { x: { default: '' } },
+      }),
+    });
+    expect(Object.fromEntries(errors.map(({ filename, error }) => [filename, error]))).toEqual({
+      'prompt.yaml': refused("Node 'fix' field 'prompt'"),
+      'external.yaml': refused("Node 'fix' field 'prompt'", 'EXTERNAL_CONTEXT'),
+      'issue.yaml': refused("Node 'fix' field 'prompt'", 'ISSUE_CONTEXT'),
+      'command.yaml': refused("Node 'fix' field 'command plan.md'"),
+      'loop.yaml': refused("Node 'fix' field 'loop.command plan.md'"),
+      'body.yaml': `loop_group 'group' body: ${refused("Node 'fix' field 'prompt'")}`,
+      'include.yaml': refused("Include 'inc' of workflow 'fine' field 'with.x'"),
+    });
+    expect(workflows.map(({ workflow }) => workflow.name)).toEqual(['fine']);
+    // A run that started before the rule continues on the graph it has.
+    const admitted = await discoverWorkflows(root, { loadDefaults: false, admittedRun: true });
+    expect(admitted.errors).toEqual([]);
+  });
+
+  it('loads a longer name, a node of that name, and code that has its own variable', () => {
+    parseWorkflowYaml(
+      yaml('own', [
+        { id: 'CONTEXT', bash: 'CONTEXT=mine; echo "$CONTEXT"' },
+        { id: 'py', runtime: 'uv', script: 'print("$ISSUE_CONTEXT")' },
+        { id: 'loop', loop: { prompt: 'go', until_bash: 'test "$CONTEXT"', max_iterations: 1 } },
+        {
+          id: 'read',
+          prompt: 'Use $CONTEXT_FILE, $ISSUE_CONTEXT_ID and $CONTEXT.output',
+          depends_on: ['CONTEXT'],
+        },
+      ])
+    );
+  });
+});

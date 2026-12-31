@@ -11,6 +11,7 @@ import { StreamContextProvider } from '../lib/stream-context';
 import { useConversationSSE } from '../lib/sse';
 import { followTail } from '../lib/follow-tail';
 import { relativeTime } from '../lib/format';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
@@ -37,23 +38,6 @@ const NEAR_BOTTOM_PX = 120;
 // creates a web conversation of its own, so "the most recent web conversation" alone
 // would replace the person's chat with that run's after a reload.
 const chatKey = (projectId: string): string => `archon.console.chat.${projectId}`;
-
-function readStoredChat(projectId: string): string | null {
-  try {
-    return localStorage.getItem(chatKey(projectId));
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredChat(projectId: string, conversationId: string | null): void {
-  try {
-    if (conversationId === null) localStorage.removeItem(chatKey(projectId));
-    else localStorage.setItem(chatKey(projectId), conversationId);
-  } catch {
-    /* storage unavailable: the choice lasts for this page only */
-  }
-}
 
 /**
  * Project-scoped agent chat. A tab peer of the runs view under a project.
@@ -91,7 +75,7 @@ export function ChatPage(): ReactElement {
   const [newChat, setNewChat] = useState(false);
   useEffect(() => {
     if (activeConvId !== null || newChat || projectId === undefined) return;
-    const stored = readStoredChat(projectId);
+    const stored = readPreference(chatKey(projectId));
     const pick = webConversations.find(c => c.id === stored) ?? webConversations[0];
     if (pick !== undefined) setActiveConvId(pick.id);
   }, [webConversations, activeConvId, newChat, projectId]);
@@ -227,7 +211,7 @@ export function ChatPage(): ReactElement {
           turnIdRef.current = conv.turnId;
           setActiveConvId(conv.conversationId);
           setNewChat(false);
-          writeStoredChat(projectId, conv.conversationId);
+          writePreference(chatKey(projectId), conv.conversationId);
           invalidate(K.conversations(projectId));
           invalidate(K.messages(conv.conversationId));
           // createConversation is JSON-only — files can't ride the first message.
@@ -241,7 +225,7 @@ export function ChatPage(): ReactElement {
           }
         } else {
           turnIdRef.current = await skill.sendMessage(activeConvId, text, files);
-          writeStoredChat(projectId, activeConvId);
+          writePreference(chatKey(projectId), activeConvId);
           invalidate(K.messages(activeConvId));
         }
       } catch (e: unknown) {
@@ -272,7 +256,7 @@ export function ChatPage(): ReactElement {
     if (projectId === undefined) return;
     setActiveConvId(conversationId);
     setNewChat(conversationId === null);
-    writeStoredChat(projectId, conversationId);
+    writePreference(chatKey(projectId), conversationId);
     setError(null);
     setNotice(null);
     serverTurnRef.current = 'unknown';

@@ -12,15 +12,11 @@ import { readChatProjectScope } from '../workflow-scope';
 import type { Conversation } from '@archon/core/schemas/conversation';
 import type { CliReaders } from '../utils/command-host';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import {
-  workflowOperationErrorMessage,
-  type ResumeRefusal,
-} from '@archon/core/operations/workflow-operations';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { writeJsonLine } from '../utils/stdout';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -189,15 +185,6 @@ export function cliResumeRefusalError(
     }
   }
   return text === refusal.message ? cause : new Error(text, { cause });
-}
-
-export function printJsonWriteError(runId: string, action: string, error: unknown): Promise<void> {
-  return writeJsonLine(jsonWriteError(runId, action, error));
-}
-
-/** The `{ ok: false }` value a write command reports for a run it could not act on. */
-export function jsonWriteError(runId: string, action: string, error: unknown) {
-  return { ok: false, runId, action, error: workflowOperationErrorMessage(error) } as const;
 }
 
 export async function inheritedWorkflowCodebase(host: CliReaders, all?: boolean) {

@@ -63,8 +63,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
+import { configCredentialValues } from './config-credentials';
 import { runWithSecrets } from '@archon/paths/credential-redaction';
-import { subprocessCredentialValues } from './subprocess';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -129,12 +129,7 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Called from executeWorkflow() in executor.ts.
  */
 export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
-  const { envVars, protectedEnvKeys, protectedCredentialValues } = options.config;
-  const secrets = subprocessCredentialValues(
-    { kind: 'host' },
-    { env: envVars ?? {}, protectedEnvKeys, protectedCredentialValues }
-  );
-  return runWithSecrets(secrets, () => executePass(options));
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
 }
 
 type DagPassResult =
@@ -148,7 +143,6 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
     workflow,
     workflowRun,
     logDir,
-    issueContext,
     priorCompletedNodes,
     execContext = { kind: 'host' },
     containerCtx,
@@ -176,8 +170,6 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
       workflowName: workflow.name,
       nodeCount: workflow.nodes.length,
       layerCount: workflow.plan.layers.length,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'dag_workflow_starting'
   );
@@ -615,7 +607,6 @@ async function createRunContext(
     baseBranch,
     docsDir,
     config,
-    issueContext,
     priorCompletedNodes,
     replayedFailures,
     aiProfile,
@@ -677,7 +668,6 @@ async function createRunContext(
     logDir,
     baseBranch,
     docsDir,
-    issueContext,
     persistScope,
     itemScope,
     workflowPersistSessions: workflow.persist_sessions === true,

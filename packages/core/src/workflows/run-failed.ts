@@ -47,7 +47,7 @@ export function createRunFailedStarts(
     // `trigger check` and attention report the file.
     const candidates = (
       await readRunFailedBindings(dependencies.triggersDirectory())
-    ).bindings.filter(candidate => candidate.runFailed.workflowName === run.workflow_name);
+    ).bindings.filter(candidate => candidate.trigger.workflowName === run.workflow_name);
     if (candidates.length === 0) return [];
     const item = await dependencies.getItem(run.item_id);
     if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
@@ -56,7 +56,7 @@ export function createRunFailedStarts(
     const receipts: SourceReceiptAcceptance[] = [];
     for (const candidate of candidates) {
       if ((await bindingProjectKey(candidate, dependencies)) !== item.projectKey) continue;
-      const { inputs } = candidate.runFailed;
+      const { inputs } = candidate.trigger;
       const mapped = mappedInputs(inputs, {
         runInputs: failed,
         result: undefined,
@@ -74,7 +74,7 @@ export function createRunFailedStarts(
             itemKey: item.key,
           },
           mapped,
-          candidate.runFailed.checkout === undefined
+          candidate.trigger.checkout === undefined
             ? undefined
             : await (checkout ??= dependencies.endedCheckout(run)),
           now
@@ -102,7 +102,7 @@ export async function rebuildRunFailedStart(
     !run ||
     !item ||
     item.key !== receipt.itemKey ||
-    run.workflow_name !== file.runFailed.workflowName ||
+    run.workflow_name !== file.trigger.workflowName ||
     (await bindingProjectKey(file, reads)) !== item.projectKey
   )
     return {
@@ -111,7 +111,7 @@ export async function rebuildRunFailedStart(
         detail: `${file.file} no longer binds the failure of run '${runId}' on item '${receipt.itemKey}'`,
       },
     };
-  const { inputs } = file.runFailed;
+  const { inputs } = file.trigger;
   const sources = Object.values(inputs ?? {});
   const mapped = mappedInputs(inputs, {
     ...(sources.some(readsRunInput) ? { runInputs: await recordedRunInputs(run, reads) } : {}),

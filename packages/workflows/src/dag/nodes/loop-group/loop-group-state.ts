@@ -1,10 +1,7 @@
 import type { ReadExecutionEvent } from '../../../node-record-reader';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
-import type {
-  LoopCheckpoint,
-  NodeCredential,
-  NodeExecutionRecord,
-} from '../../../schemas/node-execution';
+import type { FailureSource } from '../../../executor-shared';
+import type { LoopCheckpoint, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
   DagNode,
   LoopGroupNode,
@@ -24,12 +21,7 @@ import type { RunLayersContext, SequentialSessionCursor } from '../../run-contex
 
 export type LoopGroupBodyResult = NodeExecutionResult &
   (
-    | {
-        state: 'failed';
-        loopIterations: number;
-        failureProvider?: string;
-        failureCredential?: NodeCredential;
-      }
+    | ({ state: 'failed'; loopIterations: number } & FailureSource)
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
     suspensionPoint?: 'wait' | 'iteration';

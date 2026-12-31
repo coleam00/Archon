@@ -2,9 +2,8 @@
  * How the CLI reads a flag's text, for the operator table's commands and the others alike.
  * Routes load this module, so it imports no command and no core module at runtime.
  */
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import type { CliFilesFlag, CliInputFlag } from '@archon/core/operations/operation';
+import { fileText, UsageError } from './data-file';
 
 type Values = Record<string, unknown>;
 
@@ -15,9 +14,6 @@ export function parseIntervalSeconds(values: Values, fallback: number): number {
     throw new Error('--interval must be a positive integer in seconds');
   return interval;
 }
-
-/** A flag whose text does not read. The CLI prints the message and exits 1. */
-export class UsageError extends Error {}
 
 /**
  * A flag's text, an optional sign and decimal digits, as a whole number. Any other text
@@ -53,17 +49,6 @@ export function pairsOf(
     pairs.set(key, pair.slice(at + 1));
   }
   return Object.fromEntries(pairs);
-}
-
-/** The text of the file at `path`, relative to `cwd`, or a usage error naming `what` reads it. */
-export async function fileText(path: string, cwd: string, what: string): Promise<string> {
-  const file = resolve(cwd, path);
-  try {
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    throw new UsageError(`${what} cannot read '${file}': ${err.code ?? err.message}`);
-  }
 }
 
 /**

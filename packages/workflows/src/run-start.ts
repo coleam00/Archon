@@ -42,13 +42,10 @@ export async function announceRunStart(
   dispatch: RunDispatch,
   paths: { logDir: string; outputRoot: string }
 ): Promise<void> {
-  const { issueContext } = opts;
   getLog().info(
     {
       workflowName: workflow.name,
       workflowRunId: workflowRun.id,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'workflow_starting'
   );

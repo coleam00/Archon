@@ -15,8 +15,7 @@ import {
   forgeOperationAuditSchema,
   forgePrRecordSchema,
 } from '@archon/forge/operations';
-import { normalizeHost } from '@archon/forge/plugin-config';
-import type { PrRef } from '@archon/forge';
+import { sameRepo, type PrRef } from '@archon/forge';
 import {
   pullRequestAt,
   viewPullRequest,
@@ -136,22 +135,11 @@ async function viewByBranch(
   branches: readonly string[]
 ): Promise<Found> {
   for (const head of branches) {
-    const found = await viewPullRequestOfHead(reading(ask), repo, head, 'any');
+    const found = await viewPullRequestOfHead(reading(ask), repo, head, { state: 'any' });
     if ('failure' in found) return { reason: reasonOf(found) };
     if (found.view !== null) return { view: found.view };
   }
   return { reason: "no pull request was opened from the item's run branches" };
-}
-
-/**
- * Whether two repositories are the same, compared as a forge registers them: host and path
- * case-insensitively, as `@archon/forge`'s own response matching does.
- */
-function sameRepo(left: PrRef['repo'], right: PrRef['repo']): boolean {
-  return (
-    normalizeHost(left.host) === normalizeHost(right.host) &&
-    left.path.toLowerCase() === right.path.toLowerCase()
-  );
 }
 
 /**

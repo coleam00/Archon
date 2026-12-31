@@ -13,8 +13,10 @@ import {
   isItemAsk,
   storedStatuses,
   toAttentionEntries,
+  toAttentionRun,
+  toDetailRun,
+  toListedRun,
   toStuckRuns,
-  toRun,
   type Run,
 } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
@@ -28,18 +30,6 @@ export type RunCounts = DashboardRunsResponse['counts'];
 export type EndTurnStalls = NonNullable<
   paths['/api/run/end-turn']['post']['requestBody']['content']['application/json']['stalls']
 >;
-
-function normalizeCounts(c: Partial<RunCounts>): RunCounts {
-  return {
-    all: c.all ?? 0,
-    running: c.running ?? 0,
-    paused: c.paused ?? 0,
-    failed: c.failed ?? 0,
-    completed: c.completed ?? 0,
-    cancelled: c.cancelled ?? 0,
-    pending: c.pending ?? 0,
-  };
-}
 
 export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
   const askedAt = performance.now();
@@ -56,8 +46,8 @@ export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
   });
   return {
     askedAt,
-    runs: res.runs.map(toRun),
-    counts: normalizeCounts(res.counts),
+    runs: res.runs.map(toListedRun),
+    counts: res.counts,
     total: res.total,
   };
 }
@@ -125,7 +115,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
       .map(raw => {
-        const run = toRun(raw);
+        const run = toAttentionRun(raw);
         return { ...run, itemKey: itemKeys.get(run.id) ?? run.itemKey };
       }),
     stuck,
@@ -143,7 +133,7 @@ export async function getRun(
 ): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
-    run: toRun(res.run),
+    run: toDetailRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
     knownPaths: res.run.known_paths,

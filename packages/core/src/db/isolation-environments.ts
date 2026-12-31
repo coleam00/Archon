@@ -190,7 +190,8 @@ export async function create(env: CreateEnvironmentParams): Promise<IsolationEnv
   // Note: created_by_user_id is intentionally NOT in the DO UPDATE SET — on
   // re-creation (upsert) we preserve the original creator's attribution.
   // The first user to spin up an environment owns it; subsequent reactivations
-  // by different users don't transfer ownership. Mirrors created_by_platform.
+  // by different users don't transfer ownership. created_by_platform does follow
+  // the latest creation.
   const upsert = async (): Promise<IsolationEnvironmentRow | undefined> => {
     const result = await pool.query<IsolationEnvironmentRow>(
       `INSERT INTO remote_agent_isolation_environments

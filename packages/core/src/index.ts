@@ -3,8 +3,6 @@
  * orchestration, the workflow store adapter and utilities.
  */
 
-export { isEffortRung, type EffortRung } from './effort';
-
 // =============================================================================
 // Types
 // =============================================================================

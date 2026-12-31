@@ -15,7 +15,6 @@ export const descriptor: ChatPluginDescriptor = {
     streaming: { envVar: 'FIXTURE_STREAMING', defaultMode: 'batch' },
   },
   allowlist: { envVar: 'FIXTURE_ALLOWED_USERS' },
-  workflowCommand: { prefix: '/fixture-workflow ' },
 };
 
 export const stallDescriptor: ChatPluginDescriptor = {
