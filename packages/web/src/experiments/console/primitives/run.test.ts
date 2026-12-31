@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { projectPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
-import { detailFixture } from './run.test-fixtures';
+import { costReport, detailFixture } from './run.test-fixtures';
 import { runStatusLabel } from '../lib/run-status';
 
 type Raw = Parameters<typeof toRun>[0];
@@ -188,40 +188,81 @@ describe('runMessageConversationId', () => {
 });
 
 describe('toRun — cost', () => {
-  test('reads a positive total_cost_usd from metadata', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'plan',
-        status: 'completed',
-        metadata: { total_cost_usd: 1.5 },
-      })
-    );
-    expect(r.costUsd).toBe(1.5);
+  const row = (status: Raw['status'], totalCost: unknown) => {
+    const metadata: NonNullable<Raw['metadata']> = {};
+    Object.assign(metadata, { total_cost_usd: totalCost });
+    return raw({ id: 'r1', workflow_name: 'plan', status, metadata });
+  };
+
+  test.each([
+    ['completed', 1.5],
+    ['completed', 0],
+    ['failed', 1.5],
+    ['cancelled', 1.5],
+    ['paused', 1.5],
+  ] as const)('a %s list row has its stored total of %p', (status, usd) => {
+    expect(toRun(row(status, usd)).cost).toEqual({ usd, certainty: 'may_be_partial' });
   });
 
-  test('preserves a reported zero cost', () => {
-    const zero = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'completed', metadata: { total_cost_usd: 0 } })
-    );
-    expect(zero.costUsd).toBe(0);
-  });
+  test.each(['running', 'pending'] as const)(
+    'a %s list row has no cost: its stored total is from an earlier stop',
+    status => {
+      expect(toRun(row(status, 1)).cost).toBeNull();
+    }
+  );
 
   test.each(['free', null, -1, Number.NaN, Infinity])(
     'cost is null for missing or invalid total_cost_usd %s',
     totalCost => {
-      const metadata: NonNullable<Raw['metadata']> = {};
-      Object.assign(metadata, { total_cost_usd: totalCost });
-      expect(
-        toRun(
-          raw({
-            id: 'r1',
-            workflow_name: 'plan',
-            status: 'completed',
-            metadata,
-          })
-        ).costUsd
-      ).toBeNull();
+      expect(toRun(row('completed', totalCost)).cost).toBeNull();
+    }
+  );
+
+  test.each([
+    {
+      name: 'a resumed run that still runs',
+      status: 'running',
+      usd: 3,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'run_not_ended' }],
+      cost: { usd: 3, certainty: 'not_final' },
+    },
+    {
+      name: 'an ended run whose steps all recorded a cost',
+      status: 'completed',
+      usd: 3,
+      state: 'complete',
+      gaps: [],
+      cost: { usd: 3, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run with no AI step',
+      status: 'completed',
+      usd: 0,
+      state: 'not_applicable',
+      gaps: [],
+      cost: { usd: 0, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run with a step that recorded no cost',
+      status: 'completed',
+      usd: 3,
+      state: 'partial',
+      gaps: [{ path: 'review', reason: 'not_reported' }],
+      cost: { usd: 3, certainty: 'may_be_partial' },
+    },
+    {
+      name: 'a run whose report knows no cost',
+      status: 'completed',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'total_unavailable' }],
+      cost: null,
+    },
+  ] as const)(
+    'the detail of $name shows its report, not its stored total',
+    ({ status, usd, state, gaps, cost }) => {
+      expect(toRun({ ...row(status, 1), usage: costReport(usd, state, gaps) }).cost).toEqual(cost);
     }
   );
 });

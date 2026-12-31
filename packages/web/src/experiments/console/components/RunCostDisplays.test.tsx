@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { toRun, type Run } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { costReport, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunCard } from './ActiveRunCard';
@@ -11,16 +11,12 @@ import { RecentRunRow } from './RecentRunRow';
 import { RunDetailHeader } from './RunDetailHeader';
 import { RunFinishedLine } from './RunLifecycle';
 
-const displays = [
+/** The displays of a run read by itself, which carries the server's usage report. */
+const detailDisplays = [
   {
     name: 'detail header',
     render: (run: Run) => <RunDetailHeader run={run} projectName="Archon" projectId={undefined} />,
   },
-  {
-    name: 'active card',
-    render: (run: Run) => <ActiveRunCard expanded run={{ ...run, status: 'running' }} />,
-  },
-  { name: 'recent row', render: (run: Run) => <RecentRunRow run={run} /> },
   {
     name: 'result card',
     render: (run: Run) => (
@@ -30,26 +26,55 @@ const displays = [
   { name: 'finished line', render: (run: Run) => <RunFinishedLine run={run} /> },
 ];
 
+const recentRow = { name: 'recent row', render: (run: Run) => <RecentRunRow run={run} /> };
+const activeCard = {
+  name: 'active card',
+  render: (run: Run) => <ActiveRunCard expanded run={run} />,
+};
+
+function show(display: (typeof detailDisplays)[number], run: Run): string {
+  set(K.run(run.id), { run, nodes: [] });
+  return renderToStaticMarkup(<MemoryRouter>{display.render(run)}</MemoryRouter>);
+}
+
+/** The cost sentence as the reader sees it, up to the end of its element. */
+const shownCost = (html: string): string | undefined => /Reported cost [^<]*/.exec(html)?.[0];
+
 afterEach(() => invalidate(K.run('run-1')));
 
-for (const display of displays) {
+const endedRun = { ...detailFixture.run, metadata: { total_cost_usd: 1 } };
+
+for (const display of detailDisplays) {
   test.each([
-    { cost: 0.036, amount: '$0.036' },
-    { cost: 0, amount: '$0.0000' },
-    { cost: undefined, amount: null },
-  ])(`${display.name} discloses cost uncertainty for $cost`, ({ cost, amount }) => {
-    const run = toRun({ ...detailFixture.run, metadata: { total_cost_usd: cost } });
-    set(K.run(run.id), { run, nodes: [] });
-    const html = renderToStaticMarkup(<MemoryRouter>{display.render(run)}</MemoryRouter>);
-    if (amount === null) {
-      expect(html).not.toContain('Reported cost');
-      expect(html).not.toContain('$');
-    } else {
-      expect(html).toContain(`Reported cost ${amount} (may be partial)`);
-    }
-    expect(html).not.toContain('Total agent cost');
+    { usage: costReport(3, 'complete'), shown: 'Reported cost $3.00' },
+    { usage: costReport(0, 'not_applicable'), shown: 'Reported cost $0.0000' },
+    {
+      usage: costReport(0.036, 'partial', [{ path: 'review', reason: 'not_reported' }]),
+      shown: 'Reported cost $0.036 (may be partial)',
+    },
+    { usage: costReport(null, 'unknown'), shown: undefined },
+  ])(`the ${display.name} of an ended run says $shown`, ({ usage, shown }) => {
+    const html = show(display, toRun({ ...endedRun, usage }));
+    expect(shownCost(html)).toBe(shown);
+    if (shown === undefined) expect(html).not.toContain('$');
   });
 }
+
+test('the page of a resumed run that still runs shows what it has cost so far, as not final', () => {
+  const usage = costReport(3, 'unknown', [{ reason: 'run_not_ended' }]);
+  const run = toRun({ ...endedRun, status: 'running', usage });
+  expect(shownCost(show(detailDisplays[0], run))).toBe('Reported cost $3.00 (not final)');
+});
+
+test.each([
+  { display: recentRow, status: 'completed', shown: 'Reported cost $1.00 (may be partial)' },
+  { display: activeCard, status: 'paused', shown: 'Reported cost $1.00 (may be partial)' },
+  { display: recentRow, status: 'running', shown: undefined },
+  { display: activeCard, status: 'running', shown: undefined },
+] as const)('the $display.name of a $status list row says $shown', ({ display, status, shown }) => {
+  const run = toRun({ ...endedRun, status, usage: undefined });
+  expect(shownCost(show(display, run))).toBe(shown);
+});
 
 test('the result card of a run ended by its own cancel node says the workflow ended it, and why', () => {
   const run = toRun({
@@ -74,10 +99,7 @@ test('the result card of a run ended by its own cancel node says the workflow en
   expect(html).not.toContain('Workflow cancelled');
 });
 
-/** The displays that show a run's own ended state; the active card is only for a run that has not ended. */
-const endedDisplays = displays.filter(display => display.name !== 'active card');
-
-test.each(endedDisplays)(
+test.each([...detailDisplays, recentRow])(
   'the $name of a run a signal stopped says Interrupted, never failed',
   ({ render }) => {
     const error = 'Process terminated (SIGINT)';
