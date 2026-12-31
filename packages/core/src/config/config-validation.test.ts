@@ -75,23 +75,17 @@ assistants:
       );
     });
 
-    test.each([
-      ['maxConcurrent', 4],
-      ['env', { PLANNOTATOR_REMOTE: '1' }],
-    ] as const)(
-      'repo config refuses process-scoped Pi %s with a global-config remedy',
-      async (key, value) => {
-        mockFsReadFile.mockResolvedValue(
-          Bun.YAML.stringify({ assistants: { pi: { [key]: value } } })
-        );
+    test('repo config refuses process-scoped Pi env with a global-config remedy', async () => {
+      mockFsReadFile.mockResolvedValue(
+        Bun.YAML.stringify({ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '1' } } } })
+      );
 
-        const loading = loadRepoConfig('/test/repo');
-        await expect(loading).rejects.toThrow(InvalidConfigError);
-        await expect(loading).rejects.toThrow(join('/test/repo', '.archon', 'config.yaml'));
-        await expect(loading).rejects.toThrow(`assistants.pi.${key}`);
-        await expect(loading).rejects.toThrow('~/.archon/config.yaml');
-      }
-    );
+      const loading = loadRepoConfig('/test/repo');
+      await expect(loading).rejects.toThrow(InvalidConfigError);
+      await expect(loading).rejects.toThrow(join('/test/repo', '.archon', 'config.yaml'));
+      await expect(loading).rejects.toThrow('assistants.pi.env');
+      await expect(loading).rejects.toThrow('~/.archon/config.yaml');
+    });
 
     test('repo config accepts portable Pi model and extension defaults', async () => {
       const defaults = {
@@ -116,27 +110,15 @@ assistants:
     env:
       PLANNOTATOR_REMOTE: '1'
       KEEP_ME: 'yes'
-    maxConcurrent: 4
 `);
 
       const config = await loadGlobalConfig();
-      expect(config.assistants?.pi).toEqual({
-        env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' },
-        maxConcurrent: 4,
-      });
+      expect(config.assistants?.pi).toEqual({ env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' } });
 
-      await updateGlobalConfig({ assistants: { pi: { maxConcurrent: 2 } } });
       await updateGlobalConfig({ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' } } } });
       expect(
         mockFsWriteFile.mock.calls.map(([, content]) => Bun.YAML.parse(content))
-      ).toMatchObject([
-        {
-          assistants: {
-            pi: { env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' }, maxConcurrent: 2 },
-          },
-        },
-        { assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' }, maxConcurrent: 4 } } },
-      ]);
+      ).toMatchObject([{ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' } } } }]);
     });
 
     test.each([
@@ -200,6 +182,17 @@ assistants:
       await expect(
         updateGlobalConfig({ tiers: { large: { provider: 'claude', model: 'opus' } } })
       ).rejects.toThrow(/assistants\.codex\.modelReasoningEffort/);
+      expect(mockFsWriteFile).not.toHaveBeenCalled();
+    });
+
+    test('refuses an unrelated edit while the removed Pi cap is in the file', async () => {
+      mockFsReadFile.mockResolvedValue('assistants:\n  pi:\n    maxConcurrent: 2\n');
+
+      await expect(
+        updateGlobalConfig({ tiers: { large: { provider: 'claude', model: 'opus' } } })
+      ).rejects.toThrow(
+        'assistants.pi.maxConcurrent has been removed. Set concurrency.providers.pi in ~/.archon/config.yaml instead'
+      );
       expect(mockFsWriteFile).not.toHaveBeenCalled();
     });
   });
