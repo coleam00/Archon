@@ -1595,7 +1595,8 @@ describe('GET /api/dashboard/runs', () => {
     mockListDashboardRuns.mockImplementationOnce(async () => makeDashboardRunsResult());
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(200);
-    expect(mockListDashboardRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+    // Not toMatchObject: Bun's treats any two dates as equal.
+    expect(mockListDashboardRuns.mock.calls[0]?.[0]).toEqual(expect.objectContaining(expected));
   });
 
   test.each([
