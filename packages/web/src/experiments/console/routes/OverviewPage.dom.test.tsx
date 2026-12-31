@@ -195,8 +195,7 @@ test('a project with no pack says it has no map, and still shows what waits in i
         itemKey: null,
         label: 'Owner gone',
         reason: 'The process that ran it is gone.',
-        command: null,
-        resumable: true,
+        moves: [],
       },
     ]);
   });

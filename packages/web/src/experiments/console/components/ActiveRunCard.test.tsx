@@ -450,9 +450,10 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
     projectName: null,
     itemKey: null,
     label: 'Cannot continue',
-    reason: 'The worktree it runs in was removed, so no host resumes it.',
-    command: null,
-    resumable: false,
+    reason: 'The worktree it runs in was removed, so no host resumes it',
+    moves: [
+      { action: 'abandon', via: 'server', command: 'archon workflow abandon --run given-up' },
+    ],
   };
   const before = render(run);
   expect(before).toContain('Waiting until scheduled time');

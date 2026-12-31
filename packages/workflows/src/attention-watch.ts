@@ -71,6 +71,7 @@ import {
   type WorkflowRunStatus,
 } from './schemas/workflow-run';
 import type { RunStopRequest } from './schemas/run-stop-request';
+import { ownerLostAnswer } from './stuck-run';
 import {
   executionClaim,
   WorkflowEventCursorError,
@@ -319,6 +320,8 @@ export async function watchAttentionQueue(
         ...runContext(run),
         ...result,
         item,
+        // The watch read the row again when it judged the owner, so its facts are the newer ones.
+        ...ownerLostAnswer(run, { ...result, status: result.observedStatus }),
       });
     })();
   };

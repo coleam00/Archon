@@ -19,11 +19,8 @@ import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  childBlockLines,
-  runAttentionLines,
-  unreadableRunLines,
-} from '@archon/workflows/attention-text';
+import { childBlockLines, runAttentionLines } from '@archon/workflows/attention-text';
+import { unreadableRunLines } from '@archon/workflows/stuck-run';
 import type { LimitFailure } from '@archon/workflows/node-record-reader';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';

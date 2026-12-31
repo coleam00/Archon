@@ -144,6 +144,31 @@ test.each([
   expect(html).toContain('Cancel');
 });
 
+test('a running run with unreadable tool-call attention offers Cancel and no Resume', () => {
+  const run = toDetailRun(
+    detailRun({
+      id: 'malformed',
+      workflow_name: 'implement',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-10-12T00:00:00.000Z',
+      attention: {
+        kind: 'unreadable',
+        runId: 'malformed',
+        reason: 'malformed_tool_call_attention',
+        detail: 'running with unreadable tool-call attention',
+      },
+    })
+  );
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  expect(html).toContain('>Cancel<');
+  expect(html).not.toContain('>Resume<');
+});
+
 test.each([
   ['running', true],
   ['failed', true],

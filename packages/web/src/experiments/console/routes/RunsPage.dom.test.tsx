@@ -8,7 +8,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
-import { toAttentionRun } from '../primitives/run';
+import { toAttentionRun, type StuckRun } from '../primitives/run';
 import {
   abandonAnswer,
   attentionRun,
@@ -430,13 +430,18 @@ const waitingRun = listedRun({
     options: [{ id: 'approve' }, { id: 'reject' }],
   },
 });
-const ownerGone = {
+const ownerGone: StuckRun = {
   runId: 'run-1',
   workflow: 'stage-build',
+  projectId: null,
+  projectName: null,
+  itemKey: null,
   label: 'Owner gone',
-  reason: 'The process that ran it is gone.',
-  command: null,
-  resumable: true,
+  reason: 'running but its owner is gone',
+  moves: [
+    { action: 'resume', via: 'server', command: 'archon workflow resume --run run-1' },
+    { action: 'abandon', via: 'server', command: 'archon workflow abandon --run run-1' },
+  ],
 };
 
 test.each([
