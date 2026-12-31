@@ -22,7 +22,7 @@ import type {
   RunHeldStart,
   UsageLimitedStart,
 } from '@archon/workflows/resource-start-store';
-import type { RunLimit } from '@archon/workflows/schemas/run-limit';
+import type { CountedRunLimit, RunLimit } from '@archon/workflows/schemas/run-limit';
 import {
   lockResourceSlotForAdmission,
   readResourceSlotForAdmission,
@@ -36,8 +36,8 @@ import { toIsoTimestamp } from './timestamps';
 import { sqlInList } from './sql-in-list';
 
 /**
- * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
- * `room` for the run limit. Locks each resource the host queues on and reads it beside the
+ * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`),
+ * under `runLimit`. Locks each resource the host queues on and reads it beside the
  * transaction's `facts`; `known` is a resource the caller already locked and read. `readOnly`
  * reads each resource without locking it or releasing its dead holders, for a report read in a
  * read-only transaction. `only` leaves out every request it does not name (`HostQueueDrain`).
@@ -46,7 +46,7 @@ export async function readHostDecision(
   query: TransactionQuery,
   facts: AdmissionFacts,
   hostId: string,
-  room: number,
+  runLimit: CountedRunLimit,
   {
     known,
     readOnly = false,
@@ -68,7 +68,7 @@ export async function readHostDecision(
   for (const { resource_key: resource } of queued.rows)
     if (!slots.has(resource)) slots.set(resource, await readSlot(query, facts, resource, readOnly));
   const order = queued.rows.map(row => String(row.id)).filter(id => only?.has(id) ?? true);
-  return decideHostStarts({ hostId, slots, order, room });
+  return decideHostStarts({ hostId, slots, order, runLimit });
 }
 
 /**
@@ -103,10 +103,9 @@ export async function drainAdmits(
 ): Promise<QueuedStart[]> {
   const runLimit = await readRunLimit(query, facts.config);
   if (!runLimit) return drainableStarts(slot, hostId, only);
-  const room = Math.max(0, runLimit.limit - runLimit.live);
   const admits: QueuedStart[] = [];
   const known = { resource, slot };
-  for (const verdict of await readHostDecision(query, facts, hostId, room, { known, only })) {
+  for (const verdict of await readHostDecision(query, facts, hostId, runLimit, { known, only })) {
     if (verdict.verdict !== 'admit') continue;
     if (verdict.resource !== resource) break;
     admits.push(verdict.start);
@@ -116,7 +115,7 @@ export async function drainAdmits(
 
 /**
  * The run limit with the queued requests that only it holds now: those each host's decision
- * holds for the limit's room (`decideHostStarts`), each host read as its next drain reads it.
+ * holds for the limit (`decideHostStarts`), each host read as its next drain reads it.
  * Null when no limit is set. `readOnly` reads without writing (see `readHostDecision`).
  */
 export async function readRunLimitWaiting(
@@ -126,11 +125,10 @@ export async function readRunLimitWaiting(
 ): Promise<(RunLimit & { waiting: string[] }) | null> {
   const runLimit = await readRunLimit(query, facts.config);
   if (!runLimit) return null;
-  const room = Math.max(0, runLimit.limit - runLimit.live);
-  const waiting = (await queuedVerdicts(query, facts, room, readOnly)).flatMap(verdict =>
-    verdict.verdict === 'held' && verdict.by === 'run-limit' ? [verdict.start.id] : []
+  const waiting = runHeldStarts(await queuedVerdicts(query, facts, runLimit, readOnly)).flatMap(
+    held => (held.holds === 'run-limit' ? [held.requestId] : [])
   );
-  return { limit: runLimit.limit, live: runLimit.live, waiting };
+  return { limit: runLimit.limit, live: runLimit.trees.length, waiting };
 }
 
 /**
@@ -145,7 +143,7 @@ async function nextDrainVerdicts(
 ): Promise<HostStartVerdict[]> {
   const runLimit = await readRunLimit(query, facts.config);
   return runLimit
-    ? queuedVerdicts(query, facts, Math.max(0, runLimit.limit - runLimit.live), readOnly)
+    ? queuedVerdicts(query, facts, runLimit, readOnly)
     : resourceDrainVerdicts(query, facts, readOnly);
 }
 
@@ -217,7 +215,7 @@ async function resourceDrainVerdicts(
 async function queuedVerdicts(
   query: TransactionQuery,
   facts: AdmissionFacts,
-  room: number,
+  runLimit: CountedRunLimit,
   readOnly: boolean
 ): Promise<HostStartVerdict[]> {
   const hosts = await query<{ host_id: string }>(
@@ -226,6 +224,6 @@ async function queuedVerdicts(
   );
   const verdicts: HostStartVerdict[] = [];
   for (const { host_id: hostId } of hosts.rows)
-    verdicts.push(...(await readHostDecision(query, facts, hostId, room, { readOnly })));
+    verdicts.push(...(await readHostDecision(query, facts, hostId, runLimit, { readOnly })));
   return verdicts;
 }

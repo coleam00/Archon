@@ -18,6 +18,15 @@ export type RunLimit = z.infer<typeof runLimitSchema>;
  */
 export type RunLimitState = RunLimit & { waiting: readonly string[] };
 
+/**
+ * The run limit as admission decides it: `trees` are the roots of the run trees that count
+ * against it, oldest first. Full when there are `limit` of them or more.
+ */
+export interface CountedRunLimit {
+  limit: number;
+  trees: readonly string[];
+}
+
 export function describeRunLimit(limit: RunLimit): string {
   return `${String(limit.live)} of ${String(limit.limit)} runs at once on this install`;
 }
