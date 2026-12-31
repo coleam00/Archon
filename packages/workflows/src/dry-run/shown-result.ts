@@ -5,7 +5,6 @@
  */
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import type { WorkflowConfig } from '../deps';
-import { shellQuote } from '../dag/shell-quote';
 import type { JsonValue } from '../output-ref';
 import { configCredentialValues } from '../config-credentials';
 import type { DryRunFire } from './fires';
@@ -113,11 +112,7 @@ export function shownDryRunResult(
   result: DryRunResult,
   config: DryRunCredentials = {}
 ): DryRunResult {
-  // Resolved shell text holds an upstream output in quotes, which splits a value at each `'`.
-  const values = configCredentialValues(config).flatMap(value => [
-    value,
-    shellQuote(value).slice(1, -1),
-  ]);
+  const values = configCredentialValues(config);
   const mask: Mask = text => redactCredentialValues(text, values);
   return {
     ...result,

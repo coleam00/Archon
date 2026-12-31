@@ -721,8 +721,8 @@ process.exit(9);`,
   });
 
   test('shows no secret in what executed code returned, and hands it on as written', async () => {
-    // The quote is split where the output stands in a later node's shell text.
-    const secret = "synthetic-it's-output-4353";
+    // Shell text splits the `'` of an earlier output, and JSON in it has escaped the `"` first.
+    const secret = `synthetic-it's-"output"-4353`;
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
         name: 'secret-output',
@@ -738,7 +738,14 @@ process.exit(9);`,
             depends_on: ['compare'],
             wait: { attention: 'Use $say.output?', labels: { seen: '$say.output' } },
           },
-          { id: 'last', bash: 'printf "%s" "$PROJECT_VALUE"', depends_on: ['ask'] },
+          {
+            id: 'json',
+            script: 'console.log(JSON.stringify({ password: process.env.PROJECT_VALUE }))',
+            runtime: 'bun',
+            depends_on: ['ask'],
+          },
+          { id: 'reads', bash: 'printf "%s" $json.output >/dev/null', depends_on: ['json'] },
+          { id: 'last', bash: 'printf "%s" "$PROJECT_VALUE"', depends_on: ['reads'] },
         ],
       }),
       stubs: { ask: { text: 'yes' } },
@@ -752,10 +759,11 @@ process.exit(9);`,
     expect(entry('compare')).toMatchObject({ state: 'completed', output: 'same' });
     expect(entry('say')?.output).toBe('got [REDACTED]');
     expect(entry('ask')?.attentionAsk?.labels).toEqual({ seen: 'got [REDACTED]' });
+    expect(entry('reads')?.resolvedText).toContain('{"password":"[REDACTED]"}');
     expect(result.summary).toBe('[REDACTED]');
     for (const shown of [JSON.stringify(result), formatDryRunTrace(result)]) {
       expect(shown).not.toContain('synthetic-it');
-      expect(shown).not.toContain('output-4353');
+      expect(shown).not.toContain('-4353');
     }
   });
 
