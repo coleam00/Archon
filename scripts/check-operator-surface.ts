@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { operatorDeclarations } from '../packages/core/src/operations/operator-declarations';
 import { SQL_COMPOSITION } from './check-workflow-persistence';
 import { operatorSurfacePaths, type OperatorSurfacePath } from './operator-surface-paths';
+import { sourceFiles } from './source-files';
 import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from './ts-programs';
 
 /**
@@ -133,14 +134,6 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
     instead: 'read through the db readers and write through chatWriters',
   },
 ];
-
-/** Tests, fixtures and type tests: they exercise a surface, they are not one. */
-function isTestSource(file: string): boolean {
-  return (
-    /\.(?:test|spec|conformance|type-test|fixture)\.tsx?$/.test(file) ||
-    /\/(?:test|test-support|__tests__|fixtures)\//.test(file)
-  );
-}
 
 export interface SurfaceLayout {
   table: string;
@@ -611,15 +604,10 @@ export function checkPaths(
 
 /** The repository's own layout: every non-test source under the surface directories. */
 export function repositoryLayout(root: string): { layout: SurfaceLayout; web: string[] } {
-  const sources = (directory: string): string[] =>
-    [...new Bun.Glob('**/*.{ts,tsx}').scanSync({ cwd: resolve(root, directory) })]
-      .map(file => `${directory}${file.replaceAll('\\', '/')}`)
-      .filter(file => !file.endsWith('.d.ts') && !isTestSource(file))
-      .sort();
-  const surfaces = SURFACE_DIRECTORIES.flatMap(sources);
+  const surfaces = SURFACE_DIRECTORIES.flatMap(directory => sourceFiles(root, directory));
   return {
     layout: { table: TABLE, surfaces, readerSurfaces: READER_SURFACES },
-    web: sources(WEB_DIRECTORY),
+    web: sourceFiles(root, WEB_DIRECTORY),
   };
 }
 
