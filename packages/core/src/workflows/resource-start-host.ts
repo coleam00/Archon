@@ -866,7 +866,7 @@ export async function startAdmittedResourceStart(
 }
 
 async function prepareAdmittedResourceSubmission(
-  input: StartAdmittedResourceStartInput,
+  { host, createDelivery }: StartAdmittedResourceStartInput,
   { launch, run: admitted }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
   hooks: {
     onExecutionClaimed: (claim: string | null) => void;
@@ -875,12 +875,11 @@ async function prepareAdmittedResourceSubmission(
   }
 ): Promise<WorkflowEngineSubmitInput> {
   const { onExecutionClaimed, onContainer, onPrepared } = hooks;
-  const { host } = input;
   const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
   if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
   if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
-  const delivered = await input.createDelivery(admitted, launch.execution.conversationId);
+  const delivered = await createDelivery(admitted, launch.execution.conversationId);
   const { platform, run, conversationId } = delivered;
   const sealed = readWorkflowRunConfigMetadata(run.metadata);
   const runConfig = sealed
@@ -929,6 +928,7 @@ async function prepareAdmittedResourceSubmission(
     origin: run.origin ?? undefined,
     options: {
       preCreatedRun: run,
+      parseWarnings: frozen.parseWarnings,
       onExecutionClaimed,
       preparedAiConfiguration,
       codebaseId: codebase.id,

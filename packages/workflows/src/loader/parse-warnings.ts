@@ -57,9 +57,10 @@ function pushUnknownKeyWarning(
 ): void {
   const message = `${label}: unknown key '${key}' will be ignored.${hint}`;
   warnings.push(message);
-  // `warnings` is how the author hears about this: `validate`, `workflow list`,
-  // `workflow run` (stderr), the API, and the run's `workflow_parse_warnings`
-  // event all read it. Every parse warning in this file is also logged at debug, not
+  // `warnings` is how the author hears about this: `validate`, `workflow list`
+  // and the workflow list API read it from discovery, `workflow run` prints it to
+  // stderr from the definition its run froze, and every fresh run records it as a
+  // `workflow_parse_warnings` event. Every parse warning in this file is also logged at debug, not
   // warn: discovery parses every workflow on each list or run, so a warn line
   // would repeat for workflows the operator did not ask about (#3444).
   getLog().debug({ id, key, warning: message }, event);

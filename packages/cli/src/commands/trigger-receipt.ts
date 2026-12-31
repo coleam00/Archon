@@ -18,7 +18,7 @@ import {
   restartCancelledText,
 } from '@archon/workflows/run-failed-text';
 import { runFailureReason } from '@archon/workflows/run-failure-reason';
-import { restartFrom } from '@archon/workflows/schemas/start-checkout';
+import { restartFrom } from '@archon/workflows/schemas/restart-from';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
 import {
   refusedBindingRetryable,
@@ -35,6 +35,7 @@ import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
+  replacedStartText,
   startSubject,
   startText,
   type StartName,
@@ -220,6 +221,14 @@ async function answerOf(
           'if the work is wanted after all, fire it with a new delivery id',
         ],
       };
+    case 'replaced':
+      return {
+        failure: [
+          `${name} ${replacedStartText(state.by)}.`,
+          `show what replaced it: archon workflow get ${state.by}`,
+          'if the work is wanted after all, fire it with a new delivery id',
+        ],
+      };
     case 'unmatched':
       return {
         failure: [`Receipt ${receiptId} is retained, but it starts nothing.`, cause(state.reason)],
@@ -243,12 +252,13 @@ async function deadRunLines(
   deliveryId: string | null
 ): Promise<string[]> {
   const about = [`show the run: archon workflow get ${run.id}`, ...repeatLines(deliveryId)];
-  if (run.status === 'cancelled') return [restartCancelledText(run.id), ...about];
+  const restart = restartFrom(run);
+  if (run.status === 'cancelled') return [restartCancelledText(run.id, restart), ...about];
   const events =
     (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
   const advice = isOutcomeUnknownRun(run)
     ? [checkThenResumeText(run.id)]
-    : failedRunAdvice(run.id, await readFailedResume(store, run, events), restartFrom(run), []);
+    : failedRunAdvice(run.id, await readFailedResume(store, run, events), restart, []);
   return [...advice, ...about, cause(runFailureReason(run, events)[0] ?? null)];
 }
 

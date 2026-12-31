@@ -272,6 +272,7 @@ describe('an entry no run holds that is not an ask', () => {
     summary: null,
     failed: { error: 'provider stream ended before settled', resumeRefusal: 'checkout_released' },
     restartable: true,
+    restart: 'record',
   };
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {

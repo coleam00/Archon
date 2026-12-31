@@ -23,7 +23,6 @@ mock.module('./connection', () => ({
 
 import {
   getActiveSession,
-  createSession,
   updateSession,
   deactivateSession,
   transitionSession,
@@ -71,77 +70,6 @@ describe('sessions', () => {
       const result = await getActiveSession('conv-456');
 
       expect(result).toBeNull();
-    });
-  });
-
-  describe('createSession', () => {
-    test('creates session with all fields', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockSession]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        assistant_session_id: 'claude-session-abc',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(mockSession);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', 'claude-session-abc', null, null]
-      );
-    });
-
-    test('creates session with optional fields omitted', async () => {
-      const sessionWithoutOptional: Session = {
-        ...mockSession,
-        codebase_id: null,
-        assistant_session_id: null,
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([sessionWithoutOptional]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(sessionWithoutOptional);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', null, 'claude', null, null, null]
-      );
-    });
-
-    test('creates session with audit trail fields', async () => {
-      const sessionWithAuditTrail: Session = {
-        ...mockSession,
-        parent_session_id: 'parent-session-123',
-        transition_reason: 'plan-to-execute',
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([sessionWithAuditTrail]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-        parent_session_id: 'parent-session-123',
-        transition_reason: 'plan-to-execute',
-      });
-
-      expect(result).toEqual(sessionWithAuditTrail);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', null, 'parent-session-123', 'plan-to-execute']
-      );
     });
   });
 
@@ -230,11 +158,11 @@ describe('sessions', () => {
         ended_reason: null,
       };
 
-      // Mock getActiveSession, deactivateSession, and createSession calls
+      // Mock getActiveSession, deactivateSession, and the session INSERT
       mockQuery
         .mockResolvedValueOnce(createQueryResult([currentSession])) // getActiveSession
         .mockResolvedValueOnce(createQueryResult([], 1)) // deactivateSession
-        .mockResolvedValueOnce(createQueryResult([newSession])); // createSession
+        .mockResolvedValueOnce(createQueryResult([newSession])); // session INSERT
 
       const result = await transitionSession('conv-456', 'plan-to-execute', {
         codebase_id: 'codebase-789',
@@ -252,7 +180,7 @@ describe('sessions', () => {
         ['session-123', 'plan-to-execute']
       );
 
-      // Verify createSession was called with parent_session_id
+      // Verify the insert carries parent_session_id
       expect(mockQuery).toHaveBeenNthCalledWith(
         3,
         `INSERT INTO remote_agent_sessions
@@ -279,10 +207,10 @@ describe('sessions', () => {
         ended_reason: null,
       };
 
-      // Mock getActiveSession (no session) and createSession
+      // Mock getActiveSession (no session) and the session INSERT
       mockQuery
         .mockResolvedValueOnce(createQueryResult([])) // getActiveSession returns null
-        .mockResolvedValueOnce(createQueryResult([newSession])); // createSession
+        .mockResolvedValueOnce(createQueryResult([newSession])); // session INSERT
 
       const result = await transitionSession('conv-456', 'first-message', {
         codebase_id: 'codebase-789',
@@ -293,7 +221,7 @@ describe('sessions', () => {
       expect(mockWithTransaction).toHaveBeenCalledTimes(1);
       expect(mockQuery).toHaveBeenCalledTimes(2);
 
-      // Verify createSession was called without parent_session_id (null when no current session)
+      // Verify the insert has no parent_session_id (null when no current session)
       expect(mockQuery).toHaveBeenNthCalledWith(
         2,
         `INSERT INTO remote_agent_sessions
@@ -304,7 +232,7 @@ describe('sessions', () => {
       );
     });
 
-    test('rolls back transaction when createSession fails after deactivateSession', async () => {
+    test('rolls back transaction when the insert fails after the deactivation', async () => {
       const currentSession: Session = {
         id: 'session-123',
         conversation_id: 'conv-456',
@@ -320,11 +248,11 @@ describe('sessions', () => {
         ended_reason: null,
       };
 
-      // Mock: getActiveSession succeeds, deactivateSession succeeds, createSession fails
+      // Mock: getActiveSession succeeds, deactivateSession succeeds, the insert fails
       mockQuery
         .mockResolvedValueOnce(createQueryResult([currentSession])) // getActiveSession
         .mockResolvedValueOnce(createQueryResult([], 1)) // deactivateSession succeeds
-        .mockRejectedValueOnce(new Error('Database connection lost')); // createSession fails
+        .mockRejectedValueOnce(new Error('Database connection lost')); // the insert fails
 
       await expect(
         transitionSession('conv-456', 'plan-to-execute', {

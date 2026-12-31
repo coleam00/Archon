@@ -681,22 +681,7 @@ describe('CodexProvider', () => {
         const process = server.processes[0];
         if (chunk.type === 'result') {
           process.send(itemStarted(bg, 'child-thread', 'child-turn'));
-          process.send(
-            itemCompleted(
-              {
-                type: 'agentMessage',
-                moderation: null,
-                id: 'child-reply',
-                text: 'child answer',
-                phase: null,
-                memoryCitation: null,
-                delivery: null,
-                questions: null,
-              },
-              'child-thread',
-              'child-turn'
-            )
-          );
+          process.send(agentMessage('child answer', 'child-reply', 'child-thread', 'child-turn'));
           process.send(turnCompleted('completed', null, TURN_ID, 'child-thread'));
           process.send(itemStarted(subAgentActivity('completed')));
         } else if (

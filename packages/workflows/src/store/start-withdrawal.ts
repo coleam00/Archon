@@ -36,8 +36,8 @@ export function startWithdrawn(binding: {
 export const startWithdrawalSchema = z.object(itemActFields);
 export type StartWithdrawal = z.infer<typeof startWithdrawalSchema>;
 
-/** Whether and by whom a binding's start was withdrawn, on its inspection. */
-export interface StartWithdrawn {
+/** How a binding's start ended without a run, on its inspection: withdrawn, or replaced. */
+export interface StartEnded {
   /** The start was withdrawn before it ran (`startWithdrawn`). */
   withdrawn: boolean;
   /**
@@ -45,6 +45,11 @@ export interface StartWithdrawn {
    * its request, which names nobody, and one an older binary withdrew named nobody either.
    */
   withdrawal?: StartWithdrawal;
+  /**
+   * Set when later work replaced the refused start: when, and the run or later start (`by`, whose
+   * id is its run's) that did. Never set beside a retry of it (`retriedBy`).
+   */
+  replaced?: { at: string; by: string };
 }
 
 /** A binding's start to withdraw, in the phase the caller read it in, and who withdraws it. */

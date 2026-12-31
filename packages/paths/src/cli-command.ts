@@ -4,6 +4,7 @@ import { BUNDLED_IS_BINARY } from './bundled-build';
 import { envPath, envPathKey } from './env-path';
 import { getArchonHome } from './home-paths';
 import { installManagedScript } from './managed-script';
+import { shellQuote } from './shell-word';
 
 /**
  * The argv that re-enters this install's `archon` CLI, without shell parsing.
@@ -123,7 +124,7 @@ function archonCliShimScript(executable: string, args: readonly string[]): strin
   // `C:/...` path, and Windows accepts forward slashes, so the executable is written that
   // way. Its arguments go to the engine verbatim, as a script node passes them.
   const program = process.platform === 'win32' ? executable.replaceAll('\\', '/') : executable;
-  const argv = [program, ...args].map(part => `'${part.replaceAll("'", "'\\''")}'`).join(' ');
+  const argv = [program, ...args].map(shellQuote).join(' ');
   return [
     '#!/bin/sh',
     '# `archon` shim for Archon workflow runs: runs the engine that started the run',

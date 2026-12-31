@@ -115,7 +115,7 @@ archon event list                         # the next and the last time of every 
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
 - **A missed time starts once, late.** If nothing ran at 8, the work starts when a waker does. Of several missed times only the last one starts, however late. A workflow for which that matters reads `input` and decides.
 - **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
-- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you run `archon trigger schedule remove --config <file>`.
+- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you remove it. `archon trigger check` fails while one does, and its `fix` says how to remove that timer.
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
@@ -241,8 +241,9 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
 | Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
-| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart` |
-| Its run was cancelled | Fails, and names the run | `archon workflow restart` |
+| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. For a run on a pull request's head, the new event it names replaces the restart |
+| Its run was cancelled | Fails, and names the run | `archon workflow restart`, or for a run on a pull request's head the new event it names |
+| Was refused, and [later work replaced it](/guides/starts/#what-replaces-a-refused-start) | Fails, and names what replaced it | A fire with a new delivery id |
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
 

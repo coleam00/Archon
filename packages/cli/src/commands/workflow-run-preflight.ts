@@ -14,6 +14,7 @@ import { BUNDLED_VERSION, readTierNoticeState, markTierNoticeShown } from '@arch
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import type { RequirementBearingWorkflow } from '@archon/workflows/utils/workflow-requirements';
 import { formatDeprecationNotice } from '@archon/workflows/deprecation';
+import { resolveContinuationWorkflow } from '@archon/workflows/run-source';
 import type {
   WorkflowDefinition,
   WorkflowSource,
@@ -210,6 +211,34 @@ export function emitParseWarnings(
   console.warn(`Warning: '${workflowName}' declares keys the engine ignores:`);
   for (const warning of parseWarnings) {
     console.warn(`  - ${warning}`);
+  }
+}
+
+/**
+ * Print the parse warnings of the definition a queued or admitted start froze, the ones its run
+ * records. Read from the start's launch: a queued start has no run row yet, and an admitted
+ * run's own process may not have written its event.
+ *
+ * The start is already recorded, so a read that fails is reported and does not fail the command.
+ */
+export async function printStartParseWarnings(host: CliReaders, requestId: string): Promise<void> {
+  try {
+    const request = await host.deps.store.getResourceStartRequest(requestId);
+    if (!request) throw new Error(`Start '${requestId}' has no recorded launch.`);
+    const { run, execution } = request.launch;
+    const frozen = await resolveContinuationWorkflow(
+      host.deps,
+      // Retention removes only an ended run's files, and this start was just made.
+      { ...run, files_retired_at: null },
+      execution.cwd
+    );
+    if (!frozen) throw new Error(`Start '${requestId}' has no frozen workflow source.`);
+    emitParseWarnings(frozen.parseWarnings, frozen.workflow.name);
+  } catch (error) {
+    getLog().warn({ err: error as Error, requestId }, 'cli.start_parse_warnings_read_failed');
+    console.warn(
+      `Warning: could not read which workflow keys the engine ignores for run ${requestId}: ${(error as Error).message}`
+    );
   }
 }
 

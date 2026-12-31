@@ -20,7 +20,8 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.7.0"
+    "@agentclientprotocol/sdk": "2.16.1",
+    "ajv": "^8.20.0"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

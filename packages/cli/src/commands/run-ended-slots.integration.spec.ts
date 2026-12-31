@@ -403,7 +403,7 @@ describe('a start limit', () => {
     );
     const refusals = () =>
       fixture.rows<{ status: string }>(
-        "SELECT preparation_status AS status FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
+        'SELECT preparation_status AS status FROM remote_agent_start_receipt_bindings WHERE refusal IS NOT NULL ORDER BY rowid'
       );
     const stopped = async () =>
       (
@@ -454,9 +454,10 @@ describe('a start limit', () => {
       },
     ]);
 
-    // A start by hand moves the item on; its own end is refused again and stops it there.
+    // A start by hand moves the item on, which replaces the refused start; its own end is
+    // refused again and stops it there.
     await checkByHand();
-    expect(refusals()).toHaveLength(2);
+    expect(refusals()).toEqual([{ status: 'complete' }, { status: 'rejected' }]);
     const next = await stopped();
     expect(next).toHaveLength(1);
     expect(next[0]?.stoppedIn?.runId).not.toBe(runs[2]?.id);

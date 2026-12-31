@@ -75,7 +75,7 @@ export const startDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention',
+        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention',
       failure: 'Failed to withdraw the start',
     },
   },
