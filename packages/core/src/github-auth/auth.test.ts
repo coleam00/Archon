@@ -152,16 +152,20 @@ async function callApi(token: string): Promise<string> {
 const apiCalls = (): number => github.requests.filter(line => line === 'GET /repos/o/r').length;
 
 describe('loadAppPrivateKey', () => {
-  let savedEnv: NodeJS.ProcessEnv;
+  const KEYS = ['GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_PRIVATE_KEY_PATH'] as const;
+  const saved = KEYS.map(key => [key, process.env[key]] as const);
 
   beforeEach(() => {
-    savedEnv = { ...process.env };
-    delete process.env.GITHUB_APP_PRIVATE_KEY;
-    delete process.env.GITHUB_APP_PRIVATE_KEY_PATH;
+    for (const key of KEYS) delete process.env[key];
   });
 
+  // Key by key: `process.env` itself ignores case on Windows, and a copy put in its place would
+  // hide `Path` from every later test file in this process.
   afterEach(() => {
-    process.env = savedEnv;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   test('returns inline PEM when GITHUB_APP_PRIVATE_KEY is set', () => {
