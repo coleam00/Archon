@@ -2,7 +2,7 @@
 /**
  * Which item and run a trigger start lands on, its refusals, inputs, de-duplication and
  * landing branch, against a real SQLite store. Every command runs in this process, and an
- * admitted start runs here as its `trigger execute` owner would; what needs a real process
+ * admitted start runs here as its `start execute` owner would; what needs a real process
  * is proved in trigger-process.integration.spec.ts.
  */
 import { describe, expect, test } from 'bun:test';
@@ -260,7 +260,17 @@ describe('trigger durable execution', () => {
     ).toEqual(['item-1', 'item-1']);
     await inProcess(fixture.archonHome, async host => {
       expect((await execute(host, fixture.hostId, first)).success).toBe(true);
+    });
+    const drained = await inProcess(fixture.archonHome, async host => {
       expect(await drain(host, fixture.hostId)).toEqual([follow.id]);
+    });
+    // The drain names the run it started, by the id the item's runs list below.
+    expect(JSON.parse(drained.stdout)).toEqual({
+      hostId: fixture.hostId,
+      drained: true,
+      holds: [],
+      startedRuns: [{ runId: follow.id, hostId: fixture.hostId }],
+      refusedStarts: [],
     });
     expect(runs().map(run => run.status)).toEqual(['completed', 'completed']);
     expect(runs().map(run => run.id)).toContain(follow.id);

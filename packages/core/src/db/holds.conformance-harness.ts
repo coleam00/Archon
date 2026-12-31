@@ -13,19 +13,21 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
 import type { SetTarget } from '@archon/workflows/schemas/hold';
+import { unmetHoldItems } from '@archon/workflows/unmet-hold-items';
 import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
   type WorkflowStoreHarness,
 } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
+import { readHoldCover } from './holds';
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 const INSTALL: SetTarget = { scope: 'install' };
 
 /** A registered project: its key, and launches of starts in it. */
-async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
+export async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
   const id = crypto.randomUUID();
   await db.query('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)', [
     id,
@@ -38,6 +40,12 @@ async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
     launch: resourceStartFixtures(id, CONFORMANCE_CONVERSATION_ID).launch,
   };
 }
+/**
+ * Opens the pool's connections. Without it the second of two calls made together connects only
+ * after the first has committed, so they never meet and a missing lock goes unnoticed.
+ */
+const openConnections = (db: IDatabase) => Promise.all([1, 2, 3].map(() => db.query('SELECT 1')));
+
 type Project = Awaited<ReturnType<typeof project>>;
 
 /**
@@ -452,6 +460,282 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
         alreadySet: true,
       });
       expect((await store.listHolds()).allows).toHaveLength(1);
+    });
+  });
+
+  /** A project with items, and the facts a condition is judged by. */
+  const conditions = async (store: IWorkflowStore, db: IDatabase) => {
+    const site = await project(db, 'conditions');
+    const target = (key: string) =>
+      ({ scope: 'item', projectKey: site.key, key }) as const satisfies SetTarget;
+    const item = (key: string) => store.recordItemTitle({ projectKey: site.key, key, title: key });
+    return {
+      site,
+      target,
+      item,
+      until: (key: string, awaitedKey: string) =>
+        store.setCondition({
+          target: target(key),
+          until: { kind: 'item_landed', key: awaitedKey },
+          setBy: 'stage',
+          reason: null,
+        }),
+      merge: (key: string) =>
+        store.recordItemMerge({
+          projectKey: site.key,
+          key,
+          change: 'https://example.com/pull/1',
+          commit: null,
+          at: new Date().toISOString(),
+          via: 'cli',
+          fromRun: null,
+        }),
+      end: async (key: string) =>
+        store.recordItemEnd({ itemId: (await item(key)).id, key, reason: 'dropped', ...byCli }),
+      part: (from: string, to: string) =>
+        store.recordItemLink({
+          projectKey: site.key,
+          fromKey: from,
+          toKey: to,
+          kind: 'part_of',
+          ...byCli,
+        }),
+      rows: async () => (await db.query('SELECT id FROM remote_agent_until_holds')).rows.length,
+      refusal: (call: Promise<unknown>) =>
+        call.then(
+          () => undefined,
+          (error: unknown) => {
+            if (error instanceof HoldRefusedError)
+              return { code: error.code, message: error.message };
+            throw error;
+          }
+        ),
+    };
+  };
+
+  test('an item held until another lands starts nothing, and starts once every condition is met', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until, merge, target, rows } = await conditions(store, db);
+      await item('b');
+      await item('c');
+      const { hold, alreadySet } = await until('a', 'b');
+      expect(alreadySet).toBe(false);
+      expect(hold).toMatchObject({
+        target: { scope: 'item', item: { key: 'a' } },
+        until: {
+          kind: 'item_landed',
+          item: { key: 'b' },
+          read: { answer: 'not_yet', why: 'b is open' },
+        },
+      });
+      expect(await until('a', 'b')).toMatchObject({ hold: { id: hold.id }, alreadySet: true });
+      const { hold: other } = await until('a', 'c');
+
+      const receipt = await fire(store, 'a');
+      expect(await prepare(store, receipt, site)).toMatchObject({
+        status: 'held',
+        // Set within one second, so their order is not fixed.
+        holds: expect.arrayContaining([
+          expect.objectContaining({ id: hold.id }),
+          expect.objectContaining({ id: other.id }),
+        ]),
+      });
+      await merge('b');
+      expect(await prepare(store, receipt, site)).toMatchObject({
+        status: 'held',
+        holds: [{ until: { item: { key: 'c' } } }],
+      });
+      expect((await store.liftMetHolds()).map(lifted => lifted.id)).toEqual([hold.id]);
+      await merge('c');
+      expect(await store.holdsKeeping({ projectKey: site.key, itemKey: 'a' })).toEqual([]);
+      expect(await prepare(store, receipt, site)).toMatchObject({ status: 'admitted' });
+
+      // The landing is recorded again and two passes look at once: the condition goes once.
+      await merge('c');
+      await openConnections(db);
+      const lifted = await Promise.all([store.liftMetHolds(), store.liftMetHolds()]);
+      expect(lifted.flat()).toHaveLength(1);
+      expect(await rows()).toBe(0);
+      expect(await store.withdrawHold(target('a'))).toEqual({ withdrawn: null });
+    });
+  });
+
+  test('a condition on an item that has landed keeps nothing and is not stored', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until, merge, rows } = await conditions(store, db);
+      await item('b');
+      await merge('b');
+      expect(await until('a', 'b')).toMatchObject({
+        hold: { until: { read: { answer: 'met', why: 'b has landed' } } },
+        alreadySet: false,
+      });
+      expect(await rows()).toBe(0);
+      expect(await start(store, site, 'a')).toMatchObject({ status: 'admitted' });
+    });
+  });
+
+  test('a condition and a person’s hold are apart: each keeps the item without the other', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until, merge, target } = await conditions(store, db);
+      await item('b');
+      const { hold: condition } = await until('a', 'b');
+      const { hold: own, alreadySet } = await holdOn(store, target('a'));
+      expect({ alreadySet, until: own.until }).toEqual({ alreadySet: false, until: null });
+      const keeping = async () =>
+        (await store.holdsKeeping({ projectKey: site.key, itemKey: 'a' })).map(hold => hold.id);
+      expect((await keeping()).sort()).toEqual([condition.id, own.id].sort());
+
+      // Without a set id only the person's hold goes.
+      expect(await store.withdrawHold(target('a'))).toMatchObject({ hold: { id: own.id } });
+      expect(await keeping()).toEqual([condition.id]);
+      expect(await store.withdrawHold(target('a'))).toEqual({ withdrawn: null });
+      expect(await keeping()).toEqual([condition.id]);
+
+      const { hold: again } = await holdOn(store, target('a'));
+      await merge('b');
+      await store.liftMetHolds();
+      expect(await keeping()).toEqual([again.id]);
+      await store.withdrawHold(target('a'));
+
+      await item('c');
+      const { hold: second } = await until('a', 'c');
+      expect(await store.withdrawHold(target('a'), { setId: String(second.setId) })).toMatchObject({
+        withdrawn: 'hold',
+        hold: { id: second.id },
+      });
+      expect(await start(store, site, 'a')).toMatchObject({ status: 'admitted' });
+    });
+  });
+
+  test('items made to wait on each other are refused by name, and nothing is stored', async () => {
+    await withStore(async (store, db) => {
+      const { item, until, part, rows, refusal } = await conditions(store, db);
+      expect(await refusal(until('a', 'typo'))).toMatchObject({ code: 'unknown_item' });
+      for (const key of ['a', 'b', 'c', 'x1', 'x2']) await item(key);
+      await until('b', 'c');
+      await until('c', 'a');
+      await part('m', 'o');
+      const loops: [string, string, string][] = [
+        ['a', 'a', 'a waits for a'],
+        ['a', 'c', 'c waits for a, which waits for c'],
+        ['a', 'b', 'b waits for c, which waits for a, which waits for b'],
+        ['o', 'm', 'm waits, as part of o, for m'],
+        ['m', 'o', 'o waits for its part m, which waits for o'],
+      ];
+      for (const [held, awaited, chain] of loops)
+        expect(await refusal(until(held, awaited))).toMatchObject({
+          code: 'waits_on_itself',
+          message: expect.stringContaining(chain),
+        });
+      expect(await rows()).toBe(2);
+
+      // Set at the same time, one of two opposite conditions wins; the other sees it.
+      await openConnections(db);
+      const set = await Promise.all([refusal(until('x1', 'x2')), refusal(until('x2', 'x1'))]);
+      expect(set.map(found => found?.code).sort()).toEqual(['waits_on_itself', undefined]);
+      expect(await rows()).toBe(3);
+    });
+  });
+
+  test('a condition that can no longer be met is asked about until its facts change', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until, end, part } = await conditions(store, db);
+      const asked = async () => (await unmetHoldItems(store)).map(({ why }) => why);
+      await item('b');
+      await until('a', 'b');
+      expect(await asked()).toEqual([]);
+      await end('b');
+      expect(await asked()).toEqual(['b ended without a merge']);
+      // Two reads of the same facts are equal, so a watch reports the item once.
+      expect(await unmetHoldItems(store)).toEqual(await unmetHoldItems(store));
+      expect((await unmetHoldItems(store))[0]).toMatchObject({
+        kind: 'unmet_hold',
+        item: { key: 'a' },
+        until: { kind: 'item_landed', item: { key: 'b' } },
+      });
+      expect(await store.liftMetHolds()).toEqual([]);
+
+      // Work on the awaited item opens its end again, and the held item still waits.
+      expect(await start(store, site, 'b', 'b')).toMatchObject({ status: 'admitted' });
+      expect(await asked()).toEqual([]);
+      expect(await start(store, site, 'a')).toMatchObject({ status: 'held' });
+
+      // A link recorded after the condition closes a loop: b is now done only through a.
+      const { link } = await part('a', 'b');
+      expect(await asked()).toEqual(['b waits for its part a, which waits for b']);
+      await store.withdrawItemLink({ linkId: link.id, ...byCli });
+      expect(await asked()).toEqual([]);
+
+      // Nothing more is waited for on an item that is closed itself.
+      await item('d');
+      await until('c', 'd');
+      await end('d');
+      expect(await asked()).toEqual(['d ended without a merge']);
+      await end('c');
+      expect(await asked()).toEqual([]);
+    });
+  });
+
+  test('a condition this version cannot judge keeps the item, and no pass removes it', async () => {
+    await withStore(async (store, db) => {
+      const { site, item } = await conditions(store, db);
+      const { id } = await item('a');
+      await db.query(
+        `INSERT INTO remote_agent_until_holds (id, item_id, kind, set_by)
+           VALUES ($1, $2, 'from_a_newer_version', 'x')`,
+        [crypto.randomUUID(), id]
+      );
+      expect(await store.liftMetHolds()).toEqual([]);
+      expect(await start(store, site, 'a')).toMatchObject({
+        status: 'held',
+        holds: [{ until: { kind: 'unreadable', read: { answer: 'not_yet' } } }],
+      });
+    });
+  });
+
+  test('no allow lets a member past its order’s condition, with a person’s hold there or not', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until, part, target, refusal } = await conditions(store, db);
+      await item('b');
+      await part('m', 'o');
+      const { hold } = await until('o', 'b');
+      expect(await start(store, site, 'm')).toMatchObject({
+        status: 'held',
+        holds: [{ id: hold.id }],
+      });
+      const allow = () => store.allowHold({ target: target('m'), setBy: 'x', reason: null });
+      const refused = {
+        code: 'conditional',
+        message: expect.stringContaining(`--item o --set-id ${String(hold.setId)}`),
+      };
+      expect(await refusal(allow())).toMatchObject(refused);
+      await holdOn(store, { scope: 'project', projectKey: site.key });
+      expect(await refusal(allow())).toMatchObject(refused);
+      expect((await store.listHolds()).allows).toEqual([]);
+    });
+  });
+
+  test('a start off a condition’s chain costs no fact read, and conditions on one item share theirs', async () => {
+    await withStore(async (store, db) => {
+      const { site, item, until } = await conditions(store, db);
+      const readsFor = async (itemKey: string): Promise<number> => {
+        let reads = 0;
+        const cover = await readHoldCover((sql, params) => {
+          if (sql.includes('remote_agent_item_merges')) reads += 1;
+          return db.query(sql, params);
+        });
+        await cover.keeping({ projectKey: site.key, itemKey });
+        await cover.keeping({ projectKey: site.key, itemKey });
+        return reads;
+      };
+      await item('b');
+      await item('free');
+      await until('a', 'b');
+      await until('c', 'b');
+      await until('c', 'free');
+      expect(await readsFor('free')).toBe(0);
+      expect(await readsFor('a')).toBe(1);
+      expect(await readsFor('c')).toBe(2);
     });
   });
 }

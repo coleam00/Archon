@@ -1,7 +1,10 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RunLiveOwnerWatchResult } from './run-live-owner';
+import type { ItemStartWait, ItemWait, ItemWork } from './item-attention-watch';
 
 /** The rows the waiters read; mutating one simulates another process committing a change. */
 const rows = new Map<string, WorkflowRun>();
@@ -9,11 +12,65 @@ const store = {
   getWorkflowRun: (id: string) => Promise.resolve(rows.get(id) ?? null),
   findChildRuns: (id: string) =>
     Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
+  getResourceStartRequest: (async id =>
+    requests.get(id) ?? null) as IWorkflowStore['getResourceStartRequest'],
+  findStart: async (id: string) => (requests.has(id) ? ORIGIN : null),
+  getStartReceipt: (async (id: string) => ({
+    id,
+    reason: null,
+    damagedBindings: [],
+    bindings: [{ startId: NEXT, bindingId: ORIGIN.bindingId, ...binding }],
+  })) as unknown as IWorkflowStore['getStartReceipt'],
 };
-/** The item's runs as a re-read returns them, in start order. */
+/** The item's work as a re-read returns it: runs in start order, and starts with no run yet. */
 let itemRunIds: string[] = [];
-const reread = (): Promise<WorkflowRun[]> =>
-  Promise.resolve(itemRunIds.flatMap(id => rows.get(id) ?? []));
+let itemStarts: ItemStart[] = [];
+const reread = async (): Promise<ItemWork> => ({
+  starts: itemStarts,
+  runs: itemRunIds.flatMap(id => rows.get(id) ?? []),
+});
+
+/** The id of the start under test, which its run gets. */
+const NEXT = '11111111-1111-4111-8111-111111111111';
+const ORIGIN = { receiptId: '22222222-2222-4222-8222-222222222222', bindingId: 'build' };
+/** The start requests by id, and the receipt binding (`ORIGIN`) that made them. */
+const requests = new Map<string, unknown>();
+let binding: Record<string, unknown> = {};
+
+/** List a queued start on the item, or change where its request stands. */
+function putRequest(id: string, status = 'queued'): void {
+  binding = {
+    status: 'complete',
+    withdrawn: status === 'withdrawn',
+    requestId: id,
+    disposition: { status, requestId: id, runId: id },
+  };
+  requests.set(id, { id, status, launch: { run: { metadata: { resource_start: ORIGIN } } } });
+  itemStarts =
+    status === 'queued'
+      ? [
+          {
+            phase: 'queued',
+            requestId: id,
+            workflow: 'demo',
+            receivedAt: null,
+            cause: null,
+            role: 'step',
+          },
+        ]
+      : [];
+}
+/** A drain admits the start: its run has the request's id. */
+function admit(id: string, over: Partial<WorkflowRun> = {}): WorkflowRun {
+  putRequest(id, 'admitted');
+  return putRun(id, over);
+}
+
+/** What each result is about, and how it ended or where it stood. */
+const summary = (waits: ItemWait[]): [string | null, string][] =>
+  waits.map(wait =>
+    'result' in wait ? [wait.runId, wait.result.kind] : [wait.start.runId, wait.start.state.status]
+  );
 
 const realRunLiveOwner = { ...(await import('./run-live-owner')) };
 mock.module('./run-live-owner', () => ({
@@ -52,15 +109,23 @@ function putRun(id: string, over: Partial<WorkflowRun> = {}): WorkflowRun {
   return run;
 }
 
-const waitOnItem = (deadlineMs = 3000) =>
-  waitForItemAttention(store, [...(itemRunIds.map(id => rows.get(id)) as WorkflowRun[])], reread, {
+const waitOnItem = async (deadlineMs = 3000, onStartWaiting?: (start: ItemStartWait) => void) =>
+  waitForItemAttention(store, await reread(), reread, {
     pollIntervalMs: 5,
     deadlineMs,
+    onStartWaiting,
   });
+const onlyRuns = (...runs: (WorkflowRun | undefined)[]): ItemWork => ({
+  runs: runs.flatMap(run => run ?? []),
+  starts: [],
+});
 
 beforeEach(() => {
   rows.clear();
   itemRunIds = [];
+  itemStarts = [];
+  requests.clear();
+  binding = {};
 });
 
 describe('waitForItemAttention', () => {
@@ -88,7 +153,7 @@ describe('waitForItemAttention', () => {
           return async () => undefined;
         },
       },
-      [rows.get('first') as WorkflowRun],
+      onlyRuns(rows.get('first')),
       () => {
         rereads += 1;
         return reread();
@@ -103,7 +168,7 @@ describe('waitForItemAttention', () => {
     const results = await waiting;
     expect(Date.now() - movedAt).toBeLessThan(500);
     expect(rereads).toBe(1);
-    expect(results.map(result => result.runId)).toContain('second');
+    expect(summary(results).map(([id]) => id)).toContain('second');
   });
 
   test('with a signal that never moves, an idle wait never rereads the item, only its deadline ends it', async () => {
@@ -124,7 +189,7 @@ describe('waitForItemAttention', () => {
     try {
       const waiting = waitForItemAttention(
         { ...store, subscribeAttention: async () => async () => undefined },
-        [rows.get('first') as WorkflowRun],
+        onlyRuns(rows.get('first')),
         () => {
           rereads += 1;
           return reread();
@@ -137,7 +202,7 @@ describe('waitForItemAttention', () => {
       for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
       expect(rereads).toBe(0);
       jest.advanceTimersByTime(30_001);
-      expect((await waiting).map(wait => wait.result.kind)).toEqual(['deadline']);
+      expect(summary(await waiting)).toEqual([['first', 'deadline']]);
       expect(rereads).toBe(0);
     } finally {
       jest.useRealTimers();
@@ -182,10 +247,12 @@ describe('waitForItemAttention', () => {
 
     const results = await waitOnItem();
     expect(results).toHaveLength(1);
-    expect(results[0]?.runId).toBe('gated');
-    expect(results[0]?.result).toMatchObject({
-      kind: 'attention',
-      attention: { kind: 'attention', runId: 'gated', nodeId: 'review' },
+    expect(results[0]).toMatchObject({
+      runId: 'gated',
+      result: {
+        kind: 'attention',
+        attention: { kind: 'attention', runId: 'gated', nodeId: 'review' },
+      },
     });
   });
 
@@ -208,7 +275,7 @@ describe('waitForItemAttention', () => {
     };
 
     const results = await waiting;
-    expect(results.map(r => r.runId)).toEqual(['late']);
+    expect(summary(results)).toEqual([['late', 'attention']]);
   });
 
   test('a run that had failed and is resumed in place is watched again', async () => {
@@ -231,7 +298,7 @@ describe('waitForItemAttention', () => {
     };
 
     const results = await waiting;
-    expect(results.map(r => [r.runId, r.result.kind])).toEqual([['old', 'attention']]);
+    expect(summary(results)).toEqual([['old', 'attention']]);
   });
 
   test('a failed run resumed and failed again between two re-reads is reported', async () => {
@@ -242,7 +309,7 @@ describe('waitForItemAttention', () => {
     putRun('old', { status: 'failed', completed_at: new Date('2026-11-16T10:05:00.000Z') });
 
     const results = await waiting;
-    expect(results.map(r => [r.runId, r.result.kind])).toEqual([['old', 'attention']]);
+    expect(summary(results)).toEqual([['old', 'attention']]);
   });
 
   test('runs that end together are all reported, in start order', async () => {
@@ -254,7 +321,7 @@ describe('waitForItemAttention', () => {
     a.status = 'cancelled';
 
     const results = await waiting;
-    expect(results.map(r => [r.runId, r.result.kind])).toEqual([
+    expect(summary(results)).toEqual([
       ['a', 'attention'],
       ['b', 'attention'],
     ]);
@@ -276,7 +343,7 @@ describe('waitForItemAttention', () => {
     await expect(
       waitForItemAttention(
         store,
-        [rows.get('a') as WorkflowRun],
+        onlyRuns(rows.get('a')),
         () => Promise.reject(new Error('item unreadable')),
         { pollIntervalMs: 5 }
       )
@@ -288,7 +355,7 @@ describe('waitForItemAttention', () => {
     let reads = 0;
     const waiting = waitForItemAttention(
       store,
-      [live],
+      onlyRuns(live),
       () => (++reads === 1 ? new Promise<never>(() => {}) : reread()),
       { pollIntervalMs: 5, deadlineMs: 3000 }
     );
@@ -296,7 +363,7 @@ describe('waitForItemAttention', () => {
     live.status = 'failed';
 
     const results = await waiting;
-    expect(results.map(r => [r.runId, r.result.kind])).toEqual([['live', 'attention']]);
+    expect(summary(results)).toEqual([['live', 'attention']]);
   });
 
   test('a re-read pending at the deadline gives way, and its late failure is dropped', async () => {
@@ -304,14 +371,93 @@ describe('waitForItemAttention', () => {
     const startedAt = Date.now();
     const results = await waitForItemAttention(
       store,
-      [live],
+      onlyRuns(live),
       () => Bun.sleep(150).then(() => Promise.reject(new Error('late failure'))),
       { pollIntervalMs: 5, deadlineMs: 40 }
     );
 
     expect(Date.now() - startedAt).toBeLessThan(120);
-    expect(results.map(r => [r.runId, r.result.kind])).toEqual([['live', 'deadline']]);
+    expect(summary(results)).toEqual([['live', 'deadline']]);
     // Outlive the read, so an unhandled late rejection would fail this test.
     await Bun.sleep(150);
+  });
+
+  test('a queued start is waited for until it is admitted, then its run is reported', async () => {
+    putRun('old', { status: 'completed', completed_at: new Date() });
+    putRequest(NEXT);
+    const announced: ItemStartWait[] = [];
+    const waiting = waitOnItem(3000, start => announced.push(start));
+    await Bun.sleep(20);
+    const run = admit(NEXT);
+    await Bun.sleep(20);
+    run.status = 'completed';
+
+    expect(summary(await waiting)).toEqual([[NEXT, 'attention']]);
+    expect(announced.map(({ runId, state }) => [runId, state.status])).toEqual([[NEXT, 'queued']]);
+  });
+
+  test('a run that was admitted and ended between the call-time reads is reported, not history', async () => {
+    putRequest(NEXT);
+    const { starts } = await reread();
+    admit(NEXT, { status: 'completed', completed_at: new Date() });
+    putRun('old', { status: 'completed', completed_at: new Date() });
+    const { runs } = await reread();
+
+    const waits = await waitForItemAttention(store, { starts, runs }, reread, { deadlineMs: 3000 });
+    expect(summary(waits)).toEqual([[NEXT, 'attention']]);
+  });
+
+  test('at the deadline a start still queued is reported, however short the deadline', async () => {
+    putRequest(NEXT);
+    for (const deadlineMs of [0, 40])
+      expect(await waitOnItem(deadlineMs)).toEqual([
+        {
+          start: {
+            ...ORIGIN,
+            runId: NEXT,
+            workflow: 'demo',
+            state: { status: 'queued', requestId: NEXT },
+          },
+        },
+      ]);
+  });
+
+  test('a withdrawn start ends the wait when nothing else is left, and only then', async () => {
+    const live = putRun('live');
+    putRequest(NEXT);
+    const beside = waitOnItem();
+    await Bun.sleep(20);
+    putRequest(NEXT, 'withdrawn');
+    await Bun.sleep(20);
+    live.status = 'completed';
+    live.completed_at = new Date();
+    expect(summary(await beside)).toEqual([
+      ['live', 'attention'],
+      [NEXT, 'withdrawn'],
+    ]);
+
+    putRequest(NEXT);
+    const alone = waitOnItem();
+    await Bun.sleep(20);
+    putRequest(NEXT, 'withdrawn');
+    expect(summary(await alone)).toEqual([[NEXT, 'withdrawn']]);
+  });
+
+  test('a start sent back and queued again is one start, announced once', async () => {
+    putRequest(NEXT);
+    const announced: ItemStartWait[] = [];
+    const waiting = waitOnItem(150, start => announced.push(start));
+    await Bun.sleep(20);
+    binding = { status: 'pending' };
+    await Bun.sleep(20);
+    putRequest(NEXT);
+
+    expect(summary(await waiting)).toEqual([[NEXT, 'queued']]);
+    expect(announced).toHaveLength(1);
+  });
+
+  test('an item with nothing live and nothing waiting has nothing to wait for', async () => {
+    putRun('old', { status: 'completed', completed_at: new Date() });
+    expect(await waitOnItem()).toEqual([]);
   });
 });

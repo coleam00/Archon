@@ -4,6 +4,7 @@
   "exclude": ["node_modules", "dist"],
   "references": [
     { "path": "../chat-contract" },
+    { "path": "../forge" },
     { "path": "../git" },
     { "path": "../isolation" },
     { "path": "../paths" },

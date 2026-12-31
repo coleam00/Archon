@@ -33,6 +33,7 @@ import { getRegisteredProviders } from '@archon/providers';
 import { registerInProcessProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderRegistration } from '@archon/providers';
 import { providerCapabilitiesSchema } from '../packages/provider-contract/src/capabilities';
+import { GENERATED_PAGE } from './docs-size';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const OUTPUT_PATH = join(
@@ -136,7 +137,7 @@ export function renderCell(caps: ProviderCapabilities, key: keyof ProviderCapabi
     const mode = caps.structuredOutputCorrection;
     if (mode === 'same-session') return 'same session';
     if (mode === 'fresh-session') return 'fresh session';
-    return '—';
+    return '-';
   }
   // sessionFork and turnMessages explicitly define omission as unsupported.
   if (caps[key] === undefined && key !== 'sessionFork' && key !== 'turnMessages') return 'Unknown';
@@ -188,16 +189,8 @@ function resolveCaveats(providers: ProviderRegistration[]): ResolvedCaveat[] {
   });
 }
 
-function providerTags(p: ProviderRegistration): string {
-  return p.builtIn ? '' : ' *(community provider)*';
-}
-
 function buildMarkdown(providers: ProviderRegistration[], caveats: ResolvedCaveat[]): string {
   const ids = providers.map(p => p.id);
-
-  const providerList = providers
-    .map(p => `- \`${p.id}\` — ${p.displayName}${providerTags(p)}`)
-    .join('\n');
 
   const header = `| Capability | ${ids.map(id => `\`${id}\``).join(' | ')} |`;
   const divider = `|${' --- |'.repeat(ids.length + 1)}`;
@@ -211,85 +204,32 @@ function buildMarkdown(providers: ProviderRegistration[], caveats: ResolvedCavea
   }).join('\n');
 
   const caveatList = caveats
-    .map((c, i) => `- ${superscript(i + 1)} \`${c.provider}\` — ${c.axisLabel} — ${c.note}`)
+    .map((c, i) => `- ${superscript(i + 1)} \`${c.provider}\`, ${c.axisLabel}: ${c.note}`)
     .join('\n');
 
   return [
     '---',
-    'title: Provider Capability Matrix',
-    'description: Canonical per-provider capability matrix, generated from each provider capabilities.ts.',
+    'title: Provider capabilities',
+    'description: Read this when you choose a provider for a node, or a run refuses because a provider cannot do something.',
     'category: reference',
     'area: clients',
-    'audience: [user, developer]',
+    'audience: [user, operator, developer]',
     'status: current',
     'sidebar:',
-    '  order: 10',
+    '  order: 15',
     '---',
     '',
-    '<!-- AUTO-GENERATED — DO NOT EDIT. Regenerate with: bun run generate:capability-matrix -->',
+    `${GENERATED_PAGE}scripts/generate-capability-matrix.ts. Edit that file, then run: bun run generate:capability-matrix -->`,
     '',
-    ':::note',
-    "This page is **auto-generated** from each provider's `capabilities.ts` (the same",
-    'constants the workflow engine reads to enforce provider-specific behavior). Do not',
-    'edit it by hand — run `bun run generate:capability-matrix`.',
-    'A capability change fails `bun run validate` until this page is regenerated.',
-    ':::',
+    'What each provider supports. A column is the name you write as `provider:`. A third-party provider plugin declares its own and is not listed.',
     '',
-    'Each column is a registered provider id (the value you set as `provider:` in a',
-    'workflow or `.archon/config.yaml`). A ✅ means Archon translates the corresponding',
-    'capability for that provider; a ❌ means the capability is unsupported. Unsupported',
-    'behavior is feature-specific: some optional fields are ignored with a warning, while',
-    'strict contracts fail closed. In particular, a node naming `mcp:`, a required',
-    '`skills:` entry, `plugins:`, `tools:`, `agents:`, `allowed_tools`/`denied_tools` or',
-    '`maxBudgetUsd` on a provider without that capability fails the run before any node',
-    'starts when the node invokes a provider — an agent node, including one reached through',
-    'a composed fan-out body, and a `loop:` node for `allowed_tools`/`denied_tools`, which it',
-    'sends to its provider on every iteration. A `loop:` never applies `agents:`, `mcp:`,',
-    '`skills:`, `plugins:` or `tools:` to the call it makes: a loop naming `agents:` fails to',
-    'load on every provider, and the other four are dropped with a load-time warning and the',
-    'loop runs. A node kind that never calls a provider ignores those fields instead,',
-    'and the loader warns about each one it names. A `context.resume` node',
-    "whose resolved provider cannot fork a session or differs from its source's fails the",
-    'run before any node starts too. A resumed run checks only the nodes it may run again;',
-    'a source it may reuse is judged on the provider it recorded. An `mcp:` declared',
-    '`optional: true` instead runs the node without its servers and records why. A skill',
-    'declared `{ name, optional: true }` runs the node without that skill and records why.',
-    'A workflow whose `budget:` sets `max_spend_usd` is refused before any node starts when',
-    'a node that can call a provider resolves to one without cost reporting, since the',
-    'ceiling could not be enforced.',
+    '## When a provider lacks a feature',
     '',
-    'The columns are the providers built from this repository. Release binaries install',
-    'Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party',
-    'provider plugin declares its capabilities in its install-time descriptor and is not',
-    'a column in this generated table. The same pre-spend capability checks apply.',
+    '- **The run is refused before any node starts** when an agent node uses `mcp`, `skills`, `plugins`, `tools`, `agents`, `allowed_tools`, `denied_tools` or `maxBudgetUsd` and its provider lacks it. The same goes for `context` and `persist_session` without the session support they need, and for `max_spend_usd` without cost reporting.',
+    '- **The setting is ignored with a warning** for `hooks`, `sandbox`, `fallbackModel`, `betas`, `settingSources` and `effort`.',
+    '- **`optional: true`** on an MCP file or a skill runs the node without it and records why.',
     '',
-    'Reporting flags describe SDK fields that Archon translates into execution results.',
-    'Supported does not guarantee that every result reports a value or that usage includes',
-    'all nested agents. Unsupported fields remain absent; Archon does not estimate cost,',
-    'count events as turns, or substitute the requested model for an unreported model.',
-    'Cost reporting is independent of spend-limit support. Older providers may omit',
-    'reporting declarations; absence means unknown, not unsupported.',
-    'Run [usage coverage](/reference/cli/#workflow-get) describes actual recorded cost and',
-    'gross-token measurements: contributing executed AI nodes and gaps with their recorded',
-    'reasons. Cost and token coverage are independent. Complete AI-node coverage is not',
-    'proof that a provider reported every internal subagent or its full invoice.',
-    '',
-    'Background work: `reported` waits for runtime-reported task endings; `none` means verified absent;',
-    '`unobserved` means background work may exist without an observable lifecycle. A process',
-    'backgrounded inside a foreground shell command (`cmd &`) is invisible to every provider.',
-    'Codex observes subagents through `subAgentActivity` notifications (v2 multi-agent tools) or,',
-    'for its v1 `spawn_agent`, the turns of the spawned thread, and unified-exec processes',
-    'through `commandExecution` items with source `unifiedExecStartup`. Idle thread status is',
-    'not evidence that this work has ended. A v1 `send_input` that starts a turn on an idle',
-    'subagent holds nothing: Codex reports no delivered-input signal, so that turn counts only',
-    'if it starts before observation ends, which is when the parent turn has completed and no',
-    'other subagent work holds the node open.',
-    'See [Streaming event mapping](/contributing/adding-a-community-provider/#streaming-event-mapping)',
-    'for the background-start admission and observation cutoff rules.',
-    '',
-    '## Providers',
-    '',
-    providerList,
+    'Archon checks the provider that the node resolves to, also through a tier or an alias. `archon validate workflows` reports the same problems.',
     '',
     '## Capabilities',
     '',
@@ -300,28 +240,18 @@ function buildMarkdown(providers: ProviderRegistration[], caveats: ResolvedCavea
     ...(caveats.length > 0 ? ['## Caveats', '', caveatList, ''] : []),
     '## Legend',
     '',
-    '- **✅ / ❌** — the capability is supported or unsupported for this provider.',
-    '- **Unknown** — the provider has not declared whether this reporting channel is supported.',
-    '- **✅¹ (superscript)** — supported, but with semantics that differ from the headline',
-    '  meaning of the axis — see [Caveats](#caveats).',
-    '- **Structured output** — `enforced` (the SDK/backend grammar-constrains decoding),',
-    '  `best-effort` (the model is asked for the schema, then validated), or ❌ (unsupported).',
-    '- **Structured-output correction** — whether Archon asks again, up to 3×, when an answer',
-    '  is missing or fails its schema: `same session` continues the thread the answer ended in,',
-    '  so the agent keeps its work; `fresh session` re-runs the prompt plus the errors in a',
-    '  throwaway session; — means Archon does not ask again (Claude retries inside its SDK).',
-    '  See [AI Assistants → Structured output guarantees](/getting-started/ai-assistants/#structured-output-guarantees).',
-    '- **In-process native tools** — the provider can register Archon `NativeTool`s for a',
-    "  turn. It gates auto-injection of Archon's `invoke_workflow` tool and one tool per",
-    '  operator operation, `projectAdd` among them, into every chat. Providers without it use',
-    '  the existing CLI for run launch and management after project selection.',
-    '  These launches are detached and headless, with CLI identity and no originating-chat',
-    '  delivery. Registration needs the user to run it; assistant prose has no effects.',
-    "  A workflow node's [`tools:`](/reference/workflow-language/#script-tools) needs it too: on a",
-    '  provider without it the run fails before it starts.',
+    '- **✅** supported, **❌** not supported, **Unknown** not declared by the provider.',
+    ...(caveats.length > 0
+      ? ['- **A small number** beside a mark points to a line under [Caveats](#caveats).']
+      : []),
+    '- **Structured output:** `enforced` means that the provider makes the model follow the schema. `best-effort` means that the model is asked to. Archon checks the output either way; see [results](/guides/results/#what-happens-when-the-output-does-not-fit).',
+    '- **Structured-output correction:** how Archon asks again, up to 3 times, when the output does not fit. `same session` keeps what the agent knows; `fresh session` starts over. `-` means that Archon does not ask again; Claude retries by itself.',
+    '- **Background work observation:** `reported` means that Archon waits for helpers the agent started in the background. `none` means that the provider has none. `unobserved` means that there may be some that Archon cannot see.',
+    '- **Reporting rows:** the provider can send this number. A single result may still lack it. See [cost and tokens](/reference/cost-and-tokens/).',
+    '- **In-process native tools:** needed for `tools:` on a node, and for a chat assistant to start and manage runs through tools.',
+    '- **Strict-mode `required` coverage:** write optional fields as `type: ["string", "null"]`; see [results](/guides/results/#write-the-schema).',
     '',
-    'For per-provider field-level notes (YAML syntax, caveats), see the',
-    '[AI Assistants guide](/getting-started/ai-assistants/).',
+    'How to log in to a provider and set its options is in [agents](/getting-started/agents/) and [Pi](/getting-started/pi/).',
     '',
   ].join('\n');
 }

@@ -17,6 +17,7 @@ import type { LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
 import type { getEffectiveNodeRetryConfig } from '../../retry';
 import { getLog } from '../../log';
+import type { SavedLoopCheckpoint } from '../../loop-checkpoint';
 import type { RunLayersContext, SessionCheckpoint } from '../../run-context';
 
 /** What one loop node execution holds fixed across its iterations. */
@@ -144,8 +145,8 @@ export async function failLoopNode(
 /**
  * Keep the spend of a loop that stops without a terminal row, as a usage-only row
  * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
- * failed status read, and one stopped during an iteration's retry backoff, end this way:
- * the node stays unresolved, as an agent node between attempts does.
+ * failed status read, one stopped during an iteration's retry backoff, and one an operator
+ * paused end this way: the node stays unresolved, as an agent node between attempts does.
  */
 export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
   const { ctx } = run;
@@ -167,6 +168,60 @@ export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopStat
       'loop_node.interrupted_usage_write_failed'
     );
   }
+}
+
+/**
+ * Stop the loop before round `nextIteration` for an operator's pause. The spend row goes
+ * first: a suspended row's own spend is never counted, so a crash between the two loses none.
+ */
+export async function suspendLoop(
+  run: LoopRun,
+  state: LoopState,
+  nextIteration: number
+): Promise<NodeExecutionResult> {
+  await preserveInterruptedLoopUsage(run, state);
+  const { sessionId } = state;
+  return recordNodeState(
+    { store: run.ctx.deps.store, logDir: run.ctx.logDir },
+    finishNodeExecution(
+      state.execution,
+      { status: 'suspended', point: 'iteration' },
+      {
+        output: { text: state.lastOutput, structured: state.lastStructuredOutput },
+        ...loopSpend(state),
+        costPartial: !state.costKnown,
+        diagnostics: {
+          loopIterations: nextIteration - 1,
+          ...(state.backgroundTasksIncomplete.size > 0
+            ? { backgroundTasksIncomplete: [...state.backgroundTasksIncomplete] }
+            : {}),
+        },
+        loopCheckpoint: {
+          nextIteration,
+          ...(sessionId !== undefined
+            ? { session: { sessionId, provider: run.workflowProvider } }
+            : {}),
+        },
+      }
+    )
+  );
+}
+
+/**
+ * Put back what the finished rounds left for the next one. Their spend stays in the row
+ * {@link suspendLoop} wrote, so the resumed loop reports only its own. A session of another
+ * provider is not continued.
+ */
+export function restoreCheckpoint(
+  state: LoopState,
+  { record, session, nextIteration }: SavedLoopCheckpoint,
+  provider: string
+): void {
+  state.lastStartedIteration = nextIteration - 1;
+  state.lastOutput = record.node_output ?? '';
+  state.lastStructuredOutput = record.structured_output;
+  state.backgroundTasksIncomplete = new Set(record.background_tasks_incomplete);
+  if (session?.provider === provider) state.sessionId = session.sessionId;
 }
 
 /** The usage the loop has consumed so far, as a failure record reports it. */

@@ -3,7 +3,7 @@ import { describe, expect, test, spyOn } from 'bun:test';
 import * as git from '@archon/git';
 import { applyRunEnvironment } from './run-preflight';
 import { existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
-import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
+import { buildExecNodeEnvironment } from './exec-environment';
 import { join, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
@@ -12,6 +12,23 @@ import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
 
 const { temporaryDirectory } = useDryRunFiles();
+
+/** What ARCHON_RUN_ENV_KEYS lists for a node without inputs. */
+const runEnvKeys = Object.keys(
+  buildExecNodeEnvironment({
+    artifactsDir: '',
+    stateDir: '',
+    logDir: '',
+    workflowId: '',
+    baseBranch: '',
+    userMessage: '',
+    loopPrevOutput: '',
+    typedArtifactsFile: '',
+    nodeOutcomesFile: '',
+    nodeExecution: null,
+    inputEnvKeys: [],
+  })
+);
 
 describe('dry-run code execution', () => {
   test('releases each node scratch before a dependent checks out the same branch', async () => {
@@ -784,7 +801,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('completed');
     expect(JSON.parse(result.trace[0]?.output ?? 'null')).toEqual({
       value: 'bound value',
-      keys: [...EXEC_NODE_ENVIRONMENT_NAMES, key],
+      keys: [...runEnvKeys, key],
     });
   });
 
@@ -878,7 +895,7 @@ process.exit(9);`,
     expect(fields[3]).toContain(`${sep}dry-run-`);
     expect(fields[3]).toEndWith(`${sep}logs`);
     expect(fields[4]).toBe('');
-    expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
+    expect(JSON.parse(fields[5] ?? 'null')).toEqual(runEnvKeys);
   });
 
   test("exec-code keeps the operator's home whatever the project's env names", async () => {

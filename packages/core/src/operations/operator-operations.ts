@@ -35,8 +35,10 @@ import { whoamiOperationEntries } from './whoami-operation';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { trackerOperationEntries } from './tracker-operations';
+import { startOperationEntries } from './start-operations';
 import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
+import { runListEndedOperationEntries } from './run-list-ended-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
@@ -58,9 +60,11 @@ export const operatorOperations = operatorTable({
   ...attentionClaimOperationEntries,
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
+  ...startOperationEntries,
   ...triggerOperationEntries,
   ...eventOperationEntries,
   ...runOperationEntries,
+  ...runListEndedOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,

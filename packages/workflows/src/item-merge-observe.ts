@@ -13,11 +13,19 @@
  * A change the forge reports open, or closed without merging, records nothing.
  */
 import { createLogger } from '@archon/paths';
-import type { CliForgeResponse } from '@archon/forge';
 import { recordForgeMerge, type ForgeMergeFacts, type ForgeMergeRecord } from './item-merge-record';
 import { readArchonCliCommand } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
-import { forgeThroughCli, type ForgeCliAnswer, type ForgeCliContext } from './run-forge-access';
+import {
+  mergeFactsOf,
+  pullRequestAt,
+  viewPullRequest,
+  type AskForge,
+  type Failed,
+  type PullRequestView,
+} from './pull-request-read';
+import { forgeThroughCli, type ForgeCliContext } from './run-forge-access';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { readCheckoutHandoff } from './schemas/start-checkout';
 import type { IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -64,10 +72,6 @@ interface Unobserved {
   message?: string;
   change?: string;
 }
-
-type PrViewValue = NonNullable<
-  Extract<Extract<CliForgeResponse, { ok: true }>['result'], { op: 'pr.view' }>['value']
->;
 
 /**
  * Observe the merge of an ended run's item's change, reaching the forge as the run's own
@@ -130,7 +134,7 @@ export async function observeItemMerge(
         ? resolved.read
         : (
             await recordForgeMerge(store, resolved.item, resolved.read, {
-              via: 'engine',
+              via: ENGINE_RECORD_SURFACE,
               fromRun: null,
             })
           ).outcome;
@@ -228,35 +232,37 @@ async function alreadyObserved(
   );
 }
 
+/** The run's way to the forge, or why it has none. */
+function askerOf(forge: ItemMergeForge, call: typeof forgeThroughCli): AskForge | Unobserved {
+  if ('unavailable' in forge)
+    return { outcome: 'unobserved', reason: 'no_forge_path', message: forge.unavailable };
+  return async ({ op, ...request }) => {
+    const answer = await call(op, request, forge);
+    if ('unanswered' in answer)
+      return { failure: { kind: 'unanswered', message: answer.unanswered } };
+    const { response } = answer;
+    return response.ok ? { result: response.result } : { failure: response.error };
+  };
+}
+
+const unobserved = ({ failure }: Failed): Unobserved => ({
+  outcome: 'unobserved',
+  reason: failure.kind,
+  message: failure.message,
+});
+
 /** The forge's facts of the change's merge, `not_merged` while it is open or closed unmerged. */
 async function readMerge(
   change: string,
   forge: ItemMergeForge,
   call: typeof forgeThroughCli
 ): Promise<ForgeMergeFacts | Unobserved | 'not_merged'> {
-  if ('unavailable' in forge)
-    return { outcome: 'unobserved', reason: 'no_forge_path', message: forge.unavailable };
-  const resolved = answered(await call('resolve', { remote: change, web: true }, forge));
-  if ('outcome' in resolved) return resolved;
-  if (resolved.op !== 'resolve') return invalidResponse('resolve');
-  const subject = resolved.value;
-  if (subject.kind !== 'resolved' || subject.subject?.kind !== 'pr')
-    return {
-      outcome: 'unobserved',
-      reason: 'not_a_pull_request',
-      message: 'the forge does not name the change as a pull request',
-    };
-  const ref = { repo: subject.repo, number: subject.subject.number };
-  const viewed = answered(await call('pr.view', { selector: { kind: 'number', ref } }, forge));
-  if ('outcome' in viewed) return viewed;
-  if (viewed.op !== 'pr.view') return invalidResponse('pr.view');
-  if (viewed.value === null)
-    return {
-      outcome: 'unobserved',
-      reason: 'not_found',
-      message: 'the forge finds no such pull request',
-    };
-  return extractMergeFacts(viewed.value);
+  const ask = askerOf(forge, call);
+  if ('outcome' in ask) return ask;
+  const ref = await pullRequestAt(ask, change);
+  if ('failure' in ref) return unobserved(ref);
+  const found = await viewPullRequest(ask, ref);
+  return 'failure' in found ? unobserved(found) : extractMergeFacts(found.view);
 }
 
 /**
@@ -272,12 +278,12 @@ async function readMergeByBranch(
   forge: ItemMergeForge,
   call: typeof forgeThroughCli
 ): Promise<ForgeMergeFacts | Unobserved | 'not_merged'> {
-  if ('unavailable' in forge)
-    return { outcome: 'unobserved', reason: 'no_forge_path', message: forge.unavailable };
-  const resolved = answered(await call('resolve', { remote }, forge));
-  if ('outcome' in resolved) return resolved;
-  if (resolved.op !== 'resolve') return invalidResponse('resolve');
-  const subject = resolved.value;
+  const ask = askerOf(forge, call);
+  if ('outcome' in ask) return ask;
+  const resolved = await ask({ op: 'resolve', remote });
+  if ('failure' in resolved) return unobserved(resolved);
+  if (resolved.result.op !== 'resolve') return invalidResponse('resolve');
+  const subject = resolved.result.value;
   if (subject.kind !== 'resolved')
     return {
       outcome: 'unobserved',
@@ -285,55 +291,22 @@ async function readMergeByBranch(
       message: "no forge plugin resolves the project's remote",
     };
   const { repo } = subject;
-  const viewed = answered(
-    await call(
-      'pr.view',
-      { selector: { kind: 'head', repo, headRepo: repo, head: branch, state: 'any' } },
-      forge
-    )
-  );
-  if ('outcome' in viewed) return viewed;
-  if (viewed.op !== 'pr.view') return invalidResponse('pr.view');
-  if (viewed.value === null) return 'not_merged';
-  const facts = extractMergeFacts(viewed.value);
+  const viewed = await ask({
+    op: 'pr.view',
+    selector: { kind: 'head', repo, headRepo: repo, head: branch, state: 'any' },
+  });
+  if ('failure' in viewed) return unobserved(viewed);
+  if (viewed.result.op !== 'pr.view') return invalidResponse('pr.view');
+  if (viewed.result.value === null) return 'not_merged';
+  const facts = extractMergeFacts(viewed.result.value);
   if (facts === 'not_merged' || 'outcome' in facts) return facts;
   return Date.parse(facts.at) > handoffRunStartedAt.getTime() ? facts : 'not_merged';
 }
 
-function extractMergeFacts(view: PrViewValue): ForgeMergeFacts | Unobserved | 'not_merged' {
-  const { pr, timestamps, merge_commit } = view;
-  if (pr.state !== 'merged') return 'not_merged';
-  // The host does not invent a time the forge did not give.
-  if (!timestamps?.merged_at)
-    return {
-      change: pr.url,
-      outcome: 'unobserved',
-      reason: 'no_merge_time',
-      message: `the forge plugin reported no merge time. ${UPDATE_PLUGIN}`,
-    };
-  // The first merge recorded is kept, so a merge without its commit could never be completed.
-  if (!merge_commit)
-    return {
-      change: pr.url,
-      outcome: 'unobserved',
-      reason: 'no_merge_commit',
-      message: `the forge plugin reported no merge commit. ${UPDATE_PLUGIN}`,
-    };
-  return { change: pr.url, commit: merge_commit, at: timestamps.merged_at, branch: pr.base };
-}
-
-const UPDATE_PLUGIN =
-  'Update the forge plugin: find its id with `archon plugin list`, then run `archon plugin update <id>`.';
-
-function answered(
-  answer: ForgeCliAnswer
-): Extract<CliForgeResponse, { ok: true }>['result'] | Unobserved {
-  if ('unanswered' in answer)
-    return { outcome: 'unobserved', reason: 'unanswered', message: answer.unanswered };
-  const { response } = answer;
-  if (!response.ok)
-    return { outcome: 'unobserved', reason: response.error.kind, message: response.error.message };
-  return response.result;
+function extractMergeFacts(view: PullRequestView): ForgeMergeFacts | Unobserved | 'not_merged' {
+  if (view.pr.state !== 'merged') return 'not_merged';
+  const facts = mergeFactsOf(view);
+  return 'failure' in facts ? { change: view.pr.url, ...unobserved(facts) } : facts;
 }
 
 function invalidResponse(op: string): Unobserved {

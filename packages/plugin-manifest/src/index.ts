@@ -44,10 +44,10 @@ function executableSchema(kind: 'forge' | 'provider' | 'chat') {
     .regex(new RegExp(`^archon-${kind}-${PLUGIN_NAME_PATTERN}$`), `must be archon-${kind}-<name>`);
 }
 
-// `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full
-// versions only. Bun.semver.satisfies treats an unparseable range as matching
-// every version, so a range outside this grammar is refused here rather than
-// silently disabling the install-time check.
+// `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full versions only. A
+// range outside this grammar is refused here with a reason. `semver` matches an unparseable
+// range with no version, so every install would be refused for its Archon version. Releases up
+// to 0.21 match one with every version, which turns their install-time check off.
 const comparator = String.raw`(?:>=|<=|>|<|=|\^|~)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`;
 const versionRange = z
   .string()
@@ -146,8 +146,9 @@ export const workflowPackManifestSchema = z.object({
   kind: z.literal('workflow-pack'),
   /**
    * The GitHub owner the pack is published under, so `<owner>/<name>` is its installed
-   * identity. A run of the pack from its own folder then reads the installed pack's project
-   * settings file. An installed pack is keyed by its receipt's owner whatever this says.
+   * identity. Optional for a pack on GitHub, whose location already names its owner; a pack
+   * installs from a folder only with it, because there it is the identity. A run of the pack
+   * from its own folder also reads the installed pack's project settings file by it.
    */
   owner: pluginOwner.optional(),
   /**
@@ -273,18 +274,44 @@ export const chatReceiptSchema = forgeReceiptSchema.extend({
 
 /**
  * A pack's files live in one tree the installer owns outright (see
- * `packTreePath` in `./store`), so the receipt names the commit instead of a
- * file list, and `remove` deletes that tree.
+ * `packTreePath` in `./store`), so the receipt names that tree's revision
+ * ({@link packRevision}) instead of a file list, and `remove` deletes the tree.
  */
-export const workflowPackReceiptSchema = z.object({
+const packReceiptBase = {
   schemaVersion: z.literal(1),
   id: z.string().min(1),
   manifest: workflowPackManifestSchema,
+  installedAt: z.iso.datetime(),
+};
+
+/** The folder a pack was installed from, and the files it held at that moment. */
+export const packFolderSchema = z.object({
+  /** Absolute, on the machine the pack was installed on. */
+  path: z.string().min(1),
+  /** The Git tree id of the installed files: their names, bytes and executable bits. Not a commit. */
+  digest: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+});
+
+export const githubPackReceiptSchema = z.object({
+  ...packReceiptBase,
   /** Absent when the pack was installed from the default branch head. */
   tag: z.string().min(1).optional(),
   commit,
-  installedAt: z.iso.datetime(),
 });
+
+/**
+ * `schemaVersion` stays 1: an Archon that predates this shape already refuses the receipt,
+ * because it has no `commit`, and reports it beside the packs it can read.
+ */
+export const folderPackReceiptSchema = z.object({
+  ...packReceiptBase,
+  folder: packFolderSchema,
+});
+
+export const workflowPackReceiptSchema = z.union([
+  githubPackReceiptSchema,
+  folderPackReceiptSchema,
+]);
 
 export const pluginReceiptSchema = z.union([
   forgeReceiptSchema,
@@ -296,7 +323,10 @@ export const pluginReceiptSchema = z.union([
 export type ChatReceipt = z.infer<typeof chatReceiptSchema>;
 export type ProviderReceipt = z.infer<typeof providerReceiptSchema>;
 export type ForgeReceipt = z.infer<typeof forgeReceiptSchema>;
+export type PackFolder = z.infer<typeof packFolderSchema>;
+export type FolderPackReceipt = z.infer<typeof folderPackReceiptSchema>;
 export type WorkflowPackReceipt = z.infer<typeof workflowPackReceiptSchema>;
+export type BinaryReceipt = ForgeReceipt | ProviderReceipt | ChatReceipt;
 export type PluginReceipt = z.infer<typeof pluginReceiptSchema>;
 
 /** Narrows on the manifest's kind, which TypeScript cannot do through a nested field. */
@@ -312,16 +342,34 @@ export function isChatReceipt(receipt: PluginReceipt): receipt is ChatReceipt {
   return receipt.manifest.kind === 'chat';
 }
 
-export function isBinaryReceipt(
-  receipt: PluginReceipt
-): receipt is ForgeReceipt | ProviderReceipt | ChatReceipt {
+export function isBinaryReceipt(receipt: PluginReceipt): receipt is BinaryReceipt {
   return isForgeReceipt(receipt) || isProviderReceipt(receipt) || isChatReceipt(receipt);
+}
+
+export function isPackReceipt(receipt: PluginReceipt): receipt is WorkflowPackReceipt {
+  return receipt.manifest.kind === 'workflow-pack';
+}
+
+export function isFolderPackReceipt(receipt: PluginReceipt): receipt is FolderPackReceipt {
+  return 'folder' in receipt;
+}
+
+/** What names a pack's installed tree: its commit, or the digest of the files a folder held. */
+export function packRevision(receipt: WorkflowPackReceipt): string {
+  return isFolderPackReceipt(receipt) ? receipt.folder.digest : receipt.commit;
 }
 
 /** One line naming every failed field, for install and discovery errors. */
 export function describeIssues(error: z.ZodError): string {
   return error.issues
-    .map(issue => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
+    .map(issue => {
+      // A refused record key carries its rule in nested issues; its own message names none.
+      const message =
+        issue.code === 'invalid_key'
+          ? issue.issues.map(({ message }) => message).join(', ')
+          : issue.message;
+      return `${issue.path.map(String).join('.') || '(root)'}: ${message}`;
+    })
     .join('; ');
 }
 
@@ -355,6 +403,17 @@ export function pluginExecutableFile(
  */
 export function pluginCompanionAsset(executable: string, file: string): string {
   return `${executable}-${file}`;
+}
+
+/** Each companion file a manifest declares, as installed, with the release asset it comes from. */
+export function pluginCompanionAssets(manifest: {
+  executable: string;
+  companions?: readonly string[];
+}): [file: string, asset: string][] {
+  return (manifest.companions ?? []).map(file => [
+    file,
+    pluginCompanionAsset(manifest.executable, file),
+  ]);
 }
 
 /**

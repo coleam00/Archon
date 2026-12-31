@@ -22,7 +22,7 @@ import {
   type DashboardWorkflowRun,
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeHolds, holdScopeFlags } from '@archon/workflows/schemas/hold';
+import { describeHolds, withdrawHoldCommand } from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -38,10 +38,10 @@ import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
-import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
+import { awaitAdmission, missingRunLines, readRunTarget, waitingId } from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -115,7 +115,7 @@ export async function workflowStatusCommand(
 
   if (holds.holds.length > 0) {
     console.log(
-      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(hold => `archon hold withdraw ${holdScopeFlags(hold.target)}`).join(' or ')}.`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(withdrawHoldCommand).join(' or ')}.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');
@@ -126,7 +126,8 @@ export async function workflowStatusCommand(
 }
 
 /**
- * Block until a run needs attention, loses its owner, or reaches the caller's deadline.
+ * Block until a run needs attention, loses its owner, waits for a sub-run gone quiet on another
+ * host, or reaches the caller's deadline.
  *
  * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the
@@ -146,7 +147,7 @@ export async function workflowWaitCommand(
   json?: boolean,
   cwd?: string,
   timeoutSeconds?: number
-): Promise<number> {
+): Promise<CommandExit<'workflow wait'>> {
   let waited: { resolvedId: string; result: WaitOutcome };
   try {
     waited = await waitForTarget(host, runId, json, cwd, timeoutSeconds);
@@ -168,7 +169,7 @@ export async function workflowWaitCommand(
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
-  return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
+  return result.kind === 'deadline' ? COMMAND_EXITS['workflow wait'].deadline.code : 0;
 }
 
 /** Wait until the start is admitted when `runId` names one that waits, then on the run. */
@@ -192,7 +193,7 @@ async function waitForTarget(
   if (target.kind === 'missing')
     return { resolvedId: runId, result: { kind: 'not_found', runId, start: target.start } };
   if (target.kind !== 'run') {
-    const { id } = target.request;
+    const id = waitingId(target);
     return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: target.kind } };
   }
   const { id } = target.run;
@@ -253,7 +254,7 @@ async function readTranscriptRun(
     const { lines } = await describeWaitingStart(host.deps.store, target);
     if (!follow)
       lines.push(
-        `It has no transcript until it starts. Wait for it with: archon workflow logs ${target.request.id} --follow`
+        `It has no transcript until it starts. Wait for it with: archon workflow logs ${waitingId(target)} --follow`
       );
     await writeStderr(`${lines.join('\n')}\n`);
     if (!follow) return undefined;
@@ -271,7 +272,7 @@ export async function workflowLogsCommand(
   follow: boolean,
   cwd?: string,
   format: TranscriptFormat = 'jsonl'
-): Promise<number> {
+): Promise<PlainExit> {
   let resolvedId = runId;
   try {
     let run = await readTranscriptRun(host, runId, follow, cwd);
@@ -341,7 +342,7 @@ export async function workflowRunsCommand(
   host: CliReaders,
   cwd: string,
   opts: RunsOptions = {}
-): Promise<number> {
+): Promise<PlainExit> {
   if (opts.open && opts.status) {
     return refuseRuns(
       opts,
@@ -393,7 +394,7 @@ async function refuseRuns(
   opts: RunsOptions,
   error: Error,
   jsonMessage = error.message
-): Promise<number> {
+): Promise<PlainExit> {
   if (!opts.json) throw error;
   await writeJsonLine({ ok: false, error: jsonMessage });
   return 1;
@@ -414,7 +415,7 @@ async function readItemCommand(
   item: string,
   opts: RunsOptions,
   codebase: RunsCodebase
-): Promise<number> {
+): Promise<PlainExit> {
   if (!codebase) {
     return refuseRuns(opts, new Error('--item reads an item in one registered project.'));
   }
@@ -459,7 +460,7 @@ async function readItemOfRunCommand(
   host: CliReaders,
   runId: string,
   opts: RunsOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const read = await readItemOfRun(
     attentionQueueSource(host.deps.store, host.records.isolation),
     runId
@@ -485,7 +486,7 @@ async function listOpenWorkRuns(
   host: CliReaders,
   opts: RunsOptions,
   codebase: RunsCodebase
-): Promise<number> {
+): Promise<PlainExit> {
   const runs = await readOpenWorkRuns(host.deps.store, {
     codebaseId: codebase?.id,
     limit: opts.limit ?? 20,
@@ -524,7 +525,7 @@ async function listRecentRuns(
   opts: RunsOptions,
   codebase: RunsCodebase,
   statusFilter: WorkflowRunStatus | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   let result;
   try {
     // listDashboardRuns ignores undefined filters (truthy-guarded WHERE clauses),

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ONLY_SKIPPED_ENV, ONLY_SKIPPED_INPUT } from './should-run-test-suite';
 import { jobGates, testSuiteFailures, type NeedResult } from './test-suite-outcome';
 
 const SCRIPT = resolve(import.meta.dir, 'test-suite-outcome.ts');
@@ -24,10 +25,10 @@ function needs(
       outputs: {
         'run-tests': runTests,
         'run-workspace-tests': runWorkspaceTests,
-        'run-pack-tests': runTests,
-        'run-pack-fixtures': runTests,
         'run-scheduled-tests': runPushOnly,
-        'run-full-matrix': runPushOnly,
+        'run-static': 'true',
+        'run-windows-set': runPushOnly,
+        'run-macos': runPushOnly,
         'run-windows-full-suite': runPushOnly,
         'run-docker-build': runPushOnly,
         'run-serve-binary': runPushOnly,
@@ -37,12 +38,15 @@ function needs(
   };
 }
 
-/** Every gated job skipped, as on a prose-only pull request. */
-const decisionSkips = Object.fromEntries([...GATED.keys()].map(job => [job, 'skipped']));
 const ALWAYS = ['static'];
+/** The jobs a decision of the `changes` script selects. */
+const SELECTED = [...GATED.keys()].filter(job => !ALWAYS.includes(job));
+/** Every one of them skipped, as on a prose-only pull request. */
+const decisionSkips = Object.fromEntries(SELECTED.map(job => [job, 'skipped']));
 const PUSH_ONLY_OUTPUTS = [
   'run-scheduled-tests',
-  'run-full-matrix',
+  'run-windows-set',
+  'run-macos',
   'run-windows-full-suite',
   'run-docker-build',
   'run-serve-binary',
@@ -54,12 +58,11 @@ const allSuccess = {
 };
 
 describe('Test Suite aggregate outcome', () => {
-  test('reads the gated jobs from test.yml; jobs that run for every event are not gated', () => {
+  test('reads the gated jobs from test.yml', () => {
     expect(GATED.get('test')).toEqual(['run-workspace-tests']);
     expect(GATED.get('test-scripts')).toEqual(['run-tests']);
-    expect(GATED.get('test-pack')).toEqual(['run-pack-tests', 'run-pack-fixtures']);
     expect(GATED.get('scheduled-tests')).toEqual(['run-scheduled-tests']);
-    expect(GATED.has('static')).toBe(false);
+    expect(GATED.get('static')).toEqual(['run-static']);
     expect(GATED.has('changes')).toBe(false);
   });
 
@@ -67,11 +70,11 @@ describe('Test Suite aggregate outcome', () => {
   test('the static checks come first, the Linux tests second, and the push-only jobs last', () => {
     const { jobs } = Bun.YAML.parse(WORKFLOW) as { jobs: Record<string, { needs: string[] }> };
     const ungated = jobs['test-suite'].needs.filter(job => !GATED.has(job));
-    expect(ungated).toEqual(['changes', 'static']);
+    expect(ungated).toEqual(['changes']);
     const pushOnly = (job: string): boolean =>
       GATED.get(job)?.every(output => PUSH_ONLY_OUTPUTS.includes(output)) === true;
-    const linuxTests = [...GATED.keys()].filter(job => !pushOnly(job));
-    for (const job of GATED.keys())
+    const linuxTests = SELECTED.filter(job => !pushOnly(job));
+    for (const job of SELECTED)
       expect({ job, needs: jobs[job].needs }).toEqual({
         job,
         needs: pushOnly(job) ? ['changes', 'static', ...linuxTests] : ['changes', 'static'],
@@ -144,7 +147,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(mainOnly.sort()).toEqual([
       'scheduled-tests',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
@@ -153,22 +155,52 @@ describe('Test Suite aggregate outcome', () => {
     expect(testSuiteFailures(decided, GATED)).toEqual([]);
   });
 
-  test('a job gated on several decisions may skip only when every one of them is false', () => {
-    const decided = (tests: string, fixtures: string): Record<string, NeedResult> => {
-      const round = needs('true', { ...allSuccess, 'test-pack': 'skipped' });
-      round.changes.outputs = {
-        ...round.changes.outputs,
-        'run-pack-tests': tests,
-        'run-pack-fixtures': fixtures,
+  describe('a call for only what pull requests skip', () => {
+    const LEFT_OUT = [
+      'postgres-parity',
+      'schema-upgrade',
+      'static',
+      'test',
+      'test-scripts',
+      'windows-set',
+    ];
+    const dispatched = (results: Record<string, string> = {}) => {
+      const decided = needs('false', { ...allSuccess, ...results }, 'false', 'true');
+      decided.changes.outputs = {
+        ...decided.changes.outputs,
+        'run-static': 'false',
+        'run-windows-set': 'false',
       };
-      return round;
+      return decided;
     };
-    expect(testSuiteFailures(decided('false', 'false'), GATED)).toEqual([]);
-    expect(testSuiteFailures(decided('false', 'true'), GATED)).toEqual([
-      'test-pack finished with skipped',
+    const leftOut = Object.fromEntries(LEFT_OUT.map(job => [job, 'skipped']));
+
+    test('passes with exactly the jobs it leaves out skipped', () => {
+      expect(testSuiteFailures(dispatched(leftOut), GATED)).toEqual([]);
+    });
+
+    test.each([...GATED.keys()].filter(job => !LEFT_OUT.includes(job)))(
+      'fails when %s was skipped as well',
+      job => {
+        expect(testSuiteFailures(dispatched({ ...leftOut, [job]: 'skipped' }), GATED)).toEqual([
+          `${job} finished with skipped`,
+        ]);
+      }
+    );
+  });
+
+  test('a job gated on several decisions may skip only when every one of them is false', () => {
+    const gated = new Map([['job', ['run-one', 'run-other']]]);
+    const decided = (one: string, other: string): Record<string, NeedResult> => ({
+      changes: { result: 'success', outputs: { 'run-one': one, 'run-other': other } },
+      job: { result: 'skipped' },
+    });
+    expect(testSuiteFailures(decided('false', 'false'), gated)).toEqual([]);
+    expect(testSuiteFailures(decided('false', 'true'), gated)).toEqual([
+      'job finished with skipped',
     ]);
-    expect(testSuiteFailures(decided('true', 'false'), GATED)).toEqual([
-      'test-pack finished with skipped',
+    expect(testSuiteFailures(decided('true', 'false'), gated)).toEqual([
+      'job finished with skipped',
     ]);
   });
 
@@ -208,8 +240,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(testSuiteFailures(needs('', decisionSkips, 'false', 'false'), GATED)).toEqual([
       'changes finished with success and run-tests=',
-      'changes finished with success and run-pack-tests=',
-      'changes finished with success and run-pack-fixtures=',
     ]);
   });
 
@@ -243,7 +273,42 @@ function jobSteps(job: Record<string, unknown>): Record<string, unknown>[] {
 describe('CI wiring', () => {
   test('static runs independently of the selector', () => {
     expect(record(jobs.static).needs).toBeUndefined();
-    expect(record(jobs.static).if).toBe('${{ !github.event.pull_request.draft }}');
+    // The `if` and the output that excuses a skip read the same input.
+    expect(record(jobs.static).if).toBe(
+      `\${{ !github.event.pull_request.draft && !inputs.${ONLY_SKIPPED_INPUT} }}`
+    );
+    expect(record(record(jobs.changes).outputs)['run-static']).toBe(
+      `\${{ !inputs.${ONLY_SKIPPED_INPUT} }}`
+    );
+  });
+
+  test('the deciding step passes the input a call sets', () => {
+    const decision = jobSteps(record(jobs.changes)).find(step => step.id === 'decision');
+    expect(record(decision?.env)[ONLY_SKIPPED_ENV]).toBe(`\${{ inputs.${ONLY_SKIPPED_INPUT} }}`);
+  });
+
+  // GitHub refuses the whole run at its start when a called job asks for more than the call
+  // grants, and only someone starting before-merge.yml would see that.
+  test('before-merge.yml asks for what pull requests skip and grants what the jobs need', () => {
+    const beforeMerge = record(
+      Bun.YAML.parse(
+        readFileSync(resolve(import.meta.dir, '../.github/workflows/before-merge.yml'), 'utf8')
+      )
+    );
+    const [call, ...others] = Object.values(record(beforeMerge.jobs)).map(record);
+    expect(others).toEqual([]);
+    expect(call.uses).toBe('./.github/workflows/test.yml');
+    expect(call.with).toEqual({ [ONLY_SKIPPED_INPUT]: true });
+    // The same group in both files is a deadlock.
+    expect(beforeMerge.concurrency).toBeUndefined();
+
+    const granted = record(call.permissions);
+    const refused = Object.entries(jobs).flatMap(([id, job]) =>
+      Object.entries(record(record(job).permissions ?? {})).flatMap(([scope, level]) =>
+        granted[scope] === 'write' || granted[scope] === level ? [] : [`${id}: ${scope}`]
+      )
+    );
+    expect(refused).toEqual([]);
   });
 
   // An undeclared or misspelled output reads as empty, and a step gated on it skips while the
@@ -259,15 +324,14 @@ describe('CI wiring', () => {
     expect(offLinux.sort()).toEqual([
       'file-store-primitives-macos',
       'serve-binary',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
       'windows-set',
     ]);
-    for (const id of ['file-store-primitives-macos', 'windows-set'])
-      expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-full-matrix'] });
-    for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows'])
+    expect(GATED.get('windows-set')).toEqual(['run-windows-set']);
+    expect(GATED.get('file-store-primitives-macos')).toEqual(['run-macos']);
+    for (const id of ['test-scripts-windows', 'test-windows'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
     // A called workflow carries no `runs-on` here; it runs on Windows with the scheduled-only checks.
     expect(GATED.get('windows-schedule-tick')).toEqual(['run-scheduled-tests']);
@@ -277,9 +341,8 @@ describe('CI wiring', () => {
 
   test.each([
     'workspace-tests',
-    'pack-tests',
-    'pack-fixtures',
-    'full-matrix',
+    'windows-set',
+    'macos',
     'windows-full-suite',
     'scheduled-tests',
     'docker-build',

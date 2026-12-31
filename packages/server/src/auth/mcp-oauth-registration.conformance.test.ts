@@ -6,7 +6,8 @@
  * never-used ones above the cap. Served by a real Better Auth instance with buildAuth's own
  * options and a memory adapter in place of PostgreSQL, as in
  * mcp-oauth-tokens.conformance.test.ts. Also what the server log says when a client is refused
- * (./mcp-oauth-refusals). The CIMD transport is replaced by a fixture map, so no
+ * (./mcp-oauth-refusals), and the issuer a sign-in that resumes a client's authorization names,
+ * whatever address the proxy forwarded. The CIMD transport is replaced by a fixture map, so no
  * request leaves the process; mcp-oauth-cimd-transport.test.ts covers the real transport.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
@@ -37,7 +38,12 @@ const tables: Record<string, Record<string, unknown>[]> = {
 mock.module('better-auth', () => ({
   ...realModule,
   betterAuth: (options: Parameters<typeof realBetterAuth>[0]) =>
-    realBetterAuth({ ...options, database: memoryAdapter(tables) }),
+    realBetterAuth({
+      ...options,
+      database: memoryAdapter(tables),
+      // Better Auth skips its origin check under the test runner unless this is set.
+      advanced: { ...options.advanced, disableOriginCheck: false },
+    }),
 }));
 
 /** What the fixture transport answers per URL, and every URL it was asked for. */
@@ -225,6 +231,60 @@ function clientRow(clientId: string): Record<string, unknown> | undefined {
   return tables.remote_agent_auth_oauth_client.find(row => row.clientId === clientId);
 }
 
+const SCOPE = 'operator:read offline_access';
+const PASSWORD = 'long-enough-password';
+
+/** The signed query an authorization of `HOSTED` hands to the page `path`. */
+async function signedQuery(
+  path: '/login' | '/oauth/consent',
+  cookie?: string,
+  state = 'state-1'
+): Promise<string> {
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: HOSTED,
+    redirect_uri: HOSTED_CALLBACK,
+    scope: SCOPE,
+    state,
+    code_challenge: (await pkce()).challenge,
+    code_challenge_method: 'S256',
+    resource: RESOURCE,
+    ...(cookie ? { prompt: 'consent' } : {}),
+  });
+  const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`, {
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+  const page = new URL(res.headers.get('location') ?? '', PUBLIC);
+  expect(page.pathname).toBe(path);
+  return page.search.slice(1);
+}
+
+/** POST `body` as the web page at `Origin` does, to the auth routes at `base`. */
+function postJson(
+  path: string,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {},
+  base = ISSUER
+): Promise<Response> {
+  return fetch_(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: PUBLIC, ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Runs `act` while the provider holds `HOSTED` as disabled. */
+async function whileDisabled<T>(act: () => Promise<T>): Promise<T> {
+  const row = clientRow(HOSTED);
+  if (!row) throw new Error('the hosted client is not registered');
+  row.disabled = true;
+  try {
+    return await act();
+  } finally {
+    row.disabled = false;
+  }
+}
+
 describe('a client id that is an https URL is resolved by its metadata document', () => {
   test('a valid document admits the client to sign-in and stores it as a CIMD client', async () => {
     const clientId = 'https://client.example/oauth.json';
@@ -320,7 +380,7 @@ describe('dynamic client registration', () => {
       if (consent?.pathname !== '/oauth/consent') throw new Error('not sent to consent');
       const accepted = await fetch_(`${ISSUER}/oauth2/consent`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        headers: { 'Content-Type': 'application/json', Origin: PUBLIC, Cookie: cookie },
         body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
       });
       const code = new URL(((await accepted.json()) as { url: string }).url).searchParams.get(
@@ -682,9 +742,6 @@ describe('a refused client leaves one log line', () => {
     expect(text).not.toContain(sent);
   });
 
-  const SCOPE = 'operator:read offline_access';
-  const PASSWORD = 'long-enough-password';
-
   /** The one refusal `act` logged. */
   async function onlyRefusal(act: () => Promise<unknown>): Promise<Record<string, unknown>> {
     const { refused } = await logged(act);
@@ -692,47 +749,10 @@ describe('a refused client leaves one log line', () => {
     return refused[0] ?? {};
   }
 
-  /** The signed query an authorization of `HOSTED` hands to the page `path`. */
-  async function signedQuery(
-    path: '/login' | '/oauth/consent',
-    cookie?: string,
-    state = 'state-1'
-  ): Promise<string> {
-    const query = new URLSearchParams({
-      response_type: 'code',
-      client_id: HOSTED,
-      redirect_uri: HOSTED_CALLBACK,
-      scope: SCOPE,
-      state,
-      code_challenge: (await pkce()).challenge,
-      code_challenge_method: 'S256',
-      resource: RESOURCE,
-      ...(cookie ? { prompt: 'consent' } : {}),
-    });
-    const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`, {
-      headers: cookie ? { Cookie: cookie } : {},
-    });
-    const page = new URL(res.headers.get('location') ?? '', PUBLIC);
-    expect(page.pathname).toBe(path);
-    return page.search.slice(1);
-  }
-
   function altered(signed: string): string {
     const query = new URLSearchParams(signed);
     query.set('scope', 'operator:write');
     return query.toString();
-  }
-
-  function postJson(
-    path: string,
-    body: Record<string, unknown>,
-    headers: Record<string, string> = {}
-  ): Promise<Response> {
-    return fetch_(`${ISSUER}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    });
   }
 
   function postToken(
@@ -744,18 +764,6 @@ describe('a refused client leaves one log line', () => {
       headers,
       body: new URLSearchParams(form),
     });
-  }
-
-  /** Runs `act` while the provider holds `HOSTED` as disabled. */
-  async function whileDisabled<T>(act: () => Promise<T>): Promise<T> {
-    const row = clientRow(HOSTED);
-    if (!row) throw new Error('the hosted client is not registered');
-    row.disabled = true;
-    try {
-      return await act();
-    } finally {
-      row.disabled = false;
-    }
   }
 
   test('a code exchange with the wrong verifier', async () => {
@@ -1004,6 +1012,84 @@ describe('a refused client leaves one log line', () => {
     expect(refused).toHaveLength(8);
     expect(secrets.filter(secret => secret.length < 16)).toEqual([]);
     expect(secrets.filter(secret => text.includes(secret))).toEqual([]);
+  });
+});
+
+describe('a sign-in that resumes a client authorization names the published issuer', () => {
+  const email = 'returning@example.test';
+  const login = { email, password: PASSWORD };
+  let cookie: string;
+  let issuer: string;
+
+  beforeAll(async () => {
+    cookie = await flow.signIn(email);
+    await flow.authorize(cookie, { scope: SCOPE });
+    const served = await fetch_(`${PUBLIC}/.well-known/oauth-authorization-server/api/auth`);
+    issuer = ((await served.json()) as { issuer: string }).issuer;
+  });
+
+  /** The answer signed the person in and sends the browser back to the client. */
+  async function expectResumed(res: Response): Promise<void> {
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('session_token=');
+    const redirect = new URL(((await res.json()) as { url: string }).url);
+    expect(redirect.origin + redirect.pathname).toBe(HOSTED_CALLBACK);
+    expect(redirect.searchParams.get('code')).toBeTruthy();
+    expect(redirect.searchParams.get('iss')).toBe(issuer);
+  }
+
+  test.each<[string, Record<string, string>]>([
+    [PUBLIC, {}],
+    ['http://archon.example.com', {}],
+    [
+      'http://archon.example.com',
+      { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'archon.example.com' },
+    ],
+    ['http://app:3000', {}],
+  ])('when it reaches Archon as %s with headers %o', async (origin, headers) => {
+    const oauth_query = await signedQuery('/login');
+    await expectResumed(
+      await postJson('/sign-in/email', { ...login, oauth_query }, headers, `${origin}/api/auth`)
+    );
+  });
+
+  test('a sign-up for a disabled client is sent to the error page under the issuer', async () => {
+    const oauth_query = await signedQuery('/login');
+    const signUp = { ...login, email: 'issuer-new@example.test', name: 'New', oauth_query };
+    const res = await whileDisabled(() =>
+      postJson('/sign-up/email', signUp, {}, 'http://app:3000/api/auth')
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { url: string }).url).toStartWith(
+      `${issuer}/error?error=client_disabled`
+    );
+  });
+
+  const LOCAL = 'http://localhost:3090';
+  test.each([
+    { session: false, resumes: false },
+    { session: false, resumes: true },
+    { session: true, resumes: false },
+    { session: true, resumes: true },
+  ])('a browser on localhost still signs in: %o', async ({ session, resumes }) => {
+    const res = await postJson(
+      '/sign-in/email',
+      { ...login, ...(resumes ? { oauth_query: await signedQuery('/login') } : {}) },
+      { Origin: LOCAL, ...(session ? { Cookie: cookie } : {}) },
+      `${LOCAL}/api/auth`
+    );
+    if (resumes) return expectResumed(res);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('session_token=');
+  });
+
+  // Shows the origin check is on in this file, so the localhost cases above prove something.
+  test('a sign-in from a foreign origin is refused', async () => {
+    const res = await postJson('/sign-in/email', login, {
+      Origin: 'https://evil.example',
+      Cookie: cookie,
+    });
+    expect(res.status).toBe(403);
   });
 });
 

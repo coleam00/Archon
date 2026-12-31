@@ -47,6 +47,7 @@ import {
   itemRunConfigViewSchema,
 } from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -87,6 +88,7 @@ import {
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
+import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
@@ -100,7 +102,7 @@ import {
 } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
-import { readItemUsage } from './run-usage-read';
+import { readItemUsage, type RunUsageReadStore } from './run-usage-read';
 
 // Parts of the item read's shape, owned where they are built.
 export type { ItemAnswer } from './item-answers';
@@ -130,7 +132,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The totals recorded on the run row; null where the run recorded no figure. */
+  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
   spend: z.object({
     usd: z.number().nullable(),
     inputTokens: z.number().nullable(),
@@ -142,8 +144,14 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**
-   * An operator's pause: requested on a running run, which pauses once its running nodes
-   * finish, or the pause a paused run is in. Null otherwise.
+   * The resource a paused run that is ready to continue waits for, with the runs that hold it or
+   * the paused run that goes first. Null for a run no other run keeps out, and absent when it
+   * could not be read.
+   */
+  capacityWait: capacityWaitSchema.nullable().optional(),
+  /**
+   * An operator's pause: requested on a running run, which pauses once what it runs now
+   * finishes, or the pause a paused run is in. Null otherwise.
    */
   operatorPause: operatorPauseSchema.nullable(),
   /**
@@ -221,6 +229,8 @@ export const itemOpenWaitSchema = z.object({
   event: z.string(),
   about: itemWaitAboutSchema,
   subject: itemWaitSubjectSchema.nullable(),
+  /** The commit a wait about a branch counts from; null when it names none. */
+  sinceCommit: z.string().nullable(),
   workflow: z.string(),
   runId: z.string(),
   waitingSince: z.string().datetime(),
@@ -233,8 +243,8 @@ export const itemOpenWaitSchema = z.object({
  * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
- * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * `queued` are the item's starts still waiting, which have no run yet; `archon start withdraw
+ * --start <startId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
  * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
@@ -264,7 +274,7 @@ export const itemOpenWaitSchema = z.object({
  * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
  * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
  * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`trigger inspect`).
+ * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
@@ -324,13 +334,12 @@ export type ItemRead = z.infer<typeof itemReadSchema>;
 
 export interface ItemReadSource extends AttentionQueueSource {
   store: AttentionQueueSource['store'] &
+    RunUsageReadStore &
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
       | 'getProjectByKey'
-      | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
-      | 'listUsageHistories'
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'
@@ -347,6 +356,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listWithdrawnItemStarts'
       | 'readItemStartLimits'
       | 'listHolds'
+      | 'listResourceSlots'
       | 'holdsKeeping'
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
@@ -410,6 +420,7 @@ async function itemRun(
       outputTokens: usage.tokens?.output ?? null,
     },
     heldBehind,
+    capacityWait: await readCapacityWaitNow(source.store, run),
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
     changeSize: readChangeSize(run),
@@ -669,6 +680,7 @@ export async function placeItem(
     event: wait.event,
     about: wait.about,
     subject: wait.subject,
+    sinceCommit: wait.sinceCommit,
     workflow: wait.workflowName,
     runId: wait.runId,
     waitingSince: wait.openedAt,
@@ -702,7 +714,12 @@ export async function placeItem(
     // A merge row that does not read still says the change merged.
     merged: merge !== null,
     // An end row that does not read does not hold: the item stands as it would without it.
-    ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
+    ended:
+      end === null || 'type' in end
+        ? null
+        : end.via === ENGINE_RECORD_SURFACE
+          ? 'outcome'
+          : 'operator',
     parts,
     dependsOn,
   });

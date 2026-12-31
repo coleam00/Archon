@@ -4,7 +4,7 @@ import { findLeaks, PACK_ROOT } from './check-pack-portability';
 describe('pack portability check', () => {
   test('flags an owner, a vendor and a tracker number planted in a pack file', () => {
     const leaks = findLeaks(
-      '.archon/workflows/sdlc/plan/commands/plan.md',
+      '.archon/workflows/sdlc-reference/plan/commands/plan.md',
       [
         'Ask Wirasm first.',
         'Wait for CodeRabbit.',
@@ -25,6 +25,8 @@ describe('pack portability check', () => {
     expect(findLeaks(readme, command)).toEqual([]);
     expect(findLeaks(readme, `${command} # ask Wirasm`)).toHaveLength(1);
     expect(findLeaks(readme, 'See coleam00/Archon for history.')).toHaveLength(1);
-    expect(findLeaks('.archon/workflows/sdlc/plan/commands/plan.md', command)).toHaveLength(1);
+    expect(
+      findLeaks('.archon/workflows/sdlc-reference/plan/commands/plan.md', command)
+    ).toHaveLength(1);
   });
 });

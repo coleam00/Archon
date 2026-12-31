@@ -2,10 +2,10 @@
  * The checks of run-ended bindings against the workflows they name: one binding, for
  * `archon pack graph`, and every trigger file, for `archon trigger check`.
  */
-import { existsSync } from 'node:fs';
 import { observesItem } from '@archon/workflows/schemas/item-role';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
@@ -27,11 +27,12 @@ import type { RunEndedBinding } from './trigger-files';
  * not resolve is a problem and counted as a step.
  */
 export async function runEndedBindingCheck(
-  { binding, runEnded }: RunEndedBinding,
+  file: RunEndedBinding,
   deps: BindingDefinitionsDeps
-): Promise<{ problems: string[]; startsStep: boolean }> {
-  const read = await discoverBindingWorkflows(binding.launch, deps);
-  if ('refused' in read) return { problems: [read.refused], startsStep: true };
+): Promise<BindingCheck & { startsStep: boolean }> {
+  const { binding, runEnded } = file;
+  const read = await discoverBindingWorkflows(file, deps);
+  if ('refused' in read) return { ...read.refused, startsStep: true };
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
   const problems: string[] = [];
@@ -72,7 +73,7 @@ export async function runEndedBindingCheck(
 }
 
 /**
- * What `trigger check` prints, one problems list per binding in input order: the binding
+ * What `trigger check` prints, one check per binding in input order: the binding
  * check, plus what no start is refused for. A missing `launch.cwd`
  * (the binding is skipped and never starts), a binding that starts the workflow that
  * ended it (a loop), and two files that start the same stage for the same end.
@@ -80,15 +81,14 @@ export async function runEndedBindingCheck(
 export async function runEndedTriggerCheck(
   bindings: readonly RunEndedBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<string[][]> {
-  const problems: string[][] = [];
+): Promise<BindingCheck[]> {
+  const checks: BindingCheck[] = [];
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runEnded } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      problems.push([
-        `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-      ]);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       continue;
     }
     // Starts match an item by project, so two checkouts of one project start the stage
@@ -106,23 +106,23 @@ export async function runEndedTriggerCheck(
       link ? { kind: link.kind, holder: link.holder } : null,
     ]);
     stages.set(stage, [...(stages.get(stage) ?? []), index]);
-    const found = (await runEndedBindingCheck(candidate, deps)).problems;
+    const found = await runEndedBindingCheck(candidate, deps);
     const self = selfStartRefusal(runEnded.workflowName, binding.launch.workflowName, {
       kind: 'run_ended',
       outcome: runEnded.outcome,
       linked: runEnded.linked !== undefined,
     });
-    if (self !== undefined) found.push(self);
-    problems.push(found);
+    if (self !== undefined) found.problems.push(self);
+    checks.push(found);
   }
   for (const group of stages.values()) {
     if (group.length < 2) continue;
     for (const index of group) {
       const others = group.filter(other => other !== index).map(other => bindings[other].file);
-      problems[index].push(
+      checks[index].problems.push(
         `binds the same outcome to the same stage as ${others.join(', ')}: the stage starts once per file on the item`
       );
     }
   }
-  return problems;
+  return checks;
 }

@@ -10,8 +10,11 @@
  */
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
-import type { ProjectForgeAccess } from '@archon/adapters/project-forge-access';
+import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
+import type { ReadPullRequest } from '@archon/workflows/pull-request-read';
+import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
+import { readCallingSimulation } from './calling-node';
 
 /** The deps only the engine's own run ends call: each writes. */
 type EngineCallback =
@@ -45,6 +48,17 @@ export async function createCliCommandHost(): Promise<CliCommandHost> {
 }
 
 /**
+ * The host of a command a workflow node calls to act on its own run: the simulation's store when
+ * a dry run executes the node, else the install's. No other place decides which store that is.
+ */
+export async function createNodeCommandHost(env: NodeJS.ProcessEnv): Promise<CliCommandHost> {
+  const simulation = readCallingSimulation(env);
+  if (simulation === undefined) return await createCliCommandHost();
+  const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
+  return commandHostOf(await createFileWorkflowHost(simulation.storeRoot));
+}
+
+/**
  * The store as a reader, reading through whichever connection is open: `archon update` reads
  * it over a read-only connection before it opens the install for writes.
  */
@@ -54,21 +68,49 @@ export async function createCliStoreReader(): Promise<WorkflowStoreReader> {
 }
 
 /**
- * What a command's own forge read of a project takes its credential from: the same one the
- * server gives the project's page. GitHub App mode needs the host that registers the App and
- * serves its tokens (`preparesOnly`, as this process executes no run); a command gets only the
- * lookup, never that host.
+ * What a command that reads a project's remote or forge resolves a GitHub identity with, as a
+ * start does. GitHub App mode needs the host that registers the App and serves its tokens
+ * (`preparesOnly`, as this process executes no run); a command gets only the lookup, never
+ * that host.
  */
-export async function createProjectCredentialEnv(): Promise<ProjectForgeAccess['credentialEnv']> {
-  const [{ createCliWorkflowHost }, { projectCredentialEnv }] = await Promise.all([
-    import('./workflow-host'),
+export async function createCliGithubDeps(): Promise<WorkflowGithubDeps> {
+  const { createCliWorkflowHost } = await import('./workflow-host');
+  const {
+    deps: { store, githubApp, isPerUserGitHubEnabled, getUserGithubToken, getUserGithubAuthor },
+  } = await createCliWorkflowHost({ forgeTrustedEnv: process.env, preparesOnly: true });
+  return {
+    githubApp,
+    isPerUserGitHubEnabled,
+    getUserGithubToken,
+    getUserGithubAuthor,
+    store: { getCodebase: id => store.getCodebase(id) },
+  };
+}
+
+/**
+ * What a command's own forge read of a project takes its credential from: the same one the
+ * server gives the project's page.
+ */
+export async function createProjectCredentialEnv(): Promise<ProjectCredentialEnv> {
+  const [deps, { projectCredentialEnv }] = await Promise.all([
+    createCliGithubDeps(),
     import('@archon/adapters/project-forge-access'),
   ]);
-  const { deps } = await createCliWorkflowHost({
-    forgeTrustedEnv: process.env,
-    preparesOnly: true,
-  });
   return projectCredentialEnv(() => deps);
+}
+
+/**
+ * Reads the pull request a condition waits for, as the project (`hostPullRequestReads`). Loaded
+ * and given its GitHub App only when it is read, so no other operation pays for either.
+ */
+export function cliPullRequestReader(forgeTrustedEnv: NodeJS.ProcessEnv): ReadPullRequest {
+  return async (url, codebaseId) => {
+    const { hostPullRequestReads } = await import('@archon/adapters/pull-request-reader');
+    return hostPullRequestReads(createCliGithubDeps, forgeTrustedEnv, process.env)()(
+      url,
+      codebaseId
+    );
+  };
 }
 
 /** `host` as a command holds it: an engine flow that hands a command its own host. */

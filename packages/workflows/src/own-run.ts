@@ -15,6 +15,7 @@
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
+import { readRunEndUsage } from './run-end-usage';
 import { holdUnconfirmed } from './run-hold';
 import { noExecutorCanWrite, releaseEndedRun } from './run-scratch';
 import { readRunStopRequest, type RunStopRequest } from './schemas/run-stop-request';
@@ -74,7 +75,8 @@ async function endRequestedSubrun(
     return false;
   }
   if (!noExecutorCanWrite(child)) return false;
-  const { cancelled } = await store.cancelWorkflowRun(id, cancel);
+  const usage = (await readRunEndUsage(store, [id])).get(id);
+  const { cancelled } = await store.cancelWorkflowRun(id, cancel, { usage });
   if (cancelled) await releaseEndedRun(deps, id);
   return true;
 }
@@ -169,7 +171,9 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
     });
     // A pause that won the race with the request is stopped too.
     if (!run || !requested || isTerminalRunStatus(run.status)) return;
-    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
+    // Its nodes have unwound. The total it stored lacks the spend of sub-runs that paused under it.
+    const usage = (await readRunEndUsage(store, [owned])).get(owned);
+    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' }, { usage });
   };
   return {
     deps,

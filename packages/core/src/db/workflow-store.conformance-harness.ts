@@ -121,6 +121,12 @@ export async function makeSqlConformanceHarness(
         [receiptId, bindingId]
       );
     },
+    forgetStartId: async (receiptId, bindingId): Promise<void> => {
+      await db.query(
+        'UPDATE remote_agent_start_receipt_bindings SET start_id = NULL WHERE receipt_id = $1 AND binding_id = $2',
+        [receiptId, bindingId]
+      );
+    },
     terminalReports: (): string[] => [...reports],
     close: async (): Promise<void> => {
       if (home) {

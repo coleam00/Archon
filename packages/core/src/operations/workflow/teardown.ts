@@ -1,5 +1,6 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
+import { readRunEndUsage } from '@archon/workflows/run-end-usage';
 import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
@@ -762,16 +763,24 @@ export async function rootRunIdOf(
   return (await ctx.store.getRunAncestry(runId)).at(-1)?.id;
 }
 
-/** Every cancel and abandon here is an operator's request, whichever surface sent it. */
-function cancelByOperator(
+/**
+ * Every cancel and abandon here is an operator's request, whichever surface sent it. No process
+ * runs the run's nodes any more, so what it has spent is read here and stored with its end.
+ */
+async function cancelByOperator(
   ctx: OperationContext,
   runId: string,
   warnings: string[] = []
 ): Promise<{ cancelled: boolean }> {
-  return ctx.store.cancelWorkflowRun(runId, {
-    cancel_reason: 'operator',
-    ...(warnings.length ? { reason: warnings.join('\n'), warnings } : {}),
-  });
+  const usage = (await readRunEndUsage(ctx.store, [runId])).get(runId);
+  return ctx.store.cancelWorkflowRun(
+    runId,
+    {
+      cancel_reason: 'operator',
+      ...(warnings.length ? { reason: warnings.join('\n'), warnings } : {}),
+    },
+    { usage }
+  );
 }
 
 /** The stop request an operator's cancel leaves on a run its executor must end. */

@@ -8,7 +8,7 @@
  * receipt for the same file. Unlike a fire, an order refuses an item that is already in work.
  */
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { projectKeyForCodebase } from '@archon/paths';
+import { storageKeyToRecord } from '@archon/paths';
 import { type ItemReadSource, readItem } from '@archon/workflows/item-read';
 import { itemInWork, itemStandingSchema } from '@archon/workflows/item-standing';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -21,8 +21,9 @@ import {
   ItemStartsMovedError,
   startStandingSchema,
 } from '@archon/workflows/schemas/start-acceptance';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { Codebase } from '../schemas/codebase';
 import {
@@ -40,11 +41,18 @@ import { callingRun } from './item-act';
 import { itemOpenMessage, type OpenItem } from './item-open-refusal';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { targetProjectSchema } from './run-target';
-import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import {
+  answerStart,
+  startStandingOf,
+  notBegunRefusalSchemas,
+  startRefusedRefusals,
+  notBegunRefusals,
+} from './start-read-back';
+import type { StartRetrierDeps } from './start-retrier';
 
-export interface ItemOrderDeps {
+export interface ItemOrderDeps extends StartRetrierDeps {
   /** The one attention queue and item read of the surface (`operatorAttentionQueue`). */
   queue: ItemReadSource;
   itemOrder: {
@@ -62,65 +70,80 @@ export const itemOrderRefusals = refusalSet({
   name: 'ItemOrderRefusal',
   schema: z.discriminatedUnion('code', [
     notPermittedRefusalSchema,
-    /** No forge plugin reads the URL as an issue or pull request. */
     z.object({ code: z.literal('url_unresolved'), message: z.string() }),
-    /** The repository's binding takes orders for the other kind of subject. */
     z.object({ code: z.literal('wrong_subject'), message: z.string() }),
-    /** `inputs` names an input the binding does not accept; `accepts` are those it does. */
     z.object({
       code: z.literal('undeclared_input'),
       message: z.string(),
       accepts: z.array(z.string()),
     }),
-    /** The repository, or the checkout its binding starts in, is no registered project. */
     z.object({ code: z.literal('unknown_repository'), message: z.string() }),
     z.object({ code: z.literal('no_order_binding'), message: z.string() }),
     z.object({ code: z.literal('several_order_bindings'), message: z.string() }),
-    /**
-     * The item is in work. `receiptId` is the receipt of a start that waits to be prepared.
-     * `standing` is null only when that start's item has no record yet (`openItem`).
-     */
+    /** `standing` is null only when the waiting start's item has no record yet (`openItem`). */
     z.object({
       code: z.literal('item_open'),
       message: z.string(),
       item: itemRefSchema,
       standing: itemStandingSchema.nullable(),
+      startId: startIdSchema.optional(),
       receiptId: z.string().optional(),
     }),
-    /** The binding is found but cannot be fired, such as one with an unknown run-as user. */
     z.object({ code: z.literal('binding_unusable'), message: z.string() }),
-    /** The start was written, then refused in preparation or at admission. */
     z.object({
       code: z.literal('refused'),
       message: z.string(),
+      startId: startIdSchema,
       receiptId: z.string(),
       reason: z.string(),
       refusal: bindingRefusalSchema.optional(),
     }),
-    /** The start was written and does not read; it is not refused, so do not order again. */
-    startUnreadableRefusalSchema,
+    ...notBegunRefusalSchemas,
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    url_unresolved: 'invalid',
-    wrong_subject: 'invalid',
-    undeclared_input: 'invalid',
-    unknown_repository: 'unknown',
-    no_order_binding: 'conflict',
-    several_order_bindings: 'conflict',
-    item_open: 'conflict',
-    binding_unusable: 'conflict',
-    refused: 'conflict',
-    start_unreadable: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may order an item',
-    unknown: "The URL's repository, or its binding's checkout, is not a registered project",
-    conflict:
-      'The project has no one usable order binding, the item is already in work, or its start was refused',
-    invalid: 'The URL names nothing the binding takes orders for, or an input it does not accept',
+  byCode: {
+    ...notPermittedRefusals,
+    url_unresolved: {
+      kind: 'invalid',
+      meaning:
+        'The URL could not be read as an issue or a pull request. The message gives the reason.',
+    },
+    wrong_subject: {
+      kind: 'invalid',
+      meaning:
+        "The repository's binding takes orders for issues or for pull requests, and the URL names the other kind.",
+    },
+    undeclared_input: {
+      kind: 'invalid',
+      meaning: 'inputs names an input the binding does not accept. accepts lists those it does.',
+    },
+    unknown_repository: {
+      kind: 'unknown',
+      meaning:
+        "The URL's repository, or the checkout its binding starts in, is not a registered project. Register it first.",
+    },
+    no_order_binding: {
+      kind: 'conflict',
+      meaning:
+        'No registered binding takes orders for the repository. The message says how to register one.',
+    },
+    several_order_bindings: {
+      kind: 'conflict',
+      meaning:
+        'Several registered bindings take orders for the repository, so which one is meant is not known. Keep only one.',
+    },
+    item_open: {
+      kind: 'conflict',
+      meaning:
+        'The item is already in work. standing says where it stands, and startId and receiptId name a start on it that still waits to be prepared. The message says what frees the item.',
+    },
+    binding_unusable: {
+      kind: 'conflict',
+      meaning:
+        "The repository's binding was found, but it cannot start the item. The message says what to fix.",
+    },
+    ...startRefusedRefusals,
+    ...notBegunRefusals,
   },
 });
 
@@ -147,12 +170,10 @@ async function openItem(
   );
   const preparing = (await source.store.listPreparingStarts()).find(
     ({ codebase, itemKey }) =>
-      itemKey === key &&
-      codebase !== null &&
-      projectKeyForCodebase(codebase, codebase.default_cwd) === projectKey
+      itemKey === key && codebase !== null && storageKeyToRecord(codebase) === projectKey
   );
   const read = await readItem(source, projectKey, key);
-  const waiting = (held ?? preparing)?.receiptId;
+  const waiting = held ?? preparing;
   return waiting !== undefined || (read !== null && itemInWork(read)) ? { read, waiting } : null;
 }
 
@@ -213,7 +234,9 @@ function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Ref
     message: itemOpenMessage({ item, project, cwd }, open),
     item,
     standing: open.read?.standing ?? null,
-    ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),
+    ...(open.waiting === undefined
+      ? {}
+      : { startId: open.waiting.startId, receiptId: open.waiting.receiptId }),
   };
 }
 
@@ -246,7 +269,7 @@ async function recordOrder(
     } catch (error) {
       if (error instanceof ItemStartsMovedError && attempt < ORDER_ATTEMPTS) continue;
       if (!(error instanceof FireRefusedError)) throw error;
-      const message = `${binding.file} cannot be fired: ${error.message} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`;
+      const message = `${binding.file} cannot be fired: ${error.problem} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`;
       return { ok: false, refusal: { code: 'binding_unusable', message } };
     }
   }
@@ -256,7 +279,11 @@ async function recordOrder(
 function refusalOfOrder(
   key: string,
   receiptId: string,
-  { start: { bindings }, refused }: { start: AttentionStart; refused?: RefusedStart }
+  {
+    startId,
+    start: { bindings },
+    refused,
+  }: { startId: string | null; start: AttentionStart; refused?: RefusedStart }
 ): Refusal | undefined {
   const [start] = bindings;
   const cause =
@@ -265,12 +292,13 @@ function refusalOfOrder(
       : refused;
   if (cause === undefined) return undefined;
   const again = start?.retryable
-    ? `retry it with ${operatorDeclarations.triggerRetry.name} (on the CLI: \`${refusalRetryCommand({ receipt: receiptId }, start.refusal)}\`)`
+    ? `retry it with ${operatorDeclarations.startRetry.name} (on the CLI: \`${refusalRetryCommand({ startId, receiptId }, start.refusal)}\`)`
     : 'order it again';
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
     message: `The order of item '${key}' was recorded and its start refused. Fix the cause, then ${again}. The cause: ${cause.reason}`,
+    startId,
     receiptId,
     ...cause,
   };
@@ -307,6 +335,7 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
       'binding_unusable',
       'refused',
       'start_unreadable',
+      'start_not_prepared',
     ],
   },
   run: async (deps, input, actor) => {
@@ -315,12 +344,15 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
     const resolved = await resolveOrder(deps.itemOrder, input);
     if (!resolved.ok) return refuse(resolved.refusal);
     const { order } = resolved;
-    const recorded = await recordOrder(deps, order, { priority: input.priority, caller });
+    const recorded = await recordOrder(deps, order, {
+      priority: input.priority,
+      caller: caller && { kind: 'run', ...caller },
+    });
     if (!recorded.ok) return refuse(recorded.refusal);
     const { receiptId, acceptance } = recorded;
     await started([acceptance]);
-    const read = await answerStart(host.deps.store, receiptId, acceptance);
-    if ('unreadable' in read) return refuse(read.unreadable);
+    const read = await answerStart(deps, host.deps.store, receiptId, acceptance);
+    if ('notBegun' in read) return refuse(read.notBegun);
     const refusal = refusalOfOrder(order.item.key, receiptId, read);
     if (refusal !== undefined) return refuse(refusal);
     const { binding } = order.binding.config;

@@ -3,7 +3,7 @@
 > **Purpose**: Reference for maintaining existing bundled platform adapters.
 > **When to use**: Debugging bundled adapter behavior and understanding cross-platform message flow.
 
-New chat platforms ship as plugins in contributor-owned repositories using `ChatPlugin` from `@archon/chat-contract`. Follow the [chat plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#chat-plugins) and the [chat contract](../../packages/chat-contract/README.md). New forges use the [forge plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#tags-and-executable-release-assets). Do not add a bundled adapter or register a new platform in the server. The bundled adapters are GitHub and Web; the Telegram, Discord, Gitea and GitLab adapters were removed and can return only as community plugins.
+New chat platforms ship as plugins in contributor-owned repositories using `ChatPlugin` from `@archon/chat-contract`. Follow the [chat plugin guide](../../packages/docs-web/src/content/docs/contributing/writing-a-chat-plugin.md) and the [chat contract](../../packages/chat-contract/README.md). New forges use the [forge plugin guide](../../packages/docs-web/src/content/docs/contributing/writing-a-forge-plugin.md). Do not add a bundled adapter or register a new platform in the server. The bundled adapters are GitHub and Web; the Telegram, Discord, Gitea and GitLab adapters were removed and can return only as community plugins.
 
 ---
 
@@ -13,7 +13,7 @@ Defined at `packages/core/src/types/index.ts` — search for `export interface I
 
 | Method | Signature | Required |
 |--------|-----------|----------|
-| `capabilities` | readonly property; its fields are on the declaration. A platform whose threads others can read must declare `publicThreads`, or failure replies show server paths | Yes |
+| `capabilities` | readonly property; its fields are on the declaration | Yes |
 | `sendMessage` | `(conversationId: string, message: string, metadata?: MessageMetadata): Promise<void>` | Yes |
 | `ensureThread` | `(originalConversationId: string, messageContext?: unknown): Promise<string>` | Yes |
 | `getStreamingMode` | `(): 'stream' \| 'batch'` | Yes |

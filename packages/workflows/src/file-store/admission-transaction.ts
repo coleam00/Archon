@@ -40,6 +40,7 @@ import {
   capacityWaiters,
   admissionCapacity,
   recordedResourceCapacity,
+  type CapacityWaiter,
   type ResourceCapacityOverride,
   checkoutKeys,
   heldCheckouts,
@@ -49,6 +50,7 @@ import {
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
+import type { ResourceCapacitySource } from '../schemas/resource-slot';
 import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
 import { liveUsageLimits, NO_STORED_CREDENTIALS } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
@@ -102,6 +104,8 @@ export interface AdmissionTransaction {
   live(resource: string): Promise<Slot>;
   /** The runs a run hold keeps (`setRunHold`): they occupy as live runs do after they ended. */
   heldRuns(): Promise<ReadonlySet<string>>;
+  /** What decides who may take a slot of `resource`; `runs` is every run. */
+  slotRoom(resource: string, runs: readonly WorkflowRun[]): Promise<SlotRoom>;
   occupancy(resource: string, launch?: Request['launch']): Promise<ResourceSlotOccupancy>;
   admit(
     intent: ResourceStartIntent,
@@ -126,6 +130,15 @@ export interface AdmissionTransaction {
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
+
+/** A slot's capacity now and where it comes from, its live holders and the runs waiting for it. */
+type SlotRoom = Pick<ResourceSlotOccupancy, 'capacity' | 'waiters'> & {
+  source: ResourceCapacitySource;
+  holders: Slot['holders'];
+};
+
+/** A live or held run as `occupancy` reads it: whether a run hold keeps it, and whether it waits. */
+type OccupyingRun = WorkflowRun & { held: boolean; waiting: boolean };
 
 export function createAdmissionTransaction(
   root: string,
@@ -213,16 +226,65 @@ export function createAdmissionTransaction(
     }
     return false;
   }
+  /** The stored start request of run `id`, unparsed. */
+  async function rawRequest(id: string): Promise<unknown> {
+    const path = pathFor('requests', id);
+    return path in documents ? documents[path] : await readJson(join(root, path));
+  }
+  /**
+   * Whether a run the slot does not list as admitted was admitted there: a slot written before
+   * it kept that list. Its request names the resource, and no other slot lists the run. A
+   * damaged request proves nothing; `occupancy` reports it.
+   */
+  async function admittedBeforeList(id: string, resource: string): Promise<boolean> {
+    let raw: unknown;
+    try {
+      raw = await rawRequest(id);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return false;
+    }
+    const envelope = requestEnvelopeSchema.safeParse(raw);
+    return (
+      envelope.success &&
+      envelope.data.resource === resource &&
+      !(await hasSlotMembership(id, resource))
+    );
+  }
+  async function slotRoom(resource: string, runs: readonly WorkflowRun[]): Promise<SlotRoom> {
+    const row = await live(resource);
+    const { limit, source } = admissionCapacity(await resourceCapacity(resource), row.capacity);
+    return {
+      capacity: limit,
+      source,
+      holders: row.holders,
+      waiters: await waiters(resource, runs),
+    };
+  }
+  /** The runs among `runs` that wait for a slot of `resource` (`capacityWaiters`), in order. */
+  async function waiters(
+    resource: string,
+    runs: readonly WorkflowRun[]
+  ): Promise<CapacityWaiter[]> {
+    const row = await live(resource);
+    const candidates: WorkflowRun[] = [];
+    for (const run of runs) {
+      if (capacityWaiters([run]).length === 0) continue;
+      if (row.holders.some(holder => holder.kind === 'run' && holder.id === run.id)) continue;
+      if (row.admitted.includes(run.id) || (await admittedBeforeList(run.id, resource)))
+        candidates.push(run);
+    }
+    return capacityWaiters(candidates);
+  }
   async function occupancyRun(
-    run: WorkflowRun & { held: boolean },
+    run: OccupyingRun,
     resource: string,
     local: boolean,
     checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     try {
-      const path = pathFor('requests', run.id);
-      const raw = path in documents ? documents[path] : await readJson(join(root, path));
+      const raw = await rawRequest(run.id);
       if (local)
         return {
           kind: 'local' as const,
@@ -261,7 +323,7 @@ export function createAdmissionTransaction(
     return false;
   }
   async function nonlocalOccupancyRun(
-    run: WorkflowRun & { held: boolean },
+    run: OccupyingRun,
     resource: string,
     raw: unknown,
     checkouts: ReadonlySet<string>,
@@ -269,8 +331,7 @@ export function createAdmissionTransaction(
   ) {
     const envelope = raw === undefined ? null : requestEnvelopeSchema.parse(raw);
     if (independentCheckout(run, resource, raw, envelope, checkouts, reusable)) return null;
-    const knownForeign = await hasSlotMembership(run.id, resource);
-    if (!knownForeign && envelope?.resource === resource && capacityWaiters([run]).length > 0) {
+    if (run.waiting) {
       const row = requestSchema
         .refine(row => row.id === run.id && row.launch.run.id === run.id, {
           message: `Admitted resource request '${run.id}' does not identify the waiting run`,
@@ -278,6 +339,7 @@ export function createAdmissionTransaction(
         .parse(raw);
       return { kind: 'local' as const, run: { ...run, launch: row.launch } };
     }
+    const knownForeign = await hasSlotMembership(run.id, resource);
     // Without a capacity refusal, old released slots have no independent membership.
     // A readable envelope alone cannot establish capacity membership.
     if (!knownForeign && envelope)
@@ -357,7 +419,6 @@ export function createAdmissionTransaction(
         ...checkoutKeys(start.launch, undefined, reusable),
       ])
     );
-    const admittedRuns: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const foreign: (WorkflowRun & { launch?: Request['launch'] })[] = [];
     const possiblyLocal: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const runs = (await listRunSnapshots(root)).sort(
@@ -365,21 +426,23 @@ export function createAdmissionTransaction(
     );
     let unknownForeignCheckoutHolder: string | undefined;
     const kept = await heldRuns();
+    const { capacity, holders, waiters: waiting } = await slotRoom(resource, runs);
     for (const run of runs) {
       // An ended run occupies while a run hold keeps it, as a live one does.
       if (isTerminalRunStatus(run.status) && !kept.has(run.id)) continue;
       const holder = await occupancyRun(
-        { ...run, held: kept.has(run.id) },
+        {
+          ...run,
+          held: kept.has(run.id),
+          waiting: waiting.some(waiter => waiter.id === run.id),
+        },
         resource,
         row.admitted.includes(run.id) ||
           row.holders.some(holder => holder.kind === 'run' && holder.id === run.id),
         checkouts,
         reusable
       );
-      if (holder?.kind === 'local') {
-        admittedRuns.push(holder.run);
-        possiblyLocal.push(holder.run);
-      } else if (holder?.kind === 'unknown') possiblyLocal.push(holder.run);
+      if (holder?.kind === 'local' || holder?.kind === 'unknown') possiblyLocal.push(holder.run);
       else if (holder) {
         foreign.push(holder.run);
         if (holder.unknown) unknownForeignCheckoutHolder ??= run.id;
@@ -390,12 +453,10 @@ export function createAdmissionTransaction(
       !(besideSharers && launch) ||
       !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
-      capacity: admissionCapacity(await resourceCapacity(resource), row.capacity).limit,
+      capacity,
       reusableCheckouts: reusable,
-      holders: row.holders,
-      waiters: capacityWaiters(
-        admittedRuns.filter(run => !row.holders.some(h => h.kind === 'run' && h.id === run.id))
-      ),
+      holders,
+      waiters: waiting,
       ...queued,
       heldCheckouts: heldCheckouts(possiblyLocal.filter(keepsOut), reusable),
       foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
@@ -451,7 +512,10 @@ export function createAdmissionTransaction(
   ): Promise<ResourceStartDisposition> {
     const resource = await slot(intent.resource, intent.capacity);
     const previous = await request(intent.launch.run.id);
-    if (previous) return disposition(previous);
+    // A start prepared again after a drain sent it back: its earlier request, withdrawn and no
+    // longer its binding's, has the start's id too and is replaced.
+    if (previous && !(intent.receipt && previous.status === 'withdrawn'))
+      return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
     const held = decideStart({
       resource: {
@@ -657,6 +721,7 @@ export function createAdmissionTransaction(
     receiptDocument,
     slot,
     live,
+    slotRoom,
     occupancy,
     admit,
     admitExisting,

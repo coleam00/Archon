@@ -14,7 +14,7 @@ import type { WindowItem } from '@archon/workflows/item-read';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import { operatorDeclarations } from './operator-declarations';
 
 /** An item in work, as an order is refused for it. */
@@ -24,8 +24,8 @@ export interface OpenItem {
     WindowItem,
     'standing' | 'runs' | 'queued' | 'questions' | 'waits' | 'workOrder'
   > | null;
-  /** The receipt of a start on the item that is not yet prepared. */
-  waiting: string | undefined;
+  /** A start on the item that is not yet prepared. */
+  waiting: { startId: string | null; receiptId: string; bindingId: string } | undefined;
 }
 
 /** The item an order names, the project it is in and a checkout of that project. */
@@ -71,11 +71,8 @@ function listedHold(
 function holdOn({ read, waiting }: OpenItem, { item, project, cwd }: OrderedItem): Hold {
   if (waiting !== undefined)
     return {
-      at: onCli(
-        `the start of receipt ${waiting} waits to be prepared`,
-        `archon trigger inspect ${waiting}`
-      ),
-      first: `let that start be prepared and its run finish, or withdraw it with ${onCli(operatorDeclarations.triggerWithdraw.name, withdrawCommand(waiting))}`,
+      at: onCli(`${startText(waiting)} waits to be prepared`, inspectStartCommand(waiting)),
+      first: `let that start be prepared and its run finish, or withdraw it with ${onCli(operatorDeclarations.startWithdraw.name, withdrawCommand(waiting))}`,
     };
   const { state, runId } = read?.standing ?? { state: 'open', runId: null };
   const live = read?.runs.find(
@@ -98,9 +95,9 @@ function holdOn({ read, waiting }: OpenItem, { item, project, cwd }: OrderedItem
     return {
       at: onCli(
         `start ${queued.requestId} is queued`,
-        `archon trigger inspect ${queued.requestId}`
+        inspectStartCommand({ startId: queued.requestId })
       ),
-      first: `let that start run and finish, or withdraw it with ${onCli(operatorDeclarations.triggerWithdraw.name, withdrawCommand(queued.requestId))}`,
+      first: `let that start run and finish, or withdraw it with ${onCli(operatorDeclarations.startWithdraw.name, withdrawCommand({ startId: queued.requestId }))}`,
     };
   const shown =
     runId === null

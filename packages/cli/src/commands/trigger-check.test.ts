@@ -5,7 +5,7 @@
  * config lives, and reports a start that would be refused for its inputs, reading only.
  * `trigger schedule` and the wake watcher name one job per home, whatever `ARCHON_HOME`'s spelling.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -88,6 +88,10 @@ function hostForTest(): Promise<WorkflowHost> {
 const WORKFLOW =
   'name: stage\ndescription: A stage\ninputs:\n  a: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n';
 
+// Declares the outcome a run-ended binding starts `stage` on, and the asks an asks-settled one waits for.
+const PLAN =
+  'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
+
 /** A `bindings` entry as `trigger check` prints it. */
 type CheckedBinding = CheckedFireBinding;
 
@@ -102,6 +106,10 @@ async function fixture() {
   delete process.env.ARCHON_WEBHOOK_SOURCES;
   registerBuiltinProviders();
   setPlatformPolicies([]);
+  // One store for the whole fixture: its bindings run as a user it holds.
+  const host = await hostForTest();
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
+  if (!user) throw new Error('Expected a user');
   const scheduled: string[][] = [];
   // While set, the scheduler answers that it has loaded no job (launchd print, schtasks /Query).
   const scheduler = { unloaded: false };
@@ -136,7 +144,7 @@ async function fixture() {
       bindingId: 'timer',
       bindingRevision: null,
       hostId: 'host',
-      runAsUserId: 'user',
+      runAsUserId: user.id,
       resource: 'stage',
       overlap: 'queue',
       launch: { cwd: project, workflowName: 'stage', inputs, isolation: { kind: 'in-place' } },
@@ -174,7 +182,7 @@ async function fixture() {
     // A failing check reports and returns 1; a throw means it could not report, so it propagates.
     const { stdout, stderr } = await captureStreams(async () => {
       exitCode =
-        (await triggerCommand(operatorHost ?? (await hostForTest()), 'check', [], triggerOptions, {
+        (await triggerCommand(operatorHost ?? host, 'check', [], triggerOptions, {
           schedules,
         })) ?? 0;
     });
@@ -192,6 +200,8 @@ async function fixture() {
   return {
     root,
     archonHome,
+    host,
+    user,
     config,
     installTimer,
     check,
@@ -243,9 +253,6 @@ test.each(['--config', '--binding'])(
 );
 
 describe('tells a missing triggers directory, an empty one and registered bindings apart', () => {
-  // The ended workflow `plan` declares the outcome the run-ended binding below starts `stage` on.
-  const PLAN =
-    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
   const summary = (checked: object) => {
     const { directoryExists, counts } = checked as { directoryExists: boolean; counts: unknown };
     return { directoryExists, counts };
@@ -441,7 +448,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
   });
 
   test("a project's missing default branch names the command that changes it", async () => {
-    const { root, archonHome, config, check } = await fixture();
+    const { root, archonHome, host, config, check } = await fixture();
     const project = join(root, 'project');
     const remote = join(root, 'remote.git');
     const git = (...args: string[]): void => {
@@ -460,7 +467,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     git('-C', project, 'remote', 'add', 'origin', remote);
     git('-C', project, 'push', '-q', 'origin', 'dev');
 
-    const host = await hostForTest();
     const registered = await host.records.codebases.createCodebase({
       name: 'acme/widget',
       default_cwd: project,
@@ -484,7 +490,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       })
     );
 
-    const checked = await check({ operatorHost: host });
+    const checked = await check();
 
     expect(checked.exitCode).toBe(1);
     const evaluated = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
@@ -493,6 +499,234 @@ describe('tells a missing triggers directory, an empty one and registered bindin
         `archon project set --project "${registered.id}" --base-branch <branch>`
       ),
     ]);
+  });
+});
+
+describe('a base whose remote cannot be read', () => {
+  const git = (...args: string[]): void => {
+    const result = Bun.spawnSync(['git', ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  };
+  /** The fixture's project as a repository whose `origin` is a path that does not exist. */
+  async function unreadable() {
+    const base = await fixture();
+    const project = join(base.root, 'project');
+    git('init', '-q', '--initial-branch=dev', project);
+    git('-C', project, 'add', '-A');
+    git('-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+    git('-C', project, 'remote', 'add', 'origin', join(base.root, 'gone.git'));
+    const file = (id: string, form: object = {}, runAsUserId = base.user.id) => {
+      const { schedule: _, ...config } = base.config({ a: 1 });
+      return JSON.stringify({
+        ...config,
+        sourceInstanceId: id,
+        binding: {
+          ...config.binding,
+          runAsUserId,
+          bindingId: id,
+          launch: { ...config.binding.launch, isolation: { kind: 'default' } },
+        },
+        ...form,
+      });
+    };
+    const register = (id: string, form?: object, runAsUserId?: string) =>
+      writeFile(join(base.archonHome, 'triggers', `${id}.json`), file(id, form, runAsUserId));
+    /** `check` with per-user GitHub on and no user connected. */
+    const checkPerUser = () =>
+      base.check({
+        operatorHost: {
+          ...base.host,
+          deps: {
+            ...base.host.deps,
+            isPerUserGitHubEnabled: () => true,
+            getUserGithubToken: async () => undefined,
+          },
+        },
+      });
+    return { ...base, file, register, checkPerUser };
+  }
+
+  test('no fix removes a binding or its timer', async () => {
+    const { root, file, register, installTimer, check } = await unreadable();
+    // It starts the workflow that ends it: a second problem, which removal would fix.
+    await register('ended', { on: { runEnded: { workflowName: 'stage', outcome: 'done' } } });
+    await register('failed', { on: { runFailed: { workflowName: 'other' } } });
+    await register('settled', { on: { asksSettled: { workflowName: 'stage', settled: 'any' } } });
+    await register('fire-only');
+    const timer = join(root, 'timer.json');
+    await writeFile(timer, file('timer'));
+    await installTimer(timer);
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    const { runEnded, runFailed, asksSettled } = checked as unknown as Record<
+      'runEnded' | 'runFailed' | 'asksSettled',
+      CheckedBinding[]
+    >;
+    const entries = [...runEnded, ...runFailed, ...asksSettled, ...checked.bindings];
+    expect(entries.map(entry => entry.bindingId).sort()).toEqual(
+      ['ended', 'failed', 'fire-only', 'settled', 'timer'].sort()
+    );
+    expect(runEnded[0]?.problems).toHaveLength(2);
+    for (const { problems, fix } of entries) {
+      expect(problems[0]).toContain('base branch');
+      expect(fix).toStartWith('restore access to the remote');
+      expect(fix).not.toContain('remove');
+    }
+  }, 30_000);
+
+  test('with per-user GitHub on, the report tells an unconnected run-as user to connect, and holds no token', async () => {
+    const { register, checkPerUser } = await unreadable();
+    await register('ended', { on: { runEnded: { workflowName: 'other', outcome: 'done' } } });
+    const previousToken = process.env.GH_TOKEN;
+    process.env.GH_TOKEN = 'ghu_hosttoken';
+    try {
+      const checked = await checkPerUser();
+
+      const [entry] = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
+      for (const text of [entry?.problems[0], entry?.fix]) {
+        expect(text).toContain('`archon auth github`');
+        expect(text).toContain('Web UI Settings page');
+      }
+      expect(JSON.stringify(checked)).not.toContain('ghu_hosttoken');
+      expect(checked.exitCode).toBe(1);
+    } finally {
+      if (previousToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = previousToken;
+    }
+  }, 30_000);
+
+  test('with per-user GitHub on, no one is told to connect an unknown run-as user', async () => {
+    const { register, checkPerUser } = await unreadable();
+    const on = { runEnded: { workflowName: 'stage', outcome: 'done' } };
+    await register('ended', { on }, 'alice');
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    await register('clock', { clock }, 'alice');
+
+    const checked = await checkPerUser();
+
+    const { runEnded } = checked as unknown as { runEnded: CheckedBinding[] };
+    for (const entry of [runEnded[0], checked.bindings[0]]) {
+      expect(entry?.problems[0]).toContain("unknown run-as user 'alice'");
+      expect(entry?.fix).toContain('`archon trigger whoami`');
+    }
+    expect(JSON.stringify(checked)).not.toContain('archon auth github');
+  }, 30_000);
+});
+
+describe('a run-as user this install does not know', () => {
+  const FORMS: Record<string, object> = {
+    ended: { on: { runEnded: { workflowName: 'plan', outcome: 'planned' } } },
+    failed: { on: { runFailed: { workflowName: 'plan' } } },
+    settled: { on: { asksSettled: { workflowName: 'plan', settled: 'answered' } } },
+    'fire-only': {},
+  };
+  /** One file of each form and a timer's config outside the directory, all as `runAsUserId`. */
+  async function everyForm(
+    base: Awaited<ReturnType<typeof fixture>>,
+    runAsUserId: string,
+    pack?: object
+  ) {
+    const { schedule, ...rest } = base.config({ a: 1 });
+    const text = (id: string, form: object) =>
+      JSON.stringify({
+        ...rest,
+        sourceInstanceId: id,
+        binding: { ...rest.binding, bindingId: id, runAsUserId },
+        ...form,
+        pack,
+      });
+    for (const [id, form] of Object.entries(FORMS))
+      await writeFile(join(base.archonHome, 'triggers', `${id}.json`), text(id, form));
+    await writeFile(join(base.root, 'timer.json'), text('timer', { schedule }));
+  }
+  /** Every binding the check lists, whatever its form, by id. */
+  const entriesOf = (checked: object): CheckedBinding[] => {
+    const { runEnded, runFailed, asksSettled, bindings } = checked as Record<
+      'runEnded' | 'runFailed' | 'asksSettled' | 'bindings',
+      CheckedBinding[]
+    >;
+    return [...runEnded, ...runFailed, ...asksSettled, ...bindings].sort((a, b) =>
+      (a.bindingId ?? '').localeCompare(b.bindingId ?? '')
+    );
+  };
+
+  test('is a problem of a binding of every form, with the fix its file needs, and is not created', async () => {
+    const base = await fixture();
+    await writeFile(join(base.root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await base.installTimer(join(base.root, 'timer.json'));
+    const ids = ['ended', 'failed', 'fire-only', 'settled', 'timer'];
+
+    await everyForm(base, base.user.id);
+    const known = await base.check();
+    expect(entriesOf(known).map(({ bindingId, problems }) => [bindingId, problems])).toEqual(
+      ids.map(id => [id, []])
+    );
+    expect(known.exitCode).toBe(0);
+
+    await everyForm(base, 'alice');
+    const create = spyOn(base.host.records.users, 'findOrCreateUserByPlatformIdentity');
+    const unknown = await base.check();
+    expect(entriesOf(unknown).map(entry => entry.bindingId)).toEqual(ids);
+    for (const { problems, file, timer, fix } of entriesOf(unknown)) {
+      expect(problems).toEqual([expect.stringContaining("unknown run-as user 'alice'")]);
+      expect(fix).toContain('`archon trigger whoami`');
+      expect(fix).not.toContain('remove');
+      // A registration is never edited in place; a timer's config elsewhere is.
+      if (timer) expect(fix).toStartWith(`set runAsUserId in ${file} to`);
+      else
+        expect(fix).toContain(`in a copy of ${file} that keeps its name, then archon trigger add`);
+    }
+    expect(unknown.exitCode).toBe(1);
+
+    // An edit by hand would keep a pack's file from the pack's updates, so it is applied again.
+    await everyForm(base, 'alice', {
+      key: 'kit',
+      repository: 'github.com/acme/widgets',
+      binding: 'b',
+    });
+    const packed = entriesOf(await base.check());
+    expect(packed.map(entry => entry.bindingId)).toEqual(ids);
+    for (const { fix } of packed) {
+      expect(fix).toStartWith(
+        'archon pack bindings kit --repo github.com/acme/widgets --apply, with --run-as <user-id>'
+      );
+      expect(fix).not.toContain('remove');
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test('is reported beside a missing launch.cwd, for a file with `on` and one with `clock`', async () => {
+    const { root, archonHome, config, check } = await fixture();
+    const { binding, ...rest } = config({ a: 1 }, false);
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    for (const [id, form] of Object.entries({ ended: FORMS.ended, clock: { clock } }))
+      await writeFile(
+        join(archonHome, 'triggers', `${id}.json`),
+        JSON.stringify({
+          ...rest,
+          sourceInstanceId: id,
+          binding: {
+            ...binding,
+            bindingId: id,
+            runAsUserId: 'alice',
+            launch: { ...binding.launch, cwd: join(root, 'gone') },
+          },
+          ...form,
+        })
+      );
+
+    const entries = entriesOf(await check());
+
+    expect(entries.map(entry => entry.bindingId)).toEqual(['clock', 'ended']);
+    for (const { problems, fix } of entries) {
+      expect(problems).toEqual([
+        expect.stringContaining("unknown run-as user 'alice'"),
+        expect.stringContaining('does not exist'),
+      ]);
+      expect(fix).toContain('`archon trigger whoami`');
+    }
   });
 });
 
@@ -564,6 +798,32 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
     problems: [expect.stringContaining("does not declare input 'b'")],
     fix: 'archon trigger remove timer',
   });
+});
+
+test('a clock rule must give every required input but the scheduled one', async () => {
+  const { archonHome, config, check } = await fixture();
+  const path = join(archonHome, 'triggers', 'clock.json');
+  const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+  const place = (clock: object) => writeFile(path, JSON.stringify({ ...config({}, false), clock }));
+  await place(clock);
+  expect((await check()).bindings[0]).toMatchObject({
+    clock,
+    problems: ["Workflow 'stage' requires input 'a'."],
+  });
+  await place({ ...clock, input: 'a' });
+  expect((await check()).bindings[0]).toMatchObject({ problems: [] });
+
+  // One that does not read is listed once, with what is wrong.
+  await place({ ...clock, timeZone: '+01:00' });
+  const broken = await check();
+  expect(broken.bindings).toEqual([]);
+  expect((broken as unknown as { unread: unknown }).unread).toEqual([
+    {
+      file: path,
+      reason: expect.stringContaining('clock.timeZone'),
+      fix: 'archon trigger remove timer',
+    },
+  ]);
 });
 
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
@@ -956,14 +1216,10 @@ describe('trigger check on the event files', () => {
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {
   async function scheduleFixture() {
     const base = await fixture();
-    const host = await hostForTest();
-    const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
-    if (!user) throw new Error('No run-as user');
     // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.
     const path = join(base.root, "my $team's bindings", 'timer.json');
     await mkdir(dirname(path));
     const timerConfig = base.config({ a: 1 });
-    timerConfig.binding.runAsUserId = user.id;
     await writeFile(path, JSON.stringify(timerConfig));
     const alias = join(base.root, 'home-link');
     await symlink(base.archonHome, alias, 'junction');
@@ -976,7 +1232,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       options: { binding?: string; config?: string } = { binding: path }
     ): Promise<Record<string, unknown>> => {
       const { stdout } = await captureStreams(() =>
-        triggerCommand(host, 'schedule', [operation], options, { schedules: base.schedules })
+        triggerCommand(base.host, 'schedule', [operation], options, { schedules: base.schedules })
       );
       return JSON.parse(stdout) as Record<string, unknown>;
     };

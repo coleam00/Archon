@@ -443,6 +443,23 @@ test(
   testTimeout(20_000)
 );
 
+test(
+  'the scheduled set runs one group at a time, whatever testConcurrency says',
+  async () => {
+    const root = fixture({ testConcurrency: 2 });
+    // A second group that starts while the first runs finds its directory and fails.
+    const alone = `// @archon-test-isolated
+${SCHEDULED_TEST_DIRECTIVE}
+import { test } from 'bun:test';
+import { mkdirSync, rmdirSync } from 'node:fs';
+test('alone', async () => { mkdirSync('running'); await Bun.sleep(1000); rmdirSync('running'); });
+`;
+    for (const name of ['a', 'b']) writeFileSync(join(root, `src/${name}.test.ts`), alone);
+    expect(await run(root, ['--scheduled'])).toBe(0);
+  },
+  testTimeout(20_000)
+);
+
 // A requested name filter must leave Bun's own exit status alone. One case per shape Bun
 // treats unusually: a skipped test that matches, a skipped suite whose filter matches
 // nothing (Bun exits 0 there, where an unmatched test exits 1), and the double space Bun

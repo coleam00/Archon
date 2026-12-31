@@ -13,6 +13,7 @@ import { bodySessionCursorsSchema, namedSessionRecordSchema } from './schemas/ru
 import {
   childUsageSchema,
   executionBindingSchema,
+  loopCheckpointSchema,
   nodeCredentialSchema,
   executionSpendSchema,
   nodeExecutionMetadataSchema,
@@ -68,6 +69,7 @@ export const serializedNodeDataSchema = z.object({
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
   suspend_point: z.string().optional(),
+  items_left: z.array(z.number().int().nonnegative()).optional(),
   node_output: z.string().optional(),
   node_output_truncated: z.boolean().optional(),
   node_output_original_bytes: z.number().optional(),
@@ -115,6 +117,8 @@ export const serializedNodeDataSchema = z.object({
   session_record: namedSessionRecordSchema.optional(),
   /** `NodeExecutionRecord.sessionExports`, keyed as the enclosing body's owner cursors are. */
   session_exports: bodySessionCursorsSchema.optional(),
+  /** `NodeExecutionRecord.loopCheckpoint`; only this durable row carries it. */
+  loop_checkpoint: loopCheckpointSchema.optional(),
 });
 export type SerializedNodeData = z.infer<typeof serializedNodeDataSchema>;
 
@@ -178,6 +182,7 @@ export const serializedDeferredNodeUsageDataSchema = serializedNodeDataSchema.pi
   aggregate: true,
   tokens: true,
   cost_usd: true,
+  child_usage: true,
 });
 export type SerializedDeferredNodeUsageEvent = Omit<SerializedNodeEvent, 'event_type' | 'data'> & {
   event_type: typeof DEFERRED_NODE_USAGE_EVENT_TYPE;
@@ -338,6 +343,7 @@ function serializeExecutionData(record: NodeExecutionRecord): SerializedNodeData
     ...(record.sessionId !== undefined ? { session_id: record.sessionId } : {}),
     ...(record.sessionRecord !== undefined ? { session_record: record.sessionRecord } : {}),
     ...(record.sessionExports !== undefined ? { session_exports: record.sessionExports } : {}),
+    ...(record.loopCheckpoint !== undefined ? { loop_checkpoint: record.loopCheckpoint } : {}),
   };
 }
 
@@ -411,7 +417,10 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
     case 'skipped':
       return { reason: lifecycle.reason, cause: lifecycle.cause };
     case 'suspended':
-      return { suspend_point: lifecycle.point };
+      return {
+        suspend_point: lifecycle.point,
+        ...(lifecycle.itemsLeft !== undefined ? { items_left: lifecycle.itemsLeft } : {}),
+      };
     case 'started':
     case 'completed':
       return {};

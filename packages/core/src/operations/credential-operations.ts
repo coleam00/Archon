@@ -16,10 +16,14 @@ import { normalizeCredentialVendor } from '../credentials/delivery';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
+import {
+  notPermittedRefusalSchema,
+  notPermittedRefusals,
+  recordedActorName,
+} from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
 } from './run-target';
@@ -40,11 +44,8 @@ const message = z.string();
 export const credentialRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** Only the operator or an admin may set a default. */
   notPermittedRefusalSchema,
-  /** No AI vendor has the id `vendor` names. */
   z.object({ code: z.literal('unknown_vendor'), message }),
-  /** No credential is stored under `name` for the vendor. */
   z.object({ code: z.literal('unknown_credential'), message }),
   inputInvalidRefusalSchema,
 ]);
@@ -53,34 +54,41 @@ export type CredentialRefusal = z.infer<typeof credentialRefusalSchema>;
 export const credentialRefusals = refusalSet({
   name: 'CredentialRefusal',
   schema: credentialRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    unknown_vendor: 'unknown',
-    unknown_credential: 'unknown',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No registered project, AI vendor or stored credential matches the one named',
-    forbidden: 'Only the operator or an admin may set a credential default',
-    invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...notPermittedRefusals,
+    unknown_vendor: {
+      kind: 'unknown',
+      meaning: 'No AI vendor has this id. The message lists the known ones.',
+    },
+    unknown_credential: {
+      kind: 'unknown',
+      meaning: 'No credential is stored under this name for the vendor.',
+    },
   },
 });
 
 const operation = operationOver<CredentialDeps>();
 const { refuse } = credentialRefusals;
 
+const CREDENTIAL_OR_CLEAR =
+  'Name the credential with name, or clear the default with clear: true: one of the two.';
+const credentialScope = { vendor: z.string().min(1), project: z.string().min(1).optional() };
+
+/** `clear: false` says the same as leaving it out, so both forms take a boolean and the rule is one refine. */
 export const useCredentialInputSchema = z
-  .strictObject({
-    vendor: z.string().min(1),
-    name: z.string().min(1).optional(),
-    project: z.string().min(1).optional(),
-    clear: z.boolean().optional(),
-  })
-  .refine(input => (input.name !== undefined) !== (input.clear === true), {
-    message: 'give name to name the credential, or clear to clear the default, but not both',
-    path: ['name'],
-  });
+  .union(
+    [
+      z.strictObject({
+        ...credentialScope,
+        name: z.string().min(1),
+        clear: z.boolean().optional(),
+      }),
+      z.strictObject({ ...credentialScope, clear: z.boolean() }),
+    ],
+    { error: CREDENTIAL_OR_CLEAR }
+  )
+  .refine(input => 'name' in input !== (input.clear === true), CREDENTIAL_OR_CLEAR);
 
 const credentialDefaultSchema = z.object({
   vendor: z.string(),
@@ -128,7 +136,7 @@ const credentialUse = operation(operatorDeclarations.credentialUse, {
     const previous = (await store.listDefaults()).find(
       entry => entry.vendor === vendor && entry.projectKey === projectKey
     );
-    if (input.name === undefined) {
+    if (!('name' in input)) {
       await store.clearDefault(vendor, projectKey);
       return {
         ok: true,

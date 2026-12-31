@@ -116,6 +116,20 @@ for (const node of [workflowNode, composeNode]) {
       });
     });
 
+    it('refuses the static inputs when a plain value reads a skipped node (#8609)', () => {
+      const ctx = context();
+      ctx.nodeOutputs.set('sk', {
+        state: 'skipped',
+        output: '',
+        cause: { kind: 'condition', expr: 'false' },
+      });
+      expect(resolveFanOutStaticInputs({ ...node, with: { plan: '$sk.output' } }, ctx)).toEqual({
+        error: expect.stringContaining(
+          "binding 'plan' reads '$sk.output', but node 'sk' did not run"
+        ),
+      });
+    });
+
     it('keeps unknown whole output references lenient and field references strict', () => {
       expect(
         resolveFanOutStaticInputs({ ...node, with: { value: '$missing.output' } }, context())

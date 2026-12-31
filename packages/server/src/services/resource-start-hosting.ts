@@ -101,7 +101,7 @@ export function createServerResourceStartHost(
               err: error as Error,
               requestId,
               runId: requestId,
-              recoveryCommand: `archon trigger inspect ${requestId}`,
+              recoveryCommand: `archon start inspect ${requestId}`,
             },
             'resource_start.start_failed'
           );

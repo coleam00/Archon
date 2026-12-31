@@ -12,6 +12,11 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
 import { kebab } from '@archon/core/operations/operation-names';
+import {
+  parseOperationInput,
+  type AnyOperation,
+  type CliInputFlag,
+} from '@archon/core/operations/operation';
 import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
@@ -238,6 +243,93 @@ test('a choice names the flags that complete the half given, and refuses both ha
   });
 });
 
+test('every choice of an operator command names the flags left out, and refuses both sides', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-choice-cli-')));
+  // No input here reaches an operation, so its deps are never read.
+  const deps = {} as OperationCommandDeps<typeof operatorOperations>;
+  const call = async (name: keyof typeof operatorOperations, flags: Record<string, unknown>) => {
+    const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
+      runOperationCommand(operatorOperations, deps, name, flags, true)
+    );
+    return { status, printed: JSON.parse(stdout) as unknown };
+  };
+
+  const leftOut = [
+    ['projectSet', { project: 'p' }, '--base-branch <name>, or --clear-base-branch'],
+    ['projectAdd', { name: 'x' }, '--path <path>'],
+    ['projectAdd', {}, '--url <url>, or --path <path>'],
+    ['holdSet', { reason: 'x' }, '--project <id|name|key>, or --install'],
+    ['holdSet', { item: 'k' }, '--project <id|name|key>'],
+    ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
+    ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
+    ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
+    ['credentialUse', { vendor: 'x' }, '--name <name>, or --clear'],
+    ['credentialUse', { clear: true }, '--vendor <vendor>'],
+  ] as const;
+  for (const [name, flags, missing] of leftOut)
+    expect(await call(name, flags)).toEqual({
+      status: 1,
+      printed: {
+        ok: false,
+        error: `Missing ${missing}.\n${operationUsage(operatorOperations[name].cli)}`,
+      },
+    });
+
+  const bothSides = [
+    ['projectSet', { project: 'p', 'base-branch': 'b', 'clear-base-branch': true }],
+    ['projectAdd', { url: 'https://example.com/a/b', path: '/x' }],
+    ['holdSet', { project: 'p', install: true }],
+    ['holdWithdraw', { project: 'p', run: 'r' }],
+    ['attentionLabel', { ref: 'r', set: ['a=b'], unset: ['a'] }],
+    ['credentialUse', { vendor: 'x', name: 'n', clear: true }],
+  ] as const;
+  for (const [name, flags] of bothSides)
+    expect(await call(name, flags)).toMatchObject({
+      status: 2,
+      printed: { ok: false, refusal: { code: 'input_invalid' } },
+    });
+});
+
+/** A value of each flag kind. One its field's format refuses is a malformed value, not a flag left out. */
+const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
+  string: 'x',
+  path: '/x',
+  integer: 1,
+  boolean: true,
+  strings: ['x'],
+  pairs: { x: 'x' },
+  document: {},
+};
+
+test('at every operator operation, a call that leaves a flag out names flags that complete it', () => {
+  const unnamed: string[] = [];
+  for (const operation of Object.values<AnyOperation>(operatorOperations)) {
+    const sample = new Map<string, unknown>(
+      Object.entries(operation.cli.input).flatMap(([key, flag]) =>
+        flag === undefined ? [] : [[key, SAMPLE[flag.kind]] as const]
+      )
+    );
+    // The flags of each call: none, each alone, then those with each way its refusal names.
+    const calls: string[][] = [[], ...[...sample.keys()].map(key => [key])];
+    for (const given of calls) {
+      const raw = Object.fromEntries(given.map(key => [key, sample.get(key)]));
+      const parsed = parseOperationInput(operation, raw);
+      if (parsed.ok) continue;
+      // A way that asks for a key no flag carries cannot be completed, so it is not walked.
+      const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
+      calls.push(...ways.map(way => [...given, ...way]));
+      // Naming no flag is right only when every complaint is about a value the call gave.
+      const issues = operation.input.safeParse(raw).error?.issues ?? [];
+      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      const named =
+        parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
+      if (!named)
+        unnamed.push(`${operation.name} ${JSON.stringify(raw)}: ${parsed.refusal.message}`);
+    }
+  }
+  expect(unnamed).toEqual([]);
+});
+
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
@@ -352,4 +444,103 @@ test('a conformance call made while another still runs gets its own result', asy
   ]);
   expect(left).toEqual({ ok: true, result: { value: 'left' } });
   expect(next).toEqual({ ok: true, result: { value: 'next' } });
+});
+
+/** GitHub settings that only a host that executes workflows loads, and refuses: App and PAT mode. */
+const CONFLICTING_GITHUB = { GITHUB_APP_ID: '1', GH_TOKEN: 'fake-token-value', GITHUB_TOKEN: '' };
+
+/** A home with one folder project, `repo`, and the CLI on it, with `env` over quiet settings. */
+async function repoInstall() {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-')));
+  const quiet = { ARCHON_HOME: home, ARCHON_USER_ID: 'operator', ARCHON_TRIGGER_HOST: 'host' };
+  const cli = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+    captureCli([...args, '--cwd', home], { ...quiet, GITHUB_APP_ID: '', GH_TOKEN: '', ...env });
+  const folder = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-repo-')));
+  const added = await cli(['project', 'add', '--path', folder, '--folder', '--name', 'repo']);
+  expect(added.status).toBe(0);
+  return { home, cli };
+}
+
+/** Each write a drain follows: what it needs set first, and what shows it was made. */
+const DRAINED_WRITES = [
+  {
+    write: ['hold', 'withdraw', '--project', 'repo', '--item', 'my item'],
+    first: ['hold', 'set', '--project', 'repo', '--item', 'my item'],
+    says: ['Withdrew the hold on item my item', 'The hold is withdrawn, but the drain after it'],
+    result: { withdrawn: 'hold' },
+    read: ['hold', 'list'],
+    shows: 'No hold is set.',
+  },
+  {
+    write: ['hold', 'allow', '--project', 'repo', '--item', 'other'],
+    first: ['hold', 'set', '--project', 'repo'],
+    says: ['item other in project repo is allowed', 'The allow is set, but the drain after it'],
+    result: { alreadySet: false },
+    read: ['hold', 'list'],
+    shows: 'Allowed: item other in project repo',
+  },
+  {
+    write: ['capacity', 'set', '--resource', 'foo', '--limit', '3'],
+    first: undefined,
+    says: ['Set foo to 3 runs at once', 'foo is set to 3, but the drain after it'],
+    result: { resource: 'foo', limit: 3 },
+    read: ['capacity', 'list'],
+    shows: 'foo: 0 of 3 held',
+  },
+];
+
+for (const { write, first, says, result, read, shows } of DRAINED_WRITES) {
+  const command = write.slice(0, 2).join(' ');
+
+  test(`${command} says the change stands when the drain after it cannot run`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli(write, CONFLICTING_GITHUB);
+    for (const text of says) expect(stdout).toContain(text);
+    expect(stdout).toContain('The cause: GitHub adapter misconfigured');
+    expect(stdout).toContain('archon trigger drain --host <host>');
+    expect(stdout).not.toContain('a trigger file did not read');
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+
+  test(`${command} --json returns its result with the drain's cause in failures`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli([...write, '--json'], CONFLICTING_GITHUB);
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: true,
+      ...result,
+      drainedHosts: [],
+      failures: [{ notRun: true, error: expect.stringContaining('GitHub adapter misconfigured') }],
+    });
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+}
+
+test('a drain that cannot run reports its cause with credentials masked', async () => {
+  const { home, cli } = await repoInstall();
+  // The parse error repeats what the file holds, which is a secret-named variable's value.
+  await writeFile(join(home, 'trigger-host.json'), 'scratchsecretvalue');
+  const { stdout, stderr } = await cli(['capacity', 'set', '--resource', 'foo', '--limit', '3'], {
+    ARCHON_TRIGGER_HOST: '',
+    SCRATCH_TOKEN: 'scratchsecretvalue',
+  });
+  expect(stdout).toContain('foo is set to 3, but the drain after it could not run');
+  expect(stdout).toContain('[REDACTED]');
+  expect(stdout + stderr).not.toContain('scratchsecretvalue');
+});
+
+test('withdrawing a hold that is not set is refused, also when a drain could not run', async () => {
+  const { cli } = await repoInstall();
+  const withdrawn = await cli(
+    ['hold', 'withdraw', '--project', 'repo', '--item', 'never held', '--json'],
+    CONFLICTING_GITHUB
+  );
+  expect(JSON.parse(withdrawn.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'nothing_to_withdraw' },
+  });
+  expect(withdrawn.status).toBe(2);
 });

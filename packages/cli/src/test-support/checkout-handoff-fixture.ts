@@ -181,9 +181,12 @@ export async function makeFixture(
     return result.stdout.toString().trim();
   };
   git('init', '-q', '--initial-branch=main');
-  Bun.spawnSync(['git', 'init', '-q', '--bare', origin]);
+  Bun.spawnSync(['git', 'init', '-q', '--bare', '--initial-branch=main', origin]);
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
+  // Windows sets core.autocrlf=true, which would check files out in the runs' worktrees with
+  // CRLF; a test that compares their bytes must read what was committed.
+  git('config', 'core.autocrlf', 'false');
   git('remote', 'add', 'origin', origin);
   writeFileSync(join(repo, '.archon', 'config.yaml'), 'worktree:\n  baseBranch: main\n');
   const workflows = join(repo, '.archon', 'workflows');

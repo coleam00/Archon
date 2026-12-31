@@ -2,8 +2,8 @@
  * `archon trigger check` for run-failed bindings: each one read against the workflows of the
  * project it launches in, as `runEndedTriggerCheck` reads a run-ended binding.
  */
-import { existsSync } from 'node:fs';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
@@ -20,40 +20,40 @@ import type { RunFailedBinding } from './trigger-files';
 export async function runFailedTriggerCheck(
   bindings: readonly RunFailedBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<string[][]> {
-  const problems: string[][] = [];
+): Promise<BindingCheck[]> {
+  const checks: BindingCheck[] = [];
   const stages = new Map<string, number[]>();
   for (const [index, candidate] of bindings.entries()) {
     const { binding, runFailed } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      problems.push([
-        `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-      ]);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       continue;
     }
     const project = (await bindingProjectKey(candidate, deps)) ?? binding.launch.cwd;
     const stage = JSON.stringify([project, runFailed.workflowName, binding.launch.workflowName]);
     stages.set(stage, [...(stages.get(stage) ?? []), index]);
-    problems.push(await bindingProblems(candidate, deps));
+    checks.push(await runFailedBindingCheck(candidate, deps));
   }
   for (const group of stages.values()) {
     if (group.length < 2) continue;
     for (const index of group) {
       const others = group.filter(other => other !== index).map(other => bindings[other].file);
-      problems[index].push(
+      checks[index].problems.push(
         `binds the same failure to the same stage as ${others.join(', ')}: the stage starts once per file on the item`
       );
     }
   }
-  return problems;
+  return checks;
 }
 
-async function bindingProblems(
-  { binding, runFailed }: RunFailedBinding,
+async function runFailedBindingCheck(
+  file: RunFailedBinding,
   deps: BindingDefinitionsDeps
-): Promise<string[]> {
-  const read = await discoverBindingWorkflows(binding.launch, deps);
-  if ('refused' in read) return [read.refused];
+): Promise<BindingCheck> {
+  const { binding, runFailed } = file;
+  const read = await discoverBindingWorkflows(file, deps);
+  if ('refused' in read) return read.refused;
   const { discovered } = read;
   const failed = discovered.workflows
     .map(found => found.workflow)
@@ -79,7 +79,7 @@ async function bindingProblems(
     kind: 'run_failed',
   });
   if (self !== undefined) problems.push(self);
-  return problems;
+  return { problems };
 }
 
 /** What the failed workflow must declare for the binding: every input it reads, and a checkout. */

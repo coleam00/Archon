@@ -30,7 +30,7 @@ async function openAskId(harness: Harness): Promise<string> {
 }
 
 /** A run paused at a `wait: attention` with pause id `decide-1`. */
-async function pausedRun(harness: Harness): Promise<string> {
+async function pausedRun(harness: Harness, deadlineAt?: string): Promise<string> {
   const run = await harness.store.createWorkflowRun({
     workflow_name: 'build',
     user_message: '',
@@ -48,6 +48,7 @@ async function pausedRun(harness: Harness): Promise<string> {
       pauseId: 'decide-1',
       waitingSince: new Date().toISOString(),
       message: 'Apply the changes?',
+      ...(deadlineAt === undefined ? {} : { deadlineAt }),
     },
     { kind: 'started', stepName: 'decide' }
   );
@@ -181,6 +182,25 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       });
       expect(await store.answerAttentionWait(runId, { ...write, answeredBy: A })).toEqual({
         answered: true,
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a claim does not stop the clock: a claimed question still expires', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const runId = await pausedRun(harness, new Date(Date.now() - 1000).toISOString());
+      await store.claimAttentionItem({
+        ref: runItemRef(runId, 'decide-1'),
+        by: A,
+        byProof: proofOf(A),
+        leaseMs: MINUTE,
+      });
+      expect(await store.expireAttentionWait(runId, 'decide-1', new Date())).toEqual({
+        expired: true,
       });
     } finally {
       await harness.close();

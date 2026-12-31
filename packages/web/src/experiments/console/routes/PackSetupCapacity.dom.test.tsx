@@ -35,9 +35,10 @@ beforeEach(() => {
         limit: 1,
         source: 'install_config',
         holders: [holder],
+        waiters: [],
         queued: [waiting],
       },
-      { resource: 'elsewhere', limit: 3, source: 'start', holders: [], queued: [] },
+      { resource: 'elsewhere', limit: 3, source: 'start', holders: [], waiters: [], queued: [] },
     ],
   };
   posted = [];
@@ -108,6 +109,23 @@ test("the page shows each resource as capacity list reads it: the pack's, then t
   await unmount();
 });
 
+test('a resource only paused runs wait for shows how many, and names them in the order they go', async () => {
+  const since = '2026-12-28T21:39:22.000Z';
+  const waiters = ['run-b', 'run-a'].map(runId => ({ runId, workflowName: 'check', since }));
+  listed = {
+    resources: [
+      { resource: 'checks', limit: 1, source: 'start', holders: [], waiters, queued: [] },
+    ],
+  };
+  const { container, unmount } = await page();
+  const checks = row(container, 'checks');
+  expect(checks.querySelector('[data-held]')?.textContent).toBe('0');
+  expect(checks.querySelector('[data-waiters]')?.textContent).toBe('2');
+  const shown = [...checks.querySelectorAll('[data-waiter]')].map(waiter => waiter.textContent);
+  expect(shown).toEqual(['waits to continue: check run-b', 'waits to continue: check run-a']);
+  await unmount();
+});
+
 test('Set writes the limit through the capacity operation, says what it did, and reads the capacity again', async () => {
   answer = () =>
     Response.json({
@@ -122,6 +140,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         limit: 4,
         source: 'install_config',
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
+        waiters: [],
         queued: [],
       },
       undrainedHosts: [],
@@ -135,6 +154,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         limit: 4,
         source: 'install_config',
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
+        waiters: [],
         queued: [],
       },
     ],
@@ -156,7 +176,14 @@ test('a limit that loads after mount fills the untouched field, and Set without 
   });
   listed = {
     resources: [
-      { resource: 'checks', limit: 2, source: 'install_config', holders: [holder], queued: [] },
+      {
+        resource: 'checks',
+        limit: 2,
+        source: 'install_config',
+        holders: [holder],
+        waiters: [],
+        queued: [],
+      },
     ],
   };
   let load = (): void => undefined;
@@ -201,6 +228,7 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     drainedHosts: [],
     refusedStarts: [
       {
+        startId: 'start-1',
         receiptId: 'r-1',
         bindingId: 'timer',
         hostId: 'server-host',
@@ -212,12 +240,16 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
         lines: ['the start of hello was refused: gone.', 'start it again: retry r-1'],
       },
     ],
-    failures: [{ hostId: 'server-host', error: 'the queue did not read.' }],
+    failures: [
+      { hostId: 'server-host', error: 'the queue did not read.' },
+      { notRun: true, error: 'the settings conflict.' },
+    ],
     slot: {
       resource: 'checks',
       limit: 4,
       source: 'install_config',
       holders: [],
+      waiters: [],
       queued: [
         { requestId: 'r', hostId: 'other-host', workflowName: 'check' },
         { requestId: 's', hostId: 'server-host', workflowName: 'check' },
@@ -232,6 +264,9 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
   expect(lines[2]).toContain('archon trigger drain --host server-host');
   expect(lines[2]).toEndWith('The cause: the queue did not read.');
   // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
-  expect(lines[3]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
-  expect(lines).toHaveLength(4);
+  expect(lines[3]).toBe(
+    'The drain could not run, so no waiting start was drained: the settings conflict.'
+  );
+  expect(lines[4]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
+  expect(lines).toHaveLength(5);
 });

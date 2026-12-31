@@ -103,7 +103,7 @@ describe('user-controlled runtime variable delivery', () => {
         ARCHON_NODE_EXECUTION: '',
         ARCHON_AGENT_SHELL: '',
         ARCHON_ENV_FILES: '{}',
-        ARCHON_RUN_ENV_KEYS: JSON.stringify([...EXEC_NODE_ENVIRONMENT_NAMES]),
+        ARCHON_RUN_ENV_KEYS: JSON.stringify(Object.keys(env)),
       });
     });
   }
@@ -237,9 +237,12 @@ describe('substituteWorkflowVariables', () => {
         );
       }
     );
-    await runWithPackDir({ kind: 'dir', dir: '/packs/alpha' }, async () => {
-      expect(substitute()).toEqual({ prompt: 'cat /packs/alpha/x', contextSubstituted: false });
-    });
+    await runWithPackDir(
+      { kind: 'dir', dir: '/packs/alpha', pack: { source: 'project', key: 'alpha' } },
+      async () => {
+        expect(substitute()).toEqual({ prompt: 'cat /packs/alpha/x', contextSubstituted: false });
+      }
+    );
   });
 
   it('throws when $ADOPTED_RUN_DIR is referenced without an adoption active', () => {

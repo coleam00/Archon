@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { mkdir, stat, writeFile } from 'fs/promises';
-import { dirname, join } from 'path';
+import { dirname, join, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import {
@@ -194,6 +194,22 @@ export async function resolveBundledScope(): Promise<BundledScope | undefined> {
     bundledScope = { key, stamp, ...(await readBundledSources(sources)) };
   }
   return bundledScope;
+}
+
+/** Each bundled pack's files by their path inside the pack, with forward slashes. */
+export type BundledPacks = ReadonlyMap<string, ReadonlyMap<string, string | Buffer>>;
+
+/** The bundled packs, from the same bytes a run captures. */
+export async function readBundledPacks(): Promise<BundledPacks> {
+  const packs = new Map<string, Map<string, string | Buffer>>();
+  const prefix = join(BUNDLED_SCOPE_DIR, 'workflows') + sep;
+  for (const { relPath, content } of (await resolveBundledScope())?.files ?? []) {
+    if (!relPath.startsWith(prefix)) continue;
+    const [pack = '', ...path] = relPath.slice(prefix.length).split(sep);
+    const files = packs.get(pack) ?? new Map<string, string | Buffer>();
+    packs.set(pack, files.set(path.join('/'), content));
+  }
+  return packs;
 }
 
 /** Write this build's bundled bytes into a staged capture. */

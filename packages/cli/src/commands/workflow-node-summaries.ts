@@ -29,6 +29,7 @@ import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/sch
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { buildLoopRounds, buildRunNodeStates } from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type { LoopRoundNode } from '@archon/workflows/schemas/loop-rounds';
 import { getLog } from './workflow-shared';
 
@@ -79,7 +80,9 @@ export function formatFanOutOutcome(outcome: FanOutOutcome | undefined): string[
       const parts = [
         `item ${String(slot.index)}: ${fanOutSlotOutcomeLabel(slot.outcome)}${reason}`,
         ...('child_run_id' in slot ? [`run ${slot.child_run_id}`] : []),
-        ...('error' in slot && slot.error !== undefined ? [slot.error] : []),
+        ...('error' in slot && slot.error !== undefined
+          ? ['child_run_id' in slot ? shortError(slot.error, slot.child_run_id) : slot.error]
+          : []),
       ];
       return `  ${parts.join(' — ')}`;
     });

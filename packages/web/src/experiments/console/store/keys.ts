@@ -7,6 +7,9 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
+const PLUGINS = 'plugins';
+const PLUGIN_MARKETPLACE = 'plugin-marketplace';
+
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
@@ -40,7 +43,7 @@ export const K = {
   /** The forge's numbers for the pull requests some runs named. */
   forgeChanges: (projectId: string, changes: readonly { run: string; url: string }[]): string =>
     `forge-changes:${projectId}:${changes.map(c => `${c.run}@${encodeURIComponent(c.url)}`).join(',')}`,
-  /** Every resource's limit, holders and queue (`GET /api/capacity/list`), install-wide. */
+  /** Every resource's limit, holders, waiting paused runs and queue (`GET /api/capacity/list`), install-wide. */
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
@@ -57,11 +60,19 @@ export const K = {
   artifacts: (runId: string): string => `artifacts:${runId}`,
   // Installation-wide settings surfaces (static keys — one row each).
   config: 'config' as const,
+  /** Who the console acts as and whether it may administer (`GET /api/operator/whoami`). */
+  whoami: 'whoami' as const,
   // Health has two consumers — the Settings SystemPanel and the IDE docker-check.
   // Both must read via lib/health's useHealth() so they share this one cache entry
   // instead of issuing duplicate /api/health fetches.
   health: 'health' as const,
   providers: 'providers' as const,
+  plugins: PLUGINS,
+  /** The same list with what an update would install, which waits on GitHub; under `plugins`. */
+  pluginUpdates: `${PLUGINS}:updates`,
+  pluginMarketplace: PLUGIN_MARKETPLACE,
+  /** One search of the marketplace; under `pluginMarketplace`, so a refresh reads it again. */
+  pluginSearch: (search: string): string => `${PLUGIN_MARKETPLACE}:${encodeURIComponent(search)}`,
   observing: 'observing' as const,
   events: (projectId: string): string => `events:${projectId}`,
   updateCheck: 'update-check' as const,

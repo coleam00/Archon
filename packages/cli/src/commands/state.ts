@@ -31,9 +31,12 @@ import {
   type StateScope,
   type StateWriter,
 } from '@archon/workflows/state-document-store';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
 import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export class StateProjectResolutionError extends Error {}
 export class StateStoreMismatchError extends Error {}
@@ -58,8 +61,8 @@ export interface StateCommandOptions {
 }
 
 // Scripts branch on these, never on message text.
-const EXIT = { usage: 1, noneClaimed: 2, conflict: 3, invalid: 4, storeMismatch: 5 } as const;
-const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as const;
+const EXIT = COMMAND_EXITS.state;
+const commands = OWN_DOCUMENT_SUBCOMMANDS.state;
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
 
@@ -112,7 +115,7 @@ function parseStateArguments(
   options: StateCommandOptions
 ) {
   const command = commands.find(candidate => candidate === subcommand);
-  if (!command) throw new Error(`Expected state ${commands.join('|')}`);
+  if (!command) throw new Error(wordRefusal(['state'], subcommand));
   const named = !unnamed.includes(command);
   if (args.length !== (named ? 1 : 0))
     throw new Error(
@@ -242,13 +245,15 @@ function stateDocuments({ deps: { store }, writers }: StateHost): StateDocuments
 }
 
 async function getStateDocument(store: StateDocuments, scope: StateScope, name: string) {
-  const row = await store.getStateDocument(scope, name);
-  if (row) return { scope, name, revision: row.revision, value: row.value, lease: row.lease };
+  // One read: between two, another run could create or delete the document, and the answer
+  // would pair one moment's value with another's revision.
+  const [latest] = await store.listStateRevisions(scope, name, { limit: 1 });
+  if (!latest) return { scope, name, revision: 0, value: null, lease: null };
+  const { revision, value, lease } = latest;
   // A deleted document's tombstone is the revision a recreating put must name.
-  const [tombstone] = await store.listStateRevisions(scope, name, { limit: 1 });
-  return tombstone
-    ? { scope, name, revision: tombstone.revision, value: null, lease: null, deleted: true }
-    : { scope, name, revision: 0, value: null, lease: null };
+  return value === null
+    ? { scope, name, revision, value, lease: null, deleted: true }
+    : { scope, name, revision, value, lease };
 }
 
 async function putStateDocument(
@@ -389,20 +394,20 @@ function refuseRunOnlyFlags(
 }
 
 /** Nothing claimable is an answer, not a failure; it has its own exit code. */
-function stateResultCode(result: object): number {
-  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed : 0;
+function stateResultCode(result: object): CommandExit<'state'> {
+  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed.code : 0;
 }
 
-function stateErrorCode(error: unknown): number {
-  if (stateRefusalReason(error) !== undefined) return EXIT.conflict;
+function stateErrorCode(error: unknown): CommandExit<'state'> {
+  if (stateRefusalReason(error) !== undefined) return EXIT.conflict.code;
   if (
     error instanceof StateDocumentTooLargeError ||
     error instanceof StatePatchError ||
     error instanceof StateValueNotTextError
   )
-    return EXIT.invalid;
-  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch;
-  return EXIT.usage;
+    return EXIT.invalid.code;
+  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch.code;
+  return 1;
 }
 
 function stateErrorMessage(error: unknown): string {
@@ -423,7 +428,7 @@ export async function stateCommand(
     writeRaw?: (text: string) => Promise<void>;
     storeKind?: string;
   } = {}
-): Promise<number> {
+): Promise<CommandExit<'state'>> {
   const env = dependencies.env ?? process.env;
   const write = dependencies.write ?? writeJsonLine;
   const store = stateDocuments(host);

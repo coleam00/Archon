@@ -22,7 +22,6 @@ import {
   isScheduledWorkflowResume,
   isWorkflowWaitContext,
   readRunStopReason,
-  readWorkflowSourceState,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
@@ -35,7 +34,12 @@ import {
   stalledCallLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
+import {
+  firstFailedNodeState,
+  terminalReason,
+  type getTerminalRecord,
+} from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type {
   WorkflowRun,
   WorkflowRunStatus,
@@ -43,15 +47,21 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
+import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
+  endedStartLines,
   type MissingTarget,
   missingRunLines,
   missingStartFields,
-  type WaitingTarget,
+  type WaitingStart,
 } from './run-target';
-import { describeWaitingStart } from './queued-start-text';
+import { describeWaitingStart, startLabel } from './queued-start-text';
+import type { CapacityWait } from '@archon/workflows/capacity-wait';
+import { capacityWaitLines } from './capacity-wait-text';
+import { printDefinitions } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -66,35 +76,6 @@ import {
   printLoopRounds,
   printVerboseNodes,
 } from './workflow-node-summaries';
-
-/**
- * Where a run's definitions came from, when it read them from the base branch: the commit,
- * the commit its code started at when that differs (a continued or reused checkout), and
- * every file taken from a checkout, so a forgotten local edit shows.
- */
-function printDefinitions(run: Pick<WorkflowRun, 'metadata' | 'checkout_baseline'>): void {
-  const state = readWorkflowSourceState(run.metadata);
-  const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
-  if (definitions?.from !== 'base') return;
-  const code = run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.commit : null;
-  const differs =
-    code && code !== definitions.commit ? `; code starts at ${code.slice(0, 12)}` : '';
-  console.log(
-    `  Definitions: ${definitions.remote === undefined ? '' : `${definitions.remote}/`}${definitions.branch} at ${definitions.commit.slice(0, 12)}${differs}`
-  );
-  printFiles(`Local files from ${definitions.checkout}`, definitions.local_files);
-  if (definitions.run_files)
-    printFiles(
-      `Files from the parent run's checkout ${definitions.run_files.checkout}`,
-      definitions.run_files.files
-    );
-}
-
-function printFiles(title: string, files: readonly { change: string; path: string }[]): void {
-  if (files.length === 0) return;
-  console.log(`  ${title}:`);
-  for (const file of files) console.log(`    ${file.change} ${file.path}`);
-}
 
 function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   for (const notice of notices) {
@@ -182,12 +163,13 @@ async function stallMessageStatusLines(
 
 /**
  * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
- * run, with how its start ended when it had one.
+ * run, with how its start ended when it had one. `runId` is null for a start an
+ * older binary recorded without an id.
  */
 export type WaitOutcome =
   | Exclude<RunWaitResult, { kind: 'not_found' }>
-  | { kind: 'deadline'; runId: string; observedStatus: WaitingTarget['kind'] }
-  | { kind: 'not_found'; runId: string; start?: MissingTarget['start'] };
+  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingStart['kind'] }
+  | { kind: 'not_found'; runId: string | null; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
   runId: string,
@@ -199,8 +181,15 @@ export async function writeWaitOutcome(
   else console.log(formatWaitOutcome(resolvedId, result));
 }
 
-/** The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it. */
-export function waitOutcomePayload(runId: string, resolvedId: string, result: WaitOutcome) {
+/**
+ * The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it,
+ * null for a start on an item that an older binary recorded without an id.
+ */
+export function waitOutcomePayload(
+  runId: string | null,
+  resolvedId: string | null,
+  result: WaitOutcome
+) {
   if (result.kind === 'not_found')
     return {
       ok: false,
@@ -215,27 +204,39 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Wa
     runId: resolvedId,
     result: result.kind,
     ...(result.kind === 'attention' ? { attention: result.attention } : {}),
-    ...(result.kind === 'deadline' || result.kind === 'owner_lost'
-      ? { observedStatus: result.observedStatus }
-      : {}),
+    ...('observedStatus' in result ? { observedStatus: result.observedStatus } : {}),
+    ...(result.kind === 'owner_elsewhere' ? { elsewhere: result.elsewhere } : {}),
   } as const;
 }
 
-/** The human-readable answer: the run and what it needs, or why there is no run. */
-export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): string {
+/**
+ * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
+ * was waited on when it has no run id (`startLabel`).
+ */
+export function formatWaitOutcome(
+  watchedRunId: string | null,
+  result: WaitOutcome,
+  name = `run ${watchedRunId}`
+): string {
   switch (result.kind) {
     case 'deadline':
-      return `Timed out waiting on run ${watchedRunId} — still ${result.observedStatus}.`;
+      return `Timed out waiting on ${name} — still ${result.observedStatus}.`;
     case 'aborted':
       return `Stopped waiting on run ${watchedRunId}.`;
     case 'not_found':
-      return missingRunLines(watchedRunId, result).join('\n');
+      return (
+        watchedRunId === null
+          ? [`No run came of ${name}.`, ...endedStartLines(result)]
+          : missingRunLines(watchedRunId, result)
+      ).join('\n');
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
         'The run was not changed. After verifying its work has stopped, run: ' +
-        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', watchedRunId)
+        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
       );
+    case 'owner_elsewhere':
+      return waitedElsewhereText(watchedRunId, result.elsewhere);
     case 'attention':
       break;
   }
@@ -307,21 +308,30 @@ export function announceWaitAttached(
 /** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
 export async function announceWaitStart(
   store: Parameters<typeof describeWaitingStart>[0],
-  target: WaitingTarget,
+  waiting: WaitingStart,
   json?: boolean
 ): Promise<void> {
-  const start = await describeWaitingStart(store, target);
+  const start = await describeWaitingStart(store, waiting);
   const text = `\n${start.lines.join('\n')}`;
-  return announceWaiting(target.request.id, target.kind, json, text, { start: start.json });
+  const waited =
+    waiting.kind === 'queued'
+      ? waiting.request.id
+      : (waiting.startId ?? {
+          runId: null,
+          name: startLabel(waiting.workflow, { ...waiting.start, startId: null }),
+        });
+  return announceWaiting(waited, waiting.kind, json, text, { start: start.json });
 }
 
 function announceWaiting(
-  runId: string,
-  observedStatus: WorkflowRunStatus | WaitingTarget['kind'],
+  waited: string | { runId: null; name: string },
+  observedStatus: WorkflowRunStatus | WaitingStart['kind'],
   json: boolean | undefined,
   text: string,
   fields: Record<string, unknown>
 ): Promise<void> {
+  const { runId, name } =
+    typeof waited === 'string' ? { runId: waited, name: `run ${waited}` } : waited;
   const line = json
     ? JSON.stringify({
         ok: true,
@@ -331,7 +341,7 @@ function announceWaiting(
         observedStatus,
         ...fields,
       })
-    : `Waiting on run ${runId} — currently ${observedStatus}.${text}`;
+    : `Waiting on ${name} — currently ${observedStatus}.${text}`;
   return writeStderr(`${line}\n`);
 }
 
@@ -573,6 +583,10 @@ export function printRunDetail(
     usage: RunUsageReport;
     /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
     limit?: LimitFailure;
+    /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
+    capacityWait?: CapacityWait;
+    /** The unfinished sub-runs of a run paused on them; none for any other run. */
+    subRuns: readonly UnfinishedSubRun[];
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -591,7 +605,7 @@ export function printRunDetail(
   console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
-  printRunPauseLines(run, detail.limit);
+  printRunPauseLines(run, detail);
   printNotices(readWorkflowNotices(events));
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
@@ -604,6 +618,7 @@ export function printRunDetail(
   if (runError) {
     console.log(`  Error:  ${runError}`);
   }
+  printFailedNodeError(terminalRecord, runError);
   printTerminalRecord(terminalRecord);
   if (leaveBehind) printLeaveBehind(leaveBehind);
   if (verbose) {
@@ -623,12 +638,35 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 }
 
 /**
+ * The whole error of the node the reason is taken from, where the reason shortened it and the
+ * run's own error does not hold it, such as on a run an older version recorded.
+ */
+function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): void {
+  if (terminalRecord?.status !== 'failed') return;
+  const failed = firstFailedNodeState(terminalRecord);
+  if (failed?.error === undefined || runError.includes(failed.error)) return;
+  if (shortError(failed.error, terminalRecord.run_id) === failed.error) return;
+  console.log(`  Error of node '${failed.node_id}': ${failed.error}`);
+}
+
+/**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
- * resume.
+ * resume. A run ready to continue while other runs keep it out of its resource is past its wait,
+ * so the resource is all it waits for.
  */
-function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): void {
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
+function printRunPauseLines(
+  run: WorkflowRun,
+  { limit, capacityWait, subRuns }: Parameters<typeof printRunDetail>[1]
+): void {
+  if (capacityWait) {
+    for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
+    return;
+  }
+  const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit, block =>
+    blockedParentLines(block, subRuns)
+  );
+  for (const line of lines) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);

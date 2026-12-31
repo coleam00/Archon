@@ -7,8 +7,11 @@
  * surface calls.
  */
 import { expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
+import { registerOperatorOperationRoutes } from '../routes/api.operator-operations';
 import { join } from 'node:path';
 import { createCodebase } from '@archon/core/db/codebases';
 import { getDatabase } from '@archon/core/db/connection';
@@ -205,7 +208,7 @@ test("a workflow committed only on the checkout's branch is refused, and the ref
   expect(refusal).toContain("workflow 'feat'");
   expect(refusal).toContain("base branch as fetched, with the checkout's uncommitted files on top");
   expect(refusal).toContain('a workflow committed only on another branch is not seen');
-  expect(refusal).toContain('archon trigger inspect');
+  expect(refusal).toContain('archon start inspect');
   expect(chat.started).toEqual([]);
   expect(await runsOf('feat')).toEqual([]);
 }, 60_000);
@@ -236,4 +239,38 @@ test("a project switch typed while the thread's worktree is set up keeps the swi
     codebase_id: otherId,
     isolation_env_id: null,
   });
+}, 60_000);
+
+test('a start a fault stopped is answered as not begun over HTTP and in chat, and this server starts it on its next pass', async () => {
+  const chat = await openChat();
+  const app = new OpenAPIHono();
+  registerOperatorOperationRoutes(app, {
+    ...chat.operatorDeps,
+    runStart: { ...chat.operatorDeps.runStart, runAs: async () => chat.userId },
+  });
+  // A file where the triggers directory belongs, so it cannot be listed.
+  await writeFile(getTriggersPath(), '');
+  const response = await app.request('/api/run/start', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workflow: 'gated', project: chat.codebaseId }),
+  });
+  expect(response.status).toBe(409);
+  const { refusal } = (await response.json()) as { refusal: { receiptId: string } };
+  expect(refusal).toMatchObject({
+    code: 'start_not_prepared',
+    reason: expect.stringContaining('ENOTDIR'),
+    retry: { by: 'this_server', command: 'archon trigger drain --host chat-start-host' },
+  });
+
+  await chat.type('/workflow run next');
+  expect((await posted(chat, THREAD, 'it did not begin')).text).toContain('ENOTDIR');
+
+  await rm(getTriggersPath());
+  await chat.serverStarts.drain();
+  const run = await runOf('gated');
+  await paused(run.id, 'review');
+  await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
+  await chat.serverStarts.drain();
+  await chat.settled();
 }, 60_000);

@@ -133,6 +133,12 @@ bindings:
       join(fixture.projectRoot, '.archon', 'packs', 'chain.yaml'),
       'settings:\n  greeting: hello\n'
     );
+    // A worktree run's settings are read from the base branch, which needs a commit.
+    for (const args of [
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pack'],
+    ])
+      expect(Bun.spawnSync(['git', ...args], { cwd: fixture.projectRoot }).exitCode).toBe(0);
     const declared = await graph();
     expect(declared.stages.map(stage => stage.name).sort()).toEqual(['chain-build', 'chain-plan']);
     expect(
@@ -142,7 +148,8 @@ bindings:
       ['farewell', 'bye', null],
     ]);
     expect(declared.settingsFile).toEqual({
-      path: join('.archon', 'packs', 'chain.yaml'),
+      path: '.archon/packs/chain.yaml',
+      read: true,
       problems: [],
     });
     expect(declared.arrows).toEqual([
@@ -174,6 +181,7 @@ bindings:
           limit: number;
           source: string;
           holders: unknown[];
+          waiters: unknown[];
           queued: unknown[];
         }[];
       };
@@ -208,6 +216,7 @@ bindings:
         limit: 1,
         source: 'start',
         holders: [],
+        waiters: [],
         queued: [],
       },
     ]);
@@ -242,13 +251,13 @@ bindings:
     ).toEqual([{ count: 101 }]);
   });
 
-  test('a start admitted by a process that died before spawning it is shown, and runs once by hand', async () => {
+  test('a start whose executor never starts is retried once, then shown, and runs once by hand', async () => {
     const fixture = await makeFixture(track, 'stranded');
     fixture.bind('build-after-plan', RUN_ENDED);
-    // The ending process admits B, then its executor never starts: the state a process
-    // killed between admission and spawn leaves.
+    // The ending process admits B, then its executor starts neither at first nor on the one
+    // retry a drain makes.
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
-    failNextHandOff(new Error('spawn failed'));
+    failNextHandOff(new Error('spawn failed'), 2);
     await fixture.settle();
     const stageB = () =>
       fixture.rows<RunRow>(RUNS_SQL).filter(run => run.workflow_name === 'stage-b');
@@ -256,7 +265,7 @@ bindings:
     expect(stageB().map(run => run.status)).toEqual(['pending']);
     if (!stranded) throw new Error('stage B was not admitted');
 
-    // A drain does not guess that the admitting process is gone, and hands nothing off.
+    // The one retry is used, so a later drain hands nothing off.
     await fixture.cli(route.trigger, ['trigger', 'drain', '--host', HOST]);
     expect(stageB().map(run => run.status)).toEqual(['pending']);
     expect(queuedStarts()).toEqual([]);
@@ -283,16 +292,16 @@ bindings:
       }),
     ]);
     expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-      `archon trigger execute ${stranded.id} --host ${HOST}`
+      `archon start execute ${stranded.id} --host ${HOST}`
     );
     const listed = JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
       awaitingExecution: unknown[];
     }[];
     expect(listed.flatMap(receipt => receipt.awaitingExecution)).toEqual([waiting]);
 
-    const execute = ['trigger', 'execute', stranded.id, '--host', HOST];
-    await fixture.cli(route.trigger, execute);
-    expect((await fixture.attempt(route.trigger, execute)).exitCode).not.toBe(0);
+    const execute = ['start', 'execute', stranded.id, '--host', HOST];
+    await fixture.cli(route.start, execute);
+    expect((await fixture.attempt(route.start, execute)).exitCode).not.toBe(0);
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
       ['stage-a', 'completed'],
       ['stage-b', 'completed'],

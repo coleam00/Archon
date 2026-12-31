@@ -112,6 +112,7 @@ beforeEach(async () => {
       webAdapter: {} as never,
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
+      drainedHostIds: ['test-host'],
       wakes: false,
       appVersion: 'test',
     })),
@@ -221,6 +222,7 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
   // A run the message starts, by command or through the assistant, is recorded as started by it.
   const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
   context?.onRunStarted?.({
+    startId: null,
     receiptId: 'receipt-1',
     workflowName: 'build',
     status: 'admitted',

@@ -35,10 +35,12 @@ import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
-import { retryLine } from '../trigger-commands';
+import { retentionWarningText, sendRetentionWarning, wouldBeLost } from './worktree-retention';
+import { readRecordedStarts } from '../recorded-starts';
+import { inspectStartCommand, retryLine, startSubject } from '../start-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
+import { logNotice, logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
@@ -240,17 +242,24 @@ async function reportUnstartedStages(
 ): Promise<void> {
   for (const accepted of receipts) {
     if (accepted.outcome === 'matched') continue;
-    // The retry is offered only on a refused binding that recorded its start.
-    const retries = (accepted.evaluatedBindings ?? [])
-      .filter(
-        binding =>
-          binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
-      )
-      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId, binding.refused)}`);
+    const receiptId = accepted.receipt.id;
+    const evaluated = accepted.evaluatedBindings ?? [];
+    const recorded = (await readRecordedStarts(ctx.deps.store, accepted)).map(start => {
+      const binding = evaluated.find(({ bindingId }) => bindingId === start.bindingId);
+      // The retry is offered only on a refused binding that recorded its start.
+      const retry = refusedStartRetryable(binding?.intent, binding?.refused)
+        ? `; ${retryLine(start, binding?.refused)}`
+        : '';
+      return ` ${startSubject(start)} records it (${inspectStartCommand(start)})${retry}.`;
+    });
+    // A binding that matched nothing made no start.
+    const records =
+      recorded.join('') ||
+      ` Receipt ${receiptId} records it (${inspectStartCommand({ startId: null, receiptId })}).`;
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id})${retries.join('')}. To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}.${records} To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }
@@ -390,6 +399,12 @@ async function failOnNodeOutcome(
   const failMsg = noneCompleted
     ? noSuccessfulNodesMessage(workflow.name, nodeOutputs, nodeCounts.skipped)
     : partialFailureMessage(workflow.name, nodeOutputs);
+  // The message sent when nothing completed leaves the errors out; the run records them, so
+  // `workflow get` and a parent run read why it failed.
+  const recordedError =
+    noneCompleted && anyFailed
+      ? `DAG workflow '${workflow.name}' failed: ${failedNodeErrors(nodeOutputs)}`
+      : failMsg;
   await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
     (logErr: Error) => {
       getLog().error(
@@ -410,7 +425,7 @@ async function failOnNodeOutcome(
     // A first-node failure completes nothing, but it is still a node failure.
     noneCompleted && !anyFailed ? 'no_nodes_completed' : 'node_error',
     noneCompleted ? 'dag.no_nodes_completed_fail' : 'dag.node_failure_fail',
-    { changeSize, failedWorkflow: workflow }
+    { changeSize, failedWorkflow: workflow, recordedError }
   );
 }
 
@@ -441,11 +456,16 @@ function partialFailureMessage(
   workflowName: string,
   nodeOutputs: ReadonlyMap<string, NodeOutput>
 ): string {
-  const failedNodes = [...nodeOutputs.entries()]
-    .filter(([, o]) => o.state === 'failed')
-    .map(([id, o]) => `'${id}'${kindSuffix(o)}: ${o.state === 'failed' ? o.error : 'unknown'}`)
+  return `DAG workflow '${workflowName}' completed with failures: ${failedNodeErrors(nodeOutputs)}`;
+}
+
+/** Every failed node with its kind and whole error, as `'id' (kind): error; ...`. */
+function failedNodeErrors(nodeOutputs: ReadonlyMap<string, NodeOutput>): string {
+  return [...nodeOutputs]
+    .flatMap(([id, output]) =>
+      output.state === 'failed' ? [`'${id}'${kindSuffix(output)}: ${output.error}`] : []
+    )
     .join('; ');
-  return `DAG workflow '${workflowName}' completed with failures: ${failedNodes}`;
 }
 
 /**
@@ -523,6 +543,15 @@ async function completeRun(
     result,
     asksCheckout
   );
+  const keptPath = completedRun.working_path ?? '(unknown path)';
+  const retainedWhy =
+    worktreeDisposition?.disposition === 'retained' ? wouldBeLost(worktreeDisposition) : undefined;
+  // Record a retained worktree's notice in the transcript before the terminal status
+  // write commits, so `workflow run` and `workflow logs --follow` read it before
+  // `status === 'completed'` ends the follow.
+  if (retainedWhy) {
+    await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, retainedWhy));
+  }
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
   const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
@@ -596,7 +625,6 @@ async function completeRun(
   // The terminal record already carries the decision. Removing the checkout is cleanup
   // of terminal data, so a refusal or failure leaves it in place, the run completed, and
   // the run's output says what was kept.
-  const keptPath = completedRun.working_path ?? '(unknown path)';
   if (worktreeDisposition?.disposition === 'release') {
     try {
       await deps.completedRunWorktree?.release(completedRun);
@@ -606,47 +634,14 @@ async function completeRun(
         { err, workflowRunId: workflowRun.id },
         'workflow.completed_worktree_release_failed'
       );
-      await sendRetentionWarning(ctx, keptPath, `removing it failed (${(err as Error).message})`);
+      const why = `removing it failed (${(err as Error).message})`;
+      await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, why));
+      await sendRetentionWarning(ctx, keptPath, why);
     }
-  } else if (worktreeDisposition?.disposition === 'retained') {
-    const lost = wouldBeLost(worktreeDisposition);
-    if (lost) await sendRetentionWarning(ctx, keptPath, lost);
+  } else if (retainedWhy) {
+    await sendRetentionWarning(ctx, keptPath, retainedWhy);
   }
   return written;
-}
-
-/** What removing a kept checkout would lose, or undefined when keeping it needs no warning. */
-function wouldBeLost(
-  disposition: Extract<WorktreeDisposition, { disposition: 'retained' }>
-): string | undefined {
-  switch (disposition.reason) {
-    case 'uncommitted_changes':
-      return `it ${disposition.detail ?? 'has uncommitted changes'}`;
-    case 'unpushed_commits':
-      return `it has ${disposition.detail ?? 'commits on no remote'}`;
-    case 'in_use':
-      return `${disposition.detail ?? 'another run'} still uses it`;
-    case 'check_failed':
-      return `the removal check failed (${disposition.detail ?? 'no detail'})`;
-    case 'workspace_retained':
-    case 'resumable':
-    case 'cancelled':
-    case 'published_branch':
-      return undefined;
-  }
-}
-
-async function sendRetentionWarning(
-  ctx: RunTerminalContext,
-  path: string,
-  why: string
-): Promise<void> {
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `⚠️ Kept worktree ${path}: ${why}. It stays listed by \`archon isolation list\`.`,
-    { workflowId: ctx.workflowRun.id }
-  );
 }
 
 /**

@@ -5,6 +5,7 @@ export const operationTextStore = (
   reads: Partial<OperationTextStore> = {}
 ): OperationTextStore => ({
   getWorkflowRun: async () => null,
+  findChildRuns: async () => [],
   listQueuedStartsOffHosts: async () => [],
   getProjectByKey: async () => null,
   getResourceStartRequest: async () => null,

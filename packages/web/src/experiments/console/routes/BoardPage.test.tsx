@@ -134,7 +134,7 @@ const graph: PackGraph = {
   arrows: [],
   capacity: [],
   settings: [],
-  settingsFile: { path: '.archon/packs/flow.yaml', problems: [] },
+  settingsFile: { path: '.archon/packs/flow.yaml', read: true, problems: [] },
   fanOutBlocks: [],
   discoveryErrors: [],
   unreadTriggerFiles: [],

@@ -68,7 +68,8 @@ describe('CommandHandler', () => {
 
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         // "resumable", not "pending": pending is itself a status name and reads
         // as "waiting" to a user.
@@ -89,9 +90,6 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('Abandoned 1 resumable run(s).');
         expect(result.message).toContain('Could not reclaim container environment env-a');
         expect(result.message).toContain('resources may remain allocated');
-        expect(result.publicMessage).toContain('Abandoned 1 resumable run(s).');
-        expect(result.publicMessage).toContain('Some cleanup after the abandoned runs did not');
-        expect(result.publicMessage).not.toContain('docker down');
       });
 
       test('still reports the abandoned count when clearing the binding fails', async () => {
@@ -171,8 +169,6 @@ describe('CommandHandler', () => {
           success: false,
           message:
             "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset.",
-          publicMessage:
-            "⚠️ The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset. The server log has the details.",
         });
         expect(mockDeactivateSession).not.toHaveBeenCalled();
         expect(mockUpdateConversation).not.toHaveBeenCalled();
@@ -213,13 +209,12 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Could not clear the AI session: session DB unavailable');
-        expect(result.publicMessage).toContain('Could not clear the AI session. The server log');
-        expect(result.publicMessage).not.toContain('session DB unavailable');
         expect(result.message).toContain('Reset is incomplete — retry /reset');
         expect(result.message).not.toContain('next message starts fresh');
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         expect(mockUpdateConversation).toHaveBeenCalledWith(baseConversation.id, {
           cwd: null,
@@ -245,7 +240,8 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('Reset is incomplete — retry /reset');
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
-          expect.any(Function)
+          expect.any(Function),
+          expect.any(Map)
         );
         expect(mockUpdateConversation).toHaveBeenCalledWith(baseConversation.id, {
           cwd: null,
@@ -261,9 +257,6 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Could not reset conversation: database busy');
-        expect(result.publicMessage).toBe(
-          '⚠️ Could not reset conversation. The server log has the details.'
-        );
         expect(mockDeactivateSession).not.toHaveBeenCalled();
         expect(mockUpdateConversation).not.toHaveBeenCalled();
         expect(result.message).not.toContain('next message starts fresh');

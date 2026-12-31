@@ -11,6 +11,14 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summarizeChecks } from '@archon/forge/operations';
+import { handleGithubOperation } from './operations';
+import {
+  cancelledWithFailedJob,
+  green,
+  type Pushed,
+  pushedBranchGitHub,
+  running,
+} from './pushed-branch.test-fixture';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
 import { makeSqlConformanceHarness } from '@archon/core/db/workflow-store.conformance-harness';
@@ -36,6 +44,7 @@ const DEV_GREEN = {
   event: 'dev-green',
   about: { branch: 'dev' },
   subject: null,
+  since_commit: null,
   within_minutes: 60,
 } as const;
 
@@ -121,45 +130,54 @@ async function eventFiles(root: string, bindings: ConfiguredBinding['binding'][]
   return directory;
 }
 
-test('a green head wakes the waiting run once, and wakes a later run waiting on the same item again', async () => {
+/** A real store, and an observer of it for `land` waiting on `dev` of a project at REMOTE. */
+async function landObserver(forge: SourceForgeReader) {
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-branch-wait-')));
   const db = new SqliteAdapter(join(root, 'store.db'));
   const harness = {
     ...(await makeSqlConformanceHarness(db, sqliteDialect, 'sqlite', () => db.close())),
     db,
   };
+  await db.query('UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2', [
+    REMOTE,
+    CONFORMANCE_CODEBASE_ID,
+  ]);
+  // The launch checkout: the wake names the branch's repository, which a remote must point at.
+  const checkout = join(root, 'checkout');
+  await mkdir(checkout);
+  execFileSync('git', ['-C', checkout, 'init', '-q']);
+  execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
+  const directory = await eventFiles(root, [devGreen('dev-green', checkout)]);
+  const sources = await loadTestSourceHost(directory, {
+    acceptReceipt: input =>
+      acceptStartReceipt(input, async () => ({
+        id: CONFORMANCE_CODEBASE_ID,
+        key: await projectKey(harness),
+      })),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: (source, delivery) =>
+      harness.store.hasStartReceiptForDelivery(source, delivery),
+    getReceipt: id => harness.store.getStartReceipt(id),
+    bells: { ring: async () => undefined, recent: async () => [] },
+  });
+  const observer = createItemWaitObserver({
+    record: unrecorded,
+    sources,
+    store: harness.store,
+    forge,
+  });
+  const at = (seconds: number) => new Date(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
+  return { harness, passAt: (seconds: number) => observer.pass(at(seconds)) };
+}
+
+test('a green head wakes the waiting run once, and wakes a later run waiting on the same item again', async () => {
+  const reads: string[] = [];
+  const { harness, passAt } = await landObserver(greenDev(reads));
   try {
-    await db.query('UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2', [
-      REMOTE,
-      CONFORMANCE_CODEBASE_ID,
-    ]);
-    // The launch checkout: the wake names the branch's repository, which a remote must point at.
-    const checkout = join(root, 'checkout');
-    await mkdir(checkout);
-    execFileSync('git', ['-C', checkout, 'init', '-q']);
-    execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
     const first = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
-    const project = await projectKey(harness);
-    const directory = await eventFiles(root, [devGreen('dev-green', checkout)]);
-    const sources = await loadTestSourceHost(directory, {
-      acceptReceipt: input => acceptStartReceipt(input, async () => project),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: (source, delivery) =>
-        harness.store.hasStartReceiptForDelivery(source, delivery),
-      getReceipt: id => harness.store.getStartReceipt(id),
-      bells: { ring: async () => undefined, recent: async () => [] },
-    });
-    const reads: string[] = [];
-    const observer = createItemWaitObserver({
-      record: unrecorded,
-      sources,
-      store: harness.store,
-      forge: greenDev(reads),
-    });
-    const at = (seconds: number) => new Date(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
 
     // The head was green before the wait opened; the first pass wakes it.
-    const [woken] = (await observer.pass(at(0))) ?? [];
+    const [woken] = (await passAt(0)) ?? [];
     expect(reads).toEqual([`${REMOTE}#dev`]);
     expect(woken?.receipts).toHaveLength(1);
     expect(await readReceipt(harness, woken?.receipts[0] ?? '')).toMatchObject({
@@ -174,18 +192,76 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
     });
     expect(await harness.store.listOpenItemWaits()).toEqual([]);
     // Met, the wait is no longer read: the same green head wakes nothing more.
-    expect(await observer.pass(at(15))).toEqual([]);
+    expect(await passAt(15)).toEqual([]);
 
     // A later run of `land` on the item waits on `dev` again while the head is unchanged: the
     // same green state is its own delivery for that run, and wakes it.
     const second = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
-    const [again] = (await observer.pass(at(30))) ?? [];
+    const [again] = (await passAt(30)) ?? [];
     expect(again?.receipts).toHaveLength(1);
     expect(await readReceipt(harness, again?.receipts[0] ?? '')).toMatchObject({
       outcome: 'matched',
       bindings: [{ itemKey: 'pr-7', waited: { runId: second } }],
     });
     expect(await harness.store.listOpenItemWaits()).toEqual([]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('a wait that counts from a red commit is met once, by a newer green commit that is not the head', async () => {
+  // `dev` as #8636 saw it, read through the GitHub plugin; it moves between passes.
+  const [red, newer, fixed, moving, head] = ['1', '2', '3', '4', '5'].map(c => c.repeat(40));
+  if (!red || !newer || !fixed || !moving || !head) throw new Error('five commits');
+  let pushes: Pushed[] = [
+    { commit: fixed, runs: running },
+    { commit: newer, runs: cancelledWithFailedJob },
+    { commit: red, runs: cancelledWithFailedJob },
+    { commit: '0'.repeat(40), runs: green },
+  ];
+  const forge: SourceForgeReader = {
+    ...greenDev([]),
+    branchChecks: async ({ branch, sinceCommit }) => {
+      const response = await handleGithubOperation(
+        {
+          operationId: 'branch',
+          op: 'checks.commit',
+          repo: { host: 'github.com', path: 'acme/widgets' },
+          at: { kind: 'branch', name: branch, sinceCommit },
+        },
+        { token: 'fixture', fetch: pushedBranchGitHub('acme/widgets', pushes).fetch }
+      );
+      if (!response.ok || response.result.op !== 'checks.commit')
+        throw new Error(JSON.stringify(response));
+      return response.result.value;
+    },
+  };
+  const { harness, passAt } = await landObserver(forge);
+  try {
+    await completeWithWaits(harness, [{ ...DEV_GREEN, since_commit: red }], { workflow: 'land' });
+    // Green is only older than the commit the wait counts from.
+    expect(await passAt(0)).toMatchObject([{ receipts: [] }]);
+    expect(await harness.store.listOpenItemWaits()).toMatchObject([{ sinceCommit: red }]);
+
+    pushes = [
+      { commit: head, runs: running },
+      { commit: moving, runs: running },
+      { commit: fixed, runs: green },
+      ...pushes.slice(1),
+    ];
+    const [woken] = (await passAt(15)) ?? [];
+    expect(woken?.receipts).toHaveLength(1);
+    expect(await readReceipt(harness, woken?.receipts[0] ?? '')).toMatchObject({
+      outcome: 'matched',
+      bindings: [{ status: 'pending', itemKey: 'pr-7' }],
+    });
+    const receipt = await harness.store.getStartReceipt(woken?.receipts[0] ?? '');
+    expect(receipt?.deliveryId).toContain(`@dev:${fixed}:green:`);
+    expect(await harness.store.listOpenItemWaits()).toEqual([]);
+
+    // The next commit settles green too, and starts nothing more.
+    pushes = pushes.map(push => (push.commit === moving ? { ...push, runs: green } : push));
+    expect(await passAt(30)).toEqual([]);
   } finally {
     await harness.close();
   }
@@ -222,7 +298,7 @@ async function observeTwoProjects(
       "INSERT INTO remote_agent_codebases (id, name, repository_url, default_cwd) VALUES ($1, 'acme/gadgets', $2, $3)",
       [GADGETS_CODEBASE_ID, remotes.gadgets.origin, cwd.gadgets]
     );
-    const projects = new Map<string, string>();
+    const projects = new Map<string, { id: string; key: string }>();
     for (const [project, codebaseId] of [
       [cwd.widgets, CONFORMANCE_CODEBASE_ID],
       [cwd.gadgets, GADGETS_CODEBASE_ID],
@@ -240,7 +316,7 @@ async function observeTwoProjects(
       const [wait] = (await harness.store.listOpenItemWaits()).filter(w => w.runId === run.id);
       const item = wait && (await harness.store.getItem(wait.itemId));
       if (!item) throw new Error('The run left no wait');
-      projects.set(project, item.projectKey);
+      projects.set(project, { id: codebaseId, key: item.projectKey });
     }
     const sources = await loadTestSourceHost(await eventFiles(root, bindings(cwd)), {
       acceptReceipt: input => acceptStartReceipt(input, async at => projects.get(at) ?? null),

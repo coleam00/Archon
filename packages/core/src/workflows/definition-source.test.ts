@@ -23,8 +23,10 @@ import {
   DefinitionSourceError,
   discoverBindingWorkflows,
   withOneDefinitionsRead,
+  withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
+import type { FrozenPackSettings } from '@archon/workflows/workflow-source';
 
 const track = trackTempRoots();
 
@@ -246,6 +248,68 @@ describe("a run's definitions", () => {
     expect(error.message).toContain('.archon/config.yaml: uncommitted in');
     expect(error.message).toContain(checkout);
     expect(error.message).toContain('changed on origin/dev between');
+  });
+
+  test("carry the project's pack settings, uncommitted, untracked and ignored ones included", async () => {
+    const { checkout, upstream } = project();
+    land(upstream, {
+      '.gitignore': '.archon/workflows/scratch/\n.archon/packs/private.yaml\n',
+      '.archon/packs/kit.yaml': 'settings: {tone: old}\n',
+    });
+    git(checkout, 'pull', '-q', '--ff-only');
+    write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: trial}\n');
+    write(checkout, '.archon/packs/new.yaml', 'settings: {}\n');
+    write(checkout, '.archon/packs/private.yaml', 'settings: {key: x}\n');
+    write(checkout, '.archon/workflows/trial.yaml', 'name: trial\n');
+    const local_files = [
+      { path: '.archon/packs/kit.yaml', change: 'modified' as const },
+      { path: '.archon/packs/new.yaml', change: 'added' as const },
+      { path: '.archon/packs/private.yaml', change: 'ignored' as const },
+    ];
+    const settings = ({ root, record }: FrozenPackSettings) => ({
+      tone: readFileSync(join(root, '.archon/packs/kit.yaml'), 'utf8'),
+      record,
+    });
+
+    const { read, definitions } = await compose(checkout);
+    expect(read('.archon/packs/kit.yaml')).toContain('trial');
+    expect(definitions.local_files).toEqual([
+      ...local_files,
+      { path: '.archon/workflows/trial.yaml', change: 'added' },
+    ]);
+    const expected = {
+      tone: 'settings: {tone: trial}\n',
+      record: {
+        remote: 'origin',
+        branch: 'dev',
+        commit: git(upstream, 'rev-parse', 'HEAD'),
+        checkout,
+        local_files,
+      },
+    };
+    expect(
+      await withLayeredDefinitions({ checkout }, async composed => settings(composed.packSettings))
+    ).toEqual(expected);
+    expect(await withBasePackSettings({ checkout }, async frozen => settings(frozen))).toEqual(
+      expected
+    );
+  });
+
+  test('refuse settings changed on both sides, for an explicit source too, but not that source for a workflow conflict', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/workflows/build.yaml': 'name: build\nversion: new\n' });
+    write(checkout, '.archon/workflows/build.yaml', 'name: build\nversion: mine\n');
+    expect((await refusal(checkout)).message).toContain('workflow try --source');
+    const settingsOnly = () => withBasePackSettings({ checkout }, async () => 'composed');
+    expect(await settingsOnly()).toBe('composed');
+
+    land(upstream, { '.archon/packs/kit.yaml': 'settings: {tone: theirs}\n' });
+    write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: mine}\n');
+    const refused = (await settingsOnly().catch((error: unknown) => error)) as Error;
+    expect(refused).toBeInstanceOf(DefinitionSourceError);
+    expect(refused.message).toContain('.archon/packs/kit.yaml: uncommitted in');
+    // Naming a source is no way out: its settings come from here too.
+    expect(refused.message).not.toContain('--source');
   });
 
   test('take an uncommitted repair of an invalid committed config, and refuse one still invalid', async () => {
@@ -670,20 +734,28 @@ describe("a run's definitions", () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => ({
       id: 'cb-1',
       kind: 'repo' as const,
       name: 'project',
       default_cwd: checkout,
       default_branch,
+      repository_url: null,
+      storage_key: null,
     }),
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
+  });
+  const binding = <T>(launch: T) => ({
+    file: 'stage.json',
+    binding: { runAsUserId: 'operator', launch },
   });
   const stage = (name: string, pin = '') =>
     `name: ${name}\ndescription: stage\n${pin}nodes:\n  - id: one\n    bash: echo ${name}\n`;
   const names = async (
     read: Awaited<ReturnType<typeof discoverBindingWorkflows>>
   ): Promise<string[]> => {
-    if ('refused' in read) throw new Error(read.refused);
+    if ('refused' in read) throw new Error(read.refused.problems.join());
     return read.discovered.workflows.map(entry => entry.workflow.name);
   };
 
@@ -700,7 +772,9 @@ describe("a run's definitions", () => {
       isolation: { kind: 'default' as const },
     };
 
-    expect(await names(await discoverBindingWorkflows(launch, deps))).toContain('release-stage');
+    expect(await names(await discoverBindingWorkflows(binding(launch), deps))).toContain(
+      'release-stage'
+    );
   }, 30_000);
 
   test('bindings checked in one operation share one read of the base; the next operation reads it afresh', async () => {
@@ -718,16 +792,13 @@ describe("a run's definitions", () => {
         return base.projectOf();
       },
     };
-    const launch = (workflowName: string) => ({
-      cwd: checkout,
-      workflowName,
-      isolation: { kind: 'default' as const },
-    });
+    const stageBinding = (workflowName: string) =>
+      binding({ cwd: checkout, workflowName, isolation: { kind: 'default' as const } });
 
     const operation = withOneDefinitionsRead(deps);
     const [first, second] = await Promise.all([
-      discoverBindingWorkflows(launch('release-stage'), operation),
-      discoverBindingWorkflows(launch('other-stage'), operation),
+      discoverBindingWorkflows(stageBinding('release-stage'), operation),
+      discoverBindingWorkflows(stageBinding('other-stage'), operation),
     ]);
     if (!('discovered' in first) || !('discovered' in second)) throw new Error('refused');
     expect(second.discovered).toBe(first.discovered);
@@ -738,7 +809,7 @@ describe("a run's definitions", () => {
     commitAll(upstream, 'later');
     git(upstream, 'push', '-q', 'origin', 'release');
     const next = await names(
-      await discoverBindingWorkflows(launch('later-stage'), withOneDefinitionsRead(deps))
+      await discoverBindingWorkflows(stageBinding('later-stage'), withOneDefinitionsRead(deps))
     );
     expect(next).toContain('later-stage');
     expect(projectReads).toBe(2);
@@ -758,11 +829,40 @@ describe("a run's definitions", () => {
       isolation: { kind: 'default' as const },
     };
 
-    const read = await discoverBindingWorkflows(launch, checkDeps(checkout, 'dev'));
+    const read = await discoverBindingWorkflows(binding(launch), checkDeps(checkout, 'dev'));
 
-    if ('refused' in read) throw new Error(read.refused);
+    if ('refused' in read) throw new Error(read.refused.problems.join());
     const found = read.discovered.workflows.find(entry => entry.workflow.name === 'inplace');
     expect(found?.workflow.description).toBe('checkout');
+  });
+
+  test('a check of a binding with an explicit source refuses settings its start cannot compose, unless it runs in place', async () => {
+    const { checkout, upstream } = project();
+    const source = join(dirname(checkout), 'source');
+    write(source, '.archon/workflows/land.yaml', stage('land'));
+    write(source, '.archon/workflows/pinned.yaml', stage('pinned', 'worktree: {enabled: false}\n'));
+    const check = (workflowName: string, kind: 'default' | 'in-place' = 'default') =>
+      discoverBindingWorkflows(
+        binding({ cwd: checkout, workflowName, discoveryCwd: source, isolation: { kind } }),
+        checkDeps(checkout, 'dev')
+      );
+    expect(await names(await check('land'))).toContain('land');
+
+    land(upstream, { '.archon/packs/kit.yaml': 'settings: {tone: theirs}\n' });
+    write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: mine}\n');
+
+    expect(await check('land')).toEqual({
+      refused: {
+        problems: [expect.stringContaining('.archon/packs/kit.yaml: uncommitted in')],
+      },
+    });
+    expect(await names(await check('pinned'))).toContain('pinned');
+    expect(await names(await check('land', 'in-place'))).toContain('land');
+
+    git(checkout, 'remote', 'set-url', 'origin', join(dirname(checkout), 'gone.git'));
+    expect(await check('land')).toMatchObject({
+      refused: { problems: [expect.stringContaining('Cannot read')], fix: expect.any(String) },
+    });
   });
 
   test('compose a local file that replaces a tracked directory', async () => {
@@ -790,9 +890,9 @@ describe("a run's definitions", () => {
     git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
     const launch = { cwd: root, workflowName: 'inplace', isolation: { kind: 'default' as const } };
 
-    expect(await names(await discoverBindingWorkflows(launch, checkDeps(root, null)))).toContain(
-      'inplace'
-    );
+    expect(
+      await names(await discoverBindingWorkflows(binding(launch), checkDeps(root, null)))
+    ).toContain('inplace');
   });
 });
 

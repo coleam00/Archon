@@ -1,8 +1,9 @@
 /**
  * An operator's grant of one more start past the start limit that refused a start
- * (`archon trigger retry --grant`), and what it needs: a refusal that still stops its item
+ * (`archon start retry --grant`), and what it needs: a refusal that still stops its item
  * (`RefusalStanding`, which the SQL store's `refusalStanding` decides).
  */
+import { startText, type StartName } from '../start-commands';
 import type { ItemAct } from './item-act';
 import type { ItemEndBlocker } from './item-end';
 import type { SourceReceiptAcceptance } from './resource-start';
@@ -10,14 +11,14 @@ import type { WorkflowItem } from './workflow-run';
 
 /**
  * Why `acceptGrantedRetry` wrote nothing: the refusal was already retried (`retried`, naming
- * that retry's receipt, which a replay of the same retry returns), or an operator's grant of
+ * that retry's start), or an operator's grant of
  * its retry chain was already used (`used`). The write rolled back.
  */
 export class StartGrantRefusedError extends Error {
-  constructor(readonly refused: { kind: 'retried'; receiptId: string } | { kind: 'used' }) {
+  constructor(readonly refused: { kind: 'retried'; retry: StartName } | { kind: 'used' }) {
     super(
       refused.kind === 'retried'
-        ? `This refusal was already retried as receipt ${refused.receiptId}; grant that one if it was refused again.`
+        ? `This refusal was already retried as ${startText(refused.retry)}; grant that one if it was refused again.`
         : 'A grant of one more start past this limit was already used by this refusal or a retry of it.'
     );
     this.name = 'StartGrantRefusedError';
@@ -105,12 +106,15 @@ export interface IStartGrantStore {
   ): Promise<{ receiptId: string }>;
   /**
    * Where the refusal of binding `bindingId` on receipt `receiptId` stands on its item
-   * (`refusalStanding`), placed as `listRefusedStarts` places it, with the item's id and key;
-   * null when no refusal is recorded so or its item does not resolve. A store without items
-   * returns null.
+   * (`refusalStanding`), placed as `listRefusedStarts` places it, with its item; null when no
+   * refusal is recorded so, it names no item, or its item does not resolve. A project lookup that
+   * fails throws, so a failure never reads as "on no item". A store without items returns null.
    */
   refusedStartStanding(
     receiptId: string,
     bindingId: string
-  ): Promise<{ item: { id: string; key: string }; standing: RefusalStanding } | null>;
+  ): Promise<{
+    item: { id: string; projectKey: string; key: string };
+    standing: RefusalStanding;
+  } | null>;
 }

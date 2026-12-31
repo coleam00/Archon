@@ -18,9 +18,10 @@ import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugin
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin';
 import { codexDescriptor } from '@archon/providers';
 import { parseProviderRunModel } from '@archon/provider-contract';
+import type { DoctorReport } from './doctor';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
 import { readArchonDb } from '../test-support/archon-db';
@@ -190,9 +191,9 @@ async function spawnCli(
 async function cli(
   env: PluginCommandEnvironment,
   args: string[]
-): Promise<{ code: number; output: string }> {
-  const { status, output } = await captureCli(args, cliEnv(env));
-  return { code: status, output };
+): Promise<{ code: number; stdout: string; output: string }> {
+  const { status, stdout, output } = await captureCli(args, cliEnv(env));
+  return { code: status, stdout, output };
 }
 
 async function plugin(
@@ -311,7 +312,7 @@ integration(
       'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
     );
     expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
-    expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
+    expect((await readReceipts(env.pluginsDir))[0]).toMatchObject({ tag: 'v2' });
     expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
     const beforeRemoval = count();
     const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');
@@ -535,16 +536,25 @@ integration(
     );
     const previousCwd = process.cwd();
     process.chdir(env.projectDir);
-    let doctor: { code: number; output: string };
+    let checks: DoctorReport['checks'];
     try {
-      doctor = await cli(env, ['doctor', '--json']);
+      const { stdout } = await cli(env, ['doctor', '--json']);
+      checks = (JSON.parse(stdout) as DoctorReport).checks;
     } finally {
       process.chdir(previousCwd);
     }
-    expect(doctor.output).toContain('✓ Installed providers:');
-    expect(doctor.output).toContain('test-provider: Configuration: Configuration inspected');
-    expect(doctor.output).not.toContain('opencode:');
-    expect(doctor.output).not.toContain('Plugin mutation locked');
+    expect(checks).toContainEqual(
+      expect.objectContaining({ check: 'installed-providers', status: 'pass' })
+    );
+    expect(checks).toContainEqual(
+      expect.objectContaining({
+        check: 'provider-test-provider',
+        label: 'test-provider: Configuration',
+        message: expect.stringContaining('Configuration inspected'),
+      })
+    );
+    expect(checks.filter(({ label }) => label.startsWith('opencode:'))).toEqual([]);
+    expect(checks.filter(({ message }) => message.includes('Plugin mutation locked'))).toEqual([]);
     expect((await spawnMutation('update', `${ID}@v2`))[0]).toBe(0);
     expect((await spawnMutation('remove', ID))[0]).toBe(0);
     expect(await readReceipts(env.pluginsDir)).toEqual([]);

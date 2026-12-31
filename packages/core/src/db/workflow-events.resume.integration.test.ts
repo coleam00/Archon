@@ -114,6 +114,7 @@ test('a second resume recomputes output invalidated before a rejected node start
     getWorkflowRunStatus: async () => 'running',
     updateWorkflowRun: async () => {},
     updateWorkflowActivity: async () => {},
+    recordOwnerSeen: async () => {},
     completeWorkflowRun: async () => ({ startReceipts: [] }),
     failWorkflowRun: async () => ({ failed: true }),
     listWorkflowNodeSessions: async () => [],

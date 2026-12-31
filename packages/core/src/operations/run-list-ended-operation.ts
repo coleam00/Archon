@@ -1,0 +1,127 @@
+/**
+ * Listing the runs that ended since a time (`archon workflow runs --since`): the implementation
+ * of its declaration in `./operator-declarations`; the operator table holds it. The caller says
+ * which: the runs that failed, whichever way (`runSaysFailed`), each with why, or those that
+ * completed with one named outcome. Only the workflow that declares a named outcome knows what it
+ * means, so the list of failed runs never judges one: it counts them beside it.
+ */
+import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
+import { endedRunListSchema, readEndedRuns } from '@archon/workflows/run-ended-list';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
+import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { operatorDeclarations } from './operator-declarations';
+import {
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusals,
+  resolveTargetProject,
+  unknownProjectRefusalSchema,
+  type RunTargetDeps,
+} from './run-target';
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 500;
+
+const runListEndedRefusals = refusalSet({
+  name: 'RunListEndedRefusal',
+  schema: z.discriminatedUnion('code', [
+    unknownProjectRefusalSchema,
+    projectAmbiguousRefusalSchema,
+    inputInvalidRefusalSchema,
+  ]),
+  byCode: { ...projectTargetRefusals },
+});
+
+const window = {
+  since: z
+    .string()
+    .min(1)
+    .describe(
+      'The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time'
+    ),
+  project: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('One project, by id, name or key; without it, the whole install'),
+  all: z.literal(true).optional().describe('The whole install'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_LIMIT)
+    .optional()
+    .describe(
+      `How many runs to list, newest end first (default ${String(DEFAULT_LIMIT)}); total counts every match`
+    ),
+};
+
+const runListEndedInputSchema = z
+  .union(
+    [
+      z.strictObject({
+        ...window,
+        failed: z
+          .literal(true)
+          .describe(
+            'The runs that failed: status failed, or completed with the boolean outcome failed'
+          ),
+      }),
+      z.strictObject({
+        ...window,
+        outcome: z
+          .string()
+          .min(1)
+          .describe(
+            'The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed'
+          ),
+      }),
+    ],
+    {
+      error:
+        'Name which runs: failed: true for those that failed, or outcome for those that completed with that named outcome, not both.',
+    }
+  )
+  .refine(input => !(input.project !== undefined && input.all === true), {
+    message: 'Use project or all, not both',
+  });
+
+/** Anyone may read which runs ended, and why the failed ones did. */
+const runListEnded = operationOver<{
+  endedRuns: { store: Pick<IWorkflowStore, 'listEndedRuns' | 'listEventsForRuns'> };
+  runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
+}>()(operatorDeclarations.runListEnded, {
+  input: runListEndedInputSchema,
+  result: endedRunListSchema,
+  refusals: {
+    set: runListEndedRefusals,
+    codes: ['unknown_project', 'project_ambiguous', 'input_invalid'],
+  },
+  run: async (deps, input) => {
+    let since: Date;
+    try {
+      ({ since } = resolveMetricsWindow({ since: input.since }));
+    } catch (error) {
+      if (!(error instanceof MetricsQueryError)) throw error;
+      return runListEndedRefusals.refuse({ code: 'input_invalid', message: error.message });
+    }
+    let codebaseId: string | undefined;
+    if (input.project !== undefined) {
+      const resolved = await resolveTargetProject(deps.runTargets.codebases, input.project);
+      if (!resolved.ok) return runListEndedRefusals.refuse(resolved.refusal);
+      codebaseId = resolved.project.codebaseId;
+    }
+    return {
+      ok: true,
+      result: await readEndedRuns(deps.endedRuns.store, {
+        since,
+        ...(codebaseId === undefined ? {} : { codebaseId }),
+        limit: input.limit ?? DEFAULT_LIMIT,
+        ending: 'failed' in input ? { kind: 'failed' } : { kind: 'named', outcome: input.outcome },
+      }),
+    };
+  },
+});
+
+/** The ended-run list operation; an entry on the operator table. */
+export const runListEndedOperationEntries = { runListEnded } as const;

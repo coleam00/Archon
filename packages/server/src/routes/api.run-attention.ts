@@ -26,6 +26,7 @@ import {
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
 import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
+import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
@@ -326,10 +327,11 @@ export function registerRunAttentionRoutes(
         const reason = answerRefusalReason(await mayAnswer(attention, item, actor));
         if (reason !== undefined) answerRefusals[item.ref] = reason;
       }
-      // The CLI's own text for a stall and what no run holds, so every surface says the same thing.
+      // The CLI's own text for a stall, a sub-run on another host and what no run holds, so every surface says the same thing.
       const lines: Record<string, string[]> = {};
       for (const item of selected)
         if (item.kind === 'stalled') lines[item.ref] = stalledLines(item);
+        else if (item.kind === 'owner_elsewhere') lines[item.ref] = ownerElsewhereLines(item);
         else if (!isHeldByRun(item)) lines[item.ref] = attentionItemWithoutRunLines(item);
       // A row is a paused run, and only a running run has an owner to observe.
       return c.json({

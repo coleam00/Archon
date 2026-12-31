@@ -1032,6 +1032,7 @@ describe('a start the install holds back', () => {
     setAt: '2026-11-17T10:00:00.000Z',
     reason: null,
     setId: 'set-1',
+    until: null,
   };
   it.each([
     ['hold on the install', 'resource', () => new StartHeldError([hold])],

@@ -1,11 +1,12 @@
 /**
- * Stopped items: the completed runs that recorded a stop in the write that completed them
- * (`item_stopped` in the run's metadata, see `itemStoppedMetadata`) or whose asks or waits all
- * closed, and the cancelled and failed top-level runs, read for the attention queue while each
- * is still its item's last step.
+ * Stopped items and failures, read for the attention queue. A stop that is no failure is a
+ * completed run that recorded one in the write that completed it (`item_stopped` in the run's
+ * metadata, see `itemStoppedMetadata`) or whose asks or waits all closed, or a run cancelled
+ * while it was live, each while its item stands at it (`standingStep`). A failure, on an item or
+ * on none, is listed until its stored end, which `item-failures.ts` owns.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import type { StoppedItemRunsScope } from '@archon/workflows/store';
+import type { RunFailure, StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   formOfSource,
   RESTART_BINDING_ID,
@@ -17,7 +18,6 @@ import {
   readableStoppedRefusalSchema,
   readItemStopped,
   stoppedLimitSchema,
-  RUN_STOP_REASON_METADATA_KEY,
   triggerFileReportSchema,
   type ItemStopped,
   type StoppedLimit,
@@ -25,7 +25,11 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { isRecord } from '@archon/paths/record';
-import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
+import {
+  readRunTimer,
+  RUN_FAILED_METADATA_KEY,
+  runFailureListed,
+} from '@archon/workflows/schemas/item-role';
 import {
   refusedStartRetryable,
   type RefusalCause,
@@ -34,6 +38,18 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { liveStepOn, recordedText, stepRun } from './item-step';
+import {
+  failedAtLaunch,
+  failureEnded,
+  noScheduledResume,
+  openItemFailure,
+  openNoItemFailure,
+  standingStep,
+  stopReason,
+  timerColumns,
+  unendedItemFailure,
+  unendedNoItemFailure,
+} from './item-failures';
 import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
@@ -43,33 +59,40 @@ import {
 } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
+import { toIsoTimestamp } from './timestamps';
 
 /**
- * The steps that stopped their item and are still its last step (see
- * `IWorkflowStore.listStoppedItemRuns`), each a run after which nothing moves the item on by
- * itself: a completed run that recorded a stop; a completed top-level run that left asks or
- * waits, once they have all closed, since they were its next step and their close started
- * nothing; a cancelled top-level run, since a cancel or abandon ends the run and decides
- * nothing about its item; or a failed top-level run with no scheduled resume. A completed run
+ * The stops (see `IWorkflowStore.listStoppedItemRuns`), of three kinds.
+ *
+ * An open failure of a step (`openItemFailure`).
+ *
+ * A step that is no failure and that its item stands at (`standingStep`), after which nothing moves the
+ * item on by itself: a completed run that recorded a stop; a completed top-level run that left
+ * asks or waits, once they have all closed, since they were its next step and their close
+ * started nothing; or a top-level run cancelled while it was live, since that ends the run and
+ * decides nothing about its item. A failed run that was abandoned is none: a person closed that
+ * failure (`failureEnded`). A completed run
  * that recorded no stop and left nothing (one from before stops were recorded, #6140) is no
  * candidate, so an old history does not flood attention. A run that
  * observes its item (`stepRun`) is no step: it is never listed and ends no stop. Runs on an
  * item are ordered as `getItemRuns` orders them: by start time, and on SQLite, which records
  * it to the second, by insertion order within a second. Any step after this one, in any
- * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded
- * by the delete). A stage the run's end, settled asks or nodes started on its item is such a
- * step once its run exists; until then the store adapter holds the stop back while any start
+ * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded by
+ * the delete); only a newest step whose failure ended gives its place back to a run that
+ * outlasted it. A stage the run's end, settled asks or nodes started on its item is such a
+ * step once its run exists; until then `listed-stops.ts` holds the stop back while any start
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
  * whether anything followed is never decided at completion, and a run that observes the
- * item leaves the stop listed. Nothing is listed while anything on the item still moves it,
- * whichever run it came from and whatever the stop records, a refused start or a limit
- * included, so the stop and the item's standing (`itemStanding`) agree: an open ask, which is
+ * item leaves the stop listed. Such a stop is not listed while anything on the item still moves
+ * it, whichever run it came from and whatever the stop records, a refused start or a limit
+ * included: an open ask, which is
  * in attention and is what needs someone; another step pending, running or paused; an
  * open wait. A refusal recorded beside an open wait stays readable on its run and in the item
  * read. The stop shows once the last of them closes. An item it depends on is not read here:
- * the store adapter holds such a stop back by `dependencyHold` (`refused-starts.ts`), the
+ * `listed-stops.ts` holds such a stop back by `dependencyHold` (`refused-starts.ts`), the
  * one rule `refusalStanding` reads too.
- * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
+ *
+ * A run that failed with stop reason `outcome_unknown`, listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
  * With `scope`, only the runs it covers (`StoppedItemRunsScope`); one that covers nothing
@@ -100,55 +123,97 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
 }
 
 /**
+ * The runs a scoped read decides on, as `FROM` text that reads them as `r`: those `candidates`
+ * select as `scoped_id`. The read costs what the named runs and items cost, not what the run
+ * history does. The candidates come first in a CROSS JOIN, which SQLite never reorders: given
+ * `r.id IN (...)` beside the rule's OR of statuses, its planner chose the status index past a
+ * handful of ids and read the history.
+ */
+function scopedRuns(candidates: readonly string[]): string {
+  return `(${candidates.join(' UNION ')}) c
+     CROSS JOIN remote_agent_workflow_runs r`;
+}
+
+/** The runs `scope` names, when it names any. */
+function namedRuns(params: unknown[], { runs }: StoppedItemRunsScope): string[] {
+  return runs.length === 0
+    ? []
+    : [
+        `SELECT id AS scoped_id FROM remote_agent_workflow_runs
+            WHERE id IN (${sqlInList(params, runs)})`,
+      ];
+}
+
+/**
+ * The runs `scope` names and the open failures on the items it names: with the step each item
+ * stands at (`itemSteps`), every run on an item the scope covers. Which items a change can show or
+ * hide one on is the caller's to say (`itemsAffectedBy`).
+ */
+function namedRunsAndItemFailures(params: unknown[], scope: StoppedItemRunsScope): string[] {
+  const named = namedRuns(params, scope);
+  return scope.items.length === 0
+    ? named
+    : [
+        ...named,
+        `SELECT f.id AS scoped_id
+             FROM remote_agent_items t CROSS JOIN remote_agent_workflow_runs f
+            WHERE t.id IN (${sqlInList(params, scope.items)})
+              AND f.item_id = t.id AND ${unendedItemFailure('f')}`,
+      ];
+}
+
+/** The step each item `scope` names stands at (`standingStep`). */
+function itemSteps(params: unknown[], { items }: StoppedItemRunsScope): string[] {
+  const step = standingStep('t.id');
+  return items.length === 0
+    ? []
+    : [
+        `SELECT ${getDatabaseType() === 'sqlite' ? step : `CAST(${step} AS UUID)`} AS scoped_id
+             FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, items)})`,
+      ];
+}
+
+/**
+ * The runs `scope` names and the open failures of each one's timer, so a scoped read counts what
+ * the whole read does.
+ */
+function namedRunsAndTimerFailures(params: unknown[], scope: StoppedItemRunsScope): string[] {
+  const [source, binding] = timerColumns('f');
+  const [namedSource, namedBinding] = timerColumns('n');
+  const named = namedRuns(params, scope);
+  return named.length === 0
+    ? []
+    : [
+        ...named,
+        `SELECT f.id AS scoped_id
+             FROM remote_agent_workflow_runs n CROSS JOIN remote_agent_workflow_runs f
+            WHERE n.id IN (${sqlInList(params, scope.runs)})
+              AND ${source} = ${namedSource} AND ${binding} = ${namedBinding}
+              AND ${unendedNoItemFailure('f')}`,
+      ];
+}
+
+/**
  * The read behind `listStoppedItemRuns`, named so a test can explain it.
  *
- * Every candidate is answered by two seeks: the item's later steps and the item row. The
- * steps of an item are read through `idx_workflow_runs_item_steps`, which holds only runs that
- * do not observe their item, in start order, and whose predicate the `stepRun` terms below
- * state as written. An index over every run of the item left the "is a later step run of this
- * item still owed" check reading each observing run and its metadata: one shown stop on an item
- * a workflow kept observing cost 1.5 s per read at 49 000 runs.
- *
- * A scope (`StoppedItemRunsScope`) narrows the same rule to its candidates: the named runs and
- * the last step of each named item, both pushed onto `params`. The rule lists
- * no other run of an item, so these are every stop the scope covers; which items a change can
- * show or hide a stop on is the caller's to say (`itemsAffectedBy`). The read costs what the
- * named runs and items cost, not what the run history does. The candidates come first in a
- * CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's OR of
- * statuses, its planner chose the status index past a handful of ids and read the history.
- * The last step is ordered as the later-step check below orders runs, so both agree on ties.
+ * Every candidate that is no failure is answered by two seeks: the item's newest step and the
+ * item row (`standingStep`). The steps of an item are read through `idx_workflow_runs_item_steps`,
+ * which holds only runs that do not observe their item, in start order, and whose predicate the
+ * `stepRun` term there states as written. An index over every run of the item left that seek
+ * reading each observing run and its metadata: one shown stop on an item a workflow kept
+ * observing cost 1.5 s per read at 49 000 runs. An open failure asks nothing of its item. With `scope`, the same rule reads only `scopedRuns`.
  */
-export function stoppedItemRunsSql(
-  params: unknown[],
-  scope?: { runs: readonly string[]; items: readonly string[] }
-): string {
+export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsScope): string {
   const tie = getDialect().rowOrderTieBreaker;
-  const candidates = [
-    ...(scope !== undefined && scope.runs.length > 0
-      ? [
-          `SELECT id AS scoped_id FROM remote_agent_workflow_runs
-            WHERE id IN (${sqlInList(params, scope.runs)})`,
-        ]
-      : []),
-    ...(scope !== undefined && scope.items.length > 0
-      ? [
-          `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
-                    WHERE l.item_id = t.id AND ${stepRun('l')}
-                    ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
-             FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, scope.items)})`,
-        ]
-      : []),
-  ];
   const from =
     scope === undefined
       ? 'remote_agent_workflow_runs r'
-      : `(${candidates.join(' UNION ')}) c
-     CROSS JOIN remote_agent_workflow_runs r`;
+      : scopedRuns([...namedRunsAndItemFailures(params, scope), ...itemSteps(params, scope)]);
   const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from}
-     WHERE ${where}((r.status = 'failed'
-            AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
+     WHERE ${where}((r.status = 'failed' AND ${stopReason('r')} = 'outcome_unknown')
+       OR (${openItemFailure('r')} AND ${stepRun('r')})
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
        AND ((r.status = 'completed'
              AND (${getDialect().jsonText('r.metadata', ITEM_STOPPED_METADATA_KEY)} IS NOT NULL
@@ -158,20 +223,8 @@ export function stoppedItemRunsSql(
                                WHERE run_id = CAST(r.id AS TEXT))
                    OR EXISTS (SELECT 1 FROM remote_agent_item_waits
                                WHERE run_id = CAST(r.id AS TEXT))))))
-         OR ${endedStepStop('r')})
-       AND NOT EXISTS (
-         SELECT 1 FROM remote_agent_workflow_runs n
-         WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
-           -- Implied by the OR below; stated so the steps index seeks from this run's start.
-           AND n.started_at >= r.started_at
-           AND (n.started_at > r.started_at
-             OR (n.started_at = r.started_at AND n.${tie} > r.${tie}))
-       )
-       -- A later run that was deleted still moved the item on.
-       AND NOT EXISTS (SELECT 1 FROM remote_agent_items i
-                        WHERE i.id = r.item_id
-                          AND (i.moved_on_at > r.started_at
-                            OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
+         OR (${cancelledStop('r')}))
+       AND ${standingStep('r.item_id')} = CAST(r.id AS TEXT)
        -- Anything still moving the item, from this run or an earlier one, holds the stop back:
        -- an open ask, an open wait, or a live step.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
@@ -183,127 +236,117 @@ export function stoppedItemRunsSql(
 }
 
 /**
- * SQL true when ended run `alias` is a stop by its status alone: a cancelled top-level run,
- * since a cancel or abandon ends the run and decides nothing about its item, or a failed
- * top-level run with no scheduled resume, which would move on by itself. The one statement of
- * it, for the stops listed (`stoppedItemRunsSql`) and the stops a refusal shows on
- * (`refusalStopRun`).
+ * SQL true when run `alias` is a stop because it was cancelled: a top-level run cancelled while
+ * it was live, since that decides nothing about its item. A failed run a person abandoned is
+ * cancelled with its failure ended, and stops nothing.
  */
-export function endedStepStop(alias: string): string {
-  return `((${alias}.status = 'cancelled' AND ${alias}.parent_run_id IS NULL)
-         OR (${alias}.status = 'failed' AND ${alias}.parent_run_id IS NULL
-             AND ${getDialect().jsonText(`${alias}.metadata`, 'scheduled_resume.resumeAt')} IS NULL))`;
+function cancelledStop(alias: string): string {
+  return `${alias}.status = 'cancelled' AND ${alias}.parent_run_id IS NULL AND NOT (${failureEnded(alias)})`;
 }
 
 /**
- * The failed runs attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`):
- * a run that observes its item, a top-level run on no item, or one that failed at launch
- * (`runFailureListed`). Kept apart from the stops above: no step on an item closes one, only
- * a later run of its own workflow (`laterRunOfSameWork`), its resume or its abandon.
+ * SQL true when ended run `alias` is a stop by its status alone, so a refusal shows on it
+ * (`refusalStopRun`): a cancelled one (`cancelledStop`), or a failed top-level run whose failure
+ * has not ended, with no scheduled resume, which would move on by itself.
+ */
+function endedStepStop(alias: string): string {
+  return `((${cancelledStop(alias)})
+         OR (${alias}.status = 'failed' AND ${alias}.parent_run_id IS NULL
+             AND NOT (${failureEnded(alias)}) AND ${noScheduledResume(alias)}))`;
+}
+
+/**
+ * The failures attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`): of a
+ * run that observes its item, a top-level run on no item, or one that failed at launch
+ * (`runFailureListed`). Each is listed until its stored end, by one rule on an item
+ * (`openItemFailure`) and on none (`openNoItemFailure`), and the open failures of one timer on no
+ * item are one entry: its newest run, with how many there are and when the first was. The runs
+ * `held` are left out, of the count too. With `scope`, only the entries it covers.
  */
 export async function listRunFailures(
-  runIds?: readonly string[]
-): Promise<AttentionRead<WorkflowRun>[]> {
-  if (runIds?.length === 0) return [];
-  const tie = getDialect().rowOrderTieBreaker;
+  held: ReadonlySet<string>,
+  scope?: StoppedItemRunsScope
+): Promise<AttentionRead<RunFailure>[]> {
+  if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
   const params: unknown[] = [];
-  const named = runIds === undefined ? '' : `r.id IN (${sqlInList(params, runIds)}) AND `;
-  const text = (path: string): string => getDialect().jsonText('r.metadata', path);
-  const result = await pool.query<WorkflowRunRow>(
-    `SELECT r.*, CAST(r.origin AS TEXT) AS origin
-       FROM remote_agent_workflow_runs r
-      WHERE ${named}r.status = 'failed' AND r.parent_run_id IS NULL
-        -- A superset of what runFailureListed reads, status included; it decides each row below.
-        AND (${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
-          OR ${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
-        -- A failed run with a scheduled resume is due to move on by itself.
-        AND ${text('scheduled_resume.resumeAt')} IS NULL
-        AND COALESCE(${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)}, '') <> 'outcome_unknown'
-        AND NOT EXISTS (
-          SELECT 1 FROM remote_agent_workflow_runs n
-           WHERE ${laterRunOfSameWork('n', 'r', tie)})
-      ORDER BY r.started_at, r.${tie}`,
+  const { rows } = await pool.query<RunFailureRow>(
+    runFailuresSql(params, [...held], scope),
     params
   );
-  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run));
+  return rows.flatMap(readRunFailures);
 }
 
+/** The entry a row is; none for a run its record does not list (`runFailureListed`). */
+function readRunFailures({
+  failures,
+  first_failed_at: first,
+  ...row
+}: RunFailureRow): AttentionRead<RunFailure>[] {
+  return readableRuns([row]).flatMap((run): AttentionRead<RunFailure>[] => {
+    if ('type' in run) return [run];
+    if (!runFailureListed(run)) return [];
+    const timer = run.item_id === null ? readRunTimer(run.metadata) : undefined;
+    if (timer === undefined) return [{ run }];
+    const firstFailedAt = toIsoTimestamp(first);
+    return [{ run, timer: { ...timer, count: Number(failures), firstFailedAt } }];
+  });
+}
+
+type RunFailureRow = WorkflowRunRow & { failures: number | string; first_failed_at: string | Date };
+
 /**
- * SQL true when run `later` closes the failure of run `failed`: a run of the same workflow that
- * started after it, on the same item, or for a run on no item, a top-level run on no item in
- * the same project. That covers a restart and the next scheduled run alike.
+ * The read behind `listRunFailures`, named so a test can explain it. The failures on items and on
+ * none are read apart, so that each is found through the index that holds only those.
  */
-function laterRunOfSameWork(later: string, failed: string, tie: string): string {
-  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
-  return `${later}.workflow_name = ${failed}.workflow_name
-             AND (${later}.item_id = ${failed}.item_id
-               OR (${failed}.item_id IS NULL AND ${later}.item_id IS NULL
-                 AND ${later}.parent_run_id IS NULL
-                 AND ${later}.codebase_id ${same} ${failed}.codebase_id))
-             AND ${startedAfter(later, failed, tie)}`;
+export function runFailuresSql(
+  params: unknown[],
+  held: readonly string[] = [],
+  scope?: StoppedItemRunsScope
+): string {
+  const tie = getDialect().rowOrderTieBreaker;
+  // A superset of what runFailureListed reads, status included; it decides each row. A run with a
+  // timer records `true` when it fails, so the count of a timer's failures is exact.
+  const recorded = `(${recordedText('r.metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
+             OR ${failedAtLaunch('r')})`;
+  const from = (candidates: readonly string[] | undefined, index: string): string =>
+    candidates === undefined
+      ? `remote_agent_workflow_runs r${getDialect().indexedBy(index)} WHERE`
+      : `${scopedRuns(candidates)} WHERE r.id = c.scoped_id AND`;
+  const unheld = (): string =>
+    held.length === 0 ? '' : `AND r.id NOT IN (${sqlInList(params, held)})`;
+  const [source, binding] = timerColumns('r');
+  const entry = `PARTITION BY ${source}, ${binding}, CASE WHEN ${source} IS NULL THEN r.id END`;
+  const onItems = `SELECT r.id AS failed_id, 1 AS failures, r.completed_at AS first_failed_at, 1 AS newest
+         FROM ${from(scope && namedRunsAndItemFailures(params, scope), 'idx_workflow_runs_open_failures')} ${openItemFailure('r')}
+          AND ${recorded} ${unheld()}`;
+  const onNone =
+    (): string => `SELECT r.id, COUNT(*) OVER (${entry}), MIN(r.completed_at) OVER (${entry}),
+              ROW_NUMBER() OVER (${entry}
+                ORDER BY r.completed_at DESC, r.started_at DESC, r.${tie} DESC)
+         FROM ${from(scope && namedRunsAndTimerFailures(params, scope), 'idx_workflow_runs_open_failures_no_item')} ${openNoItemFailure('r')}
+          AND ${recorded} ${unheld()}`;
+  // A scope that names no run covers no failure on no item.
+  const branches = scope?.runs.length === 0 ? [onItems] : [onItems, onNone()];
+  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin, e.failures, e.first_failed_at
+       FROM (${branches.join(' UNION ALL ')}) e
+       JOIN remote_agent_workflow_runs r ON r.id = e.failed_id
+      WHERE e.newest = 1
+      ORDER BY r.started_at, r.${tie}`;
 }
 
 /**
- * Whether a step started on run `runId`'s item after it, or one since deleted moved the item
- * on: its stop is then no longer the item's, so it shows nothing it recorded.
+ * Whether the item of step `runId` no longer stands at it (`standingStep`): its stop is then no
+ * longer the item's, so it shows nothing it recorded. Never so for a failed run: its stop is
+ * listed, with the refusals it records, until its failure ends, whatever started since.
  */
 export async function steppedPast(query: Query, runId: string): Promise<boolean> {
-  const tie = getDialect().rowOrderTieBreaker;
   const result = await query(
     `SELECT 1 FROM remote_agent_workflow_runs r
-      WHERE r.id = $1
-        AND (EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
-                      WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
-                        AND ${startedAfter('n', 'r', tie)})
-          OR EXISTS (SELECT 1 FROM remote_agent_items i
-                      WHERE i.id = r.item_id
-                        AND (i.moved_on_at > r.started_at
-                          OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie}))))`,
+      WHERE r.id = $1 AND r.status <> 'failed'
+        AND COALESCE(${standingStep('r.item_id')}, '') <> CAST(r.id AS TEXT)`,
     [runId]
   );
   return result.rows.length > 0;
-}
-
-/** SQL true when run `later` started after run `earlier`, in the order the stops use. */
-function startedAfter(later: string, earlier: string, tie: string): string {
-  return `${later}.started_at >= ${earlier}.started_at
-             AND (${later}.started_at > ${earlier}.started_at
-               OR (${later}.started_at = ${earlier}.started_at AND ${later}.${tie} > ${earlier}.${tie}))`;
-}
-
-/**
- * Before deleting runs, record on the failed runs a deleted run closed (`laterRunOfSameWork`)
- * that they are closed, as `run_failed: false`: without that run the old failure would be
- * listed again (`runFailureListed`). A launch failure is listed with no key at all, so the
- * closure is a value rather than the key's removal. A failed run whose metadata does not parse
- * records nothing, and must not keep another run from being deleted.
- */
-export async function closeRunFailuresBefore(query: Query, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
-  const dialect = getDialect();
-  const runs = 'remote_agent_workflow_runs';
-  const params: unknown[] = [];
-  const named = sqlInList(params, ids);
-  const merge = dialect.jsonMerge(
-    'metadata',
-    params.push(JSON.stringify({ [RUN_FAILED_METADATA_KEY]: false }))
-  );
-  // The predicate names only the ids, so the statement that reads the rows names every
-  // parameter it is given (PostgreSQL rejects an unreferenced one).
-  const where = `status = 'failed'
-        AND (${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
-          OR ${recordedText('metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
-        AND EXISTS (
-          SELECT 1 FROM ${runs} n
-           WHERE n.id IN (${named})
-             AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`;
-  await mergeMetadata(
-    { table: runs, where, params: params.slice(0, ids.length) },
-    `UPDATE ${runs} SET metadata = ${merge}
-      WHERE ${where}`,
-    params,
-    { query }
-  );
 }
 
 /**
@@ -379,8 +422,9 @@ export async function causingRunOf(
  * undefined when it is not: the one rule for where a refusal shows, read by every write of a
  * refusal onto a stop and by `listStoredRefusedStarts`, which lists a refusal on its own unless
  * that stop records it. Such a run is a step on an item (`stepRun`; a run that observes its
- * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`),
- * and is not a failure attention lists as a failed run (`runFailureListed`). `stop` is what
+ * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`, so
+ * not one whose failure ended), and is not a failure attention lists as a failed run
+ * (`runFailureListed`). `stop` is what
  * the run recorded, if anything; `raw` is the stored stop object, which the writers patch so
  * a part this binary cannot read survives. With `lock`, the run's row stays locked until the transaction
  * ends, so a sibling binding's refusal in another transaction adds to this stop rather than
@@ -425,7 +469,29 @@ export async function recordRefusedStartStop(
       ? { receiptId, bindingId: refusal.limit.bindingId, atLimit: true }
       : { receiptId, bindingId: refusal.refused.bindingId, atLimit: false }
   );
-  if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy.runId, refusal);
+  if (causedBy === undefined) return;
+  const { bindingId } = 'limit' in refusal ? refusal.limit : refusal.refused;
+  const recordedId = await recordedStartId(query, { receiptId, bindingId });
+  const named = recordedId === null ? {} : { startId: recordedId };
+  await recordRunRefusedStart(
+    query,
+    causedBy.runId,
+    'limit' in refusal
+      ? { limit: { ...refusal.limit, ...named } }
+      : { refused: { ...refusal.refused, ...named } }
+  );
+}
+
+/** The id recorded with the start of a binding; null for one an older binary recorded. */
+export async function recordedStartId(
+  query: Query,
+  { receiptId, bindingId }: { receiptId: string; bindingId: string }
+): Promise<string | null> {
+  const binding = await query<{ start_id: string | null }>(
+    'SELECT start_id FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+    [receiptId, bindingId]
+  );
+  return binding.rows[0]?.start_id ?? null;
 }
 
 /**
@@ -474,24 +540,24 @@ export async function recordRunRefusedStart(
 }
 
 /**
- * Inside the write that accepts a retry (`archon trigger retry`, `--grant` included), take the
- * refusal of the binding it retries, at its limit or before launch, off the causing run's stop:
- * the retry either starts the start or is refused again, which records its own refusal there.
- * The refused receipt keeps its row.
+ * Inside the write that answers a refused start, take its refusal, at its limit or before launch,
+ * off the causing run's stop: a retry (`archon start retry`, `--grant` included) either starts
+ * the start or is refused again, which records its own refusal there, and a withdrawal
+ * (`archon start withdraw`) drops it. The refused receipt keeps its row.
  */
-export async function dropRetriedRefusal(
+export async function dropAnsweredRefusal(
   query: Query,
-  retried: { receiptId: string; bindingId: string }
+  answered: { receiptId: string; bindingId: string }
 ): Promise<void> {
   const causedBy = await causingRunOf(query, {
-    ...retried,
+    ...answered,
     atLimit: false,
   });
   if (causedBy === undefined) return;
   await dropRefusals(
     query,
     causedBy.runId,
-    entry => entry.receiptId === retried.receiptId && entry.bindingId === retried.bindingId
+    entry => entry.receiptId === answered.receiptId && entry.bindingId === answered.bindingId
   );
 }
 

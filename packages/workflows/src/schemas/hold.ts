@@ -8,6 +8,12 @@
  * (install, its project, its item and the items it is part of) that no allow on its chain
  * excepts. A hold never stops or pauses work already running.
  *
+ * A condition (`until`) is a hold on an item that ends by itself: it keeps the item until what it
+ * names is so: another item has landed, or a pull request has merged. Every read judges it afresh
+ * and nothing stores the answer: one that is met keeps nothing, and the next host pass removes it
+ * (`liftMetHolds`). It is stored apart from the hold an operator ends, so an item can have that
+ * hold and several conditions, and all must be gone or met. No allow excepts a condition.
+ *
  * A run hold is the engine's, not an operator's: it is set when a run ended without its host
  * process trees confirmed gone (`endRunProcessTrees`), so its commands may still write its
  * checkout. It keeps no start by its chain. It keeps the ended run's resource slots and its
@@ -21,6 +27,7 @@ import {
   registeredProjectSchema,
   type RegisteredProject,
 } from './registered-project';
+import { startIdSchema } from './start-id';
 import { workflowItemSchema } from './workflow-run';
 
 /** The id the install hold reads with: one install hold, told apart over time by `setAt`. */
@@ -47,9 +54,49 @@ export const holdScopeSchema = z.discriminatedUnion('scope', [
 ]);
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
+/**
+ * What the last read of a condition found: `not_yet` and `cannot` keep the start, `met` keeps
+ * nothing (`keepingHolds`). `cannot` means it can no longer become so, which attention asks about
+ * (`unmet_hold`); it is read again each time, so it returns to `not_yet` when the facts change.
+ * A fact that does not read is `not_yet`. `why` says it in words and never carries a time, so two
+ * reads of the same facts compare equal; `at` is when they were read.
+ */
+const holdReadSchema = z.object({
+  answer: z.enum(['not_yet', 'met', 'cannot']),
+  why: z.string(),
+  at: z.string().datetime(),
+});
+export type HoldRead = z.infer<typeof holdReadSchema>;
+
+const itemLandedSchema = z.object({
+  kind: z.literal('item_landed'),
+  /** The awaited item (`readLanded` says what landed means). */
+  item: workflowItemSchema,
+  read: holdReadSchema,
+});
+
+const pullRequestMergedSchema = z.object({
+  kind: z.literal('pull_request_merged'),
+  /** The awaited pull request's URL. */
+  pullRequest: z.string(),
+  /** `at` is when the forge was last asked about it, answered or not. */
+  read: holdReadSchema,
+});
+
+/**
+ * What a condition waits for. `unreadable` is a stored condition this version cannot judge, such
+ * as a kind a newer version set: always `not_yet`, so it keeps the start.
+ */
+const holdUntilSchema = z.discriminatedUnion('kind', [
+  itemLandedSchema,
+  pullRequestMergedSchema,
+  z.object({ kind: z.literal('unreadable'), read: holdReadSchema }),
+]);
+export type HoldUntil = z.infer<typeof holdUntilSchema>;
+
 // No `meta({ id })` here: an id makes JSON Schema readers emit `$defs`, which the script API
 // type generator does not read. The hold operations' declarations name the results for OpenAPI.
-/** A hold on the install, a project or an item: no new run starts under it until it is withdrawn, unless an allow excepts it. */
+/** A hold on the install, a project or an item: no new run starts under it until it is withdrawn, or met when it has `until`, unless an allow excepts it. */
 export const holdSchema = z.object({
   /** `install` for the install hold, else the hold's own id. */
   id: z.string(),
@@ -64,8 +111,40 @@ export const holdSchema = z.object({
    * always `install`, so this tells its sets apart. Null for an install hold an older binary set.
    */
   setId: z.string().nullable(),
+  /** What the hold waits for, when it ends by itself; null for a hold only a withdrawal ends. */
+  until: holdUntilSchema.nullable(),
 });
 export type Hold = z.infer<typeof holdSchema>;
+
+/**
+ * Why a condition needs a person (`readCondition`), one cause at a time: each has its own remedy
+ * (`unmetHoldLines`). `item_ended` names the item that ended without a merge: the awaited one, or
+ * the part it cannot land without. `pull_request_unreadable` names the item, the awaited one or a
+ * part of it, whose recorded change cannot be read; null when the hold names the pull request
+ * itself.
+ */
+const unmetHoldCauseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('item_ended'), item: workflowItemSchema }),
+  z.object({ kind: z.literal('pull_request_closed') }),
+  z.object({ kind: z.literal('pull_request_unreadable'), item: workflowItemSchema.nullable() }),
+  z.object({ kind: z.literal('waits_on_each_other') }),
+]);
+export type UnmetHoldCause = z.infer<typeof unmetHoldCauseSchema>;
+
+/**
+ * A condition that needs a person (`listUnmetHolds`), as attention lists it: the hold without its
+ * read, whose time changes on every read, the cause, and why in words.
+ */
+export const unmetHoldSchema = z.object({
+  hold: holdSchema.omit({ until: true }),
+  until: z.discriminatedUnion('kind', [
+    itemLandedSchema.omit({ read: true }),
+    pullRequestMergedSchema.omit({ read: true }),
+  ]),
+  cause: unmetHoldCauseSchema,
+  why: z.string(),
+});
+export type UnmetHold = z.infer<typeof unmetHoldSchema>;
 
 /** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is withdrawn. */
 export const holdAllowSchema = z.object({
@@ -78,7 +157,7 @@ export const holdAllowSchema = z.object({
 });
 export type HoldAllow = z.infer<typeof holdAllowSchema>;
 
-/** Every hold set on the install and every allow. */
+/** Every hold set, conditions among them, and every allow. */
 export const holdsSchema = z.object({
   holds: z.array(holdSchema),
   allows: z.array(holdAllowSchema),
@@ -121,7 +200,8 @@ export interface HoldChain {
   itemIds: ReadonlySet<string>;
 }
 
-function onChain(target: HoldScope | HoldAllow['target'], chain: HoldChain): boolean {
+/** Whether `target` covers a start on `chain`. */
+export function onChain(target: HoldScope | HoldAllow['target'], chain: HoldChain): boolean {
   if (target.scope === 'install') return true;
   if (target.scope === 'project') return target.projectKey === chain.projectKey;
   // A run hold occupies its run's slots and checkout; it keeps no start by its chain.
@@ -129,15 +209,22 @@ function onChain(target: HoldScope | HoldAllow['target'], chain: HoldChain): boo
   return chain.itemIds.has(target.item.id);
 }
 
+/** Whether a hold is a condition that is met: it keeps nothing, and the next host pass removes it. */
+export function isMetCondition(hold: Pick<Hold, 'until'>): boolean {
+  return hold.until?.read.answer === 'met';
+}
+
 /**
  * The holds that keep a start on `chain`: each hold on the chain that no allow on the chain
- * excepts. Empty when it may start.
+ * excepts, but for a condition that is met. Empty when it may start.
  */
 export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   const excepted = new Set(
     state.allows.filter(allow => onChain(allow.target, chain)).map(allow => allow.excepts.id)
   );
-  return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
+  return state.holds.filter(
+    hold => !isMetCondition(hold) && onChain(hold.target, chain) && !excepted.has(hold.id)
+  );
 }
 
 /** How a hold or an allow names its scope: `the install`, `project <name>`, `item <key> in project <name>`, `run <id>`. */
@@ -169,6 +256,11 @@ export function holdScopeFlags(target: HoldScope): string {
   return `--project ${projectSelector(item.projectKey, project)} --item ${item.key}`;
 }
 
+/** The command that withdraws this set of a hold, and not one set again since. */
+export function withdrawHoldCommand(hold: Pick<Hold, 'target' | 'setId'>): string {
+  return `archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+}
+
 /**
  * The reason a run hold records (`setRunHold`): the run, its checkout, every process tree that
  * was not confirmed gone, and the command that withdraws it once they are stopped.
@@ -186,10 +278,45 @@ export function runHoldReason(
   );
 }
 
-/** `the hold on project sasha (set by x at t: reason)`. */
+/** What a condition waits for: `item issue-12 to land`, `pull request <url> to merge`. */
+export function describeAwaited(until: UnmetHold['until'] | HoldUntil): string {
+  switch (until.kind) {
+    case 'item_landed':
+      return `item ${until.item.key} to land`;
+    case 'pull_request_merged':
+      return `pull request ${until.pullRequest} to merge`;
+    case 'unreadable':
+      return 'something this version of Archon cannot read';
+  }
+}
+
+/**
+ * `the hold on project sasha (set by x at t: reason)`; a condition also says what it waits for and
+ * what its last read found. It leaves out when that read was: a waiting start compares this text to
+ * tell whether anything changed.
+ */
 export function describeHold(hold: Hold): string {
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;
-  return `the hold on ${describeHoldScope(hold.target)} (set by ${hold.setBy} at ${hold.setAt}${reason})`;
+  const waits =
+    hold.until === null
+      ? ''
+      : `, which waits for ${describeAwaited(hold.until)} [${hold.until.read.why}]`;
+  return `the hold on ${describeHoldScope(hold.target)}${waits} (set by ${hold.setBy} at ${hold.setAt}${reason})`;
+}
+
+/** `describeHold`, and when a condition was last read, for a reader who asks now. */
+export function describeHoldRead(hold: Hold): string {
+  return `${describeHold(hold)}${hold.until === null ? '' : `, read at ${hold.until.read.at}`}`;
+}
+
+/** Each condition with what withdraws it, for a refusal: a condition goes only by its set id. */
+export function describeConditionWithdrawals(conditions: readonly Hold[]): string {
+  return conditions
+    .map(
+      hold =>
+        `${describeHold(hold)}, by holdWithdraw with setId ${String(hold.setId)} (on the CLI: \`${withdrawHoldCommand(hold)}\`)`
+    )
+    .join('; ');
 }
 
 /** Every hold that keeps a start, in one sentence. */
@@ -201,15 +328,18 @@ export function describeHolds(holds: readonly Hold[]): string {
  * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
  * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
  * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
- * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
+ * `queued` is a request waiting for capacity, its item, its checkout or a hold. `codebaseId` is the
+ * project recorded with the start, null when none was. `workflow`,
  * `cwd` and `itemKey` are null when the stored intent does not read.
  */
 export const heldStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
     holds: z.array(holdSchema),
+    startId: startIdSchema,
     receiptId: z.string(),
     bindingId: z.string(),
+    codebaseId: z.string().nullable(),
     hostId: z.string().nullable(),
     workflow: z.string().nullable(),
     cwd: z.string().nullable(),
@@ -219,6 +349,7 @@ export const heldStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('queued'),
     holds: z.array(holdSchema),
+    startId: z.string(),
     requestId: z.string(),
     hostId: z.string(),
     resource: z.string(),

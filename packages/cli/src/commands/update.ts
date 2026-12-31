@@ -8,7 +8,11 @@
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
  * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
  * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
- * install is refused before anything is read, with what to run instead.
+ * install is refused without opening it, with what to run instead.
+ *
+ * Before anything changes it names the upgrading page of every release it crosses
+ * (`crossedPages`): in the dry run's report and the Docker refusal, and in a real run on stderr
+ * before the move's preparation and the hold.
  *
  * Preflight and a dry run change nothing the install runs: they read, and on Homebrew refresh
  * brew's formula data with `brew update`. The install is opened for writes (`openForWrites`) only
@@ -22,7 +26,7 @@
 import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/home-backup';
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
-import type { Release } from '../utils/github-release';
+import type { Release } from '@archon/core/plugins/github-release';
 import {
   WAKE_SCHEDULE_STATUS_ARGS,
   wakeScheduleInstallArgs,
@@ -44,9 +48,11 @@ import {
   type Check,
   type Move,
 } from './update-move';
+import { crossedPages, type ReleaseLookup } from './update-pages';
 import { ReleaseMove } from './update-release';
 import {
   refusal,
+  upgradingLines,
   type Command,
   type HomebrewReport,
   type InstallHold,
@@ -116,7 +122,7 @@ export interface InstallWrites {
  * The reads go through the store opened read-only; `openForWrites` reopens it for writes.
  * There is no operation that cancels, abandons or deletes a run.
  */
-export interface UpdateDeps {
+export interface UpdateDeps extends ReleaseLookup {
   /** Run a command, with `env` added to this process's; never throws for a nonzero exit. */
   exec(argv: string[], cwd: string, env?: Record<string, string>): Promise<CommandResult>;
   /**
@@ -147,14 +153,14 @@ export interface UpdateDeps {
    * checked database copy and the operator-owned files of the home.
    */
   backupHome(dir: string): Promise<OperationOutcome<BackupHomeResult, BackupRefusal>>;
-  /** Quick-installer: the tag of the latest Archon release. */
-  latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */
   release(tag: string): Release;
   /** A release binary (quick installer or Homebrew): the installed plugins, whose versions follow the binary's. */
   installedPlugins(): Promise<ReceiptScan>;
   /** Where `archon` on PATH resolves, or null when it is not on PATH. */
   archonOnPath(): string | null;
+  /** Tell the operator something while the update runs; stdout stays the one report. */
+  announce(text: string): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): Date;
 }
@@ -180,7 +186,7 @@ export type UpdateEntry =
       connect(): Promise<UpdateDeps>;
     }
   | (HomebrewInstall & { installKind: 'homebrew'; connect(): Promise<UpdateDeps> })
-  | { installKind: RefusedKind };
+  | { installKind: RefusedKind; version: string; lookup: ReleaseLookup };
 
 function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'checkout'> {
   return {
@@ -189,6 +195,7 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     from: '',
     target: null,
     targetRef: flags.ref ?? null,
+    upgrading: null,
     hold: { before: null, setByThisUpdate: null, withdrawnByThisUpdate: false },
     steps: [],
     recovery: null,
@@ -227,6 +234,8 @@ class Update {
         this.plan();
         return this.finish('Dry run: nothing was changed.');
       }
+      const pages = upgradingLines(this.report.upgrading);
+      if (pages.length > 0) await this.deps.announce(pages.join('\n'));
       await this.move.prepare();
       await this.hold();
       await this.waitForQuiet();
@@ -349,6 +358,8 @@ class Update {
     const { flags, report, deps, move } = this;
     await move.inspect();
     await move.resolve();
+    // Before every later refusal, so one that hands over the installer command names them too.
+    report.upgrading = await crossedPages(() => move.versions(), deps.upgradingPages);
     if (report.from === report.target) {
       this.steps.record('preflight', 'done', move.describe().join('; '));
       if (move.unfinishedAtTarget) report.hold.before = await deps.currentHold();
@@ -674,14 +685,7 @@ class Update {
     }
     hold.withdrawnByThisUpdate = true;
     this.steps.record('withdraw', 'done', 'the hold this update set is withdrawn');
-    let failures: string[];
-    try {
-      failures = await writes.startHeld();
-    } catch (error) {
-      failures = [
-        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.`,
-      ];
-    }
+    const failures = await writes.startHeld();
     if (failures.length === 0) {
       this.steps.record('start-held', 'done', 'what the hold kept is started');
       return this.finish(`${updated}.`);
@@ -734,9 +738,16 @@ function startUpdate(
   return { report, move: (deps, steps) => new ReleaseMove(entry, flags, deps, steps, report) };
 }
 
-/** Refuse Docker before anything is read, then update a source, release or Homebrew install. */
+/** Refuse Docker without opening it, naming the pages up to the latest release, or update a source, release or Homebrew install. */
 export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
-  if (!('connect' in entry)) return refusal(entry.installKind);
+  if (!('connect' in entry)) {
+    const { installKind, version, lookup } = entry;
+    const versions = async () => ({
+      from: version,
+      to: (await lookup.latestRelease()).replace(/^v/, ''),
+    });
+    return refusal(installKind, await crossedPages(versions, lookup.upgradingPages));
+  }
   const { report, move } = startUpdate(flags, entry);
   const refused = (summary: string): UpdateReport => {
     // Nothing was changed: the install was not opened, or opened only to read.

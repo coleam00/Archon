@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
-import { countedUsage, foldUsageRow, newDagUsageFold, type DagUsageFold } from './dag-usage-fold';
+import {
+  countedUsage,
+  foldUsageRow,
+  newDagUsageFold,
+  unsettledChildNodes,
+  type DagUsageFold,
+} from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
 import {
   decodeEventData,
@@ -331,10 +337,9 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<NodeRowRead> {
  * latest row is unreadable is not completed, so a resume by hand runs it again; its outcome is
  * unknown (`readNodeRow`, `unknownOutcomes`), so no automatic claim gets that far.
  *
- * Which nodes failed and which are unresolved is not decided here: it is each node's
- * state in the engine fold (`foldRunNodeStates`, over the rows this fold read), so a failed
- * attempt followed by a scheduled retry is unresolved, as the terminal record and the run
- * views show it.
+ * Which nodes failed is not decided here: it is each node's state in the engine fold
+ * (`foldRunNodeStates`, over the rows this fold read), so a failed attempt followed by a
+ * scheduled retry is not a failure, as the terminal record and the run views show it.
  *
  * Both usage axes are summed from `node_completed`, `node_failed` and `node_deferred_usage`
  * rows, and only from rows whose `nodeCostScope` is their own spend. Failed rows contribute
@@ -395,10 +400,9 @@ export async function foldDagResumeSnapshot(
   };
   const reads: NodeRowRead[] = [];
   for (const row of rows.filter(isFoldedRow)) reads.push(await foldRow(fold, row));
-  // Node state is the engine fold's: a node is failed or unresolved as the terminal
-  // record and every other reader see it. No graph, so only nodes with rows appear.
+  // Node state is the engine fold's: a node is failed as the terminal record and
+  // every other reader see it. No graph, so only nodes with rows appear.
   const failedNodes = new Map<string, PriorFailedNode>();
-  const unresolvedNodeStarts = new Set<string>();
   const { nodes } = foldRunNodeStates({ id: workflowRunId, metadata: {} }, reads);
   for (const node of nodes) {
     if (node.state === 'failed') {
@@ -406,8 +410,6 @@ export async function foldDagResumeSnapshot(
         error: node.error ?? 'the node failed in an earlier pass',
         ...(node.failure_kind !== undefined ? { failureKind: node.failure_kind } : {}),
       });
-    } else if (node.state === 'running') {
-      unresolvedNodeStarts.add(node.node_id);
     }
   }
   for (const path of fold.openAgentAttempts.values()) {
@@ -416,11 +418,11 @@ export async function foldDagResumeSnapshot(
   return {
     reportedChildUsage: fold.reportedChildUsage,
     unattributedChildUsagePaths: fold.unattributedChildUsagePaths,
+    unsettledChildNodes: unsettledChildNodes(fold),
     unfinishedInvocations: fold.unfinishedInvocations,
     completedNodeOutputs: fold.completedNodeOutputs,
     failedNodes,
     fanOutSnapshots: fold.fanOutSnapshots,
-    unresolvedNodeStarts,
     ...countedUsage(fold),
     budget: fold.budget,
   };

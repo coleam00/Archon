@@ -20,12 +20,15 @@ function hold(id: string): Hold {
     setAt: NOW,
     reason: null,
     setId: id,
+    until: null,
   };
 }
 
 function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
   return {
     kind: 'trigger',
+    startId: `start-of-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b',
     hostId,
@@ -59,6 +62,10 @@ describe('openedBy', () => {
   });
 });
 
+const notRead = async (): Promise<never> => {
+  throw new Error('not called');
+};
+
 describe('who a hold records as its setter', () => {
   const set = holdOperationEntries.holdSet;
 
@@ -68,11 +75,15 @@ describe('who a hold records as its setter', () => {
       written,
       userOf: async () => ({ role: 'admin', display_name: null, email: null }),
       holds: {
+        readPullRequest: notRead,
         codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async ({ setBy }) => {
             written.push(setBy);
             return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
+          },
+          setCondition: async () => {
+            throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
           withdrawHold: async () => ({ withdrawn: null }),
@@ -118,9 +129,13 @@ describe('a withdrawal drains the queued starts after the write', () => {
       calls,
       userOf: async () => null,
       holds: {
+        readPullRequest: notRead,
         codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async () => {
+            throw new Error('not called');
+          },
+          setCondition: async () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),

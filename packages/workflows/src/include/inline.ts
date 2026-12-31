@@ -169,13 +169,15 @@ function inlineInclude(
   namedScripts: ReadonlyMap<string, ExecInputSource>,
   includeId: string,
   includes: readonly string[],
-  includerPack: PackIdentity
+  includerPack: PackIdentity,
+  admittedRun: boolean | undefined
 ): ExpandedInclude {
   // Prove the child's lexical boundary before its nodes share the parent's flat id/output
   // maps. Discovery already parsed each file independently; this repeat is intentional so
   // direct/programmatic callers of the pure expander cannot bypass the same invariant.
   const childStructureError = validateDagStructure(child.nodes, {
     sessionInputs: sessionInputNames(child.inputs),
+    admittedRun,
   });
   if (childStructureError !== null) {
     throw new IncludeExpansionError(
@@ -545,6 +547,8 @@ export function instantiateResolvedInclude(
     includes?: readonly string[];
     /** The pack of the workflow that authored the include, undefined outside a pack. */
     includerPack?: PackIdentity;
+    /** See `ParseContext.admittedRun`. */
+    admittedRun?: boolean;
   } = {}
 ): ExpandedInclude {
   return inlineInclude(
@@ -554,7 +558,8 @@ export function instantiateResolvedInclude(
     options.namedScripts ?? new Map(),
     options.includeId ?? boundaryIdComponent(includeNode.id),
     options.includes ?? [includeNode.id],
-    options.includerPack
+    options.includerPack,
+    options.admittedRun
   );
 }
 

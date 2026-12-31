@@ -97,7 +97,7 @@ export function GithubIdentityPanel(): ReactElement | null {
     }
   };
 
-  // 401 = no web identity (no Better Auth session and no X-Archon-User): the solo-PAT
+  // 401 = no web identity (no Better Auth session and no proxy identity): the solo-PAT
   // state, and also a logged-out user on a web-auth install. Either way there's no
   // per-user GitHub identity to manage, so hide the panel rather than error.
   if (error instanceof HttpError && error.status === 401) return null;

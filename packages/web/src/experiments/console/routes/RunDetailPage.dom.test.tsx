@@ -3,7 +3,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
-import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
+import { toRun, type AttentionEntry, type RunsAttention, type StuckRun } from '../primitives/run';
 import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
@@ -55,15 +55,19 @@ async function open(runId: string): Promise<void> {
   await settle();
 }
 
-/** The page of `raw`, while the install's attention list holds `stuck`. */
-async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+/** The page of `raw`, while the install's attention list holds `stuck` and `entries`. */
+async function page(
+  raw: Partial<RawRun>,
+  stuck: StuckRun[],
+  entries: AttentionEntry[] = []
+): Promise<HTMLElement> {
   cacheRun(raw);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
     stuck,
     asks: [],
-    entries: [],
+    entries,
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set(),
@@ -108,7 +112,7 @@ test('a run whose owner is gone offers on its page what its Needs you card offer
 });
 
 test('an admitted start no process runs is not shown as running, and cannot be resumed', async () => {
-  const command = 'archon trigger execute run-1 --host h1';
+  const command = 'archon start execute run-1 --host h1';
   const root = await page({ status: 'pending' }, [stuck({ resumable: false, command })]);
   expect(root.querySelector('header')?.textContent).not.toContain('Running');
   expect(root.querySelector('header')?.textContent).toContain(command);
@@ -166,6 +170,60 @@ test('a parent blocked on sub-runs links each one on its page, and offers only C
   expect(root.textContent).toContain('continues by itself when its sub-runs finish');
   expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
   expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
+});
+
+/** The entry of sub-run `id`, whose process on another machine went quiet. */
+const quietSubRun = (id: string): AttentionEntry => ({
+  kind: 'owner_elsewhere',
+  ref: id,
+  project: null,
+  item: undefined,
+  pausedAt: null,
+  lines: ['its process ran on far-host', `on far-host: archon workflow resume --run ${id}`],
+  run: { id, workflow: 'item' },
+});
+
+test("a sub-run whose process on another machine went quiet says so on its page and its parent's", async () => {
+  const call = {
+    streamId: 's',
+    toolCallId: 'c',
+    nodeId: 'build',
+    provider: 'claude',
+    name: 'Bash',
+    startedAt: '2026-12-07T00:01:00.000Z',
+    lastProgressAt: '2026-12-07T00:01:00.000Z',
+    raisedAt: '2026-12-07T00:31:00.000Z',
+  };
+  const child = await page(
+    {
+      owner_observation: 'unknown',
+      metadata: { tool_call_attention: [call] } as unknown as RawRun['metadata'],
+    },
+    [],
+    [quietSubRun('run-1')]
+  );
+  expect(child.textContent).toContain('on far-host: archon workflow resume --run run-1');
+  expect(child.textContent).not.toContain('cannot observe');
+  // The call its process left open is no stall, as in the list: nobody may be left to end it.
+  expect(child.textContent).not.toMatch(/stalled/i);
+  await unmount();
+
+  const parent = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'fan',
+        childRunIds: ['healthy', 'far-child'],
+      },
+    },
+    [],
+    [quietSubRun('far-child')]
+  );
+  const block = parent.querySelector('[data-sub-runs]')?.textContent;
+  expect(block).toContain('may wait until someone acts');
+  expect(block).not.toContain('continues by itself');
 });
 
 test('a list that could not be read again does not hide the question the run asks now', async () => {
@@ -408,7 +466,7 @@ const detailWith = (open_restart: RawRun['open_restart']): Response =>
 test("abandon asks with the run's restart as it stands at the click, whatever the page loaded", async () => {
   const today = 'Abandon the build run? It is cancelled and cannot be resumed.';
   const receiptId = 'receipt-1';
-  const withdraw = 'archon trigger withdraw --request';
+  const withdraw = 'archon start withdraw --start';
   // The page reads the run once, before any restart; nothing refreshes it afterwards.
   const root = await page({ status: 'failed' }, []);
   let answer = (): Response => detailWith(undefined);
@@ -418,27 +476,30 @@ test("abandon asks with the run's restart as it stands at the click, whatever th
       await click(root, 'Abandon');
       answer = () =>
         detailWith({
+          startId: 'run-2',
           receiptId,
           status: 'pending',
           runId: null,
-          withdrawCommand: `${withdraw} receipt-1`,
+          withdrawCommand: `${withdraw} run-2`,
         });
       await click(root, 'Abandon');
       answer = () =>
         detailWith({
+          startId: 'run-2',
           receiptId,
           status: 'queued',
           runId: 'run-2',
           withdrawCommand: `${withdraw} run-2`,
         });
       await click(root, 'Abandon');
-      answer = () => detailWith({ receiptId, status: 'admitted', runId: 'run-2' });
+      answer = () =>
+        detailWith({ startId: 'run-2', receiptId, status: 'admitted', runId: 'run-2' });
       await click(root, 'Abandon');
       answer = () => Response.json({ error: 'database is locked' }, { status: 500 });
       await click(root, 'Abandon');
       expect(asked.slice(0, 4)).toEqual([
         today,
-        `${today} Its restart (receipt receipt-1) still waits to start and will run. To drop it: ${withdraw} receipt-1`,
+        `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
         `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
         `${today} Its restart run-2 keeps running.`,
       ]);
@@ -457,7 +518,12 @@ test('Resume on a page read before the restart was made starts nothing, and the 
   await askedWith(
     path => {
       paths.push(path);
-      return detailWith({ receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' });
+      return detailWith({
+        startId: 'run-2',
+        receiptId: 'receipt-1',
+        status: 'admitted',
+        runId: 'run-2',
+      });
     },
     async () => {
       await click(root, 'Resume');
@@ -499,7 +565,12 @@ test("a failed run's page offers Resume again by itself once its restart is no l
     const root = await page(
       {
         status: 'failed',
-        open_restart: { receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' },
+        open_restart: {
+          startId: 'run-2',
+          receiptId: 'receipt-1',
+          status: 'admitted',
+          runId: 'run-2',
+        },
       },
       []
     );

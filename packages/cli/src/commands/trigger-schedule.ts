@@ -24,6 +24,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
+import { recordByHand } from './pack-apply-standing';
 import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
@@ -68,14 +69,31 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
     return writeJsonLine({
       bindingId,
       schedule: operation,
-      removed: await removeNativeSchedule(target, schedules),
+      removed: await turnOffTimer(request),
     });
   await installTimer(request);
   await writeJsonLine({ bindingId, schedule: operation });
 }
 
-/** The job a timer binding is installed as; throws for a fire-only binding, which has none. */
+/**
+ * Removes the binding's timer and records it on a pack's file (`pack-apply-standing`), so
+ * no `pack bindings --apply` installs it again. Also when no job was there: the operator said so.
+ */
+async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest): Promise<boolean> {
+  const removed = await removeNativeSchedule(timerTarget(config), schedules);
+  if (config.schedule) await recordByHand(configPath);
+  return removed;
+}
+
+/**
+ * The job a timer binding is installed as; throws for a binding without a `schedule`, which has
+ * none, saying what starts it instead.
+ */
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
+  if (config.clock)
+    throw new Error(
+      `Binding '${config.binding.bindingId}' has a clock, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows its next time.`
+    );
   if (!config.schedule)
     throw new Error(
       `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellWord(configPath)}`

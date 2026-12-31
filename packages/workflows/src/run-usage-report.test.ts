@@ -7,14 +7,12 @@ import { countedUsage, foldUsageHistory } from './dag-usage-fold';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { recordNodeState } from './node-event-write';
 import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
-import {
-  aggregateUsageReports,
-  buildRunUsageReport,
-  collectRunUsageEvidence,
-} from './run-usage-report';
+import { aggregateUsageReports } from './item-usage-sum';
+import { buildRunUsageReport, collectRunUsageEvidence } from './run-usage-report';
 import { formatUsageReport } from './run-usage-format';
 import { runUsageReportSchema, USAGE_METRICS } from './schemas/run-usage-report';
 import { serializeRunUsage } from './schemas/run-usage';
+import type { WorkflowRunStatus } from './schemas/run-status';
 import type { DagResumeEvent } from './dag-resume-snapshot';
 
 function agent(
@@ -37,10 +35,14 @@ function agent(
   );
 }
 
-function report(events: readonly DagResumeEvent[], metadata?: Record<string, unknown>) {
+function report(
+  events: readonly DagResumeEvent[],
+  metadata?: Record<string, unknown>,
+  status: WorkflowRunStatus = 'completed'
+) {
   const fold = foldUsageHistory(events, 'run');
   return buildRunUsageReport(
-    { id: 'run', metadata: metadata ?? serializeRunUsage(countedUsage(fold)) },
+    { id: 'run', status, metadata: metadata ?? serializeRunUsage(countedUsage(fold)) },
     fold
   );
 }
@@ -69,6 +71,17 @@ describe('recorded usage coverage', () => {
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost $0.25, input tokens 4, output tokens 2, recorded by all 1/1 AI nodes.',
     ]);
+  });
+
+  it('never calls an ended run complete when a child-run node was left uncounted', () => {
+    const paid = serializeNodeStateRecord(agent('build', measured));
+    const open = { event_type: 'node_started', step_name: 'sub', data: { type: 'workflow' } };
+    expect(report([paid, open], undefined, 'cancelled').coverage.usd).toEqual({
+      state: 'partial',
+      recordedNodes: 1,
+      expectedNodes: null,
+      gaps: [{ path: 'sub', reason: 'unfinished_execution' }],
+    });
   });
 
   it('stays small: one mixed node pair reports in a few hundred bytes', () => {
@@ -273,19 +286,59 @@ describe('recorded usage coverage', () => {
       invocation: newNodeInvocation(),
       provider: 'claude',
     });
-    const result = report([serializeNodeStateRecord(start)]);
+    const result = report([serializeNodeStateRecord(start)], undefined, 'running');
     expect(result.coverage.usd).toMatchObject({ expectedNodes: 1, recordedNodes: 0 });
     for (const metric of USAGE_METRICS)
       expect(result.coverage[metric].gaps).toEqual([
         { path: 'in-flight', reason: 'unfinished_execution' },
-        { reason: 'total_unavailable' },
+        { reason: 'run_not_ended' },
       ]);
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost unknown (unknown; 0/1 AI nodes recorded), input tokens unknown (unknown; 0/1 AI nodes recorded), output tokens unknown (unknown; 0/1 AI nodes recorded).',
       '    in-flight: cost, input tokens and output tokens execution has no recorded end',
-      '    cost, input tokens and output tokens total was not recorded',
+      '    cost, input tokens and output tokens not final: the run has not ended',
     ]);
   });
+
+  it('reports what a finished node spent while another node still works', () => {
+    const working = startNodeExecution({
+      runId: 'run',
+      path: 'review',
+      node: { id: 'review', kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    const result = report(
+      [serializeNodeStateRecord(agent('build', measured)), serializeNodeStateRecord(working)],
+      {},
+      'running'
+    );
+    expect(result.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    for (const metric of USAGE_METRICS)
+      expect(result.coverage[metric]).toEqual({
+        state: 'partial',
+        recordedNodes: 1,
+        expectedNodes: 2,
+        gaps: [{ path: 'review', reason: 'unfinished_execution' }, { reason: 'run_not_ended' }],
+      });
+  });
+
+  it.each(['pending', 'running', 'paused'] as const)(
+    'never calls the spend of a %s run complete, nor reads the total its last pause left',
+    status => {
+      const event = serializeNodeStateRecord(agent('build', measured));
+      const atPause = { total_cost_usd: 0.1, total_tokens_in: 1, total_tokens_out: 1 };
+      const result = report([event], atPause, status);
+      expect(result.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+      for (const metric of USAGE_METRICS)
+        expect(result.coverage[metric]).toEqual({
+          state: 'partial',
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [{ reason: 'run_not_ended' }],
+        });
+    }
+  );
 
   it('prints one node gap line per child run and never the child run id', () => {
     const result = runUsageReportSchema.parse({
@@ -412,7 +465,7 @@ describe('recorded usage coverage', () => {
     };
     const childFold = foldUsageHistory([leaf, wrapper], 'child');
     const child = collectRunUsageEvidence(
-      { id: 'child', metadata: serializeRunUsage(countedUsage(childFold)) },
+      { id: 'child', status: 'completed', metadata: serializeRunUsage(countedUsage(childFold)) },
       childFold
     );
     const parent: DagResumeEvent = {
@@ -426,7 +479,11 @@ describe('recorded usage coverage', () => {
       },
     };
     const result = buildRunUsageReport(
-      { id: 'run', metadata: serializeRunUsage(countedUsage(foldUsageHistory([parent], 'run'))) },
+      {
+        id: 'run',
+        status: 'completed',
+        metadata: serializeRunUsage(countedUsage(foldUsageHistory([parent], 'run'))),
+      },
       foldUsageHistory([parent], 'run'),
       { children: new Map([['child', { evidence: child }]]) }
     );
@@ -597,6 +654,7 @@ describe('item usage', () => {
       });
       const bad = {
         id: 'bad',
+        status: 'completed' as const,
         metadata: {
           total_cost_usd: metric === 'usd' ? -1 : null,
           total_tokens_in: metric === 'inputTokens' ? -2 : 4,

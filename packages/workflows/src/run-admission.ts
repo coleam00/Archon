@@ -50,6 +50,7 @@ import {
   runLimitHold,
   waitForTurn,
 } from './resource-hold';
+import { readRunEndUsage } from './run-end-usage';
 import { resolveItemInputs, unsuppliedItemInputs } from './run-result';
 import {
   CheckoutHeldError,
@@ -716,10 +717,12 @@ async function recordCheckoutSharing(
       conversationId,
       '❌ **Workflow blocked**: Unable to record which runs share this checkout (database error). Please try again in a moment.'
     );
+    // A re-driven child may have spent before this start.
+    const usage = (await readRunEndUsage(deps.store, [workflowRun.id])).get(workflowRun.id);
     // Cancelled with a fan-out reason so the parent's resume re-drives it; an untagged
     // cancel reads as a user's and is never re-run (#2180).
     await requireTerminalStatusWrite(
-      deps.store.cancelFanOutRun(workflowRun.id, 'fan_out_checkout_check'),
+      deps.store.cancelFanOutRun(workflowRun.id, 'fan_out_checkout_check', { usage }),
       { workflowRunId: workflowRun.id, site: 'executor.checkout_sharing_failure_cleanup' }
     );
     return { success: false, error: 'Database error recording shared checkout' };

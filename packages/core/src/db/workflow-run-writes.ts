@@ -9,8 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   mutableRunMetadata,
   START_EXECUTOR_METADATA_KEY,
-  UNOWNED_REDISPATCH_METADATA_KEY,
 } from '@archon/workflows/schemas/run-metadata';
+import { UNOWNED_REDISPATCH_METADATA_KEY } from '@archon/workflows/schemas/start-executor';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import type { CheckoutObservation } from '@archon/workflows/schemas/checkout-observation';
 import {
@@ -35,10 +35,10 @@ import {
 import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
+import { gavePlace } from './item-failures';
 import { stepRun } from './item-step';
-import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
-import { getLog, lockedRunRow } from './workflow-run-shared';
+import { getLog, lockedRunRow, runEndedAt } from './workflow-run-shared';
 import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
@@ -203,7 +203,8 @@ export function updateWorkflowRunMetadataIfPending(
  * Atomically claim a pending admitted start for its single automatic unowned re-dispatch.
  * Inside one transaction (row-locked on Postgres, IMMEDIATE on SQLite), verifies the run is
  * still `pending`, `unowned_redispatched` is not set, and `start_executor` still matches the
- * observed proof before clearing `start_executor` and setting `unowned_redispatched: true`.
+ * observed proof before setting `unowned_redispatched: true`. The record itself stays until the
+ * next hand-off replaces it, so a claim nobody follows up on is still listed.
  */
 export async function claimUnownedStartForRedispatch(
   id: string,
@@ -233,10 +234,7 @@ export async function claimUnownedStartForRedispatch(
     if (!isDeepStrictEqual(parsed[START_EXECUTOR_METADATA_KEY], expectedStartExecutor)) {
       return false;
     }
-    const patch = mutableRunMetadata({
-      [START_EXECUTOR_METADATA_KEY]: null,
-      [UNOWNED_REDISPATCH_METADATA_KEY]: true,
-    });
+    const patch = mutableRunMetadata({ [UNOWNED_REDISPATCH_METADATA_KEY]: true });
     const updated = await query(
       `UPDATE remote_agent_workflow_runs
           SET metadata = ${getDialect().jsonMerge('metadata', 2)}
@@ -363,6 +361,14 @@ export async function updateWorkflowActivity(id: string): Promise<void> {
   );
 }
 
+/** Record that the process executing the run is there now (`IWorkflowStore.recordOwnerSeen`). */
+export async function recordOwnerSeen(id: string): Promise<void> {
+  await pool.query(
+    `UPDATE remote_agent_workflow_runs SET owner_seen_at = ${getDialect().now()} WHERE id = $1`,
+    [id]
+  );
+}
+
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
 /**
@@ -414,9 +420,10 @@ const NO_LIVE_ADOPTERS = `NOT EXISTS (
     AND adopter.status NOT IN (${terminalList}))`;
 
 /**
- * Before deleting top-level steps on items, record on each item when the newest of them
- * started (`moved_on_at`); a run that observes its item moved nothing on: the deletion removes the run that moved the item on, and a stop
- * from before it must stay closed (`listStoppedItemRuns`). Nothing about the stop is erased.
+ * Before deleting top-level steps on items, record on each item when the newest of them started
+ * (`moved_on_at`): the deletion removes the run that moved the item on, and a stop from before it
+ * must stay closed (`standingStep`). Nothing about the stop is erased. A step that gave its place
+ * to a run that outlasted it (`gavePlace`) is left out: that run's stop stays listed.
  */
 async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -428,6 +435,7 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs
       WHERE id IN (${list}) AND item_id IS NOT NULL AND parent_run_id IS NULL
         AND ${stepRun('remote_agent_workflow_runs')}
+        AND NOT (${gavePlace('remote_agent_workflow_runs')})
       ORDER BY started_at, ${tie}`,
     params
   );
@@ -444,23 +452,9 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 /** Ids per `IN (...)` list: far under SQLite's and PostgreSQL's bound-parameter limits. */
 const DELETE_CHUNK = 500;
 
-/**
- * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
- * it ended, however long ago it started. Every terminal write records `completed_at` and a
- * resume clears it, so an ended run's `completed_at` is never before its latest start; a row
- * with none (one that has not ended, or an older writer's) is measured from its latest start,
- * the later of `started_at` and `active_phase_started_at`. A CASE rather than GREATEST or
- * SQLite's scalar MAX: both dialects accept it, and a NULL `active_phase_started_at` falls to
- * `started_at`. The file store's `endedAt` states the same rule in TypeScript; the store
- * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
- * start' holds the two together on SQLite, PostgreSQL and the file store.
- */
-const RUN_ENDED_AT =
-  'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
-
-/** Ended (`RUN_ENDED_AT`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
+/** Ended (`runEndedAt`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
 function endedBefore(): string {
-  return `${RUN_ENDED_AT} < ${getDialect().nowMinusDays(1)}`;
+  return `${runEndedAt()} < ${getDialect().nowMinusDays(1)}`;
 }
 
 /**
@@ -531,7 +525,6 @@ export async function deleteOldWorkflowRuns(
         const params: unknown[] = [];
         const list = sqlInList(params, ids);
         await recordItemsMovedOn(query, ids);
-        await closeRunFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
@@ -570,7 +563,7 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
               ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
-        ORDER BY ${RUN_ENDED_AT}, id`,
+        ORDER BY ${runEndedAt()}, id`,
       [olderThanDays]
     );
     const retention: RunFilesRetention = { eligible: [], kept: [] };

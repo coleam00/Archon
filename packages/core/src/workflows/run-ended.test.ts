@@ -1078,6 +1078,12 @@ describe('the outcomes after which an item stops', () => {
           },
           runEnded: { workflowName: 'deliver', outcome: 'advise' },
         },
+        {
+          file: 'u.json',
+          sourceInstanceId: 'u',
+          binding: { ...binding, bindingId: 'u', runAsUserId: 'alice' },
+          runEnded: { workflowName: 'deliver', outcome: 'replan' },
+        },
       ],
       {
         loadConfig: async () => ({
@@ -1085,15 +1091,18 @@ describe('the outcomes after which an item stops', () => {
           assistants: { claude: {}, codex: {} },
           commands: {},
         }),
+        isKnownUser: async id => id !== 'alice',
         projectOf: async () => null,
+        githubDeps: () => ({ store: { getCodebase: async () => null } }),
         projectKeyOf: async () => 'acme/widgets',
       }
     );
 
     // `deliver:approve` is bound to a step and `landed` ends the item; `replan` is bound only
-    // to a start on linked items, and `advise` only to `shadow`, which observes its item and
-    // starts no step. `review:approve` is bound by a file that starts a missing workflow, so
-    // its runs start nothing, and `review` stops its item only when a run leaves no ask.
+    // to a start on linked items and by a file with an unknown run-as user, whose starts are
+    // refused, and `advise` only to `shadow`, which observes its item and starts no step.
+    // `review:approve` is bound by a file that starts a missing workflow, so its runs start
+    // nothing, and `review` stops its item only when a run leaves no ask.
     // `shadow` observes its item, so none of its outcomes stops it.
     // Which outcomes stop, not their order: discovery lists a directory in the file system's
     // order, which is sorted on APFS and hash order on ext4.
@@ -1123,7 +1132,9 @@ test('each binding of a project reads the workflows of its own definition source
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
     projectKeyOf: async () => 'acme/widgets',
   };
   const fireOnly = async (name: string) => {

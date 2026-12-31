@@ -51,10 +51,13 @@ for (const id of ids) {
     assert.ok(!page.includes('in the past year'));
   }
   const pushed = new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`);
+  const installable = !id.endsWith('/untagged-pack');
   const tag = id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0';
   for (const html of [card.html, page]) {
     assert.match(html, pushed);
-    assert.ok(html.includes(`archon plugin add ${id}`));
+    // An install that would be refused is not offered.
+    assert.equal(html.includes(`archon plugin add ${id}`), installable);
+    assert.equal(html.includes("Can't be installed") || html.includes('Can&#39;t be installed'), !installable);
     // The trust boundary is on every listing that is not official.
     assert.ok(html.includes('Community · unvetted'));
     assert.ok(!html.includes('tag-official'));
@@ -64,9 +67,13 @@ for (const id of ids) {
   assert.match(page, new RegExp(`Repository stars</dt><dd[^>]*>${stargazers_count}</dd>`));
   assert.ok(page.includes(tag));
   // The page carries a visitor past the install: use it, update it, remove it.
-  assert.ok(page.includes(`archon plugin update ${id}`));
+  assert.equal(page.includes(`archon plugin update ${id}`), installable);
   assert.ok(page.includes(`archon plugin remove ${id}`));
-  assert.match(
+  assert.equal(page.includes('Linux (x64)'), kind === 'forge');
+  if (!installable) {
+    assert.match(page, /accepts Archon &gt;=0\.11\.0 &lt;0\.12\.0/);
+    assert.ok(page.includes(`archon plugin check ${id}`));
+  } else assert.match(
     page,
     kind === 'forge'
       ? /archon forge check --data/
@@ -144,4 +151,20 @@ assert.ok(
     'archon-forge-example'
   )
 );
-console.log('Mocked plugin index and detail pages passed');
+
+// `archon update` reads this file; the upgrading index and the file list the same pages.
+const upgrading = new URL('../upgrading/', root);
+const { pages } = JSON.parse(readFileSync(new URL('pages.json', upgrading), 'utf8'));
+assert.ok(pages.length > 0);
+const listed = [
+  ...readFileSync(new URL('index.html', upgrading), 'utf8').matchAll(
+    /<li><a href="(\/upgrading\/[^"]+)">/g
+  ),
+].map(([, path]) => `https://archon.diy${path}`);
+assert.deepEqual(
+  pages.map(page => page.url),
+  listed
+);
+for (const { url } of pages)
+  assert.ok(existsSync(new URL(`..${new URL(url).pathname}index.html`, root)), url);
+console.log('Mocked plugin index, detail pages and upgrading list passed');

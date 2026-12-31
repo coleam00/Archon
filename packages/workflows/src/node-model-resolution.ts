@@ -1,4 +1,5 @@
 import { UserAiPrefsError } from './base-ai-profile';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { isEffortRung, NoDefaultProviderError } from '@archon/provider-contract';
 /**
  * Which provider and model a node will actually run on — and where each value came from.
@@ -172,7 +173,7 @@ export function resolveNodeModel(
   aiProfile?: ResolvedAiProfile
 ): NodeModelResolution {
   const resolved = resolveNodeModelScope(node, scope, assistantModels, aiProfile);
-  if (resolved.provider === undefined) throw new NoDefaultProviderError();
+  if (resolved.provider === undefined) throw new NoDefaultProviderError(getArchonConfigPath());
   return { ...resolved, provider: resolved.provider };
 }
 

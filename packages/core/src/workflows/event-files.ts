@@ -260,22 +260,57 @@ export async function readEventFiles(directory = getEventsPath()): Promise<Event
   return { directory, sources, bindings, unlisted };
 }
 
+/**
+ * The bindings among `bindings` that a watcher reads: those of a source among `sources` with
+ * `observe`. A source without it only takes deliveries.
+ */
+function observedBindings({
+  sources,
+  bindings,
+}: Pick<EventFiles, 'sources' | 'bindings'>): { file: string; entry: EventBindingEntry }[] {
+  const observing = new Set(
+    sources.flatMap(({ entry }) => (entry?.observe ? [entry.sourceInstanceId] : []))
+  );
+  return bindings.flatMap(({ file, entry }) =>
+    entry && observing.has(entry.sourceInstanceId) ? [{ file, entry }] : []
+  );
+}
+
+/** An event rule a watcher reads: a binding of an observing source. */
+export interface ObservedRule {
+  sourceInstanceId: string;
+  bindingId: string;
+  file: string;
+}
+
+/**
+ * The rules a watcher would read if one ran, by file. One with a fault, or whose source has
+ * one, is left out: a watcher would not start it, and attention reports the fault.
+ */
+export async function readObservedRules(directory = getEventsPath()): Promise<ObservedRule[]> {
+  const { sources, bindings } = await readEventFiles(directory);
+  const usable = ({ fault }: EventFile): boolean => fault === undefined;
+  return observedBindings({
+    sources: sources.filter(usable),
+    bindings: bindings.filter(usable),
+  }).map(({ file, entry }) => ({
+    sourceInstanceId: entry.sourceInstanceId,
+    bindingId: entry.binding.bindingId,
+    file,
+  }));
+}
+
 const boundHostSchema = z.string().trim().min(1);
 
 /**
  * The hosts the bindings of observing sources name in `binding.hostId`: wake observation records
- * starts on them, so this install drains them (`installHosts`). A source without `observe` only
- * takes deliveries, and on a shared database its binding may name another machine's host, which
- * that machine drains, so it is left out. A binding with a fault still names its host, and a
+ * starts on them, so this install drains them (`installHosts`). On a shared database a binding of
+ * a source without `observe` may name another machine's host, which that machine drains, so it is
+ * left out. A binding with a fault still names its host, and a
  * file that does not read names none: the observation pass and attention report both.
  */
 export async function readObservedBindingHosts(directory = getEventsPath()): Promise<string[]> {
-  const { sources, bindings } = await readEventFiles(directory);
-  const observing = new Set(
-    sources.flatMap(({ entry }) => (entry?.observe ? [entry.sourceInstanceId] : []))
-  );
-  const hosts = bindings.flatMap(({ entry }) => {
-    if (!entry || !observing.has(entry.sourceInstanceId)) return [];
+  const hosts = observedBindings(await readEventFiles(directory)).flatMap(({ entry }) => {
     const host = boundHostSchema.safeParse(entry.binding.hostId);
     return host.success ? [host.data] : [];
   });

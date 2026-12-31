@@ -13,6 +13,7 @@ import {
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import { executeStartCommand } from '@archon/workflows/start-commands';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
 import {
@@ -20,6 +21,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
+import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { limitCredentialLines } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
@@ -96,6 +98,8 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       ];
     case 'stalled':
       return stalledLines(item);
+    case 'owner_elsewhere':
+      return ownerElsewhereLines(item);
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
     case 'stopping':
@@ -105,7 +109,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       if (item.start !== undefined)
         return [
           lead,
-          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+          `start it: ${executeStartCommand(item.start.requestId, item.start.hostId)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       return [lead, ownerLostMoves(run.id, item.observedStatus, item.stopRequested !== undefined)];
     }
@@ -115,6 +119,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
 /** When the run that holds `item` paused or stalled, as its heading says it. */
 function heldSince(item: RunAttentionQueueItem): string {
   if (item.kind === 'owner_lost') return 'owner gone';
+  if (item.kind === 'owner_elsewhere') return 'on another machine';
   if (item.pausedAt === null) return 'pause time not recorded';
   const age = `${formatAge(item.pausedAt)} ago`;
   if (item.kind === 'stopping') return `stopping, asked ${age}`;
@@ -127,7 +132,7 @@ function heldSince(item: RunAttentionQueueItem): string {
  */
 function headingLine(item: AttentionQueueItem): string {
   const files = item.kind === 'unread_trigger_files' || item.kind === 'event_sources';
-  const install = item.kind === 'no_waker' || files;
+  const install = item.kind === 'no_waker' || item.kind === 'overdue_clock' || files;
   const project = install ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
@@ -158,12 +163,14 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
   undrained_start: ['undrained start', 'queued'],
+  unmet_hold: ['wait needs someone', 'set'],
   drain_failed: ['drain failed', 'queued'],
   usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  overdue_clock: ['clock time not started', 'due'],
   event_sources: ['event sources', 'opened'],
   container_leaked: ['container left behind', 'failed to remove'],
 };

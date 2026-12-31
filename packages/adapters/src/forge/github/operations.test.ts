@@ -4,6 +4,7 @@ import { discoverPlugins } from '@archon/forge/discovery';
 import { checkForgeAccess, dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
+import { cancelledWithFailedJob, pushedBranchGitHub } from './pushed-branch.test-fixture';
 import { readRequiredContexts } from './required-checks';
 import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
@@ -61,6 +62,7 @@ describe('GitHub outbound producer', () => {
         'resolve:subject',
         'checks.state',
         'checks.commit',
+        'checks.commit:since',
         'checks.logs',
         'workitem.view',
         'workitem.comments',
@@ -82,7 +84,7 @@ describe('GitHub outbound producer', () => {
         'pr.view',
         'pr.view:any-state',
         'pr.create',
-        'pr.edit-body',
+        'pr.edit',
         'pr.ready',
         'pr.draft',
         'pr.close',
@@ -697,6 +699,30 @@ test('a branch head counts only the checks pushes to it ran; the same commit rea
   expect(failures).toEqual([]);
 });
 
+test('passes the read conformance kit for a branch head whose run was cancelled', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const github = pushedBranchGitHub(repo.path, [
+    { commit: 'dev-head', runs: cancelledWithFailedJob },
+  ]);
+  const failures = await runForgeReadConformance(
+    request => handleGithubOperation(request, { token: 'fixture', fetch: github.fetch }),
+    [
+      {
+        name: 'dev head with a cancelled run',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'dev' },
+        },
+        expected: { revision: 'dev-head', state: 'none', units: [], settled: null },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+});
+
 test('passes the pr.head conformance kit for a same-repository and a fork pull request', async () => {
   const { runForgePrHeadConformance } = await import('@archon/forge/conformance');
   const repo = { host: 'github.com', path: 'archon/test' };
@@ -910,7 +936,128 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
-  test.each([403, 429, 503])(
+  const UPGRADE_MESSAGE =
+    'Upgrade to GitHub Pro or make this repository public to enable this feature.';
+  const refused = (message: string, headers?: Record<string, string>) =>
+    Response.json({ message }, { status: 403, headers });
+
+  type RefusedRulesOptions = {
+    branch?: unknown;
+    calls?: string[];
+  };
+
+  /** A rulesets read GitHub refuses, beside the classic branch read `options.branch` answers. */
+  const refusedRulesPolicy =
+    (rules: Response, options: RefusedRulesOptions = {}) =>
+    async (input: string | URL | Request) => {
+      const url = String(input);
+      const answer = (value: Response | unknown) =>
+        value instanceof Response ? value : json(value);
+      if (url.includes('/pulls/'))
+        return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
+      if (url.includes('/rules/branches/release%2F1')) {
+        options.calls?.push('rules');
+        return rules;
+      }
+      if (url.endsWith('/branches/release%2F1')) {
+        options.calls?.push('branch');
+        return answer(options.branch ?? {});
+      }
+      if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return json({
+          check_runs: [{ id: 7, name: 'build', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return json([{ id: 9, context: 'Lint', state: 'success' }]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+  // `rules/branches` is a read-level endpoint: a token that can read the repository gets 200 on
+  // a Pro or Team repository, and only a private repository on GitHub Free answers 403 for lack
+  // of the feature. A token with no access answers 404, and a rate limit is not that 403.
+  test('a rulesets 403 with no rate-limit headers counts as no rulesets when the classic read succeeds', async () => {
+    const calls: string[] = [];
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused('the response message is not read'), {
+        branch: {
+          protection: {
+            required_status_checks: {
+              enforcement_level: 'non_admins',
+              contexts: ['lint', 'e2e'],
+            },
+          },
+        },
+        calls,
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(
+      response.result.value.required?.units.map(unit => [
+        unit.unit.kind,
+        unit.unit.name,
+        unit.nativeState,
+      ])
+    ).toEqual([
+      ['commit_status', 'Lint', 'success'],
+      ['check', 'e2e', 'expected'],
+    ]);
+    // The rule reads the two policy endpoints and nothing else: no repository read, no `/user`.
+    expect([...calls].sort()).toEqual(['branch', 'rules']);
+  });
+
+  test('a rulesets 403 with no classic checks has a known empty required set', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE)),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(response.result.value.required).toEqual({
+      units: [],
+      summary: {
+        state: 'none',
+        counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+      },
+    });
+  });
+
+  test.each([
+    ['exhausted quota', { 'x-ratelimit-remaining': '0' }],
+    ['retry-after', { 'retry-after': '60' }],
+  ] as [string, Record<string, string>][])(
+    'a rate-limited rulesets 403 (%s) stays unknown',
+    async (_name, headers) => {
+      const calls: string[] = [];
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE, headers), { calls }),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+      expect([...calls].sort()).toEqual(['branch', 'rules']);
+    }
+  );
+
+  // The classic read of the same observation is what proves the token can read the repository,
+  // so a rulesets 403 beside a failed classic read proves nothing.
+  test('a rulesets 403 whose classic branch read failed stays unknown', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE), {
+        branch: json({ message: 'refused' }, 403),
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+  });
+
+  // A bare 403 is the GitHub Free limitation above, not an unknown set, when the classic read
+  // of the same observation succeeds.
+  test.each([429, 503])(
     'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
     async status => {
       const response = await handleGithubOperation(checksRequest, {

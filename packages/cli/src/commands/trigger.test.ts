@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fireItemKey } from '@archon/core/workflows/fire-binding';
+import { fireItemKey, fireItemWithoutInstall } from '@archon/core/workflows/fire-binding';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
@@ -47,8 +47,36 @@ describe('the item a fire starts on', () => {
   });
 });
 
+describe('the item of a fire that has no install to read', () => {
+  const file = (config: typeof unmapped) => ({ source: { file: 'fire.json', config } });
+  const rule = { source: null };
+  const eventInputs = { number: 7 };
+
+  test.each([
+    ['--item on a rule', { ...rule, item: 'named' }, { kind: 'key', key: 'named' }],
+    ['--no-item on a rule', { ...rule, noItem: true }, { kind: 'none' }],
+    ['a rule, whose mapping is unknown', { ...rule, priority: true }, { kind: 'unsettled' }],
+    ['a file that maps its item', file(mapped), { kind: 'key', key: 'issue-7' }],
+    ['a file that would inherit the run item', file(unmapped), { kind: 'unsettled' }],
+  ] as const)('%s', async (_, fired, expected) => {
+    expect(await fireItemWithoutInstall({ eventInputs, ...fired })).toEqual(expected);
+  });
+
+  test('refuses priority on no item, and a file that needs an ended run', async () => {
+    await expect(
+      fireItemWithoutInstall({ ...rule, eventInputs, noItem: true, priority: true })
+    ).rejects.toThrow('--priority needs an item');
+    const ended = { ...unmapped, on: { runEnded: { checkout: 'continue' } } } as never;
+    await expect(fireItemWithoutInstall({ ...file(ended), eventInputs })).rejects.toThrow(
+      'on.runEnded.checkout'
+    );
+  });
+});
+
 describe('the refused bindings trigger list offers a retry for', () => {
   const refused = (receiptId: string, retriedBy: string | null): StartBindingInspection => ({
+    startId: `start-of-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b-1',
     bindingRevision: 'rev',
@@ -75,16 +103,17 @@ describe('the refused bindings trigger list offers a retry for', () => {
   });
 
   test('offers no retry on a refusal a retry already took on, and names that retry', () => {
-    expect(refusedBindingsOf('r-1', [refused('r-1', 'r-2')])).toMatchObject([
+    expect(refusedBindingsOf([refused('r-1', 'r-2')])).toMatchObject([
       { bindingId: 'b-1', retry: null, retriedBy: 'r-2' },
     ]);
   });
 
   test('offers the retry on the newest refusal in the chain', () => {
-    expect(refusedBindingsOf('r-2', [refused('r-2', null)])).toMatchObject([
+    expect(refusedBindingsOf([refused('r-2', null)])).toMatchObject([
       {
+        startId: 'start-of-r-2',
         bindingId: 'b-1',
-        retry: 'archon trigger retry --receipt r-2 --binding b-1',
+        retry: 'archon start retry --start start-of-r-2',
         retriedBy: null,
       },
     ]);

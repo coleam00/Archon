@@ -142,15 +142,22 @@ interface PendingWait {
   settled(): Promise<{ exitCode: number; payload: Record<string, unknown> }>;
 }
 
-/** Start `workflow wait` as its own process without awaiting it, with no `--timeout` unless given. */
-function startWait(fixture: Fixture, runId: string, timeoutSeconds?: number): PendingWait {
+/**
+ * Start `workflow wait` on a run id, or on an item, as its own process without awaiting it, with
+ * no `--timeout` unless given.
+ */
+function startWait(
+  fixture: Fixture,
+  target: string | { item: string },
+  timeoutSeconds?: number
+): PendingWait {
   const child = Bun.spawn(
     [
       process.execPath,
       CLI_PATH,
       'workflow',
       'wait',
-      runId,
+      ...(typeof target === 'string' ? [target] : ['--item', target.item]),
       '--json',
       ...(timeoutSeconds === undefined ? [] : ['--timeout', String(timeoutSeconds)]),
     ],
@@ -243,10 +250,11 @@ async function registerProject(fixture: Fixture): Promise<void> {
 }
 
 /** `workflow run` of `workflow` in the fixture's project; it follows the run unless told not to. */
-function startArgs(workflow: string): string[] {
+function startArgs(workflow: string, item?: string): string[] {
   return [
     ...['workflow', 'run', '--workflow', workflow, '--project', 'wait'],
     ...['--message', 'run-attention wait integration'],
+    ...(item === undefined ? [] : ['--item', item]),
   ];
 }
 
@@ -254,7 +262,7 @@ function startArgs(workflow: string): string[] {
  * Start a run that this process does not follow and return its id.
  *
  * The process spawned here records the start (`runStart`) and hands it to a detached
- * `trigger execute` owner, then exits 0 with `--no-follow`. A caller therefore gets a run id
+ * `start execute` owner, then exits 0 with `--no-follow`. A caller therefore gets a run id
  * and no owner handle, which is why the boot waits on these runs pass no `owner` — see
  * `waitForRunBoot`.
  */
@@ -264,9 +272,13 @@ async function launchDetached(fixture: Fixture, workflow: string): Promise<{ run
 }
 
 /** `launchDetached` in a fixture whose project is already registered. */
-async function startDetached(fixture: Fixture, workflow: string): Promise<{ runId: string }> {
+async function startDetached(
+  fixture: Fixture,
+  workflow: string,
+  item?: string
+): Promise<{ runId: string }> {
   const { exitCode, stdout, stderr } = await runCli(fixture, [
-    ...startArgs(workflow),
+    ...startArgs(workflow, item),
     ...['--no-follow', '--json'],
   ]);
   if (exitCode !== 0) throw new Error(`Start failed: ${stderr || stdout}`);
@@ -557,6 +569,27 @@ describe('archon workflow wait against a detached run', () => {
     expect(settled.payload).toMatchObject({
       result: 'attention',
       attention: { kind: 'terminal', runId, status: 'completed' },
+    });
+  }, 90_000);
+
+  // While its start is queued nothing but the item wait's own timer keeps the process alive.
+  test("waits on an item's queued start until its run ends, without a timeout", async () => {
+    const fixture = makeFixture('archon-wait-item-queued-', { 'wait-slot': ONE_AT_A_TIME });
+    const holder = await launchDetached(fixture, 'wait-slot');
+    const { runId } = await startDetached(fixture, 'wait-slot', 'demo-2');
+
+    const waiter = startWait(fixture, { item: 'demo-2' });
+    expect(await waiter.attached()).toEqual({ observedStatus: 'queued' });
+
+    const settled = await waiter.settled();
+    activeRunIds.delete(holder.runId);
+    activeRunIds.delete(runId);
+    expectWaitExit(settled, 0);
+    expect(settled.payload).toMatchObject({
+      item: 'demo-2',
+      results: [
+        { result: 'attention', attention: { kind: 'terminal', runId, status: 'completed' } },
+      ],
     });
   }, 90_000);
 

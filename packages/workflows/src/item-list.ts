@@ -45,7 +45,7 @@ export const itemWaitsOnSchema = z.discriminatedUnion('on', [
   /**
    * A start on it that has not begun: `held` until its host prepares it, `preparing`, `queued`
    * for a slot with `ahead` starts before it, or `admitted` as a run that waits to begin. `id`
-   * is its receipt while held or preparing, else its request, which becomes the run's id.
+   * is the start's, which its run has too, or its receipt's when an older version recorded none.
    * `waitsFor` is what it is known to wait for.
    */
   z.object({
@@ -56,8 +56,8 @@ export const itemWaitsOnSchema = z.discriminatedUnion('on', [
     ahead: z.number().int().optional(),
     waitsFor: startWaitSchema.shape.kind.optional(),
   }),
-  /** A hold that keeps its waiting start. */
-  holdSchema.pick({ id: true, target: true }).extend({ on: z.literal('hold') }),
+  /** A hold that keeps its waiting start; `until` says what a condition waits for. */
+  holdSchema.pick({ id: true, target: true, until: true }).extend({ on: z.literal('hold') }),
   /** A run of it continues by itself at `until`. */
   z.object({ on: z.literal('time'), runId: z.string(), until: z.string().datetime() }),
   /** A paused run of it waits for `event` to be signaled by `ref`, at the latest until `until`. */
@@ -146,12 +146,12 @@ export function itemWaitsOn(
   );
   const starts: ItemWaitsOn[] = [
     ...facts.held.map(
-      ({ receiptId, workflow }) =>
-        ({ on: 'start', state: 'held', id: receiptId, workflow }) as const
+      ({ startId, receiptId, workflow }) =>
+        ({ on: 'start', state: 'held', id: startId ?? receiptId, workflow }) as const
     ),
     ...facts.preparing.map(
-      ({ receiptId, workflow }) =>
-        ({ on: 'start', state: 'preparing', id: receiptId, workflow }) as const
+      ({ startId, receiptId, workflow }) =>
+        ({ on: 'start', state: 'preparing', id: startId ?? receiptId, workflow }) as const
     ),
     ...facts.queued.filter(startMovesItem).map(({ requestId, workflow, ahead }) => ({
       on: 'start' as const,
@@ -184,10 +184,11 @@ export function itemWaitsOn(
     })),
     ...steps.flatMap(runWaitsOn),
     ...starts,
-    ...(starts.length === 0 ? [] : facts.holds).map(({ id, target }) => ({
+    ...(starts.length === 0 ? [] : facts.holds).map(({ id, target, until }) => ({
       on: 'hold' as const,
       id,
       target,
+      until,
     })),
   ];
 }

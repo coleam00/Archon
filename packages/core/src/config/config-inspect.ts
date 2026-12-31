@@ -4,9 +4,20 @@
  */
 import { join } from 'path';
 import { getArchonConfigPath } from '@archon/paths';
-import { type ConfigFileScope, type ConfigWarning, readConfigFileAt } from './config-file';
-import { applyEnvOverrides, getDefaults, mergeGlobalConfig, mergeRepoConfig } from './config-merge';
-import type { MergedConfig } from './config-types';
+import {
+  type ConfigFileRead,
+  type ConfigFileScope,
+  type ConfigWarning,
+  readConfigFileAt,
+} from './config-file';
+import {
+  applyEnvOverrides,
+  getDefaults,
+  mergeGlobalConfig,
+  mergeRepoConfig,
+  unusedStreamingWarnings,
+} from './config-merge';
+import type { GlobalConfig, MergedConfig } from './config-types';
 
 /** One config file's warnings. */
 export interface ConfigFileWarnings {
@@ -22,6 +33,14 @@ export interface ConfigInspection {
   files: ConfigFileWarnings[];
   /** Why a file did not load, or why the files did not merge. */
   errors: Error[];
+}
+
+/** The global file with every warning, including those that need the platform policies. */
+async function readGlobalFile(
+  configPath: string
+): Promise<ConfigFileRead<GlobalConfig> | undefined> {
+  const read = await readConfigFileAt(configPath, 'global');
+  return read && { ...read, warnings: [...read.warnings, ...unusedStreamingWarnings(read.config)] };
 }
 
 /** Read the global and repository config files and merge them as `loadConfig` does. */
@@ -44,7 +63,7 @@ export async function inspectConfig(repoPath: string): Promise<ConfigInspection>
   };
   const globalPath = getArchonConfigPath();
   const repoFile = join(repoPath, '.archon', 'config.yaml');
-  const global = await settle(globalPath, 'global', readConfigFileAt(globalPath, 'global'));
+  const global = await settle(globalPath, 'global', readGlobalFile(globalPath));
   const repo = await settle(repoFile, 'repo', readConfigFileAt(repoFile, 'repo'));
   if (errors.length > 0) return { files, errors };
   try {

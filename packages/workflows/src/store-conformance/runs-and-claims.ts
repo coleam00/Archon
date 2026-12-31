@@ -120,7 +120,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       expect(results.filter(Boolean)).toHaveLength(1);
       const after = await store.getWorkflowRun(pending.id);
       expect(after?.metadata.unowned_redispatched).toBe(true);
-      expect(after?.metadata.start_executor).toBeUndefined();
+      expect(after?.metadata.start_executor).toEqual(proof);
 
       // A newer proof written before claim must not be cleared by a stale caller.
       const newerProof = { kind: 'handed_off', host: 'h', pid: 42 };

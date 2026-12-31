@@ -37,7 +37,6 @@ export function emptySnapshot(): DagResumeSnapshot {
     completedNodeOutputs: new Map(),
     fanOutSnapshots: new Map(),
     failedNodes: new Map(),
-    unresolvedNodeStarts: new Set<string>(),
     budget: { workUnits: 0, spendUsd: 0 },
     tokens: { input: 0, output: 0 },
     costUsd: 0,
@@ -130,6 +129,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
     getCodebase: async () => null,
     getCodebaseEnvVars: async () => ({}),
     updateWorkflowActivity: noop,
+    recordOwnerSeen: noop,
     completeWorkflowRun: async () => ({ startReceipts: [] }),
     pauseWorkflowRunForWait: noop,
     clearWorkflowWaitContext: async (id, _wait, completion) => ({

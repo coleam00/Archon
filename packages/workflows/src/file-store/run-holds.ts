@@ -7,6 +7,7 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Hold } from '../schemas/hold';
+import { ENGINE_RECORD_SURFACE } from '../schemas/record-surface';
 import { pathFor } from './admission-documents';
 import { readJson } from './commit';
 
@@ -52,7 +53,7 @@ export function newRunHold(runId: string, reason: string): RunHoldDocument {
   return {
     runId,
     setId: crypto.randomUUID(),
-    setBy: 'engine',
+    setBy: ENGINE_RECORD_SURFACE,
     setAt: new Date().toISOString(),
     reason,
   };
@@ -66,5 +67,6 @@ export function runHoldOf(row: RunHoldDocument): Hold {
     setAt: row.setAt,
     reason: row.reason,
     setId: row.setId,
+    until: null,
   };
 }

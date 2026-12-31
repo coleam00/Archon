@@ -13,6 +13,7 @@ import {
 import { storedBindingRefusalSchema } from '../schemas/binding-refusal';
 import { startOverridesSchema } from '../schemas/start-overrides';
 import type { StartReceiptInspection } from '../resource-start-store';
+import { startWithdrawalSchema } from '../store/start-withdrawal';
 
 export const slotMembershipSchema = z.object({
   holders: z.array(
@@ -84,8 +85,10 @@ export const bindingSchema = startBindingInspectionSchema.extend({
   startOverrides: startOverridesSchema.nullable().default(null),
   /** Why a rejected preparation refused it (`rejectedPreparationRefusal`); an older binary drops it. */
   refusal: storedBindingRefusalSchema.optional(),
-  /** When an operator withdrew it unprepared; an older binary drops it and reads `complete`. */
+  /** When an operator withdrew it, unprepared or refused; an older binary drops it and reads `complete`. */
   withdrawnAt: z.string().optional(),
+  /** Who did, beside `withdrawnAt`: a start an older binary withdrew names nobody. */
+  withdrawal: startWithdrawalSchema.optional().catch(undefined),
 });
 export const receiptFieldsSchema = sourceReceiptInputSchema.strip();
 export const receiptSchema = sourceReceiptInputSchema.loose().extend({
@@ -94,6 +97,12 @@ export const receiptSchema = sourceReceiptInputSchema.loose().extend({
   reason: z.string().nullable(),
   bindings: z.array(bindingSchema),
   createdAt: z.string(),
+  /**
+   * The id each start was recorded with, by binding id. On the receipt, not on its binding: an
+   * older binary keeps a receipt key it does not know when it writes the document back, and drops
+   * a binding's.
+   */
+  startIds: z.record(z.string(), z.string()).optional(),
 });
 /**
  * A stored receipt document as read: its own fields strictly, each binding only as far as its
@@ -114,6 +123,11 @@ export interface ReceiptDocument {
   receipt: Receipt;
   damaged: StartReceiptInspection['damagedBindings'];
 }
+/** The id the start of `bindingId` was recorded with, or null for one an older binary recorded. */
+export const recordedStartId = (
+  { startIds }: Pick<StoredReceipt, 'startIds'>,
+  bindingId: string
+): string | null => startIds?.[bindingId] ?? null;
 /** Read a receipt document; throws only when its own fields or a binding id do not read. */
 export function readReceiptDocument(raw: unknown, path: string): ReceiptDocument {
   const document = storedReceiptSchema.parse(raw);
@@ -127,6 +141,7 @@ export function readReceiptDocument(raw: unknown, path: string): ReceiptDocument
     } else
       damaged.push({
         bindingId: stored.bindingId,
+        startId: recordedStartId(document, stored.bindingId),
         error: `Unreadable start binding '${stored.bindingId}' of receipt '${document.id}': ${z.prettifyError(parsed.error)}; repair or remove that binding in '${path}' under the store directory`,
       });
   });

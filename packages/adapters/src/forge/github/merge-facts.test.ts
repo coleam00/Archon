@@ -6,6 +6,15 @@ import {
   type ForgeRequest,
 } from '@archon/forge/operations';
 import { handleGithubOperation } from './operations';
+import {
+  cancelledBeforeItBegan,
+  cancelledWithFailedJob,
+  green,
+  type Pushed,
+  pushedBranchGitHub,
+  red,
+  running,
+} from './pushed-branch.test-fixture';
 
 const repo = { host: 'github.com', path: 'archon/test' };
 const ref = { repo, number: 7 };
@@ -266,10 +275,12 @@ describe('checks.commit at a named branch', () => {
   });
 
   test('a branch whose policy cannot be read never settles', async () => {
+    // A bare 403 beside a classic read that succeeded is the GitHub Free refusal, which now
+    // settles as no rulesets (operations.test.ts). Any other failure leaves the set unknown.
     const value = await read(
       branchGitHub(
         [checkRun('completed', 'success')],
-        Response.json({ message: 'Resource not accessible' }, { status: 403 })
+        Response.json({ message: 'Server Error' }, { status: 500 })
       )
     );
     expect(value.required).toBeNull();
@@ -321,6 +332,145 @@ describe('checks.commit at a named branch', () => {
         github
       )
     ).toMatchObject({ ok: false, error: { kind: 'not_found' } });
+  });
+});
+
+describe('checks.commit at a branch, since a commit', () => {
+  const read = async (
+    pushes: Pushed[],
+    at: { sinceCommit?: string; checks?: string[] } = {},
+    log?: Pushed[]
+  ) => {
+    const github = pushedBranchGitHub(repo.path, pushes, log);
+    const response = await handleGithubOperation(
+      { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'dev', ...at } },
+      { token: 'token', fetch: github.fetch }
+    );
+    if (!response.ok || response.result.op !== 'checks.commit')
+      throw new Error(`Expected checks, got ${JSON.stringify(response)}`);
+    const value = response.result.value;
+    return { value, settled: settledChecks(value), reads: github.reads };
+  };
+  const push = (commit: string, runs: Pushed['runs'], activity?: string): Pushed => ({
+    commit,
+    runs,
+    activity,
+  });
+  // `dev` on 2026-12-29 at 12:42, when the checks on 77e5aa32 finished (#8636).
+  const dev = [
+    push('975f334e', running, 'push'),
+    push('37a04b0b', [], 'push'),
+    push('77e5aa32', green, 'push'),
+    push('2b8292f0', cancelledWithFailedJob),
+    push('a4128b47', cancelledWithFailedJob),
+    push('e5f253ca', green),
+  ];
+
+  test('the newest commit whose checks finished answers, past a head that still runs', async () => {
+    const { value, settled, reads } = await read(dev, { sinceCommit: 'a4128b47' });
+    expect(value).toMatchObject({ branch: 'dev', revision: '77e5aa32', runsCancelled: false });
+    expect(settled).toBe('green');
+    expect(reads).toEqual(['975f334e', '37a04b0b', '77e5aa32']);
+    // Without a commit to count from, only the head answers.
+    expect(await read(dev)).toMatchObject({
+      value: { revision: '975f334e' },
+      settled: null,
+      reads: ['975f334e'],
+    });
+  });
+
+  test.each([
+    ['cancelled', cancelledWithFailedJob],
+    ['run again', running],
+  ])('green before the named commit does not count, while that one is %s', async (_, runs) => {
+    const { value, settled, reads } = await read(
+      [push('head', running), push('a4128b47', runs), push('e5f253ca', green)],
+      { sinceCommit: 'a4128b47' }
+    );
+    expect(value.revision).toBe('head');
+    expect(settled).toBeNull();
+    expect(reads).not.toContain('e5f253ca');
+  });
+
+  test('green before a named commit that no push ended at does not count', async () => {
+    const pushes = [push('head', running), push('inside', running), push('older', green)];
+    const { value, settled } = await read(
+      pushes,
+      { sinceCommit: 'inside' },
+      pushes.filter(({ commit }) => commit !== 'inside')
+    );
+    expect(value.revision).toBe('head');
+    expect(settled).toBeNull();
+  });
+
+  test.each([
+    ['failed', red, 'red'],
+    [
+      'has one failed check while others still run',
+      [{ workflow: 1, conclusion: null, checks: { lint: 'failure', test: null } }],
+      null,
+    ],
+  ] satisfies [string, Pushed['runs'], string | null][])(
+    'a head that %s answers over an older green commit',
+    async (_, runs, expected) => {
+      const { value, settled, reads } = await read(
+        [push('head', runs), push('fixed', green), push('broken', red)],
+        { sinceCommit: 'broken' }
+      );
+      expect(value).toMatchObject({ revision: 'head', summary: { state: 'red' } });
+      expect(settled).toBe(expected as typeof settled);
+      expect(reads).toEqual(['head']);
+    }
+  );
+
+  test.each([
+    ['whose aggregate job failed because of the cancel', cancelledWithFailedJob, []],
+    ['that left no check', cancelledBeforeItBegan, ['end-to-end']],
+  ])('a cancelled run %s says nothing about the branch', async (_, runs, names) => {
+    const { value, settled } = await read([push('head', runs), push('older', green)]);
+    expect(value).toMatchObject({ revision: 'head', runsCancelled: true });
+    expect(value.units.map(({ unit }) => unit.name)).toEqual(names);
+    expect(settled).toBeNull();
+    // With only cancelled runs since the last green commit, that commit answers.
+    const since = await read([push('head', runs), push('older', green)], { sinceCommit: 'older' });
+    expect(since.value.revision).toBe('older');
+    expect(since.settled).toBe('green');
+  });
+
+  test('a run that replaced a cancelled one on the same commit decides', async () => {
+    const { value, settled } = await read([push('head', [...cancelledWithFailedJob, ...green])]);
+    expect(value.runsCancelled).toBe(false);
+    expect(settled).toBe('green');
+  });
+
+  test('named checks alone say which commit decides', async () => {
+    const pushes = [
+      push('head', running),
+      // The named check passed beside a cancelled run.
+      push('newer', cancelledBeforeItBegan),
+      push('older', green),
+    ];
+    const revision = async (checks?: string[]) =>
+      (await read(pushes, { sinceCommit: 'older', checks })).value.revision;
+    expect(await revision()).toBe('older');
+    expect(await revision(['end-to-end'])).toBe('newer');
+    expect(await revision(['Test Suite'])).toBe('older');
+    expect(await revision(['Test Suite', 'end-to-end'])).toBe('head');
+  });
+
+  test('a commit from before a force push does not answer', async () => {
+    const { value, reads } = await read(
+      [push('head', running), push('forced', running, 'force_push'), push('gone', green)],
+      { sinceCommit: 'gone' }
+    );
+    expect(value.revision).toBe('head');
+    expect(reads).toEqual(['head', 'forced']);
+  });
+
+  test('a push log that does not list the head yet still leads to the commits before it', async () => {
+    const pushes = [push('head', running), push('fixed', green), push('broken', red)];
+    const { value } = await read(pushes, { sinceCommit: 'broken' }, pushes.slice(1));
+    expect(value.revision).toBe('fixed');
   });
 });
 

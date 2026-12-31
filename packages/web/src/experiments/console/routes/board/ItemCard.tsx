@@ -21,7 +21,7 @@ import {
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
 import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
-import { runDetailPath, stuckLabel } from '../../primitives/run';
+import { ELSEWHERE_LABEL, runDetailPath, stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
@@ -157,14 +157,18 @@ function CardActions({
 }): ReactElement | null {
   // A run whose owner is gone, or that nothing can read or continue, waits for no answer: its
   // page offers what moves it, and for a sub-run that is not the page the card opens. Nor does a
-  // stalled run or one being stopped, which are still running.
+  // stalled run or one being stopped, which are still running, or a sub-run whose process is on
+  // another machine: its page is linked the same way, and its entry says what to do there.
   const stuckRuns = read.questions.flatMap(question =>
     question.kind === 'unreadable' || question.kind === 'owner_lost'
       ? [{ id: question.run.id, label: stuckLabel(question) }]
-      : []
+      : question.kind === 'owner_elsewhere'
+        ? [{ id: question.run.id, label: ELSEWHERE_LABEL }]
+        : []
   );
   const [heldByRun] = read.questions.flatMap(question =>
     question.kind !== 'owner_lost' &&
+    question.kind !== 'owner_elsewhere' &&
     question.kind !== 'unreadable' &&
     question.kind !== 'stalled' &&
     question.kind !== 'stopping' &&

@@ -46,6 +46,16 @@ export const runUsageTotalFields = {
   outputTokens: tokenFields.output,
 } as const;
 
+const storedFields = [...Object.values(fields), ...Object.values(tokenFields)];
+
+/** {@link serializeRunUsage} as a patch that also clears each field a total stored before left. */
+export function serializeReplacedRunUsage(usage: RunUsageFigures): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(storedFields.map(field => [field, null])),
+    ...serializeRunUsage(usage),
+  };
+}
+
 export function serializeRunUsage(usage: RunUsageFigures): Record<string, unknown> {
   const metadata: Record<string, unknown> = {};
   if (usage.costUsd !== undefined) metadata[fields.cost] = usage.costUsd;

@@ -12,12 +12,14 @@ import {
   mockSendQueryDag,
   mockGetAgentProviderDag,
   createMockDeps,
+  createMockPlatform,
   dagOptions,
   makeWorkflowRun,
   readTranscript,
   runUsageWrites,
   persistedEvents,
 } from '../../test-utils';
+import { goneOwner } from '../../../child-runs/test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { fanOutOutcome } from '../../../schemas/fan-out-outcome';
@@ -163,6 +165,50 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
+  it('starts no child when a plain with: value reads a skipped node (#8609)', async () => {
+    await writeBlock(
+      'name: child\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: echo done',
+      'child'
+    );
+    const store = createMockStore();
+    const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
+      status: 'completed',
+      childRunId: 'child-run',
+    }));
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('parent'),
+        workflow: {
+          name: 'parent',
+          nodes: [
+            { id: 'sk', kind: 'exec', runtime: 'sh', script: 'echo plan', when: "'a' == 'b'" },
+            {
+              id: 'sub',
+              kind: 'workflow',
+              workflow: 'child',
+              depends_on: ['sk'],
+              trigger_rule: 'all_done',
+              with: { plan: '$sk.output' },
+            },
+          ],
+        },
+        runChildWorkflow,
+      })
+    );
+    expect(runChildWorkflow).not.toHaveBeenCalled();
+    expect(eventsOf(store)).toContainEqual({
+      event_type: 'node_failed',
+      step_name: 'sub',
+      data: expect.objectContaining({
+        error: expect.stringContaining(
+          "binding 'plan' reads '$sk.output', but node 'sk' did not run"
+        ),
+      }),
+    });
+  });
+
   it.each([
     { label: 'valid', malformed: false, counters: { total_tokens_out: 10 } },
     { label: 'invalid axis', malformed: true, counters: { total_tokens_out: 'unreadable' } },
@@ -222,14 +268,18 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
-  it.each(['pending', 'running', 'paused'] as const)(
-    'waits on supported live child status %s on re-entry',
-    async status => {
+  it.each([
+    ['running', 'archon workflow resume --run live-child'],
+    ['paused', 'archon workflow attention live-child'],
+  ] as const)(
+    'waits on a %s child that may be live on re-entry, naming its command',
+    async (status, command) => {
       await writeBlock(
         'name: child-workflow\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "echo done"',
         'child-workflow'
       );
       const store = createMockStore();
+      const platform = createMockPlatform();
       store.getWorkflowRunStatus.mockImplementation(async () =>
         store.pauseWorkflowRunForWait.mock.calls.length > 0 ? 'paused' : 'running'
       );
@@ -243,6 +293,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
       await executeDagWorkflow(
         dagOptions({
           deps: createMockDeps(store),
+          platform,
           cwd: testDir,
           workflowRun: makeWorkflowRun('live-child-reentry'),
           workflow: {
@@ -260,9 +311,54 @@ describe('executeDagWorkflow -- workflow: node', () => {
         kind: 'children',
         childRunIds: ['live-child'],
       });
+      expect(platform.sendMessage.mock.calls.map(([, text]) => text).join('\n')).toContain(command);
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store).some(event => event.event_type === 'node_failed')).toBe(false);
+    }
+  );
+
+  it.each([
+    ['running', { execution_owner: goneOwner() }],
+    ['pending', {}],
+  ] as const)(
+    'runs an interrupted %s child again as a failed one on re-entry',
+    async (status, metadata) => {
+      const store = createMockStore();
+      const child = makeWorkflowRun('interrupted-child', {
+        status,
+        metadata: { parent_node_id: 'sub', ...metadata },
+      });
+      store.findChildRuns.mockResolvedValue([child]);
+      store.getWorkflowRun.mockImplementation(async id =>
+        id === child.id ? { ...child, status: 'failed' } : null
+      );
+      const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
+        childRunId: child.id,
+        status: 'completed',
+        output: 'done',
+      }));
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflowRun: makeWorkflowRun('interrupted-child-reentry'),
+          workflow: {
+            name: 'parent',
+            nodes: [{ id: 'sub', kind: 'workflow', workflow: 'child-workflow' }],
+          },
+          runChildWorkflow,
+        })
+      );
+
+      expect(store.failWorkflowRun.mock.calls.map(([id]) => id)).toEqual([child.id]);
+      expect(runChildWorkflow).toHaveBeenCalledTimes(1);
+      expect(runChildWorkflow.mock.calls[0]?.[0].resumeChild).toMatchObject({
+        kind: 'failed',
+        run: { id: child.id },
+      });
+      expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
     }
   );
 

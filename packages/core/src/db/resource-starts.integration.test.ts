@@ -616,7 +616,7 @@ describe('durable resource starts', () => {
         },
       ],
     });
-    const ambiguous = async (cwd: string): Promise<string> => {
+    const ambiguous = async (cwd: string): Promise<never> => {
       throw new CheckoutCodebaseAmbiguousError(cwd, join(cwd, '.git'), 'a, b');
     };
     const ordinary = crypto.randomUUID();
@@ -2208,6 +2208,7 @@ test('a drain re-dispatches unowned admitted starts for its host and leaves unkn
   }).catch((caught: unknown) => caught);
   expect(err).toBeInstanceOf(Error);
   expect(dispatched).toEqual([uncertainId]);
+  expect((await getWorkflowRun(uncertainId))?.metadata.start_executor).toBeUndefined();
 
   dispatched.length = 0;
   await drainResourceStartHost({
@@ -2256,7 +2257,9 @@ test('a drain does not re-dispatch a start whose hand-off failed in the same pas
 test('a drain retries a repeatedly failing or dying unowned start once, then leaves it listed for trigger execute', async () => {
   const { createSqlWorkflowHost } = await import('../workflows/sql-host');
   const { drainResourceStartHost } = await import('../workflows/resource-start-host');
-  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import('../workflows/resource-start-unowned');
+  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import(
+    '@archon/workflows/schemas/start-executor'
+  );
   const { hostOwnerObserver } = await import('../operations/attention-queue');
   const { observeLostOwners } = await import('@archon/workflows/owner-observation');
   const host = createSqlWorkflowHost();
@@ -2337,7 +2340,9 @@ test('a drain retries a repeatedly failing or dying unowned start once, then lea
 test('concurrent drains racing on the same unowned start dispatch exactly once and stale proof never overwrites newer proof', async () => {
   const { createSqlWorkflowHost } = await import('../workflows/sql-host');
   const { drainResourceStartHost } = await import('../workflows/resource-start-host');
-  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import('../workflows/resource-start-unowned');
+  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import(
+    '@archon/workflows/schemas/start-executor'
+  );
   const host = createSqlWorkflowHost();
 
   const prepared = launch(crypto.randomUUID());
@@ -2410,6 +2415,125 @@ test('concurrent drains racing on the same unowned start dispatch exactly once a
   const afterStale = await getWorkflowRun(replaced.run.id);
   expect(afterStale?.metadata.start_executor).toEqual(newerProof);
   expect(afterStale?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBeUndefined();
+});
+
+test('a claim whose hand-off never happens leaves the start listed and does not retry it again', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import(
+    '@archon/workflows/schemas/start-executor'
+  );
+  const { hostOwnerObserver } = await import('../operations/attention-queue');
+  const { observeLostOwners } = await import('@archon/workflows/owner-observation');
+  const host = createSqlWorkflowHost();
+  const proof = { kind: 'hand_off_failed' };
+
+  const prepared = launch(crypto.randomUUID());
+  await host.deps.store.admitResourceStart({
+    resource: 'res-claim-no-handoff',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: prepared,
+  });
+  await host.deps.store.updateWorkflowRunMetadataIfPending(prepared.run.id, {
+    start_executor: proof,
+  });
+
+  // The drain claims its one retry, then stops before it hands the start over.
+  let claimed = false;
+  const dyingStore = {
+    ...host.deps.store,
+    claimUnownedStartForRedispatch: async (id: string, expected: unknown) => {
+      claimed = await host.deps.store.claimUnownedStartForRedispatch(id, expected);
+      throw new Error('drain stopped after the claim');
+    },
+  };
+  const dispatched: string[] = [];
+  await drainResourceStartHost({
+    ...host,
+    deps: { ...host.deps, store: dyingStore },
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      return { pid: process.pid };
+    },
+  }).catch((caught: unknown) => caught);
+  expect(claimed).toBe(true);
+  expect(dispatched).toEqual([]);
+
+  // The old proof stays, with the retry mark, so the start is still provably unowned.
+  const afterClaim = await getWorkflowRun(prepared.run.id);
+  expect(afterClaim?.status).toBe('pending');
+  expect(afterClaim?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBe(true);
+  expect(afterClaim?.metadata.start_executor).toEqual(proof);
+  const { isAttentionDegraded } = await import('@archon/workflows/schemas/attention-degraded');
+  const observer = hostOwnerObserver(host.deps.store);
+  const runs = (await observer.runs()).flatMap(r => (isAttentionDegraded(r) ? [] : [r]));
+  const lost = await observeLostOwners(observer, runs);
+  expect(lost.map(item => item?.start?.requestId)).toContain(prepared.run.id);
+
+  // A later drain does not hand it over again; an operator still can.
+  const laterPass: string[] = [];
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      laterPass.push(requestId);
+      return { pid: process.pid };
+    },
+  });
+  expect(laterPass).toEqual([]);
+  const claimedByOperator = await host.deps.store.claimPendingWorkflowRun(
+    prepared.run.id,
+    '/tmp/operator'
+  );
+  expect(claimedByOperator?.status).toBe('running');
+});
+
+test('a claim that fails is reported and the pass goes on with the next unowned start', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const host = createSqlWorkflowHost();
+  const ids: string[] = [];
+  for (const resource of ['res-claim-1', 'res-claim-2']) {
+    const prepared = launch(crypto.randomUUID());
+    await host.deps.store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+    await host.deps.store.updateWorkflowRunMetadataIfPending(prepared.run.id, {
+      start_executor: { kind: 'hand_off_failed' },
+    });
+    ids.push(prepared.run.id);
+  }
+
+  let broken: string | undefined;
+  const store = {
+    ...host.deps.store,
+    claimUnownedStartForRedispatch: async (id: string, expected: unknown) => {
+      broken ??= id;
+      if (id === broken) throw new Error('damaged log');
+      return host.deps.store.claimUnownedStartForRedispatch(id, expected);
+    },
+  };
+  const dispatched: string[] = [];
+  const err = await drainResourceStartHost({
+    ...host,
+    deps: { ...host.deps, store },
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      return { pid: process.pid };
+    },
+  }).catch((caught: unknown) => caught);
+
+  expect(err).toBeInstanceOf(Error);
+  expect(dispatched).toEqual(ids.filter(id => id !== broken));
+  expect(dispatched).toHaveLength(1);
 });
 
 test('a run end prepares every start it caused, past one page of receipts and one page of bindings', async () => {

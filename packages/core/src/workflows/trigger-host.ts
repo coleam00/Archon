@@ -218,11 +218,16 @@ export async function rememberFileHosts(
   return { failures: named.failures };
 }
 
+/** The hosts this install drains, as `trigger-host.json` keeps them. */
+function keptHosts(install: InstallTriggerHost): string[] {
+  return [...serverDrainedHosts(install), ...install.fileHostIds];
+}
+
 /**
  * The hosts a drain from this install covers, and judges a removed trigger file on, with the
  * trigger files that did not read: the install host, its adopted ids and every host a trigger
  * file or a binding of an observing event source has named (`rememberFileHosts`, which this
- * read keeps current). `executorHost` is the `--host` of a `trigger execute` process, for its
+ * read keeps current). `executorHost` is the `--host` of a `start execute` process, for its
  * run end only: a drain of that host handed it its run.
  */
 export async function installHosts(
@@ -233,15 +238,21 @@ export async function installHosts(
   const install = await installTriggerHost(store);
   return {
     hostIds: [
-      ...new Set([
-        ...(executorHost === undefined ? [] : [executorHost]),
-        install.hostId,
-        ...install.adoptedHostIds,
-        ...install.fileHostIds,
-      ]),
+      ...new Set([...(executorHost === undefined ? [] : [executorHost]), ...keptHosts(install)]),
     ],
     failures,
   };
+}
+
+/**
+ * The hosts `archon serve` drains: the install's trigger host and the ids it adopted. The other
+ * hosts its trigger files name are drained by CLI run ends and wake passes.
+ */
+export function serverDrainedHosts({
+  hostId,
+  adoptedHostIds,
+}: Pick<InstallTriggerHost, 'hostId' | 'adoptedHostIds'>): [string, ...string[]] {
+  return [hostId, ...adoptedHostIds];
 }
 
 /**
@@ -250,4 +261,15 @@ export async function installHosts(
  */
 export async function drainedHosts(store: RecordedHostsStore): Promise<ReadonlySet<string>> {
   return new Set((await installHosts(store)).hostIds);
+}
+
+/**
+ * Whether this install drains host `hostId`. The trigger files are read only for a host
+ * `trigger-host.json` does not keep yet, so a known host is answered while they cannot be read.
+ */
+export async function drainsHere(store: RecordedHostsStore, hostId: string): Promise<boolean> {
+  return (
+    keptHosts(await installTriggerHost(store)).includes(hostId) ||
+    (await drainedHosts(store)).has(hostId)
+  );
 }

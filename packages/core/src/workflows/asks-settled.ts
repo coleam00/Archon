@@ -33,11 +33,12 @@ import {
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/wait-node';
+import { stageAskOptions } from '@archon/workflows/schemas/ask-option';
 import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartsOnSettle } from '../db/item-asks';
+import { type BindingCheck, missingCheckout } from './binding-acceptance';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
@@ -397,21 +398,24 @@ async function withWorktree(
  * `checkout: "asking-run"`, neither workflow may be pinned in place.
  */
 export async function asksSettledBindingCheck(
-  { binding, asksSettled }: AsksSettledBinding,
+  file: AsksSettledBinding,
   deps: BindingDefinitionsDeps
-): Promise<string[]> {
-  const read = await discoverBindingWorkflows(binding.launch, deps);
-  if ('refused' in read) return [read.refused];
+): Promise<BindingCheck> {
+  const { binding, asksSettled } = file;
+  const read = await discoverBindingWorkflows(file, deps);
+  if ('refused' in read) return read.refused;
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
   const started = selectStartedWorkflow(binding.launch, discovered);
-  return [
-    ...askingWorkflowProblems(asksSettled, workflows),
-    ...checkoutProblems(asksSettled, started, workflows),
-    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
-      mapped: Object.keys(asksSettled.inputs ?? {}),
-    }),
-  ];
+  return {
+    problems: [
+      ...askingWorkflowProblems(asksSettled, workflows),
+      ...checkoutProblems(asksSettled, started, workflows),
+      ...startedWorkflowInputProblems(started, binding.launch.inputs, {
+        mapped: Object.keys(asksSettled.inputs ?? {}),
+      }),
+    ],
+  };
 }
 
 /** With `checkout`, both runs need a worktree: one to leave it, one to take it. */
@@ -459,27 +463,23 @@ function askingWorkflowProblems(
 /**
  * A binding's `option` that no ask of the asking workflow can offer, when the workflow
  * declares its options: no answer would ever choose it, so the binding never starts.
- * Every ask also offers the reserved `other`. Without declared options, each ask carries
- * the options its run wrote, so there is nothing to check against.
+ * Without declared options, each ask carries the options its run wrote, so there is nothing
+ * to check against.
  */
 function undeclaredOptionProblems(
   asksSettled: AsksSettledTrigger,
   asking: ResolvedWorkflow
 ): string[] {
   const option = asksSettled.option;
-  const options = asking.result?.options;
-  if (option === undefined || options === undefined || option === OTHER_ATTENTION_OPTION.id)
-    return [];
-  const ids = options.map(declared => declared.id);
-  return ids.includes(option)
-    ? []
-    : [
-        `option '${option}' is not one workflow '${asking.name}' declares in returns.options (declared: ${ids.join(', ')}), so no answer starts this binding`,
-      ];
+  const offered = stageAskOptions(asking.result)?.map(({ id }) => id);
+  if (option === undefined || offered === undefined || offered.includes(option)) return [];
+  return [
+    `option '${option}' is not one the asks of workflow '${asking.name}' offer (offered: ${offered.join(', ')}), so no answer starts this binding`,
+  ];
 }
 
 /**
- * What `trigger check` prints for asks-settled bindings, one problems list per binding in
+ * What `trigger check` prints for asks-settled bindings, one check per binding in
  * input order: the binding check, a missing `launch.cwd`, two files
  * that start the same stage for the same settlement, and two files that would both start
  * when one option is chosen (`optionOverlaps`). A binding that starts the workflow
@@ -489,16 +489,15 @@ function undeclaredOptionProblems(
 export async function asksSettledTriggerCheck(
   bindings: readonly AsksSettledBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<string[][]> {
-  const problems: string[][] = [];
+): Promise<BindingCheck[]> {
+  const checks: BindingCheck[] = [];
   const stages: string[][] = [];
   const projects: (string | null)[] = [];
   for (const candidate of bindings) {
     const { binding } = candidate;
-    if (!existsSync(binding.launch.cwd)) {
-      problems.push([
-        `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-      ]);
+    const missing = await missingCheckout(candidate, deps.isKnownUser);
+    if (missing !== null) {
+      checks.push(missing);
       stages.push([]);
       projects.push(null);
       continue;
@@ -506,16 +505,16 @@ export async function asksSettledTriggerCheck(
     const project = (await bindingProjectKey(candidate, deps)) ?? binding.launch.cwd;
     stages.push(stageKeys(candidate, project));
     projects.push(project);
-    problems.push(await asksSettledBindingCheck(candidate, deps));
+    checks.push(await asksSettledBindingCheck(candidate, deps));
   }
   for (const [index, others] of sharingFiles(bindings, stages).entries())
     if (others.length > 0)
-      problems[index].push(
+      checks[index].problems.push(
         `binds the same settlement to the same stage as ${others.join(', ')}: the stage starts once per file on the item`
       );
   for (const [index, overlaps] of optionOverlaps(bindings, projects).entries())
-    problems[index].push(...overlaps);
-  return problems;
+    checks[index].problems.push(...overlaps);
+  return checks;
 }
 
 /**

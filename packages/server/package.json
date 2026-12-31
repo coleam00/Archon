@@ -1,6 +1,6 @@
 {
   "name": "@archon/server",
-  "version": "0.21.0",
+  "version": "0.21.2",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
@@ -99,6 +99,9 @@
     ],
     [
       "src/routes/api.packs.test.ts"
+    ],
+    [
+      "src/routes/api.plugins.test.ts"
     ],
     [
       "src/routes/api.observing.test.ts"

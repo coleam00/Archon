@@ -139,7 +139,7 @@ describe("Archon's own git in a process hosting the credential source", () => {
     const { env } = host();
     const repo = checkout(env, true);
     // A run-as user's scrub or connected helper, read as the run (`remoteReadIdentity`) or in a
-    // `trigger execute` child the identity was handed to.
+    // `start execute` child the identity was handed to.
     for (const marker of [{ [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }, { WORKFLOW_ID: 'run-1' }]) {
       const identity = {
         ...env,

@@ -16,7 +16,7 @@ import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-sta
 import type { z } from '@hono/zod-openapi';
 
 // Poll-style `trigger fire` behavior, run in-process: an external poller re-runs `fire`, and
-// each admitted start runs as its detached `trigger execute` owner would.
+// each admitted start runs as its detached `start execute` owner would.
 
 const tempRoots = trackTempRoots();
 
@@ -84,7 +84,7 @@ async function orderFixture(inputs: Record<string, string>): Promise<{
 
 /**
  * Fires as an external poller re-running `trigger fire` would, then runs each admitted
- * start to completion as its detached `trigger execute` owner would.
+ * start to completion as its detached `start execute` owner would.
  */
 async function fireAndExecute(
   host: WorkflowHost,
@@ -171,7 +171,7 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     try {
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-124' }));
       await expect(fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })).rejects.toThrow(
-        'Trigger binding names an unknown run-as user.'
+        `unknown run-as user '${config.binding.runAsUserId}'`
       );
       expect(await receipts()).toHaveLength(2);
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-123' }));
@@ -249,6 +249,13 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
       schedule: 'status',
       installed: false,
     });
+
+    // A clock binding needs no timer either, and a fire by hand would be a start of its own.
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    await writeFile(configPath, JSON.stringify({ ...fireOnly, clock }));
+    await expect(
+      triggerCommand(host, 'schedule', ['install'], { binding: configPath })
+    ).rejects.toThrow("Binding 'fired' has a clock, so it needs no timer");
 
     // A schedule that is present but incomplete is a broken timer, not a fire-only binding.
     await writeFile(configPath, JSON.stringify({ ...fireOnly, schedule: {} }));

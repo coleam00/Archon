@@ -16,8 +16,11 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * steps that have not ended (pending, running or paused), else the latest started of all its
  * steps. A run that observes the item (`observesItemRecorded`) is no step: it moves the item
  * nowhere, so the state below reads past it as the engine's stop and end rules do. A `failed`
- * item instead names the run whose failure the attention queue lists (`stoppedIn`): a run that
- * failed with an unknown outcome stays listed after a later run, and may observe the item.
+ * item instead names the run whose failure the attention queue lists (`stoppedIn`), the latest
+ * started when it lists several: a failure stays listed until a later step completes, so that
+ * run may not be the last, and one that failed with an unknown outcome may observe the item.
+ * A `stopped` item names the run whose stop the queue lists, when that is one of its own: a
+ * failure started after it may have ended when it completed.
  * Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
@@ -42,9 +45,9 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * Whether the item is stopped, and whether by a failure, is the attention queue's stop rule
  * (`listStoppedItemRuns`), read here as the `stopped` and `refused_start` questions the queue
  * holds for the item; standing never decides it from a run's status. A failed run that the
- * rule does not list (a later run moved the item on, even one deleted since; it has a parent;
- * it waits for a scheduled resume; or it failed at launch, which `run_failed` lists) does not
- * fail the item.
+ * rule does not list (a later step completed, even one deleted since; a restart of it waits or
+ * runs; it has a parent; it waits for a scheduled resume; or it failed at launch, which
+ * `run_failed` lists) does not fail the item.
  *
  * `state`, the first that holds:
  * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
@@ -71,15 +74,19 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`, when an item it depends on is not done: it waits for that item.
  * - `stopped`: the queue holds any other stop for it: a run completed and the engine recorded
  *   the stop, the asks or waits its last step left all closed and nothing followed, or its
- *   last step was cancelled or abandoned; or a start no run caused was refused on it and
- *   nothing started since (`refused_start`).
+ *   last step was cancelled while it was live; or a start no run caused was refused on it and
+ *   nothing started since (`refused_start`); or a condition on it waits for good unless someone acts
+ *   (`unmet_hold`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
  *   completed with no stop recorded and left no ask or wait (a run from before stops were
- *   recorded), or failed with no stop listed, or it has no run; or the stop list holds its
+ *   recorded), or failed with no stop listed, or failed and was abandoned, or it has no run; or
+ *   the stop list holds its
  *   stop back for a live step of an item it depends on.
  *
- * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
- * A newer run, a merge or an end closes an ordinary stop in the queue. A run that failed with
+ * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop. An
+ * item with an open question stands `waiting` also when the queue lists a failure beside it.
+ * A newer run, a merge or an end closes an ordinary stop in the queue; a failure stays until a
+ * later step completes, a person abandons it, or the item merges or ends. A run that failed with
  * an unknown outcome stays listed until it is resumed or abandoned, and the item reads `failed`
  * with it, merged or ended. A loss of ownership or a give-up closes only by resuming,
  * abandoning, executing or recovering its work. An item reads `done` only when the engine
@@ -135,26 +142,35 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start, a start queued on a host nothing here drains and work nothing
-  // moves take no answer: they need a decision, so they do not make the item wait. Every other
-  // question, but for the two kinds below, is one the item waits on.
+  // A stop, a refused start, a start queued on a host nothing here drains, a condition that
+  // waits for good unless someone acts and work nothing moves take no answer: they need a decision, so they do not
+  // make the item wait. Every other question, but for the kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' ||
     question.kind === 'refused_start' ||
     question.kind === 'undrained_start' ||
+    question.kind === 'unmet_hold' ||
     nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
-  // A stalled run, or one being stopped, is still running, and a failed run no stop shows did not move the item:
-  // neither says anything about where the item stands.
+  // A stalled run, one being stopped, or one whose process is on another host is still running,
+  // and a failed run no stop shows did not move the item: none says anything about where the item stands.
   const asked = facts.questions.some(
     question =>
       question.kind !== 'stalled' &&
       question.kind !== 'stopping' &&
+      question.kind !== 'owner_elsewhere' &&
       question.kind !== 'run_failed' &&
       !needsDecision(question)
   );
   const at = live.at(-1) ?? steps.at(-1);
-  const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
+  // Several stops can be listed: the item stands at the one whose run started last, a failure first.
+  const startOrder = new Map(runs.map((run, index) => [run.id, index]));
+  const orderOf = (stop: StandingQuestion): number =>
+    startOrder.get(stop.stoppedIn?.runId ?? '') ?? -1;
+  const stopped = stops
+    .filter(stop => stop.kind === 'stopped')
+    .sort((a, b) => orderOf(a) - orderOf(b));
+  const failedStop = stopped.filter(stop => stop.failed !== undefined).at(-1);
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
   const losses = facts.questions.filter(nothingMovesIt);
@@ -175,12 +191,17 @@ export function itemStanding(facts: {
     if (waitsOn(facts.dependsOn).length > 0) return 'waiting';
     return stops.length > 0 ? 'stopped' : 'resting';
   })();
-  // A failed item stands at the run its stop names, which may be an observing run, or one a
-  // later run followed when its outcome is unknown.
+  // A failed item stands at the run its stop names, which a later run may have followed, and
+  // which may be an observing run when its outcome is unknown.
   // An item whose owner is gone stands at the run attention names, when that is one of the
   // item's own; a sub-run is not, and its item stays where its steps have it.
-  const lostRun = runs.find(run => run.id === lost?.run?.id);
-  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lostRun?.id;
+  const ownRun = (id: string | undefined): string | undefined =>
+    runs.find(run => run.id === id)?.id;
+  const stoppedRun = state === 'stopped' ? stopped.at(-1)?.stoppedIn?.runId : undefined;
+  const namedId =
+    state === 'failed'
+      ? failedStop?.stoppedIn?.runId
+      : ownRun(lost === undefined ? stoppedRun : lost.run?.id);
   const standingAt = namedId === undefined ? at : runs.find(run => run.id === namedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;

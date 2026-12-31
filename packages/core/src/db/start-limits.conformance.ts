@@ -27,7 +27,7 @@ import { attentionQueueSource } from '../operations/attention-queue';
 import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
 import { createOnItem } from './item-stops.conformance';
 import { checks, HEAD } from './item-waits.conformance';
-import { dropRetriedRefusal } from './item-stops';
+import { dropAnsweredRefusal } from './item-stops';
 import { runEndStageOwed } from './item-tracker';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
@@ -54,7 +54,7 @@ export function starts(harness: Harness) {
   const { launch } = resourceStartFixtures(CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID);
   /**
    * A receipt of one start of `w` on `itemKey`, claimed for preparation. With `retry`, it
-   * retries refusal `retry.refused` as `archon trigger retry` would, granted when `retry.grant`.
+   * retries refusal `retry.refused` as `archon start retry` would, granted when `retry.grant`.
    */
   const claimed = async (
     itemKey: string | undefined,
@@ -252,13 +252,14 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const run = await store.getWorkflowRun(ended);
       expect(readItemStopped(run?.metadata ?? {})).toEqual({
         summary: null,
-        // The receipt it names is the one `archon trigger retry` takes.
+        // The receipt it names is the one `archon start retry` takes.
         limit: {
           ...limit,
           granted: 0,
           used: 1,
           bindingId: 'binding',
           workflow: 'w',
+          startId: expect.any(String),
           receiptId: refused.receiptId,
         },
       });
@@ -274,7 +275,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const { start, admitted } = starts(harness);
       const limit = { name: 'check', starts: 1 };
       const ended = await admitted('gs', { limit });
-      // The retry carries its refusal's source actor, as `archon trigger retry` writes it.
+      // The retry carries its refusal's source actor, as `archon start retry` writes it.
       const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
       const refused = await start('gs', { limit }, cause);
       expect(refused.result?.status).toBe('refused');
@@ -301,7 +302,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await store.cancelWorkflowRun(live.id);
       // A retry of another binding of that receipt is not its retry.
       const query = harness.db.query.bind(harness.db);
-      await dropRetriedRefusal(query, { receiptId: held.receiptId, bindingId: 'other' });
+      await dropAnsweredRefusal(query, { receiptId: held.receiptId, bindingId: 'other' });
       expect((await stopped())?.limit?.receiptId).toBe(held.receiptId);
 
       const granted = await start('gs', { limit }, cause, { refused: held.receiptId, grant });
@@ -337,6 +338,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           used: 1,
           bindingId: 'binding',
           workflow: 'w',
+          startId: expect.any(String),
           receiptId: refused.receiptId,
         };
         // Recorded at once, whatever the run left open.
@@ -429,6 +431,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         summary: null,
         refused: [
           {
+            startId: expect.any(String),
             receiptId: identity.receiptId,
             bindingId: 'binding',
             workflow: 'w',

@@ -270,6 +270,7 @@ export type {
   RunAttentionUnreadableReason,
   WorkflowSourceMetadata,
   RunDefinitions,
+  RunPackSettings,
   BaseRunDefinitions,
   WorkflowSourceConfig,
   ContinuationMode,
@@ -301,6 +302,7 @@ export type {
   GraphPlan,
   ResolvedWorkflow,
   WorkflowSource,
+  IncludeDroppedFields,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
 } from './workflow';

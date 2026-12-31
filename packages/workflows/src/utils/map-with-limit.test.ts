@@ -115,19 +115,14 @@ describe('mapWithHeldSlots', () => {
         inFlight--;
         return n;
       },
-      n => n === 0
+      { holdsSlot: n => n === 0 }
     );
     // Item 0 settles first and holds its slot, so items 2 and 3 wait for item 1's worker
     // instead of starting beside it.
     expect(inFlightAtStart).toEqual([1, 2, 1, 1]);
     expect(results.map(r => (r?.status === 'fulfilled' ? r.value : null))).toEqual([0, 1, 2, 3]);
 
-    const held = await mapWithHeldSlots(
-      [0, 1, 2, 3],
-      2,
-      async n => n,
-      () => true
-    );
+    const held = await mapWithHeldSlots([0, 1, 2, 3], 2, async n => n, { holdsSlot: () => true });
     // Both workers hold after their first item; indices 2 and 3 are never claimed.
     expect(held.map(r => (r?.status === 'fulfilled' ? r.value : r))).toEqual([
       0,
@@ -146,7 +141,7 @@ describe('mapWithHeldSlots', () => {
         calls++;
         return n;
       },
-      () => false
+      {}
     );
     expect(calls).toBe(0);
     expect(results).toEqual([undefined, undefined]);
@@ -160,9 +155,40 @@ describe('mapWithHeldSlots', () => {
         if (n === 0) throw new Error('boom');
         return n;
       },
-      () => true
+      { holdsSlot: () => true }
     );
     expect(results[0]?.status).toBe('rejected');
     expect(results[1]).toEqual({ status: 'fulfilled', value: 1 });
+  });
+
+  it('claims nothing more once `stop` answers true, and asks only while an item is left', async () => {
+    let stopping = false;
+    let asked = 0;
+    const run = (items: number[]) =>
+      mapWithHeldSlots(
+        items,
+        2,
+        async n => {
+          if (n === 1) stopping = true;
+          await delay(1);
+          return n;
+        },
+        {
+          stop: async () => {
+            asked++;
+            await delay(0);
+            return stopping;
+          },
+        }
+      );
+    const stopped = await run([0, 1, 2, 3]);
+    expect(stopped.map(r => r?.status)).toEqual(['fulfilled', 'fulfilled', undefined, undefined]);
+
+    stopping = false;
+    asked = 0;
+    // Both workers finish with nothing left: neither asks again, though it would say stop.
+    const complete = await run([0, 1]);
+    expect(complete.every(r => r?.status === 'fulfilled')).toBe(true);
+    expect(asked).toBe(2);
   });
 });

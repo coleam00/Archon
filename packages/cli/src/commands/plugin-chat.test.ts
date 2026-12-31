@@ -20,9 +20,10 @@ import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugin
 import { listInstalledPacks } from '@archon/workflows/workflow-source';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { GitHubAdapter } from '@archon/adapters';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';
@@ -433,7 +434,13 @@ test('reserved identities conform to bundled adapters', () => {
   for (const adapter of [CLIAdapter, GitHubAdapter]) {
     expect(RESERVED_CHAT_PLATFORMS.get(adapter.prototype.getPlatformType())).toBeDefined();
   }
-  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual(['api', 'cli', 'github', 'web']);
+  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual([
+    'api',
+    'cli',
+    ENGINE_RECORD_SURFACE,
+    'github',
+    'web',
+  ]);
 });
 
 integration('image preparation checks the release commit before executing any bytes', async () => {

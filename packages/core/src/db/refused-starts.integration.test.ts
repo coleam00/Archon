@@ -14,14 +14,17 @@ import { reportItemMetrics } from '@archon/workflows/item-metrics';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG } from '@archon/workflows/workflow-source';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
+import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import {
   OPERATOR_START_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
-import * as codebaseDb from './codebases';
+import * as projectDb from './codebase-project-key';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
+import { withdrawStart } from '../workflows/withdraw-start';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { refusalStanding } from './refused-starts';
 
@@ -691,7 +694,7 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
   expect(await status()).toBe('rejected');
 });
 
-test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
+test('a start a run caused is shown on that run, and a source rejection on no item only when it names its fault', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -704,30 +707,35 @@ test('a start a run caused is shown on that run, and a source rejection with no 
     error: 'launch_preparation_failed',
     refusal: 'launch_preparation_failed',
   });
-  const receiptId = crypto.randomUUID();
-  await store().acceptStartReceipt({
-    receipt: {
-      id: receiptId,
-      sourceInstanceId: 'labels',
-      deliveryId: null,
-      contentDigest: receiptId,
-      receivedAt: new Date().toISOString(),
-      occurredAt: null,
-      sourceActor: null,
-    },
-    outcome: 'unmatched',
-    bindings: [],
-    evaluatedBindings: [
-      {
-        bindingId: 'triage',
-        bindingRevision: null,
-        status: 'rejected',
-        reason: "Input 'issue': missing",
+  const reject = async (fault?: MappingFault) => {
+    const id = crypto.randomUUID();
+    await store().acceptStartReceipt({
+      receipt: {
+        id,
+        sourceInstanceId: 'labels',
+        deliveryId: null,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
       },
-    ],
-  });
-  // The run-caused one shows on its run's stop. The rejection names no item, and a later event
-  // of its binding is no answer to it, so it is not listed per binding: trigger list shows it.
+      outcome: 'unmatched',
+      bindings: [],
+      evaluatedBindings: [
+        {
+          bindingId: 'triage',
+          bindingRevision: null,
+          status: 'rejected',
+          reason: "Input 'issue': missing",
+          ...(fault === undefined ? {} : { fault }),
+        },
+      ],
+    });
+    return id;
+  };
+  const receiptId = await reject();
+  // The run-caused one shows on its run's stop. The rejection names no fault, as one an older
+  // binary stored or the engine made for a wake does: only trigger list shows it.
   expect(await refused()).toEqual([]);
   // The rejection still records why, for the read that will name it once it has an item.
   const stored = await getDatabase().query<{ refusal: string | null }>(
@@ -737,6 +745,14 @@ test('a start a run caused is shown on that run, and a source rejection with no 
   expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({
     reason: 'rejected_by_source',
     problem: "Input 'issue': missing",
+  });
+
+  const fault = { kind: 'input', input: 'issue', field: '/issue', problem: 'missing' } as const;
+  const named = await reject(fault);
+  const [listed] = await refused();
+  expect(listed).toMatchObject({
+    messages: { source: 'labels', count: 1 },
+    start: { receiptId: named, fault },
   });
 });
 
@@ -938,7 +954,55 @@ test.each([
   }
 );
 
-test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
+test('withdrawing a refused start on no item takes it off the stop of the run that caused it, which stays', async () => {
+  const causing = await store().createWorkflowRun({
+    workflow_name: 'deliver',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-0',
+  });
+  await store().claimPendingWorkflowRun(causing.id);
+  await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
+  const actor = { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id };
+  const { receiptId, bindingId, ...owned } = await claimed(intent(), actor, {});
+  await store().failStartBindingPreparation({
+    ...{ receiptId, bindingId, ...owned },
+    error: 'launch_preparation_failed',
+    refusal: 'no_default_provider',
+  });
+  const stop = async () => {
+    const [run] = await store().listStoppedItemRuns();
+    if (run === undefined || 'type' in run) throw new Error('the causing run stopped no item');
+    return [run.id, readItemStopped(run.metadata)?.refused?.map(entry => entry.receiptId)];
+  };
+  expect(await stop()).toEqual([causing.id, [receiptId]]);
+  const act = { via: 'cli', by: null, byProof: null, fromRun: null };
+  expect(await withdrawStart(store(), act, receiptId)).toMatchObject({ from: 'refused' });
+  expect(await stop()).toEqual([causing.id, undefined]);
+  expect(await refused()).toEqual([]);
+});
+
+test('a refused start on an item is not withdrawn when its project cannot be looked up', async () => {
+  const { receiptId, ...owned } = await claimed(intent());
+  await store().failStartBindingPreparation({
+    ...{ receiptId, ...owned },
+    error: 'launch_preparation_failed',
+    refusal: 'no_default_provider',
+  });
+  const before = await store().getStartReceipt(receiptId);
+  const lookup = spyOn(projectDb, 'getProjectIdentity').mockRejectedValue(
+    new Error('the database went away')
+  );
+  try {
+    const act = { via: 'cli', by: null, byProof: null, fromRun: null };
+    await expect(withdrawStart(store(), act, receiptId)).rejects.toThrow('went away');
+  } finally {
+    lookup.mockRestore();
+  }
+  expect(await store().getStartReceipt(receiptId)).toEqual(before);
+});
+
+test('one listing reads a project once, however many starts in it are preparing or refused', async () => {
   for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });
   for (const itemKey of ['issue-3', 'issue-4'])
     await store().failStartBindingPreparation({
@@ -947,8 +1011,7 @@ test('one listing resolves a checkout once, however many starts in it are prepar
       refusal: 'file_setting_missing',
       fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' },
     });
-  // Every resolution of a checkout starts with this read.
-  const resolved = spyOn(codebaseDb, 'findCodebaseByDefaultCwd');
+  const resolved = spyOn(projectDb, 'getProjectIdentity');
   try {
     expect(await store().listPreparingStarts()).toHaveLength(2);
     expect(resolved).toHaveBeenCalledTimes(1);

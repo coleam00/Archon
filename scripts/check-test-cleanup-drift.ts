@@ -293,9 +293,7 @@ function isInCleanup(node: ts.Node, bindings: CleanupBindings): boolean {
 }
 
 /**
- * How `trackTempRoots` is bound from a temp-tree helper module, by name or through a namespace.
- * The engine's helper is `@archon/paths/test-utils`; the pack owns its own copy in a module
- * named `temp-roots`, because pack code may not import the engine.
+ * How `trackTempRoots` is bound from `@archon/paths/test-utils`, by name or through a namespace.
  */
 interface TrackerBindings {
   functions: Set<string>;
@@ -303,11 +301,7 @@ interface TrackerBindings {
 }
 
 function isTrackerModule(specifier: string): boolean {
-  return (
-    specifier === '@archon/paths/test-utils' ||
-    specifier.endsWith('/temp-roots') ||
-    specifier.endsWith('/temp-roots.ts')
-  );
+  return specifier === '@archon/paths/test-utils';
 }
 
 function trackerBindings(sourceFile: ts.SourceFile): TrackerBindings {

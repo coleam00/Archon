@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '../schemas/pause-cause';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
@@ -10,6 +11,7 @@ import {
   CheckoutHeldError,
   cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
+  runEndUsageWrite,
   runStopRequestWrite,
   waitCompletionEvents,
   WorkflowNotResumableError,
@@ -231,15 +233,13 @@ export class InMemoryStore {
     if (run?.status !== 'pending') return false;
     if (expectedStartExecutor === undefined || expectedStartExecutor === null) return false;
     if (run.metadata.unowned_redispatched === true) return false;
-    if (JSON.stringify(run.metadata.start_executor) !== JSON.stringify(expectedStartExecutor)) {
-      return false;
-    }
-    delete run.metadata.start_executor;
+    if (!isDeepStrictEqual(run.metadata.start_executor, expectedStartExecutor)) return false;
     run.metadata.unowned_redispatched = true;
     return true;
   };
 
   updateWorkflowActivity = (): Promise<void> => Promise.resolve();
+  recordOwnerSeen = (): Promise<void> => Promise.resolve();
 
   getWorkflowRunStatus = (id: string): Promise<WorkflowRun['status'] | null> =>
     Promise.resolve(this.runs.get(id)?.status ?? null);
@@ -334,9 +334,11 @@ export class InMemoryStore {
       (!options?.pendingOnly || r.status === 'pending')
     ) {
       const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
-      r.metadata = { ...r.metadata, ...recorded };
+      const spent = runEndUsageWrite(r, options?.usage);
+      r.metadata = mergeRunMetadata(r.metadata, { ...spent?.metadata, ...recorded });
       r.status = 'cancelled';
       r.completed_at = new Date();
+      this.events.push(...(spent?.rows ?? []));
       const nodeEvent = recorded ? options?.nodeEvent : undefined;
       if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
@@ -346,12 +348,17 @@ export class InMemoryStore {
     return Promise.resolve({ cancelled: false });
   };
 
-  cancelFanOutRun: IWorkflowStore['cancelFanOutRun'] = (id, reason) => {
+  cancelFanOutRun: IWorkflowStore['cancelFanOutRun'] = (id, reason, options) => {
     const r = this.runs.get(id);
     if (r && r.status !== 'completed' && r.status !== 'cancelled') {
+      const spent = runEndUsageWrite(r, options?.usage);
       r.status = 'cancelled';
       r.completed_at = new Date();
-      r.metadata = { ...r.metadata, [CANCELLED_REASON_METADATA_KEY]: reason };
+      r.metadata = mergeRunMetadata(r.metadata, {
+        ...spent?.metadata,
+        [CANCELLED_REASON_METADATA_KEY]: reason,
+      });
+      this.events.push(...(spent?.rows ?? []));
       this.events.push({
         workflow_run_id: id,
         event_type: 'workflow_cancelled',

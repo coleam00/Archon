@@ -177,6 +177,7 @@ export function itemOrderConformance(host: ConformanceHost): void {
       expect(outcome).toEqual({
         ok: true,
         result: {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           project: { id: west.id, name: 'order-west' },
           item: { projectKey: expect.stringContaining('west'), key: 'ticket-1' },
@@ -314,14 +315,16 @@ export function itemOrderConformance(host: ConformanceHost): void {
       expect((await order('west', 30)).ok).toBe(true);
     });
 
-    test('an item whose first start is not prepared yet is refused, naming the waiting receipt', async () => {
+    test('an item whose first start is not prepared yet is refused, naming the waiting start', async () => {
       const { west } = await projects();
       const waiting = await fire(west.file, { ref: 'ticket-8', link: issue('west', 8) });
+      const startId = (await host.store.getStartReceipt(waiting))?.bindings[0]?.startId ?? '';
       expect(await order('west', 8)).toEqual(
         refused('item_open', {
-          message: expect.stringContaining(`archon trigger withdraw --request ${waiting}`),
+          message: expect.stringContaining(`archon start withdraw --start ${startId}`),
           item: { projectKey: expect.any(String), key: 'ticket-8' },
           standing: { runId: null, state: 'queued', pack: null },
+          startId,
           receiptId: waiting,
         })
       );

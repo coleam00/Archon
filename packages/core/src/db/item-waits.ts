@@ -45,6 +45,7 @@ interface WaitRow {
   about: string;
   /** See `waitAboutOf`: `commit` on rows written before the column existed. */
   about_kind: string;
+  since_commit: string | null;
   subject_kind: string | null;
   subject_number: number | string | null;
   created_at: string | Date;
@@ -101,6 +102,7 @@ function readWait(row: WaitRow): StoredItemWait {
     event: row.event,
     about: waitAboutOf(row.about_kind, row.about),
     subject: subjectOf(row),
+    sinceCommit: row.since_commit,
     openedAt: toIsoTimestamp(row.created_at),
     deadlineAt: toIsoTimestamp(row.deadline_at),
     closed: closure(row),
@@ -147,8 +149,8 @@ export async function openItemWaitsForCompletedRun(
     await query(
       `INSERT INTO remote_agent_item_waits
        (item_id, run_id, workflow_name, position, event, about, about_kind, subject_kind,
-        subject_number, created_at, deadline_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        subject_number, since_commit, created_at, deadline_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         run.item_id,
         runId,
@@ -159,6 +161,7 @@ export async function openItemWaitsForCompletedRun(
         about.aboutKind,
         storedSubjectKind(wait.about, wait.subject),
         wait.subject?.number ?? null,
+        wait.since_commit,
         now,
         new Date(opened.getTime() + wait.within_minutes * 60_000).toISOString(),
       ]
@@ -200,6 +203,9 @@ export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdra
     return { kind: 'withdrawn', waits: [closed, ...others] };
   });
 }
+
+/** The id of the start each binding of a receipt makes, the same at every call. */
+export type StartIds = (bindingId: string) => string;
 
 type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
 
@@ -362,6 +368,7 @@ async function carriedFromWaitingRun(
 async function resolveWake(
   query: TransactionQuery,
   receiptId: string,
+  startId: string,
   binding: ResourceStartBindingIntent & { wake: NonNullable<ResourceStartBindingIntent['wake']> },
   { projectKey, foreignRepo, inputProblems }: PreparedWake,
   wakeStart: WakeStart | undefined
@@ -433,6 +440,7 @@ async function resolveWake(
     // the set closes. Whether a retry applies is read from the binding as it is written.
     await recordRunRefusedStart(query, row.run_id, {
       refused: {
+        startId,
         receiptId,
         bindingId: binding.bindingId,
         ...refused,
@@ -477,12 +485,14 @@ async function resolveWake(
  * `acceptance` with every binding that wakes resolved against the open waits, inside the
  * transaction that writes the receipt: a met wait's binding starts on its item, and any other
  * is recorded as not started. `prepared` holds, per binding id, what was read before the
- * transaction. The caller resolves only a first delivery.
+ * transaction, and `startIds` the ids its starts are written with. The caller resolves only a first
+ * delivery.
  */
 export async function resolveWakes(
   query: TransactionQuery,
   acceptance: SourceReceiptAcceptance,
   prepared: ReadonlyMap<string, PreparedWake>,
+  startIds: StartIds,
   wakeStart?: WakeStart
 ): Promise<SourceReceiptAcceptance> {
   if (!acceptance.bindings.some(binding => binding.wake !== undefined)) return acceptance;
@@ -498,6 +508,7 @@ export async function resolveWakes(
     const resolved = await resolveWake(
       query,
       acceptance.receipt.id,
+      startIds(binding.bindingId),
       { ...binding, wake },
       prepared.get(binding.bindingId) ?? { projectKey: null, inputProblems: new Map() },
       wakeStart

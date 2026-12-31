@@ -309,7 +309,8 @@ describe('SqliteAdapter upgrades from released schema vintages', () => {
     }
   });
 
-  // A wait written before `about_kind` existed was about the exact value it names.
+  // A wait written before `about_kind` existed was about the exact value it names, and one
+  // written before `since_commit` counts from no commit.
   test('a wait from v0.19.0 reads as about its exact value after the upgrade', async () => {
     const dbPath = tempDbPath();
     const raw = new Database(dbPath);
@@ -327,10 +328,12 @@ describe('SqliteAdapter upgrades from released schema vintages', () => {
     }
     const upgraded = new SqliteAdapter(dbPath);
     try {
-      const rows = await upgraded.query<{ about: string; about_kind: string }>(
-        'SELECT about, about_kind FROM remote_agent_item_waits'
-      );
-      expect(rows.rows).toEqual([{ about: 'dev', about_kind: 'commit' }]);
+      const rows = await upgraded.query<{
+        about: string;
+        about_kind: string;
+        since_commit: string | null;
+      }>('SELECT about, about_kind, since_commit FROM remote_agent_item_waits');
+      expect(rows.rows).toEqual([{ about: 'dev', about_kind: 'commit', since_commit: null }]);
     } finally {
       await upgraded.close();
     }

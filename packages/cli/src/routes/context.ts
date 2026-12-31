@@ -1,4 +1,3 @@
-import { stat } from 'fs/promises';
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
 import type { CliCaller } from '../utils/cli-caller';
@@ -43,18 +42,32 @@ export async function fail(json: boolean | undefined, message: string): Promise<
   return 1;
 }
 
-/** True when `path` exists and is a directory (`validate workflows --workflow-source`). */
-export async function isPathDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
+/** A command declared in `COMMAND_FLAGS` or by an operation, which no route serves: a bug here. */
+export function unservedCommand({ positionals }: Pick<CliRouteContext, 'positionals'>): never {
+  throw new Error(`No route serves 'archon ${positionals.join(' ')}'.`);
 }
 
 /**
- * Print help for `<command> [subcommand...]` positionals and the flags given with them, which
- * select the mode whose flags it shows; none prints the global index.
+ * Print help somebody asked for (`--help`, `archon help`): `printUsageFor`'s text and, for a
+ * command that runs operator operations, what the operator table says of each. The table loads
+ * every operation's implementation, so nothing else that prints help loads it.
+ */
+export async function printHelpFor(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>> = {}
+): Promise<void> {
+  const { helpOperations, renderHelpFor } = await import('../help');
+  const facts =
+    helpOperations(positionals, values).length === 0
+      ? undefined
+      : (await import('../help-table/operation-facts')).operationFacts;
+  console.log(renderHelpFor(positionals, values, facts));
+}
+
+/**
+ * Print the usage of `<command> [subcommand...]` positionals and the flags given with them, which
+ * select the mode whose flags it shows; none prints the global index. For a bare `archon` and
+ * beside a usage error.
  */
 export async function printUsageFor(
   positionals: readonly string[] = [],

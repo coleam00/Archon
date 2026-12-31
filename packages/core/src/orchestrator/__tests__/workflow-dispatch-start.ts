@@ -20,7 +20,8 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
   /** Dispatch `test-workflow` in the routing conversation, over deps that answer `answer`. */
   async function dispatchStart(
     answer: StartAnswer,
-    options: Pick<HandleMessageContext, 'pullRequest'> = {}
+    options: Pick<HandleMessageContext, 'pullRequest'> = {},
+    workflow: Parameters<typeof fixture.makeWorkflowResult>[0] = {}
   ) {
     const start = startOperatorDeps(makeCodebase(), makeDispatchConversation(), answer);
     const onRunStarted = mock((_started: RunStarted) => undefined);
@@ -30,7 +31,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       platform,
       'conv-1',
       makeDispatchConversation(),
-      fixture.makeWorkflowResult().workflow,
+      fixture.makeWorkflowResult(workflow).workflow,
       operator,
       { operatorDeps: start.deps, onRunStarted, ...options }
     );
@@ -91,10 +92,10 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       },
     },
   ] satisfies { label: string; refusal: BindingRefusal }[])(
-    "a start refused for $label shows the table's cause, how to retry in chat, and its receipt",
+    "a start refused for $label shows the table's cause, how to retry in chat, and its start",
     async ({ refusal }) => {
       const answer = { status: 'refused', refusal } as const;
-      const { platform, onRunStarted, written } = await dispatchStart(answer);
+      const { platform, onRunStarted, startId } = await dispatchStart(answer);
 
       const table = await tableRefusal(answer);
       if (table.code !== 'refused') throw new Error(`expected refused, got ${table.code}`);
@@ -105,7 +106,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       if (refusal.problem !== undefined) expect(text).toContain(refusal.problem);
       expect(text).toContain('start it again here');
       expect(text).not.toContain('runStart');
-      expect(text).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+      expect(text).toContain(`archon start inspect ${startId}`);
       expect(options).toEqual({ segment: 'new' });
       expect(onRunStarted).not.toHaveBeenCalled();
     }
@@ -128,24 +129,44 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     expect(onRunStarted).not.toHaveBeenCalled();
   });
 
+  test("a start missing its message sends the table's text alone, which says what to type", async () => {
+    const problem = "Workflow 'test-workflow' needs a message.";
+    const answer = {
+      status: 'refused',
+      refusal: { reason: 'inputs_missing', inputs: ['task'], problem },
+    } as const satisfies StartAnswer;
+    const { platform } = await dispatchStart(
+      answer,
+      {},
+      {
+        inputs: { task: { required: true, from: 'message' } },
+      }
+    );
+
+    const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(text).toStartWith(problem);
+    expect(text).toContain('archon start inspect');
+    expect(text).not.toContain('Ask the assistant');
+  });
+
   test('a start no host prepared yet says a hold may keep it and how to inspect it', async () => {
-    const { platform, onRunStarted, written } = await dispatchStart({ status: 'pending' });
+    const { platform, onRunStarted, startId } = await dispatchStart({ status: 'pending' });
 
     const [conversationId, notice, options] = platform.sendMessage.mock.calls[0] ?? [];
     expect(conversationId).toBe('conv-1');
     expect(notice).toContain('a hold may keep it');
-    expect(notice).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+    expect(notice).toContain(`archon start inspect ${startId}`);
     expect(options).toEqual({ segment: 'new' });
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('pending');
   });
 
-  test('a start whose binding does not read is not said to wait: the message names why and its receipt', async () => {
+  test('a start whose binding does not read is not said to wait: the message names why and its start', async () => {
     const error = 'Unreadable start binding';
-    const { platform, onRunStarted, written } = await dispatchStart({ status: 'damaged', error });
+    const { platform, onRunStarted, startId } = await dispatchStart({ status: 'damaged', error });
 
     expect(platform.sendMessage).toHaveBeenCalledTimes(1);
     const text = String(platform.sendMessage.mock.calls[0]?.[1]);
-    expect(text).toContain(`receipt ${String(written[0]?.receipt.id)}, but it does not read`);
+    expect(text).toContain(`Start ${startId} is recorded, but it does not read`);
     expect(text).toContain(error);
     expect(text).not.toContain('starts once one prepares it');
     expect(onRunStarted).not.toHaveBeenCalled();

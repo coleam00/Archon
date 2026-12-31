@@ -289,8 +289,8 @@ export async function logWorkflowResume(
   });
 }
 
-/** Record in full what the engine tells the operator as the run starts. */
-export async function logStartNotice(
+/** Record a notice row in the run's transcript. */
+export async function logNotice(
   logDir: string,
   workflowRunId: string,
   text: string

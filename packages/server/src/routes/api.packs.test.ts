@@ -39,7 +39,9 @@ async function graphApp(
     }),
     triggersDirectory: () => triggersDirectory,
     projectKeyOf: async () => null,
+    isKnownUser: async () => true,
     projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
   };
   const codebaseCwd = async (id: string) => (id === 'cb-1' ? project : null);
   registerPackGraphRoute(app, {

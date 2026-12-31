@@ -343,7 +343,7 @@ export interface RunFailedFacts {
  * starts the completing write resolves against the items linked to it. `unread` are the
  * trigger files that do not read and may have been bindings of this end: the completion
  * records them on the run's stop (`handOffIncomplete`), since a start may be missing, until a
- * retry (`archon trigger retry --ref`) hands the end on to them.
+ * retry (`archon trigger retry-hand-off --ref`) hands the end on to them.
  */
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];

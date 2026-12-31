@@ -6,7 +6,7 @@ import { z } from 'zod';
  * the only proof that a process is executing this start. `unowned`: the run is still
  * pending and nothing can be running it, because its hand-off recorded that it started
  * nothing or the process it was handed to no longer exists on this host;
- * `archon trigger execute <requestId> --host <hostId>` runs it once. `unknown`: this process
+ * `archon start execute <startId> --host <hostId>` runs it once. `unknown`: this process
  * cannot tell, because nothing was recorded yet, the recorded process is on another host or
  * user, or a process holds the recorded pid but does not answer as this run's owner (an
  * executor still booting, or another process that reused the pid). Elapsed time is never
@@ -14,6 +14,9 @@ import { z } from 'zod';
  */
 export const startExecutorStateSchema = z.enum(['starting', 'unowned', 'unknown']);
 export type StartExecutorState = z.infer<typeof startExecutorStateSchema>;
+
+/** Set on a pending run once a drain used the one automatic retry of its `unowned` start. */
+export const UNOWNED_REDISPATCH_METADATA_KEY = 'unowned_redispatched';
 
 /** The process an admitted start was handed to (`START_EXECUTOR_METADATA_KEY`). */
 export const startExecutorProcessSchema = z.object({

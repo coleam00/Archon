@@ -55,14 +55,17 @@ const wakes = {
 export const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 
-export function checks(about: ItemWaitAbout, withinMinutes = 60): ItemWait {
-  return { event: 'checks', about, subject: null, within_minutes: withinMinutes };
+/** A wait as a test names it: it counts from no commit unless it says so. */
+type LeftWait = Omit<ItemWait, 'since_commit'> & Partial<Pick<ItemWait, 'since_commit'>>;
+
+export function checks(about: ItemWaitAbout, within_minutes = 60): ItemWait {
+  return { event: 'checks', about, subject: null, since_commit: null, within_minutes };
 }
 
 /** Complete a run of `workflow` on `item` that leaves `waits`. */
 export async function completeWithWaits(
   harness: Harness,
-  waits: readonly ItemWait[] | undefined,
+  waits: readonly LeftWait[] | undefined,
   options: { item?: string; workflow?: string } = {}
 ): Promise<string> {
   const run = await harness.store.createWorkflowRun({
@@ -76,7 +79,7 @@ export async function completeWithWaits(
     run.id,
     { duration_ms: 1 },
     undefined,
-    waits === undefined ? undefined : { waits }
+    waits && { waits: waits.map(wait => ({ since_commit: null, ...wait })) }
   );
   return run.id;
 }
@@ -146,9 +149,13 @@ export function wakeReceipt(
   };
 }
 
+/** The project a start's folder is in, as the receipt writes read it. */
+const projectAt = (key: string | null) =>
+  key === null ? null : { id: CONFORMANCE_CODEBASE_ID, key };
+
 async function acceptStartReceiptFor(receipt: SourceReceiptAcceptance, project: string | null) {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return acceptStartReceipt(receipt, async () => project);
+  return acceptStartReceipt(receipt, async () => projectAt(project));
 }
 
 export async function accept(
@@ -156,7 +163,7 @@ export async function accept(
   project: string | null
 ): Promise<string> {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return (await acceptStartReceipt(receipt, async () => project, wakes)).receiptId;
+  return (await acceptStartReceipt(receipt, async () => projectAt(project), wakes)).receiptId;
 }
 
 /**
@@ -360,7 +367,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(
         await acceptStartReceipt(
           { ...delivery, receipt: { ...delivery.receipt, id: randomUUID() } },
-          async () => project
+          async () => projectAt(project)
         )
       ).toEqual({ receiptId: id, replay: true });
       // Another delivery for the same wait finds the set met and starts nothing.
@@ -629,12 +636,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const receipt = await harness.store.getStartReceipt(id);
       expect(receipt?.outcome).toBe('unmatched');
       expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
+      expect(receipt?.bindings[0]?.startId).toBeString();
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
       expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
       const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
       expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
-        { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
+        {
+          reason: 'checkout_refused',
+          route: { kind: 'wake' },
+          retryable: false,
+          receiptId: id,
+          startId: receipt?.bindings[0]?.startId,
+        },
       ]);
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
@@ -702,12 +716,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   test('a wait about a branch meets only a wake about that branch, and text meets only text', async () => {
     const harness = await makeHarness();
     try {
-      const onBranch = await completeWithWaits(harness, [checks({ branch: 'dev' })]);
+      const wait = { ...checks({ branch: 'dev' }), since_commit: OLD };
+      const onBranch = await completeWithWaits(harness, [wait]);
       const onText = await completeWithWaits(harness, [checks('dev')], { item: 'issue-3' });
-      const abouts = (await harness.store.listOpenItemWaits()).map(wait => wait.about);
+      const open = await harness.store.listOpenItemWaits();
+      const abouts = open.map(({ about, sinceCommit }) => [about, sinceCommit]);
       // Waits opened in the same instant list in run-id order, so compare without order.
       expect(abouts).toHaveLength(2);
-      expect(abouts).toEqual(expect.arrayContaining([{ branch: 'dev' }, 'dev']));
+      expect(abouts).toEqual(
+        expect.arrayContaining([
+          [{ branch: 'dev' }, OLD],
+          ['dev', null],
+        ])
+      );
       const project = await projectKey(harness);
       // A binary that predates `about_kind` matches `about` as text, which a wake can equal
       // whatever is stored there. Its match, as it shipped (1ea603af1 `resolveWake` and

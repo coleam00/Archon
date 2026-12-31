@@ -405,8 +405,8 @@ nodes:
       const platform = makePlatform();
       const run = await start(store, deps, platform);
       expect(run.metadata?.inputs).toEqual({ tone: 'plain' });
-      const read = join('.archon', 'packs', `${expected}.yaml`);
-      const found = join('.archon', 'packs', `${written}.yaml`);
+      const read = `.archon/packs/${expected}.yaml`;
+      const found = `.archon/packs/${written}.yaml`;
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
         String(call[1])
       );

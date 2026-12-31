@@ -11,6 +11,7 @@ import {
   prepareWorkflowSource,
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
+import { baseRefName } from '@archon/workflows/workflow-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import {
@@ -21,9 +22,9 @@ import {
 import type { Codebase } from '../schemas/codebase';
 import {
   bindingDefinitionsPlan,
-  baseRefName,
   readBindingDefinitions,
   resolveDefinitionsBase,
+  withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
@@ -38,13 +39,15 @@ import type { StartItemPlace } from './start-configuration';
  * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
  * landing branch when it could be read; the launch records that branch (`landingLane`). An
  * operator's explicit base outranks the landing branch (`operatorBase`), so it is not read.
+ * `startId` is the id the start was recorded with, which its run gets.
  */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   cwd: string,
   codebase: Codebase,
-  item: WorkflowItem | null
+  item: WorkflowItem | null,
+  startId: string | null
 ): Promise<CapturedRead & { landing: string | undefined }> {
   // The remote is read as the binding's run-as user, not as the process that fires it: a
   // node whose own run is scrubbed can start work for a connected user, and an unconnected
@@ -57,7 +60,8 @@ export async function captureBindingDefinitions(
     item && !operatorBase(intent.bindingId, intent.launch.isolation)
       ? await preparedLanding(host, codebase, item, runAsIdentity)
       : undefined;
-  return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsIdentity)), landing };
+  const read = readCapture(host, cwd, startId);
+  return { ...(await captureSource(read, intent, cwd, codebase, landing, runAsIdentity)), landing };
 }
 
 /** A capture, with the workflows discovered in it. */
@@ -66,18 +70,17 @@ interface CapturedRead {
   discovered: WorkflowLoadResult;
 }
 
-async function captureSource(
-  host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
-  cwd: string,
-  codebase: Codebase,
-  landing: string | undefined,
-  runAsIdentity: () => Promise<RemoteReadIdentity>
-): Promise<CapturedRead> {
-  const read = async (
-    options: Parameters<typeof prepareWorkflowSource>[1]
-  ): Promise<CapturedRead> => {
-    const source = await prepareWorkflowSource(host.deps, options);
+type ReadCapture = (
+  options: Omit<Parameters<typeof prepareWorkflowSource>[1], 'runId'>
+) => Promise<CapturedRead>;
+
+/** Capture a source for the start `startId` and discover the workflows in it. */
+function readCapture(host: WorkflowHost, cwd: string, startId: string | null): ReadCapture {
+  return async options => {
+    const source = await prepareWorkflowSource(host.deps, {
+      ...options,
+      ...(startId === null ? {} : { runId: startId }),
+    });
     try {
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       return {
@@ -89,10 +92,33 @@ async function captureSource(
       throw error;
     }
   };
+}
+
+async function captureSource(
+  read: ReadCapture,
+  intent: ResourceStartBindingIntent,
+  cwd: string,
+  codebase: Codebase,
+  landing: string | undefined,
+  runAsIdentity: () => Promise<RemoteReadIdentity>
+): Promise<CapturedRead> {
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
-  if (plan.kind === 'directory')
-    return read({ sourceRoot: plan.root, definitions: plan.definitions });
-  // Resolved before the read: an identity the fire cannot get fails it, with no fallback.
+  const dispose = ({ source }: CapturedRead): Promise<void> =>
+    disposeWorkflowSource({ captureRoot: source.anchor.root });
+  if (plan.kind === 'directory') {
+    const options = { sourceRoot: plan.root, definitions: plan.definitions };
+    if (plan.settings === undefined) return read(options);
+    const settings = { ...plan.settings, remoteIdentity: runAsIdentity };
+    await runAsIdentity();
+    return readBindingDefinitions(
+      intent.launch,
+      () => withBasePackSettings(settings, packSettings => read({ ...options, packSettings })),
+      () => read(options),
+      dispose
+    );
+  }
+  // Resolved before the read, here and above: an identity the fire cannot get fails it, with
+  // no fallback.
   await runAsIdentity();
   const input = { ...plan.input, remoteIdentity: runAsIdentity };
   return readBindingDefinitions(
@@ -104,10 +130,11 @@ async function captureSource(
           origin: cwd,
           includeProjectConfig: true,
           definitions: composed.definitions,
+          packSettings: composed.packSettings,
         })
       ),
     () => read({ sourceRoot: cwd, definitions: { from: 'checkout', checkout: cwd } }),
-    ({ source }) => disposeWorkflowSource({ captureRoot: source.anchor.root })
+    dispose
   );
 }
 

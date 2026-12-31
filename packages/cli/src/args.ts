@@ -136,6 +136,8 @@ const commandArgOptions = {
   // `workflow try --source <dir>`: the local checkout the start reads its workflow from.
   source: { type: 'string' },
   binding: { type: 'string' },
+  // `trigger fire --rule <pack>/<rule>`: a registered rule in place of its file.
+  rule: { type: 'string' },
   config: { type: 'string' },
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
@@ -203,10 +205,16 @@ export type CliFlag = keyof typeof commandArgOptions | DeclaredFlag;
 export const GLOBAL_FLAGS = [
   'cwd',
   'help',
-  'json',
   'quiet',
   'verbose',
 ] as const satisfies readonly CliFlag[];
+
+/**
+ * The flags that mean the same wherever they are accepted, so they select no mode and help
+ * lists them once, in the global index. `--json` is accepted only where `accepted-flags.ts`
+ * lists it.
+ */
+export const SHARED_FLAGS = [...GLOBAL_FLAGS, 'json'] as const satisfies readonly CliFlag[];
 
 const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },

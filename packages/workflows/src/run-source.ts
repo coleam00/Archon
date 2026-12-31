@@ -3,6 +3,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { randomUUID } from 'crypto';
 import { readdir, rm, stat } from 'fs/promises';
+import { getCaptureSourceDir } from '@archon/paths/archon-paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
@@ -22,6 +23,7 @@ import {
   type WorkflowSourceMetadata,
   type WorkflowWithSource,
   type RunDefinitions,
+  type RunPackSettings,
 } from './schemas';
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
@@ -36,6 +38,7 @@ import {
   resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
+  type FrozenPackSettings,
   type InstalledPacksRoot,
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
@@ -75,6 +78,11 @@ function getLog(): ReturnType<typeof createLogger> {
 export interface PreparedWorkflowSource {
   /** Reserved run id; the caller passes it back so the row and the capture agree. */
   runId: string;
+  /**
+   * Set when the caller gave the run id, which another capture can then have too: this one is
+   * published at a path of its own (`getCaptureSourceDir`).
+   */
+  captureId?: string;
   origin: string;
   manifest: WorkflowSourceManifest;
   anchor: WorkflowSourceAnchor;
@@ -82,6 +90,8 @@ export interface PreparedWorkflowSource {
   roots: WorkflowSourceRoots;
   /** Where the project definitions came from; recorded on the run beside the capture. */
   definitions?: RunDefinitions;
+  /** Set when the capture holds the run's pack settings; recorded on the run beside it. */
+  packSettings?: RunPackSettings;
 }
 
 /**
@@ -295,19 +305,24 @@ export async function disposeWorkflowSource(prepared: { captureRoot: string }): 
  * path would bind a directory that is about to move. Callers preparing a container
  * finalize here first, then mount the returned path.
  *
- * Idempotent: `executeWorkflow` recomputes the same destination and skips the move.
+ * Idempotent: `executeWorkflow` recomputes the same destination and skips the move. The run of
+ * a recorded start (`captureId`) reads the exact path its launch records instead.
  */
 export async function finalizeWorkflowSource(
   deps: WorkflowDeps,
   prepared: PreparedWorkflowSource,
   opts: { cwd: string; codebaseId?: string }
 ): Promise<PreparedWorkflowSource> {
-  const { workflowSourceDir: finalRoot } = await resolveProjectPaths(
+  const { workflowSourceDir } = await resolveProjectPaths(
     deps,
     opts.cwd,
     prepared.runId,
     opts.codebaseId
   );
+  const finalRoot =
+    prepared.captureId === undefined
+      ? workflowSourceDir
+      : getCaptureSourceDir(workflowSourceDir, prepared.captureId);
   if (finalRoot === prepared.anchor.root) return prepared;
   const key = await publishCapture({
     staging: prepared.anchor.root,
@@ -336,6 +351,7 @@ export function preparedWorkflowSourceRecord(
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
+    ...(prepared.packSettings !== undefined ? { pack_settings: prepared.packSettings } : {}),
   };
 }
 
@@ -359,6 +375,8 @@ export async function prepareWorkflowSource(
   opts: {
     /** Directory to freeze. */
     sourceRoot: string;
+    /** The id its start was recorded with, which its run gets; a random one without it. */
+    runId?: string;
     /** Installed packs to freeze instead of the live installs; see `captureWorkflowSource`. */
     installedFrom?: InstalledPacksRoot;
     /** The authoring directory to record, when `sourceRoot` is a temporary composition. */
@@ -367,6 +385,8 @@ export async function prepareWorkflowSource(
     includeProjectConfig?: boolean;
     /** Where the definitions came from, recorded on the run. */
     definitions?: RunDefinitions;
+    /** The project's pack settings to freeze with the source, and where they came from. */
+    packSettings?: FrozenPackSettings;
   }
 ): Promise<PreparedWorkflowSource> {
   // Read the SOURCE's command policy, not the target's. A repo may point `commands.folder`
@@ -386,7 +406,7 @@ export async function prepareWorkflowSource(
     );
   }
   await sweepStaleStagedSources();
-  const runId = randomUUID();
+  const captureId = randomUUID();
   // Staged, not final. The run's source path depends on its registered project
   // identity, which the caller often has not resolved yet at capture time — and looking
   // it up early would duplicate a lookup the run does properly later. Staging under
@@ -396,20 +416,22 @@ export async function prepareWorkflowSource(
   // taken here still describes the final capture.
   const capture = await captureWorkflowSource({
     sourceRoot: opts.sourceRoot,
-    captureRoot: join(archonPaths.getArchonHome(), 'staged-source', runId),
+    captureRoot: join(archonPaths.getArchonHome(), 'staged-source', captureId),
     commandFolder: sourceConfig.command_folder,
     sourceConfig,
     ...(opts.installedFrom !== undefined ? { installedFrom: opts.installedFrom } : {}),
     ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
     ...(opts.includeProjectConfig ? { includeProjectConfig: true } : {}),
+    ...(opts.packSettings ? { packSettingsRoot: opts.packSettings.root } : {}),
   });
   return {
-    runId,
+    ...(opts.runId === undefined ? { runId: captureId } : { runId: opts.runId, captureId }),
     origin: capture.origin,
     manifest: capture.manifest,
     anchor: capture.anchor,
     roots: capturedSourceRoots(capture.anchor),
     ...(opts.definitions !== undefined ? { definitions: opts.definitions } : {}),
+    ...(opts.packSettings ? { packSettings: opts.packSettings.record } : {}),
   };
 }
 

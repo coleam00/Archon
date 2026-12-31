@@ -8,6 +8,8 @@ import {
 import * as skill from '../skills';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { useMayAdminister } from '../lib/use-may-administer';
+import { AdminOnlyNote } from './AdminOnlyNote';
 
 interface EnvVarsDialogProps {
   projectId: string;
@@ -22,7 +24,7 @@ interface EnvVarsDialogProps {
  * update an existing entry. There's no "view value" affordance because
  * there's no endpoint that exposes one. This is a deliberate constraint:
  * once typed, secrets only leave the box via the agent that runs the
- * project's workflows.
+ * project's workflows. Only who may administer gets the controls; everyone sees the names.
  */
 export function EnvVarsDialog({
   projectId,
@@ -63,6 +65,54 @@ export function EnvVarsDialog({
   );
 }
 
+/** One variable's name, with its remove button for a caller who may use it. */
+function EnvVarRow({
+  name,
+  busy,
+  mayRemove,
+  onRemove,
+}: {
+  name: string;
+  busy: boolean;
+  mayRemove: boolean;
+  onRemove: () => void;
+}): ReactElement {
+  return (
+    <li className="flex items-center justify-between gap-2 p-2 pl-3">
+      <span className="truncate font-mono text-console-13 tracking-wide text-text-primary">
+        {name}
+      </span>
+      {mayRemove ? (
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={busy}
+          title={`Remove ${name}`}
+          aria-label={`Remove ${name}`}
+          className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg border text-text-tertiary transition-colors hover:border-error/40 hover:bg-error/10 hover:text-error disabled:opacity-40"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z" />
+            <line x1="10" y1="11" x2="10" y2="17" />
+            <line x1="14" y1="11" x2="14" y2="17" />
+          </svg>
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
 interface BodyProps {
   projectId: string;
   projectName: string;
@@ -77,10 +127,11 @@ function EnvVarsBody({ projectId, projectName, onClose }: BodyProps): ReactEleme
   }, [projectId]);
 
   const {
-    data: keys,
+    data: keys = [],
     error,
     loading,
   } = useEntity<string[]>(K.envVars(projectId), () => skill.listEnvVarKeys(projectId));
+  const { may, note } = useMayAdminister('change project variables');
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -167,48 +218,26 @@ function EnvVarsBody({ projectId, projectName, onClose }: BodyProps): ReactEleme
           className="mb-3 max-h-[40vh] divide-y divide-border overflow-y-auto rounded-console-12 border bg-surface"
           style={{ borderColor: 'var(--border)' }}
         >
-          {(keys ?? []).length === 0 ? (
+          {keys.length === 0 ? (
             <li className="px-5.5 py-5.5 text-center font-mono text-console-13 text-text-tertiary">
               No variables yet.
             </li>
           ) : (
-            (keys ?? []).map(key => (
-              <li key={key} className="flex items-center justify-between gap-2 p-2 pl-3">
-                <span className="truncate font-mono text-console-13 tracking-wide text-text-primary">
-                  {key}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void remove(key)}
-                  disabled={busyKey === key}
-                  title={`Remove ${key}`}
-                  aria-label={`Remove ${key}`}
-                  className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg border text-text-tertiary transition-colors hover:border-error/40 hover:bg-error/10 hover:text-error disabled:opacity-40"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden
-                  >
-                    <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z" />
-                    <line x1="10" y1="11" x2="10" y2="17" />
-                    <line x1="14" y1="11" x2="14" y2="17" />
-                  </svg>
-                </button>
-              </li>
+            keys.map(key => (
+              <EnvVarRow
+                key={key}
+                name={key}
+                busy={busyKey === key}
+                mayRemove={may}
+                onRemove={() => void remove(key)}
+              />
             ))
           )}
         </ul>
       )}
 
-      {adding ? (
+      <AdminOnlyNote note={note} />
+      {!may ? null : adding ? (
         <form
           onSubmit={e => {
             void upsert(e);

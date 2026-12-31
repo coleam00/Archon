@@ -54,6 +54,7 @@ import { anthropicApiKeySource } from './credential-env';
 import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
+import { getProcessUid, rootRefusal } from './root-user';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
 import { createLogger } from '@archon/paths';
@@ -256,13 +257,6 @@ export async function* withFirstMessageTimeout<T>(
   if (firstValue.done) return;
   yield firstValue.value;
   yield* gen;
-}
-
-/**
- * Returns the current process UID, or undefined on platforms that don't support it.
- */
-export function getProcessUid(): number | undefined {
-  return typeof process.getuid === 'function' ? process.getuid() : undefined;
 }
 
 // ─── Base Options Builder ────────────────────────────────────────────────
@@ -518,6 +512,7 @@ async function* buildQueryOptions(
       options,
       requestOptions.nodeConfig,
       cwd,
+      requestOptions,
       skillSearch,
       () =>
         readClaudePluginInventory(
@@ -632,18 +627,31 @@ export class ClaudeProvider implements IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): Promise<ProviderDiagnostics> {
     const config = parseClaudeConfig(request.assistantConfig ?? {});
-    return diagnoseBinary(
+    const { checks } = await diagnoseBinary(
       'claude-binary',
       'Claude binary',
       () => resolveClaudeBinaryWithSource(config.claudeBinaryPath),
       request.signal,
       assessClaudeCodeVersion
     );
+    const refusal = rootRefusal();
+    if (refusal === undefined) return { checks };
+    return {
+      checks: [
+        { id: 'claude-user', label: 'Claude user', status: 'fail', message: refusal },
+        ...checks,
+      ],
+    };
   }
 
   async checkCredential(
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
+    // `check_failed`, because preflight lets it through: the turn then refuses with the reason. A
+    // missing login would stop the run first and never name root.
+    const refusal = rootRefusal();
+    if (refusal !== undefined)
+      return { state: 'check_failed', source: 'native', evidence: refusal };
     return checkClaudeNativeAuth(request, buildRequestSubprocessEnv(request));
   }
 
@@ -652,15 +660,6 @@ export class ClaudeProvider implements IAgentProvider {
   ): Promise<ProviderModelCatalog> {
     // A delivered user credential replaces every install credential here, as in a turn.
     return listClaudeModels(request, buildRequestSubprocessEnv(request));
-  }
-
-  constructor() {
-    if (getProcessUid() === 0 && process.env.IS_SANDBOX !== '1') {
-      throw new Error(
-        'Claude Code SDK does not support bypassPermissions when running as root (UID 0). ' +
-          'Run as a non-root user, set IS_SANDBOX=1, or use the Dockerfile which creates a non-root appuser.'
-      );
-    }
   }
 
   getCapabilities(): ProviderCapabilities {
@@ -699,6 +698,8 @@ export class ClaudeProvider implements IAgentProvider {
       if (requestOptions?.abortSignal?.aborted) {
         throw new Error('Query aborted');
       }
+      const refusal = rootRefusal();
+      if (refusal !== undefined) throw new ClassifiedProviderError('misconfigured', refusal);
       const toolResultQueue: ToolResultEntry[] = [];
       const { options, env, mcpNames, pluginScope } = yield* buildQueryOptions(
         cwd,

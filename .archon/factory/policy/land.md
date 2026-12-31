@@ -15,6 +15,7 @@ A change that our checks approved and the host cleared lands without an ask when
   - the forge or provider contract a plugin implements;
   - how providers authenticate, or how credentials and environment reach a run;
   - isolation and worktree ownership, and how processes are stopped;
+  - the rules the factory works by here: its settings (`.archon/packs/`) and its policy (`.archon/factory/`). A run reads a policy file from the change it works on, so a change to one is judged by its own text;
   - release and CI workflows.
 - **It can be undone.** Reverting the merge puts things back.
 - **Nothing is open.** Deliver ended with no ask, no disputed finding, and nothing the checks marked as not checked that the item's acceptance depends on.
@@ -29,7 +30,7 @@ The install is the tree's own: a borrowed `node_modules` links `@archon/*` to an
 
 ## After landing
 
-The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`, `test-pack-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and when someone dispatches the test workflow with `windows-full-suite`. So a change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is not proved by the `dev` run after landing. Say so in the ask, and name the dispatch as what proves it.
+The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and in a change's full run. A change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is therefore proved by its full run before the merge (`host.md`), not by the `dev` run after landing. When no full run passed for such a change, say in the ask that nothing has proved it yet.
 
 - **What must hold.** The newest finished `Test Suite` push run on `dev` that contains the merge commit finishes green. That is the run at the merge commit, or at a later push when CI cancelled or replaced the run there; a cancelled or replaced run is not a failure.
 - **A flake gets one look, not a rerun by you.** A failed job whose failing test the change did not touch, and that passes and fails across recent `dev` commits, is a flake: report it, do not fix it on this item.

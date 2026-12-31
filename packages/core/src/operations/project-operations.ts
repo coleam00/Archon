@@ -37,16 +37,16 @@ import {
   inputInvalidRefusalSchema,
   operationOver,
   refusalSet,
+  type DeclaredRefusal,
   type RefusedOutcome,
-  type RefusalKind,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { setProjectBaseBranch } from './project-base-branch';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   projectAmbiguousRefusal,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   targetProjectSchema,
   unknownProjectRefusal,
   unknownProjectRefusalSchema,
@@ -72,59 +72,68 @@ export interface ProjectOperationDeps {
   };
 }
 
-/**
- * Each removal refusal `deleteProject` can end in, by kind: `conflict` while the project's
- * state refuses removal and a retry finishes it once that state is resolved (the project
- * changing during the removal is found after its worktrees were removed), `failed` when Git
- * refused a worktree or the managed clone stayed, and the operator must act; the refusal's
- * message says what was already removed.
- */
-const REMOVAL_KINDS = {
-  checkouts_held: 'conflict',
-  clone_holds_other_checkouts: 'conflict',
-  clone_path_unreadable: 'conflict',
-  active_containers: 'conflict',
-  active_worktrees: 'conflict',
-  registration_changed: 'conflict',
-  worktree_cleanup_failed: 'failed',
-  workspace_retained: 'failed',
-} as const satisfies Record<ProjectRemovalRefusal['kind'], RefusalKind>;
+/** What each refusal `deleteProject` can end in declares. A kind it adds does not compile without one. */
+const removalRefusals = {
+  checkouts_held: {
+    kind: 'conflict',
+    meaning:
+      "A run, a waiting start, or an open ask or wait holds one of the project's checkouts, or a run of the project has not ended. Nothing was removed. Wait for that work or release it, or use force.",
+  },
+  clone_holds_other_checkouts: {
+    kind: 'conflict',
+    meaning:
+      "The project's managed clone holds another project's checkout. Nothing was removed. Remove that one first, or use force to remove the clone with it.",
+  },
+  clone_path_unreadable: {
+    kind: 'conflict',
+    meaning:
+      "A path could not be read, so whether it lies inside the project's managed clone is not known. Nothing was removed. Make the path readable, or remove its registration.",
+  },
+  active_containers: {
+    kind: 'conflict',
+    meaning:
+      'Container environments of the project remain, so the project is kept. Clean them up, then remove the project again. Worktrees already removed stay removed.',
+  },
+  active_worktrees: {
+    kind: 'conflict',
+    meaning:
+      'A worktree of the project was still active when its registration was to be deleted, so the project is kept. Remove it again. Worktrees already removed stay removed.',
+  },
+  registration_changed: {
+    kind: 'conflict',
+    meaning:
+      'The registration of a worktree changed, or another process is removing it, so the project is kept. Remove it again once that has settled. Worktrees already removed stay removed.',
+  },
+  worktree_cleanup_failed: {
+    kind: 'failed',
+    meaning:
+      "A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.",
+  },
+  workspace_retained: {
+    kind: 'failed',
+    meaning:
+      "The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.",
+  },
+} as const satisfies Record<ProjectRemovalRefusal['kind'], DeclaredRefusal>;
 
-type RemovalCode = keyof typeof REMOVAL_KINDS;
-const REMOVAL_CODES = Object.keys(REMOVAL_KINDS) as [RemovalCode, ...RemovalCode[]];
+type RemovalCode = keyof typeof removalRefusals;
+const REMOVAL_CODES = Object.keys(removalRefusals) as [RemovalCode, ...RemovalCode[]];
 
 export const projectRefusalSchema = z.union([
-  /** Only the operator or an admin may register, rename, change or remove a project. */
   notPermittedRefusalSchema,
-  /** No registered project has this ID or name. */
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** The path is in no git repository, and the request did not choose a folder project. */
   z.object({ code: z.literal('not_a_repository'), message: z.string() }),
-  /** The path to move a project to does not exist. */
   z.object({ code: z.literal('path_missing'), message: z.string() }),
-  /** Another project already holds the checkout a project would move to. */
   z.object({ code: z.literal('path_held'), message: z.string() }),
-  /** Registration refused: the URL or path, the checkout there, or the project holding it. */
   z.object({ code: z.literal('registration_refused'), message: z.string() }),
-  /** Git could not say whether the path is a repository; nothing was registered. */
   z.object({ code: z.literal('kind_detection_failed'), message: z.string() }),
-  /** Another project already has the name. */
   z.object({ code: z.literal('name_taken'), message: z.string() }),
-  /** Another project already holds the repository a project would follow. */
   z.object({ code: z.literal('remote_held'), message: z.string() }),
-  /** The project or its checkout does not allow following a repository; nothing was changed. */
   z.object({ code: z.literal('follow_refused'), message: z.string() }),
-  /** The new path would move the project's worktrees or storage (`moveCodebase`). */
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
-  /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /**
-   * The project's reachable remote does not advertise the branch, or, with no remote, the
-   * repository has no local branch of that name.
-   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
-  /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -133,33 +142,62 @@ export type ProjectRefusal = z.infer<typeof projectRefusalSchema>;
 export const projectRefusals = refusalSet({
   name: 'ProjectRefusal',
   schema: projectRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    not_a_repository: 'invalid',
-    path_missing: 'invalid',
-    path_held: 'conflict',
-    registration_refused: 'invalid',
-    kind_detection_failed: 'failed',
-    name_taken: 'conflict',
-    remote_held: 'conflict',
-    follow_refused: 'invalid',
-    storage_would_move: 'conflict',
-    base_branch_invalid: 'invalid',
-    base_branch_not_found: 'invalid',
-    ...REMOVAL_KINDS,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden:
-      'Only the operator or an admin may register, rename, move, change or remove a project',
-    unknown: 'No registered project has this ID or name',
-    invalid:
-      'The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused',
-    conflict:
-      'The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved',
-    failed:
-      'The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    not_a_repository: {
+      kind: 'invalid',
+      meaning:
+        'The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.',
+    },
+    path_missing: {
+      kind: 'invalid',
+      meaning: 'The path to move the project to does not exist.',
+    },
+    path_held: {
+      kind: 'conflict',
+      meaning:
+        'Another project already holds the checkout at this path, so the project was not moved.',
+    },
+    registration_refused: {
+      kind: 'invalid',
+      meaning:
+        'The URL or path given cannot be registered, or moved to, as asked. The message says why.',
+    },
+    kind_detection_failed: {
+      kind: 'failed',
+      meaning:
+        "Git could not say whether the path is a repository, so nothing was changed. The message gives Git's error.",
+    },
+    name_taken: {
+      kind: 'conflict',
+      meaning: 'Another project already has this name.',
+    },
+    remote_held: {
+      kind: 'conflict',
+      meaning: 'Another project already holds the repository given, so nothing was changed.',
+    },
+    follow_refused: {
+      kind: 'invalid',
+      meaning:
+        'The project cannot follow the repository given. Nothing was changed; the message says why.',
+    },
+    storage_would_move: {
+      kind: 'conflict',
+      meaning:
+        "The new path would change where the project's worktrees or storage are, so the project was not moved.",
+    },
+    base_branch_invalid: {
+      kind: 'invalid',
+      meaning:
+        'The base branch cannot be set on this project, for example because it is a folder project or the name is not valid. The message says why.',
+    },
+    base_branch_not_found: {
+      kind: 'invalid',
+      meaning:
+        "The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.",
+    },
+    ...removalRefusals,
   },
 });
 
@@ -211,18 +249,20 @@ function registrationRefusal(error: unknown) {
   return undefined;
 }
 
-export const setBaseBranchInputSchema = z
-  .strictObject({
-    /** The project's ID or exact name. */
-    project: z.string().min(1),
+/** The project's ID or exact name. */
+const namedProject = { project: z.string().min(1) };
+
+export const setBaseBranchInputSchema = z.union(
+  [
     /** The branch its worktrees start from. */
-    baseBranch: z.string().min(1).optional(),
+    z.strictObject({ ...namedProject, baseBranch: z.string().min(1) }),
     /** Follow the remote's default branch instead of a pinned one. */
-    clearBaseBranch: z.literal(true).optional(),
-  })
-  .refine(input => (input.baseBranch === undefined) !== (input.clearBaseBranch === undefined), {
-    message: 'Give baseBranch or clearBaseBranch, not both',
-  });
+    z.strictObject({ ...namedProject, clearBaseBranch: z.literal(true) }),
+  ],
+  {
+    error: 'Name a branch with baseBranch, or clear it with clearBaseBranch: true: one of the two.',
+  }
+);
 
 export const setBaseBranchResultSchema = z.object({
   project: targetProjectSchema,
@@ -249,7 +289,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
       const updated = await setProjectBaseBranch(
         projects.codebases,
         project,
-        input.baseBranch ?? null
+        'baseBranch' in input ? input.baseBranch : null
       );
       return {
         ok: true,
@@ -324,25 +364,30 @@ const localPathSchema = z
     message: 'path must be absolute, or start with ~',
   });
 
-export const addProjectInputSchema = z
-  .strictObject({
+/** The branch its worktrees start from; omitted, it follows the remote's default branch. */
+const addedBaseBranch = { baseBranch: z.string().trim().min(1).optional() };
+
+/** A local directory to register in place. */
+export const addLocalProjectInputSchema = z.strictObject({
+  path: localPathSchema,
+  /** Register `path`, with or without git, as a folder project that runs in place. */
+  folder: z.literal(true).optional(),
+  ...addedBaseBranch,
+  /** The project's name; a clone is named after its owner and repository. */
+  name: z.string().trim().min(1).max(255).optional(),
+});
+
+export const addProjectInputSchema = z.union(
+  [
     /** A repository URL to clone as a managed checkout. */
-    url: z.string().min(1).optional(),
-    /** A local directory to register in place. */
-    path: localPathSchema.optional(),
-    /** Register `path`, with or without git, as a folder project that runs in place. */
-    folder: z.literal(true).optional(),
-    /** The branch its worktrees start from; omitted, it follows the remote's default branch. */
-    baseBranch: z.string().trim().min(1).optional(),
-    /** The project's name, for `path`; a clone is named after its owner and repository. */
-    name: z.string().trim().min(1).max(255).optional(),
-  })
-  .refine(input => (input.url === undefined) !== (input.path === undefined), {
-    message: 'Give exactly one of url or path',
-  })
-  .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
-    message: 'folder and name apply only to path',
-  });
+    z.strictObject({ url: z.string().min(1), ...addedBaseBranch }),
+    addLocalProjectInputSchema,
+  ],
+  {
+    error:
+      'Name a repository to clone with url, or a local directory with path: one of the two. folder and name go with path.',
+  }
+);
 
 /** One registered project as an operator reads it, the row `projectList` and `projectAdd` return. */
 export const projectRowSchema = targetProjectSchema.extend({
@@ -430,14 +475,14 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
     const { codebases } = projects;
     let registered;
     try {
-      if (input.url !== undefined)
+      if ('url' in input)
         registered = await cloneRepository(codebases, input.url, {
           baseBranch: input.baseBranch,
           githubAppAuth: projects.githubAppAuth,
         });
       else {
         const local = await registerLocalProject(codebases, {
-          path: input.path ?? '',
+          path: input.path,
           folder: input.folder,
           name: input.name,
           baseBranch: input.baseBranch,

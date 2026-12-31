@@ -4,7 +4,7 @@
  * part of, unless `--base` names another: real SQLite and real git, every command in process.
  *
  * A start that runs cuts a real worktree, which takes seconds and several times longer on
- * Windows, so only one start per source of the base is run, as its `trigger execute` owner
+ * Windows, so only one start per source of the base is run, as its `start execute` owner
  * would. The superseding start is only recorded: its launch already names the branch it will
  * be cut from. The `landing record --from` cases start no run; what that command creates is
  * `landing-operations.conformance`'s.

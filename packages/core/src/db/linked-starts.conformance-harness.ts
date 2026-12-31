@@ -83,7 +83,13 @@ export function reviews({ db, store }: Harness): Reviews {
         named: named.map(key => ({
           key,
           acceptance: acceptance(link, runId, key, { brief: `brief for ${key}` }),
-          unlinked: refusal(link, `${runId}:unlinked:${key}`, item, `'${key}' holds no link`),
+          unlinked: refusal(
+            link,
+            runId,
+            `${runId}:unlinked:${key}`,
+            item,
+            `'${key}' holds no link`
+          ),
         })),
       };
       const written = await store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, {
@@ -183,6 +189,7 @@ function acceptance(
 /** The engine's refusal of a start, on `itemKey`, keyed by `deliveryId`. */
 function refusal(
   link: RunEndedLinked,
+  runId: string,
   deliveryId: string,
   itemKey: string,
   reason: string
@@ -195,7 +202,7 @@ function refusal(
       contentDigest: `digest-${reason}`,
       receivedAt: new Date().toISOString(),
       occurredAt: null,
-      sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: deliveryId, display: 'split' },
+      sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId, display: 'split' },
       itemKey,
     },
     outcome: 'unmatched',

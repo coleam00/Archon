@@ -25,6 +25,7 @@ test('an end names the refused starts that leave attention, and never repeats it
       refusedStarts: [
         {
           ref: 'refused:receipt-1:build',
+          startId: 'start-1',
           receiptId: 'receipt-1',
           bindingId: 'build',
           workflow: 'build',

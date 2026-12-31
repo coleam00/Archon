@@ -21,6 +21,7 @@ export const oauthGrantDeclarations = declareOperations({
     action: 'revoke',
     permission: 'admin',
     readOnly: false,
+    deletes: 'The grant and its tokens. The client needs a new grant.',
     cli: {
       command: ['operator', 'oauth-grant', 'revoke'],
       input: {

@@ -5,7 +5,6 @@
  * of an item that takes no answer, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
-import type { AnswerContinuation } from '@archon/core/operations/answer-continuation';
 import type {
   AttentionRefusal,
   AttentionStart,
@@ -15,13 +14,17 @@ import type { attentionClaimOperationEntries } from '@archon/core/operations/att
 import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
-import { readAsksCheckout } from '@archon/workflows/schemas/resource-start';
+import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
+  readAsksCheckout,
+} from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import { retryLine } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, retryLine, type StartName } from '@archon/workflows/start-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
-import { wakerElsewhereText } from './continuation-text';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { runContinuationText } from './continuation-text';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 import type { OperationText, OperationTextStore } from './operator-operations';
 
 /** `settled` and `nothingStarted` in words, then what the settlement started. */
@@ -31,18 +34,6 @@ export function settlementText(
 ): string {
   if (result.settled !== true) return starts;
   return ` That was the last open ask of its set; the set is settled.${result.nothingStarted === true ? ` ${NOTHING_STARTED}` : ''}${starts}`;
-}
-
-/** Who continues an answered run. The CLI never reports `scheduled`; a server does. */
-function answerContinuationText(continuation: AnswerContinuation): string {
-  switch (continuation.kind) {
-    case 'scheduled':
-      return "This host's next wake pass continues the run.";
-    case 'not_scheduled':
-      return `This host wakes no runs; ${wakerElsewhereText(continuation.wakeWith)}. Without one, ${continuation.resumeCommand} continues it.`;
-    case 'not_continuable':
-      return `Continue it with ${continuation.resumeCommand}.`;
-  }
 }
 
 /** An item that takes no answer says what does move it. */
@@ -56,7 +47,7 @@ type AttentionEntries = typeof attentionOperationEntries;
 
 /** What each attention operation prints. */
 export const ATTENTION_OPERATION_TEXT: {
-  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name]>;
+  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name], Name>;
 } = {
   attentionGet: {
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
@@ -67,7 +58,7 @@ export const ATTENTION_OPERATION_TEXT: {
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
           : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`;
-      return `Answered ${result.ref} (run ${result.runId}). ${answerContinuationText(result.continuation)}`;
+      return `Answered ${result.ref} (run ${result.runId}). ${runContinuationText(result.continuation)}`;
     },
     refusal: refusalText,
   },
@@ -89,7 +80,8 @@ export const ATTENTION_OPERATION_TEXT: {
         next,
       ].join('\n');
     },
-    exitCode: result => (result.outcome === 'timeout' ? WAIT_DEADLINE_EXIT : 0),
+    exitCode: result =>
+      result.outcome === 'timeout' ? OPERATION_EXITS.attentionFeed.deadline.code : 0,
   },
   attentionLabel: {
     text: async result => {
@@ -142,9 +134,13 @@ export async function startsText(
     return await describeStarts(result, store, readServed);
   } catch (error) {
     // The close has committed: a failure to read what to say about its starts is reported
-    // beside the recorded answer, naming the receipts, and never fails the command.
-    const receiptIds = result.starts.map(start => start.receiptId);
-    return `\n\u26a0\ufe0f The settlement recorded ${String(receiptIds.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. archon trigger inspect <receipt> shows each: ${receiptIds.join(', ')}.`;
+    // beside the recorded answer, naming the starts, and never fails the command.
+    const starts = result.starts.flatMap<StartName>(({ receiptId, bindings }) =>
+      bindings.length === 0
+        ? [{ startId: null, receiptId }]
+        : bindings.map(({ startId, bindingId }) => ({ startId, receiptId, bindingId }))
+    );
+    return `\n\u26a0\ufe0f The settlement recorded ${String(starts.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. See each: ${starts.map(start => inspectStartCommand(start)).join('; ')}.`;
   }
 }
 
@@ -160,16 +156,21 @@ async function describeStarts(
   );
   const withdrawn = bindings.filter(binding => binding.withdrawn);
   const prepared = bindings.filter(binding => binding.status === 'complete' && !binding.withdrawn);
+  // Claimable, with the fault that stopped its last preparation.
+  const stopped = bindings.filter(
+    ({ status, error }) => CLAIMABLE_START_BINDING_STATUSES.includes(status) && error !== null
+  );
   const waiting = bindings.filter(
-    binding => binding.status === 'pending' || binding.status === 'preparing'
+    binding => OWED_START_BINDING_STATUSES.includes(binding.status) && !stopped.includes(binding)
   );
   // Each refused binding, at the hand-off (an unmatched receipt) or in preparation, offered a
-  // retry when it recorded its start (`retryable`). A failed preparation is prepared again by
+  // retry when it recorded its start (`retryable`). A start a fault stopped is prepared again by
   // its host's next drain, so it is not here.
   const notStarted = starts.flatMap(
     (
       start
     ): {
+      startId: string | null;
       receiptId: string;
       bindingId?: string;
       reason: string;
@@ -182,12 +183,14 @@ async function describeStarts(
           ? []
           : [
               {
+                startId: null,
                 receiptId: start.receiptId,
                 reason: start.reason ?? 'its binding was rejected',
                 retryable: false,
               },
             ];
       return refused.map(binding => ({
+        startId: binding.startId,
         receiptId: start.receiptId,
         bindingId: binding.bindingId,
         reason:
@@ -198,7 +201,6 @@ async function describeStarts(
       }));
     }
   );
-  const failed = bindings.filter(binding => binding.status === 'failed');
   const unread = starts.filter(start => start.unread !== undefined);
   const served = waiting.length > 0 ? await readServed() : new Set<string>();
   const recovery = notStarted.length > 0 ? await checkoutRecovery(result.item, store, itemKey) : '';
@@ -209,25 +211,24 @@ async function describeStarts(
         ]
       : []),
     ...withdrawn.map(
-      ({ receiptId }) =>
-        `\nA bound stage start was withdrawn before it ran. Receipt ${receiptId} records it.`
+      start => `\nA bound stage start was withdrawn before it ran (${inspectStartCommand(start)}).`
     ),
-    ...waiting.map(({ receiptId, hostId }) =>
+    ...waiting.map(({ hostId, ...start }) =>
       hostId === null
-        ? `\nA bound stage waits, but its binding names no host; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
-        : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
+        ? `\nA bound stage waits, but its binding names no host (${inspectStartCommand(start)}).`
+        : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)} (${inspectStartCommand(start)}).`
     ),
     ...notStarted.map(
-      ({ receiptId, bindingId, reason, retryable, refusal }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ reason, retryable, refusal, ...start }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. ${inspectStartCommand(start)} shows it${retryable ? `; ${retryLine(start, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
-    ...failed.map(
-      ({ receiptId, error }) =>
-        `\n\u26a0\ufe0f A bound stage's preparation failed: ${error ?? 'no reason was recorded'}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
+    ...stopped.map(
+      ({ error, ...start }) =>
+        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again (${inspectStartCommand(start)}).`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
-        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. archon trigger inspect ${receiptId} shows it.`
+        `\n\u26a0\ufe0f The settlement recorded a bound stage start, but where it stands could not be read: ${error ?? ''}. ${inspectStartCommand({ startId: null, receiptId })} shows it.`
     ),
   ].join('');
 }

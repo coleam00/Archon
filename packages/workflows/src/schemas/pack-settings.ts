@@ -53,11 +53,14 @@ export type PackSettingOrigin = (typeof PACK_SETTING_ORIGINS)[number];
 /**
  * The pack setting a `file_setting_missing` refusal is about: its name, the path that was
  * checked, and where the value came from. Project configuration, not exception text.
+ * `settingsFile` is the project's settings file with the side of the base branch it was read
+ * from; absent when the start reads its checkout, and on refusals older than the field.
  */
 export const fileSettingRefusalSchema = z.object({
   setting: z.string(),
   path: z.string(),
   origin: z.enum(PACK_SETTING_ORIGINS),
+  settingsFile: z.string().optional(),
 });
 export type FileSettingRefusal = z.infer<typeof fileSettingRefusalSchema>;
 
@@ -168,3 +171,30 @@ export const packForgeNeedsSchema = z
   })
   .strict();
 export type PackForgeNeeds = z.infer<typeof packForgeNeedsSchema>;
+
+/**
+ * One setting the pack declares (`.pack/pack.yaml` `inputs:`) and what this project sets it
+ * to. `value` is the project's own value from its settings file for the pack, null when it
+ * sets none and the `default` applies, or when `settingsFile.read` is false. Values are text,
+ * as every workflow input is.
+ */
+export const packGraphSettingSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+  type: z.enum(['string', 'bool', 'list', 'enum']),
+  default: z.string().nullable(),
+  value: z.string().nullable(),
+});
+
+/**
+ * The project's settings file for a pack in its graph, as a path within the project, and what
+ * is wrong with it: an unknown key, a value of the wrong type or that names no file, or a
+ * `required` setting without a value. It may not exist. `read` is
+ * false when the values a run would use could not be read, as `problems` says: each setting's
+ * null `value` is then unknown, not unset.
+ */
+export const packGraphSettingsFileSchema = z.object({
+  path: z.string(),
+  read: z.boolean(),
+  problems: z.array(z.string()),
+});

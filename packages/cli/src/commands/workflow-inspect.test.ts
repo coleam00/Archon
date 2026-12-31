@@ -16,7 +16,10 @@ import {
   newNodeInvocation,
   startNodeExecution,
 } from '@archon/workflows/node-execution';
-import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import {
+  serializeDeferredNodeUsage,
+  serializeNodeStateRecord,
+} from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, setSystemTime } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -897,7 +900,7 @@ describe('workflowGetCommand', () => {
       expect(JSON.stringify(body.usage)).not.toContain(marker);
   });
 
-  it('reports a paid suspension without inventing stored totals', async () => {
+  it('shows what a paused run has spent so far, as not final', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({ workflow_name: 'usage', user_message: '' });
@@ -919,6 +922,8 @@ describe('workflowGetCommand', () => {
       { status: 'suspended', point: 'wait' },
       { costUsd: 0.25, tokens: { input: 4, output: 2 } }
     );
+    // An interrupted loop leaves its spend in this row, as the loop node writes it.
+    await store.persistWorkflowEvent(serializeDeferredNodeUsage(suspended));
     await store.pauseWorkflowRunForWait(
       run.id,
       {
@@ -938,13 +943,13 @@ describe('workflowGetCommand', () => {
     const body = JSON.parse(firstJsonPayload(stdoutSpy));
     expect(body.status).toBe('paused');
     const usage = runUsageReportSchema.parse(body.usage);
-    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
       expect(usage.coverage[metric]).toEqual({
-        state: 'unknown',
+        state: 'partial',
         recordedNodes: 1,
         expectedNodes: 1,
-        gaps: [{ reason: 'total_unavailable' }],
+        gaps: [{ reason: 'run_not_ended' }],
       });
     }
   });
@@ -1004,10 +1009,10 @@ describe('workflowGetCommand', () => {
     const usage = runUsageReportSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).usage);
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
       expect(usage.coverage[metric]).toEqual({
-        state: 'not_applicable',
+        state: 'unknown',
         recordedNodes: 0,
         expectedNodes: 0,
-        gaps: [],
+        gaps: [{ reason: 'run_not_ended' }],
       });
     }
   });
@@ -1267,23 +1272,70 @@ describe('workflowGetCommand', () => {
     }
   );
 
-  it("prints a failed run's reason led by its first failed node's recorded kind", async () => {
+  it.each([
+    ['quiet', 60, false],
+    ['seen lately', 1, true],
+  ])(
+    'names every sub-run a parent waits for, with one on another host %s',
+    async (_case, minutes, promises) => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const parentId = '11111111-0000-4000-8000-000000000001';
+      const local = '11111111-0000-4000-8000-000000000002';
+      const remote = '11111111-0000-4000-8000-000000000003';
+      const subRun = (id: string, host: string): WorkflowRun => ({
+        ...mockWorkflowRun,
+        id,
+        status: 'running',
+        parent_run_id: parentId,
+        started_at: new Date(Date.now() - 120 * 60_000),
+        owner_seen_at: new Date(Date.now() - minutes * 60_000),
+        metadata: { [EXECUTION_OWNER_METADATA_KEY]: { host, pid: 7 } },
+      });
+      await queueRun({
+        id: parentId,
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'each',
+            kind: 'children',
+            pauseId: 'p',
+            waitingSince: '2026-12-30T00:00:00.000Z',
+            childRunIds: [local, remote],
+          },
+        },
+      });
+      const children = workflowDb.findChildRuns as ReturnType<typeof mock>;
+      children.mockImplementation(async (id: string) =>
+        id === parentId ? [subRun(local, hostname()), subRun(remote, 'other-host')] : []
+      );
+      try {
+        expect(await workflowGetCommand(createTestWorkflowHost(), parentId)).toBe(0);
+      } finally {
+        children.mockImplementation(async () => []);
+      }
+      const printed = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+      for (const said of [local, remote, 'other-host']) expect(printed).toContain(said);
+      expect(printed.includes('continues by itself')).toBe(promises);
+      expect(printed.includes(`on other-host: archon workflow resume --run ${remote}`)).toBe(
+        !promises
+      );
+    }
+  );
+
+  const mockFailedGet = async (
+    node: TerminalRecord['nodes'][number],
+    error: string
+  ): Promise<string> => {
     const workflowDb = await import('@archon/core/db/workflows');
     const workflowEventsDb = await import('@archon/core/db/workflow-events');
     const record: TerminalRecord = {
-      run_id: 'run-schema-unmet',
+      run_id: 'run-failed-get',
       status: 'failed',
       outcome: null,
-      error: 'Node check failed',
-      first_failed_node: 'check',
-      nodes: [
-        {
-          node_id: 'check',
-          state: 'failed',
-          error: 'the answer was rejected',
-          failure_kind: 'schema_unmet',
-        },
-      ],
+      error,
+      first_failed_node: node.node_id,
+      nodes: [node],
       returns: { availability: 'unavailable', node_id: null, reason: 'not_declared' },
       artifacts: { root: null, files: [], limitations: [] },
     };
@@ -1292,7 +1344,7 @@ describe('workflowGetCommand', () => {
       workflow_name: 'implement',
       status: record.status,
       started_at: new Date(),
-      metadata: { error: 'Node check failed' },
+      metadata: { error },
       output_root: null,
       checkout_baseline: null,
       files_retired_at: null,
@@ -1312,8 +1364,33 @@ describe('workflowGetCommand', () => {
     ]);
 
     await workflowGetCommand(createTestWorkflowHost(), record.run_id);
+    return consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+  };
 
-    expect(consoleSpy).toHaveBeenCalledWith('  Reason: (schema_unmet) the answer was rejected');
+  it("prints a failed run's reason led by its first failed node's recorded kind", async () => {
+    const printed = await mockFailedGet(
+      {
+        node_id: 'check',
+        state: 'failed',
+        error: 'the answer was rejected',
+        failure_kind: 'schema_unmet',
+      },
+      'Node check failed'
+    );
+    expect(printed).toContain('  Reason: (schema_unmet) the answer was rejected\n');
+    // The reason is the whole error already.
+    expect(printed).not.toContain('Error of node');
+  });
+
+  it("prints a failed node's whole error once, also for a run whose own error leaves it out", async () => {
+    const error = `line one\n${'x'.repeat(300)}\nTHE CAUSE\n${'y'.repeat(500)}\nfix it`;
+    const node = { node_id: 'begin', state: 'failed' as const, error };
+    const recorded = await mockFailedGet(node, `DAG workflow 'w' failed: 'begin': ${error}`);
+    expect(recorded).toContain('all of it: archon workflow get run-failed-get]');
+    expect(recorded.split(error)).toHaveLength(2);
+    consoleSpy.mockClear();
+    const older = await mockFailedGet(node, "DAG workflow 'w' failed: node begin failed.");
+    expect(older).toContain(`  Error of node 'begin': ${error}\n`);
   });
 
   const usageCases: [string, Record<string, unknown>, string, string, string][] = [
@@ -1417,6 +1494,7 @@ describe('workflowGetCommand', () => {
           limit: 1,
           source: 'start',
           holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+          waiters: [],
         },
         blocker: { kind: 'run', id: 'holder', run_status: 'running' },
         holds: [],
@@ -2313,6 +2391,131 @@ describe('workflowGetCommand', () => {
     expect(printed).toContain('archon workflow resume --run run-limit-credential');
   });
 
+  describe('a paused run whose continuation was refused for capacity', () => {
+    const PAST = '2026-08-25T12:00:00.000Z';
+    const SINCE = '2026-08-25T12:00:01.000Z';
+    const RETRY = '2026-08-25T12:01:01.000Z';
+    const wait = { owner: 'node', nodeId: 'gate', pauseId: 'p-1', waitingSince: PAST };
+    const TIME_WAIT = { ...wait, kind: 'time', resumeAt: PAST };
+    const MARKS = { capacity_wait: { since: SINCE }, continuation_retry_at: RETRY };
+
+    /** What `workflow get` prints of the run, as text and as JSON, with its resource as `slot`. */
+    async function getRefused(
+      metadata: Record<string, unknown>,
+      slot: QueuedStart['slot'] = QUEUED_START.slot,
+      request = async () => ({ ...QUEUED_START.request, status: 'admitted' as const })
+    ) {
+      const host = createTestWorkflowHost();
+      host.deps.store.getResourceStartRequest = request;
+      host.deps.store.listResourceSlots = async () => (slot === null ? [] : [slot]);
+      const run = { id: 'run-refused', status: 'paused' as const, metadata };
+      await queueRun(run);
+      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      await queueRun(run);
+      expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+      const text: string = consoleSpy.mock.calls.flat().join('\n');
+      return { text, json: JSON.parse(firstJsonPayload(stdoutSpy)) };
+    }
+
+    it.each<[string, Record<string, unknown>]>([
+      ['time wait', TIME_WAIT],
+      ['event wait', { ...wait, kind: 'event', event: 'checks.complete', resumeAt: PAST }],
+      ['usage-limit wait', { ...wait, kind: 'quota', resumeAt: PAST }],
+      [
+        'answered attention wait',
+        {
+          ...wait,
+          kind: 'attention',
+          message: 'Which base?',
+          form: 'select',
+          options: [{ id: 'main' }],
+          answer: { decision: 'main', text: '' },
+          answeredAt: PAST,
+          answeredVia: 'cli',
+        },
+      ],
+    ])('names the full resource and its holder in place of the past %s', async (_, waited) => {
+      const { text, json } = await getRefused({ wait: waited, ...MARKS });
+      expect(text).toContain(
+        [
+          "  Waiting for resource 'plan-slot': 1 of 1 held by",
+          '    run holder (plan)',
+          '  The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
+        ].join('\n')
+      );
+      expect(text).not.toContain(PAST);
+      expect(json.capacity_wait).toEqual({
+        resource: 'plan-slot',
+        since: SINCE,
+        slot: {
+          limit: 1,
+          source: 'start',
+          holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+          waiters: [],
+        },
+        ahead: null,
+        run_holds: [],
+      });
+    });
+
+    it('names the earlier paused run when only that keeps it out', async () => {
+      const first = { runId: 'first', workflowName: 'plan', since: '2026-08-25T12:00:00.500Z' };
+      const self = { runId: 'run-refused', workflowName: 'plan', since: SINCE };
+      const { text, json } = await getRefused(
+        { wait: TIME_WAIT, ...MARKS },
+        { ...QUEUED_START.slot, holders: [], waiters: [first, self] }
+      );
+      expect(text).toContain(
+        [
+          "  Waiting for resource 'plan-slot': 0 of 1 held, but an earlier paused run goes first:",
+          '    run first (plan)',
+          '  The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
+        ].join('\n')
+      );
+      expect(text).not.toContain(PAST);
+      const ahead = { run_id: 'first', workflow_name: 'plan', since: first.since };
+      expect(json.capacity_wait).toMatchObject({
+        slot: {
+          holders: [],
+          waiters: [ahead, { run_id: 'run-refused', workflow_name: 'plan', since: SINCE }],
+        },
+        ahead,
+      });
+    });
+
+    it.each<[string, Record<string, unknown>, QueuedStart['slot']]>([
+      ['its resource has room', MARKS, { ...QUEUED_START.slot, holders: [] }],
+      ['it was not refused for capacity', { continuation_retry_at: RETRY }, QUEUED_START.slot],
+      [
+        'its host gave up on it',
+        {
+          ...MARKS,
+          continuation_given_up: {
+            at: SINCE,
+            attempts: 3,
+            path: null,
+            cursor: { kind: 'wait', nodeId: 'gate', resumeAt: PAST, pauseId: 'p-1' },
+          },
+        },
+        QUEUED_START.slot,
+      ],
+    ])('shows the wait itself when %s', async (_, marks, slot) => {
+      const { text, json } = await getRefused({ wait: TIME_WAIT, ...marks }, slot);
+      expect(text).toContain(`  Wait:   until ${PAST}`);
+      expect(text).not.toContain('Waiting for resource');
+      expect(json.capacity_wait).toBeNull();
+    });
+
+    it('still shows the run when its resource cannot be read, and leaves the field out', async () => {
+      const { text, json } = await getRefused({ wait: TIME_WAIT, ...MARKS }, null, () =>
+        Promise.reject(new Error('damaged request'))
+      );
+      expect(text).toContain(`  Wait:   until ${PAST}`);
+      expect(json).toMatchObject({ id: 'run-refused', event_wait_ref: null });
+      expect(json).not.toHaveProperty('capacity_wait');
+    });
+  });
+
   it('names a wait recorded without a pause identity, and offers only abandon', async (): Promise<void> => {
     await queueRun({
       id: 'run-action-human',
@@ -2601,6 +2804,13 @@ describe('fan-out outcome lines', () => {
       '  item 2: cancelled out of band (operator) — run c2',
     ]);
     expect(lines).toHaveLength(1 + 10 + 1);
+    const long = `exit 3\n${'x'.repeat(5000)}\nfix it`;
+    const [, slot] = formatFanOutOutcome(
+      fanOutOutcome([{ index: 0, outcome: 'failed', child_run_id: 'c0', error: long }])
+    );
+    expect(slot).toContain('all of it: archon workflow get c0]');
+    expect(slot).toEndWith('x fix it');
+    expect(slot!.length).toBeLessThan(800);
     expect(lines.at(-1)).toBe('  … and 16 more (see --json)');
     expect(
       formatFanOutOutcome(fanOutOutcome([{ index: 0, outcome: 'completed', child_run_id: 'c' }]))

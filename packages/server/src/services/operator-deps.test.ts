@@ -54,6 +54,7 @@ async function runStartDeps() {
       return { hostIds: [], refusedStarts: [], failures: [] };
     },
     triggerHostId: 'install-host',
+    drainedHostIds: ['install-host'],
     wakes: false,
     appVersion: 'test',
   });
@@ -82,7 +83,7 @@ test('with no identity in the environment it runs as the one `operator` identity
 });
 
 test.each([true, false])(
-  'with wakes %p, an answered pause and a signalled wait both report that host fact',
+  'with wakes %p, the server reports that host fact and leaves a signalled run to a waker',
   async wakes => {
     const { serverOperatorDeps } = await import('./operator-deps');
     const deps = serverOperatorDeps({
@@ -90,12 +91,12 @@ test.each([true, false])(
       webAdapter: {} as never,
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'install-host',
+      drainedHostIds: ['install-host'],
       wakes,
       appVersion: 'test',
     });
     expect(deps.hostWaking).toBe(wakes ? 'wakes' : 'no_wake_server');
-    expect((await deps.continueSignaledWait('wait:run-1', 'run-1')).kind).toBe(
-      wakes ? 'scheduled' : 'not_scheduled'
-    );
+    // A signalled run is left to a waker, never continued inside the request.
+    expect(deps.continueSignaledWait).toBeUndefined();
   }
 );

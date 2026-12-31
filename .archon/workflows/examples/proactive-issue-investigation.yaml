@@ -4,7 +4,7 @@ description: >-
   binding starts it when an issue opens. A small-model agent decides whether the
   issue deserves an investigation, a stronger agent investigates and drafts a
   reply, the run pauses until the draft is approved or rejected, and only an approved draft is
-  posted to the issue. Explained in the docs guide "Proactive workflows".
+  posted to the issue.
 inputs:
   repository:
     required: true

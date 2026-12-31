@@ -31,6 +31,7 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   RunActionForbiddenError,
   UserLookupFailedError,
   type RunActor,
@@ -38,12 +39,13 @@ import {
 } from './run-authorization';
 import {
   resumeStateRefusal,
+  runResumeStateRefusals,
   runResumeStateRefusalSchema,
   type RunContinuation,
 } from './run-resume-refusal';
 import {
   resolveRunTarget,
-  runTargetRefusalKinds,
+  runTargetRefusals,
   runTargetRefusalSchemas,
   runTargetSchema,
   type RunTargetDeps,
@@ -141,6 +143,15 @@ async function actOnEach<Done extends { runId: string }, Refused extends Interru
   return acted;
 }
 
+/** What cancel, abandon, pause and resume declare for `some_refused`. */
+const someRefusedRefusals = {
+  some_refused: {
+    kind: 'conflict',
+    meaning:
+      'With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.',
+  },
+} as const;
+
 /** The message of a `some_refused` refusal: what was done, then why each other run was not. */
 function someRefusedMessage(
   verbed: string,
@@ -220,7 +231,6 @@ export type RunCancelled = z.infer<typeof runCancelledSchema>;
 export const runCancelRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runCancelRunRefusalSchema.options,
-  /** With `all`, some runs were cancelled and some refused; `cancelled` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -234,22 +244,30 @@ export type RunCancelRefusal = z.infer<typeof runCancelRefusalSchema>;
 export const runCancelRefusals = refusalSet({
   name: 'RunCancelRefusal',
   schema: runCancelRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    starting: 'conflict',
-    no_owner_answered: 'conflict',
-    not_stopped: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not cancel the run',
-    conflict:
-      'A run is not pending or running, is starting, has no owner that answered or could be stopped, or the item names no one run to cancel',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'The run has already ended, so there is nothing to cancel. Abandon a failed run to discard it.',
+    },
+    starting: {
+      kind: 'conflict',
+      meaning:
+        'The run has not started its work, but a process is starting it, or it started during the cancel. Cancel it again once it runs.',
+    },
+    no_owner_answered: {
+      kind: 'conflict',
+      meaning:
+        'No process on this host answered for the run, so it was not changed. Once its process is known to be gone, abandon the run.',
+    },
+    not_stopped: {
+      kind: 'conflict',
+      meaning:
+        "A process of the run or of a sub-run, or the run's container, could not be confirmed stopped, so the run is not recorded cancelled. Its process may already have been stopped. The message says what to do; next is abandon when that is the step once its process is gone.",
+    },
+    ...someRefusedRefusals,
   },
 });
 
@@ -390,7 +408,6 @@ export type RunAbandoned = z.infer<typeof runAbandonedSchema>;
 export const runAbandonRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runAbandonRunRefusalSchema.options,
-  /** With `all`, some runs were abandoned and some refused; `abandoned` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -404,20 +421,20 @@ export type RunAbandonRefusal = z.infer<typeof runAbandonRefusalSchema>;
 export const runAbandonRefusals = refusalSet({
   name: 'RunAbandonRefusal',
   schema: runAbandonRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    not_stopped: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not abandon the run',
-    conflict:
-      'A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'The run is completed, or cancelled with no worktree left to release, or its status changed during the abandon. Read its current status.',
+    },
+    not_stopped: {
+      kind: 'conflict',
+      meaning:
+        'A process may still execute the run or a sub-run and could not be stopped from here, so the run was not abandoned. The message says what to do first.',
+    },
+    ...someRefusedRefusals,
   },
 });
 
@@ -545,7 +562,6 @@ export type RunPauseRequested = z.infer<typeof runPauseRequestedSchema>;
 export const runPauseRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runPauseRunRefusalSchema.options,
-  /** With `all`, some runs' pauses were requested and some refused; `requested` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -559,22 +575,30 @@ export type RunPauseRefusal = z.infer<typeof runPauseRefusalSchema>;
 export const runPauseRefusals = refusalSet({
   name: 'RunPauseRefusal',
   schema: runPauseRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    sub_run: 'conflict',
-    no_owner_answered: 'conflict',
-    owner_unreachable: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not pause the run',
-    conflict:
-      'A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'Only a running run can be paused, and this one is not running. The message says where it stands.',
+    },
+    sub_run: {
+      kind: 'conflict',
+      meaning:
+        'The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.',
+    },
+    no_owner_answered: {
+      kind: 'conflict',
+      meaning:
+        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.',
+    },
+    owner_unreachable: {
+      kind: 'conflict',
+      meaning:
+        "The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.",
+    },
+    ...someRefusedRefusals,
   },
 });
 
@@ -610,9 +634,9 @@ export const runPauseResultSchema = z.object({
 });
 
 /**
- * Ask the executor that owns a running run to pause it at its next node boundary, or an
- * item's: its one running run, or with `all` each of them, in start order. Only the request
- * is recorded; the executor moves the run to `paused` itself.
+ * Ask the executor that owns a running run to pause it before its next node, loop round or
+ * list item, or an item's: its one running run, or with `all` each of them, in start order.
+ * Only the request is recorded; the executor moves the run to `paused` itself.
  */
 const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,
@@ -673,7 +697,6 @@ export type RunResumed = z.infer<typeof runResumedSchema>;
 export const runResumeRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runResumeRunRefusalSchema.options,
-  /** With `all`, some runs were resumed and some refused; `resumed` and `refused` say which. */
   z.object({
     code: z.literal('some_refused'),
     message: z.string(),
@@ -687,34 +710,11 @@ export type RunResumeRefusal = z.infer<typeof runResumeRefusalSchema>;
 export const runResumeRefusals = refusalSet({
   name: 'RunResumeRefusal',
   schema: runResumeRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_resumable: 'conflict',
-    awaiting_answer: 'conflict',
-    live_owner: 'conflict',
-    owner_unreachable: 'conflict',
-    already_continuing: 'conflict',
-    resource_busy: 'conflict',
-    item_held: 'conflict',
-    checkout_held: 'conflict',
-    run_limit_full: 'conflict',
-    held: 'conflict',
-    run_files_retired: 'conflict',
-    checkout_released: 'conflict',
-    checkout_missing: 'conflict',
-    outcome_unknown: 'conflict',
-    source_unavailable: 'conflict',
-    not_continuable_here: 'conflict',
-    some_refused: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not resume the run',
-    conflict:
-      "The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume",
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    ...runResumeStateRefusals,
+    ...someRefusedRefusals,
   },
 });
 
@@ -783,7 +783,6 @@ const runResume = operation(operatorDeclarations.runResume, {
       'run_files_retired',
       'checkout_released',
       'checkout_missing',
-      'outcome_unknown',
       'source_unavailable',
       'not_continuable_here',
       'some_refused',

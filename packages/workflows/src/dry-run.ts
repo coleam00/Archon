@@ -13,7 +13,12 @@ import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
-import { resolveRunStartInputs, type RunStartInputs } from './pack-settings';
+import {
+  resolveRunStartInputs,
+  type PackSettingsSource,
+  type RunStartInputs,
+  type SettingFiles,
+} from './pack-settings';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
 import { runWithRunRepository } from './workflow-variables';
@@ -39,6 +44,8 @@ import {
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
+import { formatDryRunFire } from './dry-run/fires';
+import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 
 export {
@@ -158,7 +165,13 @@ interface DryRunOptions {
    * the source capture it froze for the invocation (#2851).
    */
   sourceRoots?: WorkflowSourceRoots;
+  /** Where the project's pack settings are read. Undefined means `cwd`. */
+  packSettings?: PackSettingsSource;
+  /** Where a `file` setting's path is looked for. Undefined means `cwd`. */
+  settingFiles?: SettingFiles;
   execCode?: boolean;
+  /** The project's state documents executed code starts with, by name; none when omitted. */
+  state?: DryRunState;
   /** Fill reached nodes without explicit stubs using schema-valid deterministic placeholders. */
   defaultStubs?: boolean;
   /**
@@ -198,9 +211,15 @@ function createDryRunContext(
     artifactsDir: join(tempRoot, 'artifacts'),
     stateDir: join(tempRoot, 'state'),
     logDir: join(tempRoot, 'logs'),
+    store: dryRunStore(join(tempRoot, 'store'), {
+      workflowName: options.workflow.name,
+      cwd: options.cwd,
+      state: options.state,
+    }),
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
     trace: [],
+    computed: new Map(),
     consumedStubs: new Set<string>(),
     missingStubs: new Set<string>(),
     toleratedMissingStubs: new Set<string>(),
@@ -231,14 +250,35 @@ export class DryRunProbeTreeSurvivedError extends Error {
   }
 }
 
+/** A walk's public result, and what only the fixture check reads from the same walk. */
+export interface DryRunSimulation {
+  readonly result: DryRunResult;
+  /**
+   * The value each `bash` or `script` node's executed code returned, as a real run would
+   * record it; in a loop, the last one. A node nothing was executed for has no entry, so a
+   * value that only repeats a stub never appears. Kept out of `result`, which
+   * `workflow dry-run --json` prints and which already carries the output as text.
+   */
+  readonly computed: ReadonlyMap<string, JsonValue>;
+}
+
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
+  return (await simulateWorkflow(options)).result;
+}
+
+export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
   assertDisjointStubs(options.stubs ?? {}, iterationStubs);
   options = { ...options, iterationStubs };
   const tempRoot = join(getArchonTempPath(), `dry-run-${randomUUID()}`);
   // The same layering a real run fixes at its start: pack defaults, then declared
   // defaults, then the project's `.archon/packs/` file, then supplied values.
-  const { inputs } = await resolveRunStartInputs(options.cwd, options.workflow, options.inputs);
+  const { inputs } = await resolveRunStartInputs(
+    options.packSettings ?? { root: options.cwd },
+    options.settingFiles ?? { root: options.cwd },
+    options.workflow,
+    options.inputs
+  );
   const unread = unsuppliedItemInputs(options.workflow, inputs);
   const ctx = createDryRunContext(options, tempRoot, {
     inputs:
@@ -252,6 +292,8 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
           },
   });
   const outputs = new Map<string, NodeOutput>();
+  let notices: DryRunResult['notices'];
+  let fires: DryRunResult['fires'];
   try {
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
@@ -259,6 +301,8 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     await runWithRunRepository(repository, () =>
       simulateNodes(options.workflow.plan, outputs, ctx)
     );
+    notices = await ctx.store.notices();
+    fires = await ctx.store.fires();
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }
@@ -271,7 +315,7 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     outcome === 'completed'
       ? resolveDryRunOutcome(options.workflow, outputs, ctx.consumedStubs, ctx.execCode)
       : null;
-  return dryRunResultSchema.parse({
+  const result = dryRunResultSchema.parse({
     workflow: options.workflow.name,
     outcome,
     declaresOutcome: declaredOutcome(options.workflow) !== undefined,
@@ -283,8 +327,11 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     unusedStubs: [...new Set([...Object.keys(ctx.stubs), ...Object.keys(ctx.iterationStubs)])]
       .filter(id => !ctx.consumedStubs.has(id))
       .sort(),
+    notices,
+    fires,
     ...(summary ? { summary } : {}),
   });
+  return { result, computed: ctx.computed };
 }
 
 function simulationOutcome(
@@ -324,6 +371,8 @@ export function formatDryRunTrace(result: DryRunResult): string {
     '',
     ...result.trace.flatMap(formatDryRunTraceEntry),
   ];
+  if (result.notices.length > 0) lines.push('', ...result.notices.map(formatDryRunNotice));
+  if (result.fires.length > 0) lines.push('', ...result.fires.flatMap(formatDryRunFire));
   lines.push(
     '',
     `Simulation outcome: ${result.outcome}`,
@@ -345,7 +394,8 @@ export type DryRunTraceSummary = Pick<DryRunTraceEntry, 'nodeId' | 'nodeType' | 
 /**
  * What a failed fixture publishes per node: identity, status and the engine's own reason,
  * never resolved text, outputs or skip conditions, which can carry input values. A failed
- * node's reason is its diagnostic, which the fixture reports in `nodeFailures`.
+ * node's reason is its diagnostic, which the fixture reports in `nodeFailures`. An output is
+ * shown only in the fixture's failure reason, masked, for a part the fixture names.
  */
 export function summarizeTraceEntry(entry: DryRunTraceEntry): DryRunTraceSummary {
   return {
@@ -362,6 +412,12 @@ export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const suffix = entry.reason ? ` — ${entry.reason}` : '';
   const iteration = entry.iteration ? ` [iteration ${String(entry.iteration)}]` : '';
   return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${suffix}`;
+}
+
+function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {
+  const from = node === null ? '' : ` from ${node}`;
+  const tags = Object.entries(labels).map(([key, value]) => ` [${key}=${value}]`);
+  return `Notice (not sent)${from}: ${text}${tags.join('')}`;
 }
 
 function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {

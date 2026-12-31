@@ -82,14 +82,14 @@ async function startRun(
   });
   if (registered.status !== 'registered') throw new Error('project add refused');
   const { operatorOperationCommand } = await import('./operator-operations');
-  const { triggerCommand } = await import('./trigger');
+  const { startCommand } = await import('./start');
   const flags = { workflow, project: registered.result.codebaseId, message };
   expect(await operatorOperationCommand(host, 'runStart', flags, true, process.env, project)).toBe(
     0
   );
   const [start, ...more] = queuedStarts();
   if (!start || more.length > 0) throw new Error('Expected one admitted start');
-  await triggerCommand(host, 'execute', [start.requestId], { host: start.hostId });
+  await startCommand(host, 'execute', [start.requestId], { host: start.hostId });
 }
 
 test('real CLI commands pause, answer, resume and query one run without SQL', async () => {
@@ -200,7 +200,7 @@ nodes:
       ok: true,
       answered: 'run',
       runId: paused.id,
-      // A CLI process wakes no runs, so the answer names who does.
+      // No waker has recorded a pass in this home, so the answer says how to go on.
       continuation: {
         kind: 'not_scheduled',
         wakeWith: expect.arrayContaining(['archon workflow wake schedule install']),

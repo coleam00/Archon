@@ -22,6 +22,9 @@ import { getLog } from './log';
  */
 const SKIP_DIRECTORIES = new Set(['.git', '__pycache__']);
 
+/** The project config, relative to a project root. */
+export const PROJECT_CONFIG_FILE = '.archon/config.yaml';
+
 /** Project-relative directories that hold executable source. */
 export function projectSourceDirs(commandFolder: string | undefined): string[] {
   return dedupeNestedDirs([
@@ -29,6 +32,15 @@ export function projectSourceDirs(commandFolder: string | undefined): string[] {
     '.archon/scripts',
     ...archonPaths.getCommandFolderSearchPaths(commandFolder),
   ]);
+}
+
+/**
+ * The paths a project's definitions live at, relative to its root with `/` separators: its
+ * source directories for every command folder named, and its config.
+ */
+export function projectDefinitionPaths(commandFolders: readonly (string | undefined)[]): string[] {
+  const dirs = new Set(commandFolders.flatMap(folder => projectSourceDirs(folder)));
+  return [...[...dirs].map(path => path.split(sep).join('/')), PROJECT_CONFIG_FILE];
 }
 
 /**
@@ -152,13 +164,9 @@ async function enterableDirectory(
   ancestors: ReadonlySet<string>
 ): Promise<string | undefined> {
   if (SKIP_DIRECTORIES.has(name)) return undefined;
-  let canonical: string;
-  try {
-    canonical = await realpath(absPath);
-  } catch (error) {
-    getLog().warn({ err: error as Error, path: absPath }, 'workflow.source_capture_entry_skipped');
-    return undefined;
-  }
+  // Not caught: the directory exists, so a failure is a fault (macOS refuses one it may not
+  // read here, Linux at `readdir`), and skipping it would silently leave out its files.
+  const canonical = await realpath(absPath);
   if (ancestors.has(canonical)) {
     // A link back into a directory we are already inside. Copying it would duplicate
     // that subtree under itself, so record it and move on.

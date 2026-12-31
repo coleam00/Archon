@@ -20,16 +20,17 @@ import { queuedItemStartSchema } from '@archon/workflows/schemas/resource-start'
 import { isLiveRunStatus, type WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readItemState, type WorkOrderStore } from '@archon/workflows/work-order';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { z } from 'zod';
 import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-config';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   targetRun,
   targetRunSchema,
@@ -55,9 +56,7 @@ export type ItemConfigDeps = RunTargetDeps & {
 };
 
 export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
-  /** Only the operator or an admin may change the config items run on. */
   notPermittedRefusalSchema,
-  /** The config file does not read or is not a run config. Nothing was written. */
   z.object({ code: z.literal('config_invalid'), message: z.string() }),
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
@@ -68,18 +67,15 @@ export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
 export const itemConfigSetRefusals = refusalSet({
   name: 'ItemConfigSetRefusal',
   schema: itemConfigRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    config_invalid: 'invalid',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may change the config items run on',
-    unknown: 'No project, or no item in it, matches the target',
-    invalid:
-      'The config file does not read as a run config, or the input is not a project, an optional item and an absolute path',
+  byCode: {
+    ...notPermittedRefusals,
+    config_invalid: {
+      kind: 'invalid',
+      meaning:
+        'The config file cannot be used as a run config. Nothing was written; the message says why.',
+    },
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
   },
 });
 const { refuse } = itemConfigSetRefusals;
@@ -98,13 +94,18 @@ const keepsSchema = z.object({
   /** Pending, running or paused: each resumes on the config it started with. */
   runs: z.array(targetRunSchema),
   /**
-   * Queued with a sealed launch; `archon trigger withdraw --request <requestId>` and a new start
+   * Queued with a sealed launch; `archon start withdraw --start <requestId>` and a new start
    * replace it.
    */
   queued: z.array(queuedItemStartSchema.pick({ requestId: true, workflow: true })),
   /** Being prepared now, so it may have read the config before the set. */
   preparing: z.array(
-    z.object({ receiptId: z.string(), bindingId: z.string(), workflow: z.string().nullable() })
+    z.object({
+      startId: startIdSchema,
+      receiptId: z.string(),
+      bindingId: z.string(),
+      workflow: z.string().nullable(),
+    })
   ),
 });
 
@@ -159,7 +160,12 @@ async function keepsOf(
     })),
     preparing: preparing
       .filter(start => start.item?.id === item.id)
-      .map(({ receiptId, bindingId, workflow }) => ({ receiptId, bindingId, workflow })),
+      .map(({ startId, receiptId, bindingId, workflow }) => ({
+        startId,
+        receiptId,
+        bindingId,
+        workflow,
+      })),
   };
 }
 

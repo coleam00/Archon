@@ -8,6 +8,7 @@ export const operatorTokenDeclarations = declareOperations({
     // A token lets whoever holds it act as the operator over HTTP and MCP.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     // The answer is the token itself, so no surface a model reads offers or runs it.
     answersWithSecret: true,
     cli: {
@@ -44,6 +45,7 @@ export const operatorTokenDeclarations = declareOperations({
     action: 'revoke',
     permission: 'admin',
     readOnly: false,
+    deletes: 'The token. Access needs a new one.',
     cli: {
       command: ['operator', 'token', 'revoke'],
       input: {

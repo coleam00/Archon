@@ -130,7 +130,7 @@ export function dagCall(index = 0): Parameters<ExecuteDagWorkflow>[0] | undefine
 }
 
 mock.module('../logger', () => ({
-  logStartNotice: mock(async () => undefined),
+  logNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => undefined),
   logWorkflowResume: mock(async () => undefined),
   logWorkflowError: mock(async () => undefined),
@@ -226,7 +226,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
         completedNodeOutputs: new Map(),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,
@@ -236,6 +235,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       getCodebase: mock(async () => null),
       getCodebaseEnvVars: mock(async () => ({})),
       updateWorkflowActivity: mock(async () => undefined),
+      recordOwnerSeen: mock(async () => undefined),
       completeWorkflowRun: mock(async () => ({ startReceipts: [] })),
       pauseWorkflowRunForWait: mock(async () => undefined),
       clearWorkflowWaitContext: mock(

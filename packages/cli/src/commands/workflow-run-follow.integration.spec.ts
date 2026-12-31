@@ -183,7 +183,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
       )
       .get();
     expect(queued?.n).toBe(0);
-    // The withdrawn start's captured source goes with it, as `trigger withdraw` releases it.
+    // The withdrawn start's captured source goes with it, as `start withdraw` releases it.
     const withdrawn = database
       .query<{ launch: string }, []>(
         "SELECT launch FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"

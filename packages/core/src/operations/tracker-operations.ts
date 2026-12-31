@@ -13,17 +13,13 @@ import { loadStoreSelection } from '../config/store-selection';
 import { itemTrackerDestinationId, releaseTrackerPass } from '../db/item-tracker';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 export const trackerReleaseRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may let go of a pass: another process then runs it. */
   notPermittedRefusalSchema,
-  /**
-   * The itemTracker config does not list the project. A tracked project is a config key,
-   * not a registered codebase, so this is not `unknown_project`.
-   */
+  /** A tracked project is a config key, not a registered codebase, so this is not `unknown_project`. */
   z.object({ code: z.literal('untracked_project'), message: z.string() }),
-  /** The pass's holder is still running on this host. Nothing was released. */
   z.object({ code: z.literal('owner_running'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -32,17 +28,17 @@ export type TrackerReleaseRefusal = z.infer<typeof trackerReleaseRefusalSchema>;
 export const trackerReleaseRefusals = refusalSet({
   name: 'TrackerReleaseRefusal',
   schema: trackerReleaseRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    untracked_project: 'unknown',
-    owner_running: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may release a tracker pass',
-    unknown: 'The itemTracker config does not track that project',
-    conflict: "The pass's holder is still running on this host; it was not released",
-    invalid: 'The input does not fit: a tracked project key',
+  byCode: {
+    ...notPermittedRefusals,
+    untracked_project: {
+      kind: 'unknown',
+      meaning: 'The itemTracker config does not list this project.',
+    },
+    owner_running: {
+      kind: 'conflict',
+      meaning:
+        "The process on this host that holds the project's pass may still be running, so the pass was not released.",
+    },
   },
 });
 const { refuse } = trackerReleaseRefusals;

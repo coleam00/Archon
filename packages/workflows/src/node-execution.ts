@@ -186,6 +186,7 @@ export function finishNodeExecution(
     sessionId?: string;
     sessionRecord?: NodeExecutionRecord['sessionRecord'];
     sessionExports?: NodeExecutionRecord['sessionExports'];
+    loopCheckpoint?: NodeExecutionRecord['loopCheckpoint'];
     resumed?: boolean;
     durationMs?: number;
     /** The attempt ended before any provider call, so it has no spend to measure. */
@@ -223,6 +224,7 @@ export function finishNodeExecution(
     ...(result.sessionId ? { sessionId: result.sessionId } : {}),
     ...(result.sessionRecord !== undefined ? { sessionRecord: result.sessionRecord } : {}),
     ...(result.sessionExports !== undefined ? { sessionExports: result.sessionExports } : {}),
+    ...(result.loopCheckpoint !== undefined ? { loopCheckpoint: result.loopCheckpoint } : {}),
   };
 }
 

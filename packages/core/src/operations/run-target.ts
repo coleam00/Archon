@@ -11,7 +11,7 @@
  *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
- * schemas, their kinds, and the unknown- and ambiguous-project refusal values. Each operation
+ * schemas, their kinds and meanings, and the unknown- and ambiguous-project refusal values. Each operation
  * resolves the spec by its own rule and refuses with these, so one decision has one code, one
  * shape and one message.
  *
@@ -20,15 +20,19 @@
  */
 import { readItemRuns } from '@archon/workflows/item-read';
 import type { ProjectRef } from '@archon/workflows/project-ref';
-import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import {
+  itemKeySchema,
+  type WorkflowItem,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { readStartById } from '../workflows/start-state';
+import { startNamed } from '../workflows/start-state';
 import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
 import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
-import type { RefusalKind } from './operation';
+import type { DeclaredRefusal } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 
 /** A run named by its exact id. */
@@ -81,37 +85,40 @@ export const targetProjectSchema = z.object({ id: z.string(), name: z.string() }
 
 /**
  * Why a named project or item names nothing to act on. Each operation that names one composes
- * these into its own refusal set, with their kinds from {@link projectTargetRefusalKinds} and
- * {@link itemTargetRefusalKinds}.
+ * these into its own refusal set, with {@link projectTargetRefusals} and
+ * {@link itemTargetRefusals}.
  */
-/** No project matches the spec. */
 export const unknownProjectRefusalSchema = z.object({
   code: z.literal('unknown_project'),
   message: z.string(),
 });
-/** Several projects share the name; `candidates` are each of them, to name one by id. */
 export const projectAmbiguousRefusalSchema = z.object({
   code: z.literal('project_ambiguous'),
   message: z.string(),
   candidates: z.array(targetProjectSchema),
 });
-/** The project has no item under the key. */
 export const unknownItemRefusalSchema = z.object({
   code: z.literal('unknown_item'),
   message: z.string(),
 });
 
-export const projectTargetRefusalKinds = {
-  unknown_project: 'unknown',
-  project_ambiguous: 'invalid',
+export const projectTargetRefusals = {
+  unknown_project: {
+    kind: 'unknown',
+    meaning: 'No registered project matches the one named.',
+  },
+  project_ambiguous: {
+    kind: 'invalid',
+    meaning: 'Several projects match the one named. candidates lists them; name one by its id.',
+  },
 } as const satisfies Record<
   z.infer<typeof unknownProjectRefusalSchema | typeof projectAmbiguousRefusalSchema>['code'],
-  RefusalKind
+  DeclaredRefusal
 >;
 
-export const itemTargetRefusalKinds = {
-  unknown_item: 'unknown',
-} as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], RefusalKind>;
+export const itemTargetRefusals = {
+  unknown_item: { kind: 'unknown', meaning: 'The project has no item with this key.' },
+} as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], DeclaredRefusal>;
 
 /**
  * The refusal for a project spec that names no project. `accepts.byKey` is whether the
@@ -137,20 +144,16 @@ export function projectAmbiguousRefusal(
 }
 
 export const runTargetRefusalSchemas = [
-  /** No run has this id; it may name a start that still waits, which the message says. */
   z.object({ code: z.literal('unknown_run'), message: z.string() }),
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
   unknownItemRefusalSchema,
-  /** A run of the item does not read, so which runs the verb applies to is not known. */
   z.object({
     code: z.literal('item_unreadable'),
     message: z.string(),
     runIds: z.array(z.string()),
   }),
-  /** No run of the item is in a state the verb applies to; `runs` are its runs. */
   z.object({ code: z.literal('no_run'), message: z.string(), runs: z.array(targetRunSchema) }),
-  /** Several runs of the item match and `all` was not asked for; `runs` are those runs. */
   z.object({
     code: z.literal('several_runs'),
     message: z.string(),
@@ -159,20 +162,35 @@ export const runTargetRefusalSchemas = [
 ] as const;
 export type RunTargetRefusal = z.infer<(typeof runTargetRefusalSchemas)[number]>;
 
-export const runTargetRefusalKinds = {
-  unknown_run: 'unknown',
-  ...projectTargetRefusalKinds,
-  ...itemTargetRefusalKinds,
-  item_unreadable: 'conflict',
-  no_run: 'conflict',
-  several_runs: 'conflict',
-} as const satisfies Record<RunTargetRefusal['code'], RefusalKind>;
+export const runTargetRefusals = {
+  unknown_run: {
+    kind: 'unknown',
+    meaning:
+      'No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.',
+  },
+  ...projectTargetRefusals,
+  ...itemTargetRefusals,
+  item_unreadable: {
+    kind: 'conflict',
+    meaning:
+      'A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.',
+  },
+  no_run: {
+    kind: 'conflict',
+    meaning: "No run of the item is in a state this operation acts on. runs lists the item's runs.",
+  },
+  several_runs: {
+    kind: 'conflict',
+    meaning:
+      'Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.',
+  },
+} as const satisfies Record<RunTargetRefusal['code'], DeclaredRefusal>;
 
 export interface RunTargetDeps {
   runTargets: {
     store: Pick<
       IWorkflowStore,
-      'getWorkflowRun' | 'getItemRuns' | 'getResourceStartRequest' | 'getStartReceipt'
+      'getWorkflowRun' | 'getItemRuns' | 'findStart' | 'getResourceStartRequest' | 'getStartReceipt'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
@@ -235,7 +253,7 @@ export function unknownItemRefusal(
 }
 
 /**
- * Every run of the item `key` names in `project`, in start order. An unreadable run refuses
+ * The item `key` names in `project` and every run of it, in start order. An unreadable run refuses
  * the whole item: it may be the run the verb applies to, and acting on the readable ones would
  * choose between runs.
  */
@@ -243,7 +261,10 @@ export async function readTargetItem(
   store: Pick<IWorkflowStore, 'getItemRuns'>,
   project: ProjectRef,
   key: string
-): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'unknown_item' | 'item_unreadable'>> {
+): Promise<
+  | { ok: true; item: WorkflowItem; runs: WorkflowRun[] }
+  | Refused<'unknown_item' | 'item_unreadable'>
+> {
   const found = await readItemRuns(store, project.key, key);
   if (found === null) return { ok: false, refusal: unknownItemRefusal(project, key) };
   if (found.degraded.length > 0) {
@@ -259,7 +280,7 @@ export async function readTargetItem(
       },
     };
   }
-  return { ok: true, runs: found.runs };
+  return { ok: true, item: found.item, runs: found.runs };
 }
 
 /**
@@ -313,8 +334,7 @@ async function selectTargetRuns(
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what
  * withdraws it. That refusal comes before any permission check, so it says only where the start
- * of the caller's own id stands: no workflow, project, item or resource, and no newer request id
- * (`triggerWithdraw` finds a start sent back to preparation from its old one).
+ * of the caller's own id stands: no workflow, project, item or resource.
  */
 async function resolveRunById(
   store: RunTargetDeps['runTargets']['store'],
@@ -326,15 +346,15 @@ async function resolveRunById(
   });
   const run = await store.getWorkflowRun(id);
   if (run) return { ok: true, runs: [run] };
-  const start = (await readStartById(store, id))?.start;
+  const start = (await startNamed(store, id))?.start;
   if (start?.status === 'queued' || start?.status === 'pending')
     return unknown(
-      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared again'} ` +
+      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
         'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
-        `with ${operatorDeclarations.triggerWithdraw.name} (on the CLI: \`${withdrawCommand(id)}\`).`
+        `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
     );
   if (start?.status === 'admitted') {
-    // Admitted since the first read, or under another id after it was sent back.
+    // Admitted since the first read, or by an older binary, which ran it under an id of its own.
     const admitted = await store.getWorkflowRun(start.runId);
     if (admitted) return { ok: true, runs: [admitted] };
   }

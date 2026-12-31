@@ -187,7 +187,7 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * (`recordRefusedStartStop`). `start` names the receipt, the binding, the request admission
  * writes and the refused start's stored intent.
  *
- * At a used-up limit, an operator's grant of this start (`archon trigger retry --grant`, in
+ * At a used-up limit, an operator's grant of this start (`archon start retry --grant`, in
  * `remote_agent_start_grants`) lets it through once, while the refusal it retries still stops
  * the item (`refusalStanding`): the grant is marked used by request `start.requestId` here, in
  * the transaction that writes the request, and the count reads it as granted. One whose refusal

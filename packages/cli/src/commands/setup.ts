@@ -82,6 +82,7 @@ import {
   platformNames,
   SETUP_PLATFORMS,
 } from './setup-platform-selection';
+import type { PlainExit } from '../utils/exit-codes';
 
 // =============================================================================
 // File Generation and Writing
@@ -151,7 +152,7 @@ export function bootstrapProjectConfig(projectPath: string): BootstrapProjectCon
 /**
  * Main setup command entry point. Resolves to the process exit code.
  */
-export async function setupCommand(options: SetupOptions): Promise<number> {
+export async function setupCommand(options: SetupOptions): Promise<PlainExit> {
   try {
     await runSetup(options);
     return 0;

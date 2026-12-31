@@ -18,7 +18,8 @@ export const capacityDeclarations = declareOperations({
     },
     http: {
       method: 'get',
-      summary: "List each resource's limit, where it comes from, its holders and its queue",
+      summary:
+        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue",
       failure: 'Failed to list capacity',
     },
   },
@@ -28,6 +29,7 @@ export const capacityDeclarations = declareOperations({
     // An install-wide number reaches every user's runs.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         resource: {
@@ -56,6 +58,7 @@ export const capacityDeclarations = declareOperations({
     // A holder has no starter, and freeing one admits other users' attempts.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         attempt: {

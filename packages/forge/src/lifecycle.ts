@@ -84,11 +84,21 @@ export const prCreateRequestSchema = requestBase.extend({
   body: z.string(),
   draft: z.boolean(),
 });
-export const prEditBodyRequestSchema = requestBase.extend({
-  op: z.literal('pr.edit-body'),
-  ref: prRefSchema,
-  body: z.string(),
-});
+/** Replaces the title, the body or both; the head pins the texts to the change they describe. */
+export const prEditRequestSchema = requestBase
+  .extend({
+    op: z.literal('pr.edit'),
+    ref: prRefSchema,
+    headRevision: gitObjectIdSchema.describe(
+      'The head commit the text was written for. The edit is refused when the pull request is at another.'
+    ),
+    title: text.optional().describe('Omit to keep it. Name a title, a body or both.'),
+    body: z
+      .string()
+      .optional()
+      .describe('Omit to keep it; an empty one clears it. Name a title, a body or both.'),
+  })
+  .refine(({ title, body }) => (title ?? body) !== undefined, 'name a title, a body or both');
 export const prReadyRequestSchema = requestBase.extend({
   op: z.literal('pr.ready'),
   ref: prRefSchema,
@@ -545,7 +555,7 @@ export const mutationRequestSchemas = [
   prMergeRequestSchema,
   checksRerunRequestSchema,
   prCreateRequestSchema,
-  prEditBodyRequestSchema,
+  prEditRequestSchema,
   prReadyRequestSchema,
   prDraftRequestSchema,
   prCloseRequestSchema,
@@ -813,8 +823,13 @@ export const mutationResultSchemas = [
   }),
   z.object({ op: prCreateRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
-    op: prEditBodyRequestSchema.shape.op,
-    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: digest }),
+    op: prEditRequestSchema.shape.op,
+    // Both digests are of what the forge stores, whichever text the request named.
+    value: appliedSchema.extend({
+      pr: forgePrRecordSchema,
+      titleDigest: digest,
+      bodyDigest: digest,
+    }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),

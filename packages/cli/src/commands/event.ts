@@ -29,6 +29,7 @@ import { isRecord } from '@archon/paths/record';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { writeStdout } from '../utils/stdout';
 import { moveEventSources, unmovedFiles } from './event-move';
+import { recordByHand } from './pack-apply-standing';
 import {
   bindingFiles,
   type Document,
@@ -43,6 +44,7 @@ import {
 } from './event-registration';
 import { provenanceOf } from './pack-apply-plan';
 import { parseLabellers } from './pack-target';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** The flags of the event commands, as the parser gives them. */
 export interface EventOptions {
@@ -232,6 +234,7 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
     file,
     registeredDocument(held?.value, given, sourceInstanceId, settings)
   );
+  await recordByHand(path);
   return {
     result: {
       bindingId,
@@ -374,7 +377,7 @@ async function run(words: readonly string[], options: EventOptions): Promise<Eve
 export async function eventCommand(
   words: readonly string[],
   options: EventOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const { result, text } = await run(words, options);
   await writeStdout(
     options.json

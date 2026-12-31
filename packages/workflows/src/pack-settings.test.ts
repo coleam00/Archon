@@ -18,7 +18,6 @@ import {
   assertReadFileSettings,
   resolveRunStartInputs,
   misnamedPackSettingsFiles,
-  misnamedPackSettingsMessage,
 } from './pack-settings';
 import { packSettingsKey } from './pack-key';
 import type { PackSettingOrigin, PackSettingSpec } from './schemas/pack-settings';
@@ -124,6 +123,14 @@ describe('parsePackDeclaration', () => {
     expect(declared.settings).toEqual({ tone: { type: 'string', default: 'calm' } });
     expect(declared.warnings).toHaveLength(1);
     expect(declared.warnings?.[0]).toContain('secton');
+  });
+
+  it.each(['5', '1.10'])('reads the number default %s as it is written', written => {
+    const declared = parsePackDeclaration(
+      `inputs:\n  version:\n    default: ${written}\n`,
+      'p/.pack/pack.yaml'
+    );
+    expect(declared.settings).toEqual({ version: { type: 'string', default: written } });
   });
 
   it('refuses file: true on a non-string setting, naming the file and setting', () => {
@@ -398,7 +405,7 @@ describe('readProjectPackSettings', () => {
   }
 
   it('reads nothing from a missing file', async () => {
-    expect(await readProjectPackSettings(cwd, pack)).toEqual({});
+    expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual({});
   });
 
   it("returns only the file's values, not declaration defaults", async () => {
@@ -408,7 +415,7 @@ describe('readProjectPackSettings', () => {
       source: 'project',
       settings: { ...SPECS, label: { type: 'string', default: 'd' } },
     } as const;
-    expect(await readProjectPackSettings(cwd, declared)).toEqual({
+    expect(await readProjectPackSettings({ root: cwd }, declared)).toEqual({
       forge: 'glab',
       strict: 'false',
     });
@@ -423,17 +430,38 @@ describe('readProjectPackSettings', () => {
     ]),
   ])('refuses %p, naming the file and key', async (yaml, reason) => {
     await writeProject(yaml);
-    const loading = readProjectPackSettings(cwd, pack);
+    const loading = readProjectPackSettings({ root: cwd }, pack);
     await expect(loading).rejects.toThrow(PackSettingsError);
     await expect(loading).rejects.toThrow(reason);
-    await expect(readProjectPackSettings(cwd, pack)).rejects.toThrow(projectFile());
+    await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(projectFile());
+  });
+
+  it.each(['5', '1.10', '0123', '+4512345', '12345678901234567890', '5 # five'])(
+    'reads the number %s as it is written',
+    async written => {
+      const expected = { label: written.replace(' # five', '') };
+      await writeProject(`settings:\n  label: ${written}\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+      await writeProject(`settings:\r\n  label: ${written}\r\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+    }
+  );
+
+  it.each([
+    ['strict: 5', "must be true or false, got '5'"],
+    // Neither has a text that is certain to be the value read, so neither may arrive.
+    ['forge: gh\n  label: 1.10\n  label: 1.20', "setting 'label' must be a string"],
+    ['reviewers: &n 1.10\n  label: *n', "setting 'label' must be a string"],
+  ])('refuses the number in %p', async (settings, reason) => {
+    await writeProject(`settings:\n  ${settings}\n`);
+    await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(reason);
   });
 
   it('refuses any setting for a pack that declares none', async () => {
     await writeProject('settings:\n  forge: gh\n');
-    await expect(readProjectPackSettings(cwd, { key: 'alpha', source: 'project' })).rejects.toThrow(
-      "pack 'alpha' declares no settings"
-    );
+    await expect(
+      readProjectPackSettings({ root: cwd }, { key: 'alpha', source: 'project' })
+    ).rejects.toThrow("pack 'alpha' declares no settings");
   });
 });
 
@@ -452,7 +480,7 @@ describe('validateProjectPackSettings file settings', () => {
 
   /** The one error validation reports, checked to name the setting and the file. */
   async function onlyError(pack: PackWorkflow, setting: string, file: string): Promise<void> {
-    const errors = await validateProjectPackSettings(cwd, pack);
+    const errors = await validateProjectPackSettings({ root: cwd }, { root: cwd }, pack);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(setting);
     expect(errors[0]).toContain(file);
@@ -499,7 +527,7 @@ describe('validateProjectPackSettings file settings', () => {
       await mkdir(join(cwd, 'docs'), { recursive: true });
       await symlink(join(cwd, 'versions', 'v2'), join(cwd, 'docs', 'current'));
       await writeProject('settings:\n  policy: docs/current/../policy.md\n');
-      expect(await validateProjectPackSettings(cwd, policy)).toEqual([]);
+      expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, policy)).toEqual([]);
     }
   );
 
@@ -518,23 +546,25 @@ describe('validateProjectPackSettings file settings', () => {
     await mkdir(join(cwd, 'docs'), { recursive: true });
     await writeFile(join(cwd, 'docs', 'review.md'), 'be kind\n');
     await writeProject('settings:\n  policy: docs/review.md\n');
-    expect(await validateProjectPackSettings(cwd, policy)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, policy)).toEqual([]);
     await writeProject(`settings:\n  policy: ${join(cwd, 'docs', 'review.md')}\n`);
-    expect(await validateProjectPackSettings(cwd, policy)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, policy)).toEqual([]);
     // The default names a missing file, so only the explicit empty value makes this pass.
     const withDefault = packWith({
       policy: { type: 'string', file: true, default: join(cwd, 'missing.md') },
     });
     await writeProject('settings:\n  policy: ""\n');
-    expect(await validateProjectPackSettings(cwd, withDefault)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, withDefault)).toEqual(
+      []
+    );
   });
 
   it('accepts an unset file setting with no default, even one named constructor', async () => {
     const spec: PackSettingSpec = { type: 'string', file: true };
     const pack = packWith(Object.fromEntries([['constructor', spec]]));
-    expect(await validateProjectPackSettings(cwd, pack)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, pack)).toEqual([]);
     await writeProject('settings: {}\n');
-    expect(await validateProjectPackSettings(cwd, pack)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, pack)).toEqual([]);
   });
 
   it('does not treat a setting as a file because its description says it is a path', async () => {
@@ -544,12 +574,12 @@ describe('validateProjectPackSettings file settings', () => {
     );
     const pack = packWith(settings ?? {});
     await writeProject('settings:\n  note: docs/absent.md\n');
-    expect(await validateProjectPackSettings(cwd, pack)).toEqual([]);
+    expect(await validateProjectPackSettings({ root: cwd }, { root: cwd }, pack)).toEqual([]);
   });
 
   it('refuses a start that reads a missing file, naming the setting, path and origin', async () => {
     await writeProject('settings:\n  policy: docs/review.md\n');
-    const start = resolveRunStartInputs(cwd, policy, undefined);
+    const start = resolveRunStartInputs({ root: cwd }, { root: cwd }, policy, undefined);
     await expect(start).rejects.toBeInstanceOf(FileSettingError);
     const error = (await start.catch((e: unknown) => e)) as FileSettingError;
     expect(error.fileSetting).toEqual({
@@ -561,13 +591,13 @@ describe('validateProjectPackSettings file settings', () => {
     const unread: PackWorkflow = {
       pack: { ...(policy.pack as NonNullable<PackWorkflow['pack']>), fileSettingReads: [] },
     };
-    expect(await resolveRunStartInputs(cwd, unread, undefined)).toEqual({
+    expect(await resolveRunStartInputs({ root: cwd }, { root: cwd }, unread, undefined)).toEqual({
       inputs: { policy: 'docs/review.md' },
     });
     // Restoring the file lets the reading workflow start.
     await mkdir(join(cwd, 'docs'), { recursive: true });
     await writeFile(join(cwd, 'docs', 'review.md'), 'be kind\n');
-    expect(await resolveRunStartInputs(cwd, policy, undefined)).toEqual({
+    expect(await resolveRunStartInputs({ root: cwd }, { root: cwd }, policy, undefined)).toEqual({
       inputs: { policy: 'docs/review.md' },
     });
   });
@@ -578,23 +608,27 @@ describe('validateProjectPackSettings file settings', () => {
       token: { type: 'string', required: true },
     });
     await writeProject('settings:\n  policy: docs/review.md\n');
-    await expect(assertReadFileSettings(cwd, required, undefined)).rejects.toBeInstanceOf(
-      FileSettingError
-    );
+    await expect(
+      assertReadFileSettings({ root: cwd }, { root: cwd }, required, undefined)
+    ).rejects.toBeInstanceOf(FileSettingError);
     // An unset required setting, or a workflow reading no file setting, is start's to refuse.
     const unread: PackWorkflow = {
       pack: { ...(required.pack as NonNullable<PackWorkflow['pack']>), fileSettingReads: [] },
     };
-    await expect(assertReadFileSettings(cwd, unread, undefined)).resolves.toBeUndefined();
-    await expect(resolveRunStartInputs(cwd, unread, undefined)).rejects.toThrow(
-      "requires setting 'token'"
-    );
+    await expect(
+      assertReadFileSettings({ root: cwd }, { root: cwd }, unread, undefined)
+    ).resolves.toBeUndefined();
+    await expect(
+      resolveRunStartInputs({ root: cwd }, { root: cwd }, unread, undefined)
+    ).rejects.toThrow("requires setting 'token'");
     // A project file start cannot read is reported by start, with its message.
     await writeProject('settings:\n  colour: red\n');
-    await expect(assertReadFileSettings(cwd, required, undefined)).resolves.toBeUndefined();
-    await expect(resolveRunStartInputs(cwd, required, undefined)).rejects.toThrow(
-      "unknown setting 'colour'"
-    );
+    await expect(
+      assertReadFileSettings({ root: cwd }, { root: cwd }, required, undefined)
+    ).resolves.toBeUndefined();
+    await expect(
+      resolveRunStartInputs({ root: cwd }, { root: cwd }, required, undefined)
+    ).rejects.toThrow("unknown setting 'colour'");
   });
 
   it('a supplied value beats the project file, and a refusal names it as supplied', async () => {
@@ -602,9 +636,9 @@ describe('validateProjectPackSettings file settings', () => {
     await writeFile(join(cwd, 'docs', 'present.md'), 'be kind\n');
     // The project file names a file that exists; the supplied value does not.
     await writeProject('settings:\n  policy: docs/present.md\n');
-    const refusal = (await resolveRunStartInputs(cwd, policy, { policy: 'docs/gone.md' }).catch(
-      (e: unknown) => e
-    )) as FileSettingError;
+    const refusal = (await resolveRunStartInputs({ root: cwd }, { root: cwd }, policy, {
+      policy: 'docs/gone.md',
+    }).catch((e: unknown) => e)) as FileSettingError;
     expect(refusal.fileSetting).toEqual({
       setting: 'policy',
       path: `${cwd}${sep}docs/gone.md`,
@@ -612,14 +646,18 @@ describe('validateProjectPackSettings file settings', () => {
     });
     // The reverse: a supplied file that exists starts even though the project's is missing.
     await writeProject('settings:\n  policy: docs/gone.md\n');
-    expect(await resolveRunStartInputs(cwd, policy, { policy: 'docs/present.md' })).toEqual({
+    expect(
+      await resolveRunStartInputs({ root: cwd }, { root: cwd }, policy, {
+        policy: 'docs/present.md',
+      })
+    ).toEqual({
       inputs: { policy: 'docs/present.md' },
     });
   });
 
   it('starts with an empty value, as validate accepts it', async () => {
     await writeProject('settings:\n  policy: ""\n');
-    expect(await resolveRunStartInputs(cwd, policy, undefined)).toEqual({
+    expect(await resolveRunStartInputs({ root: cwd }, { root: cwd }, policy, undefined)).toEqual({
       inputs: { policy: '' },
     });
   });
@@ -650,14 +688,73 @@ describe('validateProjectPackSettings file settings', () => {
     ];
     for (const { workflow, project, origin } of cases) {
       await writeProject(project ?? 'settings: {}\n');
-      const reported = await validateProjectPackSettings(cwd, workflow);
-      const refusal = await resolveRunStartInputs(cwd, workflow, undefined).then(
+      const reported = await validateProjectPackSettings({ root: cwd }, { root: cwd }, workflow);
+      const refusal = await resolveRunStartInputs(
+        { root: cwd },
+        { root: cwd },
+        workflow,
+        undefined
+      ).then(
         () => undefined,
         (e: unknown) => e as FileSettingError
       );
       expect(refusal?.fileSetting.origin).toBe(origin);
       expect(reported).toEqual(refusal === undefined ? [] : [refusal.message]);
     }
+  });
+});
+
+describe('validateProjectPackSettings required settings', () => {
+  type PackWorkflow = Pick<ResolvedWorkflow, 'pack' | 'inputs'>;
+  const settings: Record<string, PackSettingSpec> = {
+    max_usd: { type: 'string', required: true },
+    mode: { type: 'enum', values: ['fast', 'slow'], required: true },
+  };
+  const workflow: PackWorkflow = {
+    pack: { key: 'alpha', source: 'project', workflow: 'stage', settings },
+  };
+  const validate = (of: PackWorkflow, supplied?: string[]): Promise<string[]> =>
+    validateProjectPackSettings({ root: cwd }, { root: cwd }, of, supplied);
+
+  async function writeProject(yaml: string): Promise<void> {
+    await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), yaml);
+  }
+
+  it('reports what a start is refused for, and nothing when it starts', async () => {
+    const cases: { project: string; inputs?: PackWorkflow['inputs']; starts: boolean }[] = [
+      { project: 'settings: {}\n', starts: false },
+      { project: 'settings:\n  mode: fast\n', starts: false },
+      { project: 'settings:\n  mode: fast\n  max_usd: 5\n', starts: true },
+      {
+        project: 'settings:\n  mode: fast\n',
+        inputs: { max_usd: { default: '5' } },
+        starts: true,
+      },
+    ];
+    for (const { project, inputs, starts } of cases) {
+      await writeProject(project);
+      const of = { ...workflow, inputs };
+      const refusal = await resolveRunStartInputs({ root: cwd }, { root: cwd }, of, undefined).then(
+        () => [],
+        (e: unknown) => [(e as PackSettingsError).message]
+      );
+      expect(refusal).toHaveLength(starts ? 0 : 1);
+      expect(await validate(of)).toEqual(refusal);
+    }
+  });
+
+  it('reports a required setting with a refused value once', async () => {
+    await writeProject('settings:\n  mode: quick\n  max_usd: 5\n');
+    const errors = await validate(workflow);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("setting 'mode' must be one of");
+  });
+
+  it('counts a setting the start passes, or the workflow requires as its input, as set', async () => {
+    expect(await validate(workflow, ['max_usd', 'mode'])).toEqual([]);
+    const inputs = { max_usd: { required: true }, mode: { required: true } };
+    expect(await validate({ ...workflow, inputs })).toEqual([]);
   });
 });
 
@@ -674,7 +771,12 @@ describe('the settings file a pack reads', () => {
     await writeFile(join(packsDir(), `${key}.yaml`), yaml);
   }
   const start = (pack: object) =>
-    resolveRunStartInputs(cwd, { pack: { ...pack, workflow: 'w' } as never }, undefined);
+    resolveRunStartInputs(
+      { root: cwd },
+      { root: cwd },
+      { pack: { ...pack, workflow: 'w' } as never },
+      undefined
+    );
 
   it('is <owner>.<name> for a published pack and the key otherwise', () => {
     expect(packSettingsKey(folderPack)).toBe('acme.kit');
@@ -690,8 +792,9 @@ describe('the settings file a pack reads', () => {
     expect(await start(plainPack)).toEqual({
       inputs: { tone: 'plain' },
       settingsMismatch: {
-        read: join(packsDir(), 'kit.yaml'),
-        found: [join(packsDir(), 'acme.kit.yaml')],
+        read: '.archon/packs/kit.yaml',
+        found: ['.archon/packs/acme.kit.yaml'],
+        message: expect.any(String),
       },
     });
   });
@@ -699,34 +802,40 @@ describe('the settings file a pack reads', () => {
   it('finds the file under the other key, in either direction, and names both', async () => {
     await writeSettings('kit');
     await writeSettings('other');
-    const forFolder = await misnamedPackSettingsFiles(cwd, folderPack);
+    const forFolder = await misnamedPackSettingsFiles({ root: cwd }, folderPack);
     expect(forFolder).toEqual({
-      read: join(packsDir(), 'acme.kit.yaml'),
-      found: [join(packsDir(), 'kit.yaml')],
+      read: '.archon/packs/acme.kit.yaml',
+      found: ['.archon/packs/kit.yaml'],
+      message: expect.any(String),
     });
-    expect(misnamedPackSettingsMessage(cwd, folderPack, forFolder!)).toBe(
-      `${join('.archon', 'packs', 'acme.kit.yaml')} does not exist, so pack 'kit' takes no project settings; ${join('.archon', 'packs', 'kit.yaml')} is not read. Rename the file, or set "owner" in the pack's archon-plugin.json to match.`
+    expect(forFolder?.message).toBe(
+      `.archon/packs/acme.kit.yaml does not exist, so pack 'kit' takes no project settings; .archon/packs/kit.yaml is not read. Rename the file, or set "owner" in the pack's archon-plugin.json to match.`
     );
     // The plain pack reads `kit.yaml`, which exists.
-    expect(await misnamedPackSettingsFiles(cwd, plainPack)).toBeUndefined();
+    expect(await misnamedPackSettingsFiles({ root: cwd }, plainPack)).toBeUndefined();
 
     await rm(join(packsDir(), 'kit.yaml'));
     await writeSettings('acme.kit');
     await writeSettings('bob.kit');
-    expect(await misnamedPackSettingsFiles(cwd, plainPack)).toEqual({
-      read: join(packsDir(), 'kit.yaml'),
-      found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
+    expect(await misnamedPackSettingsFiles({ root: cwd }, plainPack)).toEqual({
+      read: '.archon/packs/kit.yaml',
+      found: ['.archon/packs/acme.kit.yaml', '.archon/packs/bob.kit.yaml'],
+      message: expect.any(String),
     });
     // Another owner's installed pack of the same name reads neither of those.
     expect(
-      await misnamedPackSettingsFiles(cwd, {
-        ...installedPack,
-        key: 'carol.kit',
-        published: { owner: 'carol', name: 'kit' },
-      })
+      await misnamedPackSettingsFiles(
+        { root: cwd },
+        {
+          ...installedPack,
+          key: 'carol.kit',
+          published: { owner: 'carol', name: 'kit' },
+        }
+      )
     ).toEqual({
-      read: join(packsDir(), 'carol.kit.yaml'),
-      found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
+      read: '.archon/packs/carol.kit.yaml',
+      found: ['.archon/packs/acme.kit.yaml', '.archon/packs/bob.kit.yaml'],
+      message: expect.any(String),
     });
   });
 
@@ -737,8 +846,38 @@ describe('the settings file a pack reads', () => {
     await expect(refusal).rejects.toThrow(
       `${join(packsDir(), 'acme.kit.yaml')}: pack 'kit' requires setting 'tone'`
     );
-    await expect(start(required)).rejects.toThrow(
-      `${join('.archon', 'packs', 'kit.yaml')} is not read`
+    await expect(start(required)).rejects.toThrow('.archon/packs/kit.yaml is not read');
+  });
+
+  it('names a copied file by its side, never by the path of the copy', async () => {
+    const copied = {
+      root: cwd,
+      origin: (file: string) => (file.endsWith('/kit.yaml') ? 'on origin/dev at abc' : 'local'),
+    };
+    await writeSettings('kit', 'settings:\n  colour: red\n');
+    const unknown = readProjectPackSettings(copied, plainPack).catch((e: unknown) => e);
+    const { message } = (await unknown) as PackSettingsError;
+    expect(message).toStartWith('.archon/packs/kit.yaml (on origin/dev at abc): unknown setting');
+    expect(message).not.toContain(cwd);
+    expect((await misnamedPackSettingsFiles(copied, folderPack))?.message).toContain(
+      '.archon/packs/kit.yaml (on origin/dev at abc) is not read'
+    );
+  });
+
+  it('looks for a named file in the checkout, then in the commit a run is cut from', async () => {
+    const filed = { ...plainPack, settings: { tone: { type: 'string', file: true } } } as const;
+    const workflow = { pack: { ...filed, workflow: 'w' } };
+    await writeSettings('kit', 'settings:\n  tone: docs/new.md\n');
+    const source = { root: cwd, origin: () => 'on origin/dev at abc' };
+    const files = join(cwd, 'checkout');
+    const landed = { root: files, alsoHas: async (path: string) => path === 'docs/new.md' };
+    await expect(assertReadFileSettings(source, landed, workflow, undefined)).resolves.toBe(
+      undefined
+    );
+    await expect(
+      resolveRunStartInputs(source, { root: files }, workflow, undefined)
+    ).rejects.toThrow(
+      `.archon/packs/kit.yaml (on origin/dev at abc): setting 'tone' names file 'docs/new.md', which does not exist (${files}${sep}docs/new.md)`
     );
   });
 
@@ -749,7 +888,7 @@ describe('the settings file a pack reads', () => {
       await chmod(packsDir(), 0o111);
       try {
         expect(await start(plainPack)).toEqual({ inputs: { tone: 'plain' } });
-        expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+        expect(await misnamedPackSettingsFiles({ root: cwd }, folderPack)).toBeUndefined();
       } finally {
         await chmod(packsDir(), 0o755);
       }
@@ -757,13 +896,15 @@ describe('the settings file a pack reads', () => {
   );
 
   it('reports nothing without settings, without the folder, or when only unrelated files exist', async () => {
-    expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+    expect(await misnamedPackSettingsFiles({ root: cwd }, folderPack)).toBeUndefined();
     await writeSettings('kit');
-    expect(await misnamedPackSettingsFiles(cwd, { key: 'kit', published })).toBeUndefined();
+    expect(
+      await misnamedPackSettingsFiles({ root: cwd }, { key: 'kit', published })
+    ).toBeUndefined();
     await rm(join(packsDir(), 'kit.yaml'));
     await writeSettings('kitten');
     await writeSettings('acme.kit-two');
-    expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+    expect(await misnamedPackSettingsFiles({ root: cwd }, folderPack)).toBeUndefined();
   });
 });
 
@@ -877,14 +1018,14 @@ describe('--input may set a pack setting for one run', () => {
   };
 
   it('accepts a pack setting of the right type', () => {
-    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' })).toEqual({
+    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' }, '')).toEqual({
       forge: 'glab',
       own: 'y',
     });
   });
 
   it('refuses a pack setting of the wrong type', () => {
-    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' })).toThrow(
+    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' }, '')).toThrow(
       "pack setting 'strict' must be true or false"
     );
   });
@@ -892,7 +1033,7 @@ describe('--input may set a pack setting for one run', () => {
   it('still refuses a name neither the workflow nor its pack declares, listing both', () => {
     let thrown: unknown;
     try {
-      resolveTopLevelInputs(workflow, { colour: 'red' });
+      resolveTopLevelInputs(workflow, { colour: 'red' }, '');
     } catch (error) {
       thrown = error;
     }
