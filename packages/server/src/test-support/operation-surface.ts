@@ -102,13 +102,18 @@ export type McpAnswer =
   | { result: Record<string, unknown>; error?: undefined }
   | { error: { code: number; message: string }; result?: undefined };
 
+/** What serves `/mcp` to a test: an app in this process, or a server reached by its address. */
+export interface McpEndpoint {
+  request(path: string, init: RequestInit): Response | Promise<Response>;
+}
+
 /**
  * One MCP request to `app`'s `/mcp`, as a 2026-07-28 client sends it: the per-request `_meta`
  * envelope and the headers that must agree with the body. Answers the HTTP response; a JSON
  * body or an SSE stream are both read by `mcpAnswer`.
  */
 export async function mcpRequest(
-  app: OpenAPIHono,
+  app: McpEndpoint,
   method: string,
   params: Record<string, unknown>,
   headers: Readonly<Record<string, string>> = {}

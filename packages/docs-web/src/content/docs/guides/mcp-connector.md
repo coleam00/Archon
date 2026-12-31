@@ -79,12 +79,12 @@ ChatGPT needs OAuth. Turn on developer mode, create a connector with the URL `ht
 
 ## Be woken by events
 
-A client that takes MCP events by push does not have to call `attention_wait`. The server sends it an `attention.changed` event when something opens, changes or closes, and the agent spends nothing while it is idle. This needs no public address and no setting in Archon.
+A client that takes MCP events does not have to call `attention_wait`. The server sends it an `attention.changed` event when something opens, changes or closes, and the agent spends nothing while it is idle. An event comes by push, on a connection the client keeps open, or by webhook, to an address of the client. Push needs no public address and no setting in Archon. [Webhooks](#by-webhook) need both.
 
 | Client | How it learns of a change |
 |---|---|
-| Claude Code | Events by push, once you turn them on |
-| A client that takes events by webhook only, such as ChatGPT | `attention_wait`. Archon does not send webhooks to MCP clients |
+| Claude Code | Push, once you turn it on there |
+| ChatGPT, dots, the Events client of Hermes Agent | Webhook, once you turn it on in Archon. Not yet tried with these clients |
 | Every other client | `attention_wait` |
 
 In Claude Code, events are a beta. They need version 2.1.345 or later and a server you added as [above](#claude-code). Start it with this variable set:
@@ -97,9 +97,29 @@ Then ask it to subscribe to `attention.changed`, and to call `attention_list` af
 
 A subscription covers the whole install, or one `project` and the `label` values you name. An event says what happened (`change`), the `ref`, and for an open entry its `kind`, `project`, `item` and `priority`. It never carries the text of the question; the agent reads that with `attention_get`.
 
-- A stream opened without a cursor starts from now. With the cursor from `attention_list`, `attention_wait` or an earlier event, it starts with what changed since. After a dropped connection the client goes on from its last cursor.
-- After you revoke a token, its open stream gets no more events. It ends at the next change.
-- The cursor grows with the number of open entries. At roughly 700 open questions of runs the stream is refused; subscribe to one project or label, or use `attention_wait`.
+- A subscription without a cursor starts from now. With the cursor from `attention_list`, `attention_wait` or an earlier event, it starts with what changed since. After a dropped connection the client goes on from its last cursor.
+- After you revoke a token, or when it expires, its subscriptions get no more events. They end at the next change.
+- The cursor grows with the number of open entries. At roughly 700 open questions of runs the subscription is refused; subscribe to one project or label, or use `attention_wait`.
+
+### By webhook
+
+Set both in `~/.archon/.env` and restart the server:
+
+```bash
+ARCHON_PUBLIC_URL=https://archon.example.com
+ARCHON_MCP_WEBHOOKS=true
+```
+
+The log then says `mcp_webhooks.enabled`, or `mcp_webhooks.unavailable` with the reason. While webhooks are off, clients are not offered them, and a client that subscribes anyway is told why.
+
+What a client must do:
+
+- **Answer the verification.** Archon first sends the callback a challenge. A callback that does not return it gets no events.
+- **Use a public `https` callback.** Archon refuses `http` and private addresses each time it sends, and follows no redirects.
+- **Refresh before `refreshBefore`**, by subscribing again, and send the cursor of the last event it handled. A subscription lasts 10 minutes at most, and ends sooner when the client's token does.
+- **Expect an event more than once.** A failed delivery is tried 5 times over about 8 minutes. The `eventId` stays the same.
+
+After a restart of the server, events go on at the client's next refresh, so they can be up to 10 minutes late. With its cursor the client then gets what it missed. Without one it starts from now, and has to call `attention_list`.
 
 ## Give the skill to a client that reads folders
 
