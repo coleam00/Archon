@@ -1,10 +1,15 @@
+import type { AliasesPatch, TiersPatch } from '@archon/core';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { validEffortsForProvider } from '@archon/workflows/model-validation';
+import {
+  TIER_NAMES,
+  aliasNameError,
+  validEffortsForProvider,
+} from '@archon/workflows/model-validation';
 import type { EffortLevel } from '@archon/workflows/schemas/effort';
 
 /** Validate a tier/alias entry's provider + effort. Returns an error message or null. */
-export function validatePresetEntry(
+function validatePresetEntry(
   label: string,
   entry: { provider: string; model: string; effort?: EffortLevel }
 ): string | null {
@@ -26,7 +31,7 @@ export function validatePresetEntry(
   return null;
 }
 
-export function toCleanEntry(entry: { provider: string; model: string; effort?: EffortLevel }): {
+function toCleanEntry(entry: { provider: string; model: string; effort?: EffortLevel }): {
   provider: string;
   model: string;
   effort?: EffortLevel;
@@ -36,4 +41,42 @@ export function toCleanEntry(entry: { provider: string; model: string; effort?: 
     model: entry.model,
     ...(entry.effort !== undefined ? { effort: entry.effort } : {}),
   };
+}
+
+/** What a settings write may store, or why it is refused: the text of the first bad entry. */
+type CheckedPatch<T> = { patch: T } | { refusal: string };
+
+/** Check the tiers a settings write names, the install's or a person's. `null` unsets a tier. */
+export function checkTiersPatch(tiers: TiersPatch): CheckedPatch<TiersPatch> {
+  const patch: TiersPatch = {};
+  for (const tier of TIER_NAMES) {
+    const entry = tiers[tier];
+    if (entry === undefined) continue;
+    if (entry === null) {
+      patch[tier] = null;
+      continue;
+    }
+    const refusal = validatePresetEntry(`tier '${tier}'`, entry);
+    if (refusal) return { refusal };
+    patch[tier] = toCleanEntry(entry);
+  }
+  return { patch };
+}
+
+/** Check the aliases a settings write names, the install's or a person's. `null` unsets an alias. */
+export function checkAliasesPatch(aliases: AliasesPatch): CheckedPatch<AliasesPatch> {
+  const patch: AliasesPatch = {};
+  for (const [name, entry] of Object.entries(aliases)) {
+    // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
+    const nameRefusal = entry === null && name === '@' ? null : aliasNameError(name);
+    if (nameRefusal) return { refusal: nameRefusal };
+    if (entry === null) {
+      patch[name] = null;
+      continue;
+    }
+    const refusal = validatePresetEntry(`alias '${name}'`, entry);
+    if (refusal) return { refusal };
+    patch[name] = toCleanEntry(entry);
+  }
+  return { patch };
 }
