@@ -127,6 +127,27 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
 }
 
 /**
+ * The workflow `name` as project `codebaseId` has it now, for the notices of a start: the turn's
+ * own list is of the conversation's current project, which a start may leave. Undefined when
+ * there is none or it cannot be read; the start then goes on without notices and gives its own
+ * refusal.
+ */
+export async function projectWorkflow(
+  codebaseId: string,
+  name: string
+): Promise<WorkflowWithSource | undefined> {
+  try {
+    const codebase = await codebaseDb.getCodebase(codebaseId);
+    if (codebase === null) return undefined;
+    const { workflows } = await discoverWorkflowsWithConfig(codebase.default_cwd, loadConfig);
+    return workflows.find(({ workflow }) => workflow.name === name);
+  } catch (error) {
+    getLog().warn({ err: error as Error, codebaseId }, 'start_notice_discovery_failed');
+    return undefined;
+  }
+}
+
+/**
  * Where the repository's workflows are read: the authoring repo, rather than a copy of its
  * `.archon` in this worktree, under that repo's own source settings, as a started run reads
  * them. `config` is `cwd`'s, which governs everything else. Undefined, with a warning, when

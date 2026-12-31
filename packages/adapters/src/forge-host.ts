@@ -20,6 +20,7 @@ import type { PrRef } from '@archon/forge';
 import {
   pullRequestAt,
   viewPullRequest,
+  viewPullRequestOfHead,
   type AskForge,
   type Failed,
   type ForgeResolved,
@@ -135,14 +136,9 @@ async function viewByBranch(
   branches: readonly string[]
 ): Promise<Found> {
   for (const head of branches) {
-    const response = await ask({
-      op: 'pr.view',
-      operationId: randomUUID(),
-      selector: { kind: 'head', repo, headRepo: repo, head, state: 'any' },
-    });
-    if (!response.ok) return { reason: failed(response) };
-    if (response.result.op !== 'pr.view') return { reason: 'the forge answered another operation' };
-    if (response.result.value !== null) return { view: response.result.value };
+    const found = await viewPullRequestOfHead(reading(ask), repo, head, 'any');
+    if ('failure' in found) return { reason: reasonOf(found) };
+    if (found.view !== null) return { view: found.view };
   }
   return { reason: "no pull request was opened from the item's run branches" };
 }

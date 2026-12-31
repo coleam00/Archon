@@ -269,11 +269,11 @@ describe('CodexProvider', () => {
       turnId: TURN_ID,
       callId: 'call-1',
       namespace: null,
-      tool: 'invoke_workflow',
+      tool: 'runStart',
       arguments: input,
     };
     const tool = (handler: NativeTool['handler']): NativeTool => ({
-      name: 'invoke_workflow',
+      name: 'runStart',
       description: 'Launch a workflow',
       inputSchema: { properties: { prompt: { kind: 'string' } }, required: ['prompt'] },
       handler,
@@ -308,7 +308,7 @@ describe('CodexProvider', () => {
         dynamicTools: [
           {
             type: 'function',
-            name: 'invoke_workflow',
+            name: 'runStart',
             inputSchema: { type: 'object', required: ['prompt'] },
           },
         ],
@@ -385,7 +385,7 @@ describe('CodexProvider', () => {
 
     // A fixed identifier, so a session saved by an older binary still resumes.
     const savedId =
-      'thread-1:archon-codex-tools:52e650d28c71262d384b8b25df7f242c4b99389e782c24f6db7711a2d4375b77';
+      'thread-1:archon-codex-tools:c9b36eead1a5594d852af753365bd5861798c6c0e36fad3079b4e9c9700c1937';
 
     test('a process exit still reports the resumable tool session', async () => {
       const failed = resultOf(
@@ -460,7 +460,7 @@ describe('CodexProvider', () => {
             itemCompleted({
               type: 'dynamicToolCall',
               id: 'failed-call',
-              tool: 'invoke_workflow',
+              tool: 'runStart',
               namespace: null,
               arguments: input,
               ...failure,
@@ -500,7 +500,7 @@ describe('CodexProvider', () => {
       });
       expect(server.processes[0].toolResponses[0].result).toMatchObject({
         success: false,
-        contentItems: [{ text: 'invoke_workflow failed: dispatch unavailable' }],
+        contentItems: [{ text: 'runStart failed: dispatch unavailable' }],
       });
     });
 

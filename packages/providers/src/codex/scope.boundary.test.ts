@@ -547,7 +547,7 @@ describe('Codex capability scope on the real binary', () => {
                 type: 'function_call',
                 id: `fc_${String(index)}`,
                 call_id: `call_${String(index)}`,
-                name: 'invoke_workflow',
+                name: 'runStart',
                 arguments: JSON.stringify({ prompt }),
               }
             : {
@@ -576,7 +576,7 @@ describe('Codex capability scope on the real binary', () => {
       const calls: Record<string, unknown>[] = [];
       const nativeTools = [
         {
-          name: 'invoke_workflow',
+          name: 'runStart',
           description: 'Launch the workflow',
           inputSchema: {
             properties: { prompt: { kind: 'string' as const } },
@@ -593,7 +593,7 @@ describe('Codex capability scope on the real binary', () => {
       expect(chunks).toContainEqual(
         expect.objectContaining({
           type: 'tool_call',
-          name: 'invoke_workflow',
+          name: 'runStart',
           rawInput: { prompt },
         })
       );
@@ -607,7 +607,7 @@ describe('Codex capability scope on the real binary', () => {
       expect(first.isError).not.toBe(true);
       expect(first.sessionId).toBeDefined();
       expect(calls).toEqual([{ prompt }]);
-      expect(modelRequests[0].body).toContain('invoke_workflow');
+      expect(modelRequests[0].body).toContain('runStart');
       expect(modelRequests[0].body).toContain('USER-GUIDANCE-MARKER');
       expect(modelRequests[0].body).toContain('PROJECT-GUIDANCE-MARKER');
       expect(modelRequests[0].body).toContain(AMBIENT_SKILL);

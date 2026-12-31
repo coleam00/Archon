@@ -3002,7 +3002,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
 mock.module('@archon/core/providers/register-host-providers', () => ({ registerHostProviders: async () => {} }));
 const { beginPiExtensionTurn } = await import(${JSON.stringify(join(repoRoot, 'packages/providers/src/community/pi/extension-error-broker.ts'))});
 mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}, () => ({
-  aiCapacityListCommand: async () => {
+  aiTierListCommand: async () => {
     const turn = beginPiExtensionTurn(['/extensions/review.ts']);
     const error = new Error('extension callback failed');
     error.stack = 'Error: extension callback failed\\n    at callback (/extensions/review.ts:12:3)';
@@ -3021,7 +3021,7 @@ mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}
       try {
         const result = spawnSync(
           process.execPath,
-          ['--no-env-file', '--preload', preload, CLI_ENTRY, 'ai', 'capacity'],
+          ['--no-env-file', '--preload', preload, CLI_ENTRY, 'ai', 'tier', 'list'],
           {
             cwd: repoRoot,
             encoding: 'utf8',

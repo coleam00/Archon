@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { jsonValueSchema, type JsonValue } from '@archon/workflows/output-ref';
 import {
   resourceStartBindingIntentSchema,

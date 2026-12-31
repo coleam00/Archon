@@ -250,7 +250,7 @@ test("the repository's layout covers the chat tools, the chat host, chat command
   const { layout, web } = repositoryLayout(join(import.meta.dir, '..'));
   expect(layout.surfaces).toEqual(
     expect.arrayContaining([
-      'packages/core/src/orchestrator/chat-tools.ts',
+      'packages/core/src/orchestrator/operation-tools.ts',
       'packages/core/src/handlers/commands/reset.ts',
       'packages/core/src/handlers/command-handler.ts',
       'packages/server/src/chat-host/inbound.ts',

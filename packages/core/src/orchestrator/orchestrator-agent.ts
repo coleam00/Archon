@@ -25,9 +25,8 @@ import { workingDirectoryRefusal } from '../utils/conversation-directory';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
-import { buildInvokeWorkflowTool, type ChatLaunch } from './chat-tools';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
-import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
@@ -45,9 +44,11 @@ import {
   inheritThreadContext,
   loadPausedGateContext,
   loadWorkflowResultContext,
+  projectWorkflow,
   reportWorkspaceSync,
 } from './chat-context';
-import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
+import { handleWorkflowRunCommand } from './workflow-dispatch';
+import { startInConversation } from './dispatch/start';
 import { chatWriters } from './chat-writers';
 import { MODEL_SURFACES } from '../operations/model-surfaces';
 
@@ -95,6 +96,8 @@ export async function handleMessage(
   const trimmedMessage = message.trim();
   // Read by the catch: an error thrown before the turn's request is prepared holds none of them.
   let credentialValues: readonly string[] = [];
+  // Each start the assistant's tool made, read once the reply ended.
+  const starts: Promise<unknown>[] = [];
   try {
     // First, and for commands too: a message refused later would leave a conversation
     // without an owner.
@@ -228,7 +231,7 @@ export async function handleMessage(
     // Reuse the config already loaded during workflow discovery (avoids a second disk read).
     // Fall back to loadConfig only when no codebase is scoped (discoveredConfig is undefined).
     const config = discoveredConfig ?? (await loadConfig());
-    const { turn, pendingLaunch } = await withTurnCredential(context, async turnCredential => {
+    const turn = await withTurnCredential(context, async turnCredential => {
       const request = await prepareChatTurnRequest({
         platform,
         conversationId,
@@ -251,8 +254,14 @@ export async function handleMessage(
 
       // 5. Send to AI provider
       const aiClient = getAgentProvider(providerKey);
-      const tools = attachNativeTools(context, workflowsWithSource, caps, requestOptions);
-      const chatTurn = await runChatTurn(
+      attachNativeTools(
+        { platform, conversationId, conversation },
+        context,
+        starts,
+        caps,
+        requestOptions
+      );
+      return await runChatTurn(
         {
           platform,
           conversationId,
@@ -266,17 +275,8 @@ export async function handleMessage(
         },
         providerKey
       );
-      return { turn: chatTurn, pendingLaunch: tools.pendingLaunch };
     });
 
-    await dispatchPendingLaunch(
-      platform,
-      conversationId,
-      conversation,
-      pendingLaunch.launch,
-      turn,
-      context
-    );
     await reportSourceWork(platform, conversationId, conversation, discoveredCodebase);
 
     getLog().debug({ conversationId }, 'orchestrator_message_completed');
@@ -291,6 +291,10 @@ export async function handleMessage(
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
     return 'failed';
+  } finally {
+    // A stopped or failed reply can end while a start is still being prepared. Its run and its
+    // notice belong to this message, so the message ends only once each start has answered.
+    await Promise.allSettled(starts);
   }
 }
 
@@ -320,54 +324,6 @@ async function withTurnCredential<T>(
         'orchestrator.turn_credential_revoke_failed'
       );
     });
-  }
-}
-
-async function dispatchPendingLaunch(
-  platform: IPlatformAdapter,
-  conversationId: string,
-  conversation: Conversation,
-  launch: ChatLaunch | null,
-  turn: Pick<ChatTurn, 'failed' | 'stopped'>,
-  context: MessageContext
-): Promise<void> {
-  // A launch has committed nothing yet, so it is dropped when the turn throws, ends in an
-  // error result, or is stopped by the operator; the user sees the error or the stop instead.
-  if (launch !== null && (turn.failed || turn.stopped)) {
-    getLog().info(
-      { conversationId, workflowName: launch.entry.workflow.name },
-      'orchestrator.invoke_workflow_dropped_unfinished_turn'
-    );
-  } else if (launch !== null) {
-    const { entry, codebase, prompt, inputs } = launch;
-    getLog().info(
-      {
-        conversationId,
-        workflowName: entry.workflow.name,
-        codebaseId: codebase.id,
-        inputNames: Object.keys(inputs),
-      },
-      'orchestrator.invoke_workflow_dispatching'
-    );
-    await dispatchOrchestratorWorkflow(
-      platform,
-      conversationId,
-      conversation,
-      codebase,
-      {
-        kind: 'start',
-        definition: entry.workflow,
-        args: prompt,
-        parseWarnings: entry.parseWarnings,
-      },
-      context.actor,
-      {
-        inputs,
-        operatorDeps: context.operatorDeps,
-        onRunStarted: context.onRunStarted,
-        pullRequest: context.pullRequest,
-      }
-    );
   }
 }
 
@@ -416,7 +372,6 @@ async function runChatTurn(
     startedAt: Date.now(),
     reported: false,
     failed: false,
-    stopped: false,
   };
   const turnInput = { ...input, turn };
   try {
@@ -502,44 +457,42 @@ async function handleDeterministicCommand(
 }
 
 /**
- * Give providers with in-process tools the chat's typed tools. Returns the holder
- * `invoke_workflow` writes during the turn, which `handleMessage` acts on once it ends.
+ * Give providers with in-process tools one tool per operator operation a model may call
+ * (attention, runs, holds, projects, worktrees, the install), run over the host's deps like the
+ * CLI and the HTTP API run it. `runStart` starts for this conversation (`startInConversation`),
+ * and each of its calls is added to `starts`.
  */
 function attachNativeTools(
-  context: Pick<HandleMessageContext, 'actor' | 'operatorDeps'>,
-  workflowsWithSource: readonly WorkflowWithSource[],
+  chat: { platform: IPlatformAdapter; conversationId: string; conversation: Conversation },
+  context: MessageContext,
+  starts: Promise<unknown>[],
   caps: ChatTurnRequest['caps'],
   requestOptions: SendQueryOptions
-): {
-  pendingLaunch: { launch: ChatLaunch | null };
-} {
-  // Written by `invoke_workflow` and dispatched once the turn ends: a launch is
-  // dispatched only once the turn it was queued in ended. Held in an object because
-  // a `let` assigned only from a callback narrows to `null`.
-  const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
-
-  // Providers with in-process native tools launch workflows through their own tool, and reach
-  // every operator operation (attention, runs, holds, projects, worktrees, the install)
-  // through one tool per table entry, run over the host's deps like
-  // the CLI and the HTTP API run it.
-  if (caps.nativeTools) {
-    requestOptions.nativeTools = [
-      buildInvokeWorkflowTool({
-        workflows: workflowsWithSource,
-        listCodebaseClaims: () => codebaseDb.listCodebaseClaims(),
-        onLaunch: launch => {
-          if (pendingLaunch.launch !== null) return pendingLaunch.launch;
-          pendingLaunch.launch = launch;
-          return null;
-        },
-      }),
-      ...operationTools(
-        operatorOperations,
-        context.operatorDeps,
-        context.actor,
-        MODEL_SURFACES.chat
-      ),
-    ];
-  }
-  return { pendingLaunch };
+): void {
+  if (!caps.nativeTools) return;
+  const { actor, operatorDeps, abortSignal } = context;
+  requestOptions.nativeTools = operationTools(
+    operatorOperations,
+    operatorDeps,
+    actor,
+    MODEL_SURFACES.chat,
+    {
+      runStart: async raw => {
+        // One at a time, since a refused start puts the conversation back where it found it.
+        const start = Promise.allSettled(starts).then(() => {
+          // Codex can deliver a call between the operator's stop and its process ending.
+          if (abortSignal?.aborted)
+            throw new Error('The reply was stopped, so nothing was started.');
+          return startInConversation(
+            { ...chat, actor, options: context },
+            raw,
+            MODEL_SURFACES.chat,
+            projectWorkflow
+          );
+        });
+        starts.push(start);
+        return start;
+      },
+    }
+  );
 }

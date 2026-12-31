@@ -14,7 +14,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
-import type { DeclaredRefusal } from './operation';
+import type { DeclaredRefusal, Refusal } from './operation';
 import {
   startRetrier,
   startRetrierSchema,
@@ -150,6 +150,11 @@ export const notBegunRefusals = {
       'The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.',
   },
 } as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
+
+/** Whether `refusal` is of a start that is recorded and may still run, unlike a refused one. */
+export function isNotBegunRefusal(refusal: Refusal): boolean {
+  return Object.hasOwn(notBegunRefusals, refusal.code);
+}
 
 /** For an operation that answers `refused` when the start it wrote is refused. */
 export const startRefusedRefusals = {

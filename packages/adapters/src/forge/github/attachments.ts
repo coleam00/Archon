@@ -23,10 +23,9 @@ import {
   githubRequest,
   githubResponseError,
   githubSend,
-  location,
-  readRepository,
   type Fetch,
-} from './api';
+} from '@archon/core/github-auth/github-client';
+import { location, readRepository } from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
 
 type PutRequest = Extract<ForgeMutationRequest, { op: 'attachment.put' }>;

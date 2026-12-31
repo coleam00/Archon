@@ -147,7 +147,6 @@
     "packages/core/src/db/workflows.resume-cas.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.sqlite-busy.integration.test.ts": ["./connection"],
     "packages/core/src/db/worktree-registration-conformance.integration.test.ts": ["./connection"],
-    "packages/core/src/github-auth/auth.test.ts": ["@octokit/auth-app"],
     "packages/core/src/github-auth/connect-service.test.ts": [
       "../db/user-github-token-store",
       "../db/users",
@@ -727,7 +726,6 @@
       "wrapRegisteredTool",
       "wrapRegisteredTools"
     ],
-    "@octokit/auth-app": ["createOAuthUserAuth"],
     "@slack/bolt": [
       "AppInitializationError",
       "Assistant",
@@ -1108,7 +1106,6 @@
     ],
     "packages/core/src/workflows/store-adapter.ts": [
       "completedRunWorktreeDeps",
-      "createWorkflowDeps",
       "createWorkflowStore",
       "initializeWorkflowGitHubAppAuth",
       "registerGitHubAppAuthProvider"

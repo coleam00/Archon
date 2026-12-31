@@ -3,7 +3,8 @@
 import { z } from 'zod';
 import { prFileSchema, type ForgeRequest, type ForgeResponse } from '@archon/forge/operations';
 import type { PrRef } from '@archon/forge';
-import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { githubPages, location } from './api';
 
 const pullSchema = z.object({
   changed_files: z.number().int().nonnegative(),

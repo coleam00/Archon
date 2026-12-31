@@ -12,14 +12,14 @@ export const capacityDeclarations = declareOperations({
         resource: {
           kind: 'string',
           value: '<name>',
-          description: 'Show only this resource',
+          description: 'Show only this resource, and no provider attempts',
         },
       },
     },
     http: {
       method: 'get',
       summary:
-        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue",
+        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue, and every provider attempt that holds capacity, with its id and owner",
       failure: 'Failed to list capacity',
     },
   },
@@ -65,7 +65,7 @@ export const capacityDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<attempt-id>',
-          description: 'The provider attempt to release, by its id',
+          description: 'The provider attempt to release, by its id in the capacity list',
         },
       },
     },
