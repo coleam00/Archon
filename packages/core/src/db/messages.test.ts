@@ -20,30 +20,30 @@ const workflowResult = { workflowName: 'plan', runId: 'run-1' };
 
 describe('messages', () => {
   describe('addMessage', () => {
-    test('stores a message that reads back as it was returned', async () => {
+    test("stores a user's message, with the user, that reads back as it was returned", async () => {
       const conversation = await insertConversation();
+      await getDatabase().query(`INSERT INTO remote_agent_users (id) VALUES ('alice')`);
 
-      const added = await addMessage(conversation, 'user', 'Hello, world!');
+      const added = await addMessage(conversation, 'user', 'Hello, world!', undefined, 'alice');
 
       expect(added).toMatchObject({
         conversation_id: conversation,
         role: 'user',
         content: 'Hello, world!',
         metadata: '{}',
-        user_id: null,
+        user_id: 'alice',
       });
       expect(await listMessages(conversation)).toEqual([added]);
     });
 
-    test('stores the metadata and the user', async () => {
+    test('stores an assistant message with its metadata and no user', async () => {
       const conversation = await insertConversation();
-      await getDatabase().query(`INSERT INTO remote_agent_users (id) VALUES ('alice')`);
       const metadata = { toolCalls: [{ name: 'read' }], error: null };
 
-      await addMessage(conversation, 'assistant', 'Done.', metadata, 'alice');
+      await addMessage(conversation, 'assistant', 'Done.', metadata);
 
       const [stored] = await listMessages(conversation);
-      expect(stored).toMatchObject({ role: 'assistant', content: 'Done.', user_id: 'alice' });
+      expect(stored).toMatchObject({ role: 'assistant', content: 'Done.', user_id: null });
       expect(JSON.parse(stored.metadata)).toEqual(metadata);
     });
 

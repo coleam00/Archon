@@ -60,19 +60,20 @@ describe.skipIf(!baseUrl)('messages on PostgreSQL', () => {
     );
   }
 
-  test('a message reads back with its metadata and user', async () => {
+  test("a user's message reads back with its metadata and user", async () => {
     const conversation = await insertConversation();
     const user = crypto.randomUUID();
     await getDatabase().query('INSERT INTO remote_agent_users (id) VALUES ($1)', [user]);
+    const metadata = { files: [{ name: 'notes.txt', mimeType: 'text/plain', size: 5 }] };
 
-    const added = await addMessage(conversation, 'assistant', 'Done.', { workflowResult }, user);
+    const added = await addMessage(conversation, 'user', 'Hello', metadata, user);
 
     expect(await listMessages(conversation)).toEqual([added]);
     // JSONB comes back parsed, although the row type says string.
     expect(added as unknown).toMatchObject({
-      role: 'assistant',
-      content: 'Done.',
-      metadata: { workflowResult },
+      role: 'user',
+      content: 'Hello',
+      metadata,
       user_id: user,
     });
   });
