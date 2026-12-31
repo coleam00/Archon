@@ -127,28 +127,32 @@ function openShellQuestions(
   let gapMs = firstQuestionMs;
   const askedAbout = new Set<string>();
 
-  return async signal => {
+  /** False when all work has closed or `signal` aborts before a question is due. */
+  async function questionDue(signal: AbortSignal): Promise<boolean> {
     let deadline: number | undefined;
     while (subtasks.size > 0 && !signal.aborted) {
       if (!subtasks.onlyShells()) {
         deadline = undefined;
-      } else if (deadline === undefined) {
+        await subtasks.changed(signal);
+        continue;
+      }
+      if (deadline === undefined) {
         if (subtasks.entries().some(([taskId]) => !askedAbout.has(taskId))) gapMs = firstQuestionMs;
         deadline = Date.now() + gapMs;
       }
-      const leftMs = deadline === undefined ? undefined : deadline - Date.now();
-      if (leftMs !== undefined && leftMs <= 0) {
-        getLog().info(
-          { openCommands: subtasks.size, waitedMs: gapMs },
-          'claude.open_shell_question'
-        );
-        for (const [taskId] of subtasks.entries()) askedAbout.add(taskId);
-        gapMs *= 2;
-        return questionText(subtasks, structuredOutput);
-      }
+      const leftMs = deadline - Date.now();
+      if (leftMs <= 0) return true;
       await subtasks.changed(signal, leftMs);
     }
-    return undefined;
+    return false;
+  }
+
+  return async signal => {
+    if (!(await questionDue(signal))) return undefined;
+    getLog().info({ openCommands: subtasks.size, waitedMs: gapMs }, 'claude.open_shell_question');
+    for (const [taskId] of subtasks.entries()) askedAbout.add(taskId);
+    gapMs *= 2;
+    return questionText(subtasks, structuredOutput);
   };
 }
 
