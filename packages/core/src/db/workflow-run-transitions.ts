@@ -87,7 +87,7 @@ import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { endFailuresAfter, recordOutlasted } from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
-import { closeRefusalsMovedOnBy } from './replaced-starts';
+import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { newRunMetadata } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { takeItemTurnsOf } from './take-turn';
@@ -134,7 +134,7 @@ export async function insertWorkflowRun(
         "A run cannot have both a parent run and an item of its own: a child run belongs to its root run's item"
       );
     }
-    const row = await insertRunRow(
+    const { refused_item_id: refusedItem, ...row } = await insertRunRow(
       query,
       data,
       metadataJson,
@@ -142,7 +142,7 @@ export async function insertWorkflowRun(
       origin,
       itemId
     );
-    await closeRefusalsMovedOnBy(query, row.id);
+    await closeRefusalsMovedOnBy(query, refusedItem);
     return normalizeWorkflowRun(row);
   } catch (error) {
     throw new Error(`Failed to create workflow run: ${(error as Error).message}`, {
@@ -158,15 +158,15 @@ async function insertRunRow(
   physicalConversationId: string,
   origin: WorkflowRunOrigin,
   itemId: string | null
-): Promise<WorkflowRunRow> {
+): Promise<WorkflowRunRow & { refused_item_id: string | null }> {
   // The run id is a UUID wherever it is read (`preparedRunShape`). A caller may reserve it
   // (`prepareWorkflowSource`); otherwise it is generated here, since no admission accepts a run
   // with the table's legacy hex default.
-  const result = await query<WorkflowRunRow>(
+  const result = await query<WorkflowRunRow & { refused_item_id: string | null }>(
     `INSERT INTO remote_agent_workflow_runs
        (workflow_name, conversation_id, codebase_id, user_message, metadata, working_path, parent_conversation_id, user_id, parent_run_id, adopted_from_run_id, origin, item_id, id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-       RETURNING *, CAST(origin AS TEXT) AS origin`,
+       RETURNING *, CAST(origin AS TEXT) AS origin, ${refusedItemOf('remote_agent_workflow_runs')} AS refused_item_id`,
     [
       data.workflow_name,
       physicalConversationId,

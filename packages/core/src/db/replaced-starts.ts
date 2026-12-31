@@ -236,10 +236,30 @@ function sameThing(params: unknown[], row: RefusedStartRow): string | null {
 }
 
 /**
- * Inside the write that creates or resumes run `runId`, close the refused starts it moved its item
- * on from (`laterWorkOn`). The run's item is its root's, and a root that observes the item moves
- * nothing on. A refusal names its item by key, so only one whose recorded project is the item's is
- * closed; any other is left to the read, which places it by its folder.
+ * SQL for the item that run row `run` moves on, when an open refusal names its key; null otherwise.
+ * The item is the root's, and a root that observes it moves nothing on. The write that creates or
+ * resumes a run reads it in a statement it sends anyway, for `closeRefusalsMovedOnBy`: that write
+ * holds the install-wide admission lock, where each further statement costs every machine a round
+ * trip. `run` is read by its columns, as a row just inserted is not visible to its own statement.
+ */
+export const refusedItemOf = (run: string): string => `(SELECT i.id FROM remote_agent_items i
+    WHERE i.id = CASE WHEN ${run}.parent_run_id IS NULL
+        THEN CASE WHEN ${stepRun(run)} THEN ${run}.item_id END
+        ELSE (WITH RECURSIVE up(id, parent_run_id) AS (
+            SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p WHERE p.id = ${run}.parent_run_id
+            UNION SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p JOIN up u ON p.id = u.parent_run_id)
+          SELECT s.item_id FROM up JOIN remote_agent_workflow_runs s ON s.id = up.id
+           WHERE up.parent_run_id IS NULL AND ${stepRun('s')})
+        END
+      AND EXISTS (SELECT 1 FROM remote_agent_start_receipt_bindings b
+                    JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+                   WHERE ${OPEN_REFUSAL} AND COALESCE(b.item_key, r.item_key) = i.key))`;
+
+/**
+ * Inside the write that creates or resumes a run, close the refused starts it moved item `itemId`
+ * on from (`laterWorkOn`); null, when it moved none on, does nothing (`refusedItemOf`). A refusal
+ * names its item by key, so only one whose recorded project is the item's is closed; any other is
+ * left to the read, which places it by its folder.
  *
  * It writes binding rows only and takes no turn of a refused start: a retry takes that turn before
  * the run it restarts, and a resume holds its run already. A retry that commits beside this one
@@ -247,18 +267,13 @@ function sameThing(params: unknown[], row: RefusedStartRow): string | null {
  */
 export async function closeRefusalsMovedOnBy(
   query: TransactionQuery,
-  runId: string
+  itemId: string | null
 ): Promise<void> {
+  if (itemId === null) return;
   const [item] = (
-    await query<{ id: string; key: string; project_key: string }>(
-      `WITH RECURSIVE up(id, parent_run_id) AS (
-         SELECT id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1
-         UNION SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p JOIN up u ON p.id = u.parent_run_id)
-       SELECT i.id, i.key, i.project_key FROM up
-         JOIN remote_agent_workflow_runs s ON s.id = up.id
-         JOIN remote_agent_items i ON i.id = s.item_id
-        WHERE up.parent_run_id IS NULL AND ${stepRun('s')}`,
-      [runId]
+    await query<{ key: string; project_key: string }>(
+      'SELECT key, project_key FROM remote_agent_items WHERE id = $1',
+      [itemId]
     )
   ).rows;
   if (item === undefined) return;
@@ -268,7 +283,7 @@ export async function closeRefusalsMovedOnBy(
     if ((await codebaseProjectKey(query, row.codebase_id ?? undefined)) !== item.project_key)
       continue;
     const refusal = { receiptId: String(row.receipt_id), bindingId: row.binding_id };
-    const later = await laterWorkOn(query, refusal, String(item.id));
+    const later = await laterWorkOn(query, refusal, itemId);
     if (later?.answers) await closeReplaced(query, refusal, later.runId);
   }
 }

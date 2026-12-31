@@ -14,7 +14,7 @@
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`: the
  * write that records a refusal copies the runs on its item (`recordRefusalFacts`), and the
  * refusal stops the item until work it did not see starts there (`laterWorkOn`), or, when an event
- * made the start, until it is retried.
+ * made the start, until it is retried or withdrawn.
  */
 import { createHash } from 'node:crypto';
 import {

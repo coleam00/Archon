@@ -62,7 +62,7 @@ import {
 import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
-import { closeRefusalsMovedOnBy } from './replaced-starts';
+import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
@@ -397,13 +397,14 @@ async function casResumeRun(
 
   if (result.rowCount === 0) return undefined;
   for (const event of events) await insertWorkflowEvent(query, event);
-  await closeRefusalsMovedOnBy(query, id);
-  const selected = await query<WorkflowRunRow>(
-    'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
+  const selected = await query<WorkflowRunRow & { refused_item_id: string | null }>(
+    `SELECT w.*, CAST(w.origin AS TEXT) AS origin, ${refusedItemOf('w')} AS refused_item_id
+       FROM remote_agent_workflow_runs w WHERE w.id = $1`,
     [id]
   );
-  const row = selected.rows[0];
-  if (!row) throw new Error(`Workflow run vanished after update (id: ${id})`);
+  if (!selected.rows[0]) throw new Error(`Workflow run vanished after update (id: ${id})`);
+  const { refused_item_id: refusedItem, ...row } = selected.rows[0];
+  await closeRefusalsMovedOnBy(query, refusedItem);
   return normalizeWorkflowRun(row);
 }
 
