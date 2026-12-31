@@ -86,14 +86,13 @@ export function resolveFanOutItems(
   const parentRun = ctx.workflowRun;
   let parsedItems: unknown;
   try {
-    const { prompt: itemsResolved } = substituteWorkflowVariables(
+    const itemsResolved = substituteWorkflowVariables(
       fanOut.items,
       parentRun.id,
       parentRun.user_message ?? '',
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
       undefined,
       { references: nodeTemplateReferences(fanOut.items, ctx) }
     );

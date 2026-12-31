@@ -80,7 +80,6 @@ export interface ShellInputContext {
   stateDir: string;
   baseBranch: string;
   docsDir: string;
-  issueContext?: string;
   nodeOutputs: Map<string, NodeOutput>;
   loopBodyScopes: readonly LoopBodyScope[];
 }
@@ -259,14 +258,13 @@ export function resolveValueTemplate(
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     undefined,
     {
       stateDir: ctx.stateDir,
       inputs: runInputs,
       references: nodeTemplateReferences(template, ctx),
     }
-  ).prompt;
+  );
 }
 
 /**
@@ -752,7 +750,6 @@ export function aiConfigTextResolver(
     | 'artifactsDir'
     | 'baseBranch'
     | 'docsDir'
-    | 'issueContext'
     | 'stateDir'
     | 'nodeOutputs'
     | 'loopBodyScopes'
@@ -767,7 +764,6 @@ export function aiConfigTextResolver(
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
       undefined,
       {
         stateDir: ctx.stateDir,
@@ -775,5 +771,5 @@ export function aiConfigTextResolver(
         ...listings,
         references: nodeTemplateReferences(text, ctx),
       }
-    ).prompt;
+    );
 }

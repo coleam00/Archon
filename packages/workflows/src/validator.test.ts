@@ -760,6 +760,19 @@ describe('validateCommand', () => {
     expect(result.issues[0].field).toBe('content');
   });
 
+  test('error for a command file that names a variable Archon no longer fills', async () => {
+    await createCommandFile('fix', 'Fix this: $CONTEXT');
+    const { issues } = await validateCommand('fix', noDefaults());
+    expect(issues).toEqual([
+      {
+        level: 'error',
+        field: 'content',
+        message:
+          "Command 'fix' names '$CONTEXT', which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead",
+      },
+    ]);
+  });
+
   test('error for invalid command name', async () => {
     const result = await validateCommand('../escape', noDefaults());
     expect(result.valid).toBe(false);

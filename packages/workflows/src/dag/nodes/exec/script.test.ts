@@ -152,7 +152,7 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
     }
   });
 
-  it('uv/python script delivers the user message and issue context via env vars', async () => {
+  it('uv/python script delivers the user message via env vars', async () => {
     const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'ok\n', stderr: '' });
     try {
       const workflowRun = makeWorkflowRun('script-inject-uv', {
@@ -175,7 +175,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
           cwd: testDir,
           workflow: { name: 'script-uv-test', nodes: [scriptNode] },
           workflowRun,
-          issueContext: 'ISSUE #42 body text',
         })
       );
 
@@ -187,9 +186,9 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
       expect(cmd).toBe('uv');
       expect(args.slice(-3)).toEqual(['python', '-c', "import os; print(os.environ['ARGUMENTS'])"]);
       expect(opts.env.ARGUMENTS).toBe('py-message');
-      expect(opts.env.CONTEXT).toBe('ISSUE #42 body text');
-      expect(opts.env.EXTERNAL_CONTEXT).toBe('ISSUE #42 body text');
-      expect(opts.env.ISSUE_CONTEXT).toBe('ISSUE #42 body text');
+      // Retired names: a script that reads one sees only what its project sets.
+      for (const name of ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'])
+        expect(opts.env).not.toHaveProperty(name);
     } finally {
       execSpy.mockRestore();
     }
@@ -226,7 +225,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
           workflow: { name: 'script-env-collision', nodes: [scriptNode] },
           workflowRun,
           config: configWithEnv,
-          issueContext: 'ENGINE_CONTEXT',
         })
       );
 
@@ -234,9 +232,9 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
       // Reserved workflow vars win over the colliding configured vars — the delivery
       // channel this PR establishes can't be shadowed by a project env var.
       expect(opts.env.ARGUMENTS).toBe('the-real-arguments');
-      expect(opts.env.CONTEXT).toBe('ENGINE_CONTEXT');
       // Non-reserved configured vars still reach the subprocess.
       expect(opts.env.MY_VAR).toBe('keep-me');
+      expect(opts.env.CONTEXT).toBe('PROJECT_CTX');
     } finally {
       execSpy.mockRestore();
     }

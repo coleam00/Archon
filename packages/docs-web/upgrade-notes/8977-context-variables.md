@@ -1,0 +1,47 @@
+## Workflows that name `$CONTEXT` are refused (issue 8977)
+
+**What breaks.**
+
+- `$CONTEXT`, `$EXTERNAL_CONTEXT` and `$ISSUE_CONTEXT` are gone. A workflow or
+  command file that names one in a text Archon fills, such as a prompt, no longer
+  loads. The text had been empty since 2026-12-09, without a warning.
+- Archon no longer adds issue or pull request text to the end of a prompt.
+- `bash:` and `script:` nodes no longer get the environment variables `CONTEXT`,
+  `EXTERNAL_CONTEXT` and `ISSUE_CONTEXT`. A script under `set -u` that reads one
+  without setting it now fails.
+
+Runs that have already started can still be resumed.
+
+**What to do.** Run `archon validate workflows`. In each workflow it names, declare
+an input and use that. It does not check `bash:` nodes, so search those yourself.
+
+Before:
+
+```yaml
+name: fix
+description: Fix the reported problem
+nodes:
+  - id: fix
+    prompt: "Fix this: $CONTEXT"
+```
+
+After:
+
+```yaml
+name: fix
+description: Fix the reported problem
+inputs:
+  issue: { required: true, description: The issue text }
+nodes:
+  - id: fix
+    prompt: "Fix this: $INPUTS.issue"
+```
+
+Start it with the text:
+
+```bash
+archon workflow run --workflow fix --project my-app --input issue="The login page is blank"
+```
+
+For a long text, use `--input-file issue=issue.md`. A `bash:` node reads the input as
+`"$INPUTS_ISSUE"`.

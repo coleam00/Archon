@@ -25,7 +25,6 @@ export interface ExecNodeEnvironmentContext {
   baseBranch: string;
   userMessage: string;
   loopPrevOutput: string;
-  issueContext?: string;
   adoptedRunDir?: string | undefined;
   /**
    * This invocation's typed-artifact listing. Required so a real invocation cannot

@@ -133,7 +133,6 @@ function substituteScript(
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     undefined,
     {
       shellSafe: true,
@@ -141,7 +140,7 @@ function substituteScript(
       ...listings,
       references: nodeTemplateReferences(node.script, ctx, 'script'),
     }
-  ).prompt;
+  );
 }
 
 /**
@@ -206,7 +205,6 @@ async function scriptEnvironment(
       baseBranch: ctx.baseBranch,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
-      issueContext: ctx.issueContext,
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,

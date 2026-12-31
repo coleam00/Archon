@@ -498,8 +498,7 @@
     "packages/workflows/src/platform-messages.test.ts": ["@archon/paths"],
     "packages/workflows/src/script-discovery.test.ts": ["@archon/paths"],
     "packages/workflows/src/script-node-deps.test.ts": ["@archon/git", "@archon/paths"],
-    "packages/workflows/src/tool-call-attention.test.ts": ["@archon/paths"],
-    "packages/workflows/src/workflow-variables.test.ts": ["@archon/paths"]
+    "packages/workflows/src/tool-call-attention.test.ts": ["@archon/paths"]
   },
   "exports": {
     "@anthropic-ai/claude-agent-sdk": [

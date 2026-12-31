@@ -29,6 +29,7 @@ import {
   declaredOutputPathsFromSchema,
   similarNodeIds,
 } from '../output-ref';
+import { retiredVariableProblem } from '../workflow-variables';
 import { visitNodeTemplateSlots, type TemplateSurface } from '../template-walker';
 import {
   COMPILED_LOOP_COMMAND,
@@ -292,10 +293,30 @@ export function referenceOrderError(
 ): string | null {
   const problem = outputOrderProblem(reader.id, producerId, scope);
   if (problem === null) return null;
-  const subject = describeNode(reader);
+  return `${describeField(reader, field)} references '${reference}', ${problem}`;
+}
+
+/** The start of a load error about `field` of `node`, both as the author wrote them. */
+function describeField(node: AuthoredNode, field: string): string {
+  const subject = describeNode(node);
   // A block's author knows the inputs its nodes were composed with as `inputs`.
   const authoredField = field.replace(/^composed\./, '');
-  return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} field '${authoredField}' references '${reference}', ${problem}`;
+  return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} field '${authoredField}'`;
+}
+
+/**
+ * The load error for a text Archon fills that names a variable it no longer has, or null.
+ * That includes a cancel reason and a wait's texts, where a person would read the bare name.
+ */
+function retiredVariableError(
+  node: AuthoredNode,
+  field: string,
+  text: string,
+  scope: DagScope
+): string | null {
+  if (scope.admittedRun) return null;
+  const problem = retiredVariableProblem(text);
+  return problem === undefined ? null : `${describeField(node, field)} ${problem}`;
 }
 
 /** The first `$node.output` in `text` whose producer is not upstream of `reader`. */
@@ -316,7 +337,8 @@ function textOrderError(
 }
 
 /**
- * The order of the references an include's `with:` holds, where its author wrote them.
+ * The references an include's `with:` holds: their order, and no retired variable, reported
+ * where its author wrote them.
  * Expansion copies them into the block, where the same rule would name the block's nodes.
  */
 function checkIncludeArguments(node: AuthoredNode, scope: DagScope): string | null {
@@ -324,7 +346,8 @@ function checkIncludeArguments(node: AuthoredNode, scope: DagScope): string | nu
   for (const [name, value] of Object.entries(node.with ?? {})) {
     const error =
       typeof value === 'string'
-        ? textOrderError(node, `with.${name}`, value, scope)
+        ? (retiredVariableError(node, `with.${name}`, value, scope) ??
+          textOrderError(node, `with.${name}`, value, scope))
         : isBindingDirectiveShape(value)
           ? textOrderError(node, `with.${name}.from`, value.from, scope)
           : null;
@@ -351,7 +374,8 @@ interface OutputPathRef {
 
 /**
  * Every runtime-substituted node-output reference of `node` points to a known node upstream
- * of it, and no `when:` compares a free-form AI output to a literal.
+ * of it, no text names a retired variable, and no `when:` compares a free-form AI output to a
+ * literal.
  */
 export function checkNodeReferences(node: AuthoredNode, scope: DagScope): string | null {
   return (
@@ -442,6 +466,11 @@ function checkTemplateReferenceSource(
   scope: DagScope
 ): string | null {
   const nodeId = node.id;
+  // In shell and script text the name can be the author's own variable.
+  if (source.surface !== 'shell' && source.surface !== 'script') {
+    const retired = retiredVariableError(node, source.field, source.text, scope);
+    if (retired !== null) return retired;
+  }
   const unsupported = unsupportedReferenceError(nodeId, source);
   if (unsupported !== null) return unsupported;
   const refs = textOutputPathRefs(source.text);

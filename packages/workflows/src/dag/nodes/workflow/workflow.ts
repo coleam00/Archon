@@ -347,14 +347,13 @@ function resolveChildArguments(
   const parentInputs = resolveRunInputs(parentRun);
 
   const rawInput = node.input ?? '';
-  const { prompt: input } = substituteWorkflowVariables(
+  const input = substituteWorkflowVariables(
     rawInput,
     parentRun.id,
     parentRun.user_message ?? '',
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     undefined, // loopPrevOutput
     {
       stateDir: ctx.stateDir,
@@ -370,7 +369,6 @@ function resolveChildArguments(
     stateDir: ctx.stateDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    issueContext: ctx.issueContext,
     nodeOutputs: ctx.nodeOutputs,
     loopBodyScopes: ctx.loopBodyScopes,
   };

@@ -340,14 +340,13 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
   // $LOOP_PREV_OUTPUT carries the previous iteration's output and is empty on
   // the first iteration (no prior output exists).
-  const { prompt } = substituteWorkflowVariables(
+  return substituteWorkflowVariables(
     run.promptTemplate,
     ctx.workflowRun.id,
     ctx.workflowRun.user_message,
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     state.lastOutput,
     {
       stateDir: ctx.stateDir,
@@ -356,5 +355,4 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
       references: nodeTemplateReferences(run.promptTemplate, ctx),
     }
   );
-  return prompt;
 }
