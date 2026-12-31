@@ -767,6 +767,36 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(printed.outcome).toBe('completed');
   });
 
+  test("holds an authored stub's asks to the rules a real run applies", async () => {
+    const dryRun = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'stub-asks',
+        nodes: [
+          { id: 'decide', prompt: 'decide', output_format: { type: 'object', properties: {} } },
+        ],
+        returns: 'decide',
+        result: { asks: 'asks' },
+      }),
+      stubs: {
+        decide: {
+          asks: [
+            {
+              question: 'Which way?',
+              context: 'Nothing settles it.',
+              options: ['keep', 'drop', 'other'].map(id => ({ id, does: 'd', cost: 'c' })),
+              recommendation: null,
+              artifacts: [],
+            },
+          ],
+        },
+      },
+    });
+    expect(dryRun.trace[0]).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('does not satisfy its output_format'),
+    });
+  });
+
   test('completes a 36-node composition with only three load-bearing overrides', async () => {
     const blockNodes = [
       {

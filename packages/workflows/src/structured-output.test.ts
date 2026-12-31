@@ -1,7 +1,13 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
 import Ajv from 'ajv';
-import { compileOutputSchema, validateStructuredOutput } from './structured-output';
+import {
+  compileOutputSchema,
+  validateNodeOutput,
+  validateStructuredOutput,
+} from './structured-output';
+import { withEngineResultSchemas } from './completed-asks';
+import { dagNodeSchema } from './schemas';
 
 describe('validateStructuredOutput', () => {
   const schema = {
@@ -288,5 +294,52 @@ describe('compileOutputSchema registry hygiene', () => {
     expect(compileOutputSchema(broken)).toContain("can't resolve reference");
     expect(compileOutputSchema(fixed)).toBeNull();
     expect(validateStructuredOutput({ a: 'x' }, fixed).valid).toBe(true);
+  });
+});
+
+describe('validateNodeOutput: engine asks', () => {
+  const node = dagNodeSchema.parse({
+    id: 'decide',
+    prompt: 'decide',
+    output_format: { type: 'object', properties: { asks: { type: 'array' } } },
+  });
+  const [declaring] = withEngineResultSchemas({
+    nodes: [node],
+    returns: 'decide',
+    result: { asks: 'asks' },
+  }).nodes;
+  if (declaring === undefined || declaring.kind === 'include' || node.kind === 'include')
+    throw new Error('Expected the agent node');
+  const option = (id: string) => ({ id, does: 'd', cost: 'c' });
+  const output = (ids: string[], recommended: string) => ({
+    asks: [
+      {
+        question: 'Which way?',
+        context: 'Nothing settles it.',
+        options: ids.map(option),
+        recommendation: { option: recommended, why: 'w' },
+        artifacts: [],
+      },
+    ],
+  });
+
+  test('names every broken rule at once, so one correction can fix them all', () => {
+    expect(validateNodeOutput(declaring, output(['csv', 'csv', 'other'], 'xml'))).toEqual({
+      valid: false,
+      errors: [
+        "/asks: [0].options[1].id 'csv' is declared more than once",
+        "/asks: [0].options[2].id 'other' is reserved for an answer in the operator's own words; remove this option",
+        "/asks: [0].recommendation.option names 'xml', which is not one of the ask's options",
+      ],
+    });
+    expect(validateNodeOutput(declaring, output(['csv', 'json'], 'csv'))).toEqual({ valid: true });
+  });
+
+  test('refuses too few options', () => {
+    expect(validateNodeOutput(declaring, output(['csv'], 'csv')).valid).toBe(false);
+  });
+
+  test("leaves an author's own property named asks alone", () => {
+    expect(validateNodeOutput(node, output(['csv', 'other'], 'xml'))).toEqual({ valid: true });
   });
 });
