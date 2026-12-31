@@ -130,11 +130,15 @@ export async function loadPiExtensions(
   return loader;
 }
 
-/** Unclassified: Archon cannot tell a broken file from one whose own network call failed. */
+/**
+ * What to do comes before the cause, because chat shows only the start of a long text.
+ * Unclassified: Archon cannot tell a broken file from one whose own network call failed.
+ */
 function extensionLoadError(detail: string, cause?: unknown): Error {
   return new Error(
-    `Pi extension load failed: ${detail}. Check the extensions in ~/.pi/agent/extensions/ ` +
-      "(and the repo's .pi/), or set `assistants.pi.enableExtensions: false` to run without them.",
+    'Pi extension load failed. Check the extensions in ~/.pi/agent/extensions/ ' +
+      "(and the repo's .pi/), or set `assistants.pi.enableExtensions: false` to run without them. " +
+      `Cause: ${detail}`,
     { cause }
   );
 }

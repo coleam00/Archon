@@ -28,7 +28,7 @@ describe('PiProvider extension loader', () => {
     );
 
     expect(failure?.class).toBe('unknown');
-    expect(failure?.evidence).toContain('Pi extension load failed: broken extension.');
+    expect(failure?.evidence).toContain('Cause: broken extension');
     expect(failure?.evidence).toContain('~/.pi/agent/extensions/');
     expect(failure?.evidence).toContain('assistants.pi.enableExtensions: false');
     expect(mockCreateAgentSession).not.toHaveBeenCalled();

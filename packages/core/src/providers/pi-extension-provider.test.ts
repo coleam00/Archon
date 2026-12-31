@@ -5,25 +5,29 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { MessageChunk } from '@archon/provider-contract';
-import { descriptor } from '@archon/providers/pi/descriptor';
+import type { IAgentProvider, MessageChunk } from '@archon/provider-contract';
+import { clearRegistry } from '@archon/providers';
+import { getAgentProvider } from '../services/provider-admission';
 import {
   checkPiExtensionProvider,
   HOLD_PROMPT,
   PiExtensionFixture,
 } from '../test/pi-extension-provider';
-import { ProcessAgentProvider } from './process-provider';
+import { formatProviderFailure } from '../utils/error-formatter';
+import { registerHostProviders } from './register-host-providers';
 
-const provider = new ProcessAgentProvider(
-  descriptor,
-  [process.execPath, join(import.meta.dir, '../../../providers/src/community/pi/plugin.ts')],
-  'source'
-);
+let provider: IAgentProvider;
 let fixture: PiExtensionFixture;
 beforeAll(async () => {
+  clearRegistry();
+  await registerHostProviders();
+  provider = getAgentProvider('pi');
   fixture = await PiExtensionFixture.create();
 });
-afterAll(() => fixture.close());
+afterAll(async () => {
+  clearRegistry();
+  await fixture.close();
+});
 
 function failureEvidence(chunks: MessageChunk[]): string {
   const result = chunks.find(chunk => chunk.type === 'result');
@@ -46,11 +50,13 @@ test('a model the extension does not offer is reported as coming from an install
 
 test('extensions that cannot load fail the turn, which names each one, its reason and the setting', async () => {
   const agentDir = await fixture.piHome({
-    'factory.ts': "export default () => { throw new Error('factory refused'); };\n",
+    // Long enough that chat cuts the list of failures.
+    'factory.ts':
+      "export default () => { throw new Error('factory refused ' + '-'.repeat(600)); };\n",
     'top-level.ts': "throw new Error('module refused');\nexport default () => {};\n",
   });
   const evidence = failureEvidence(await fixture.turn(provider, agentDir, 'hi'));
-  expect(evidence).toContain('Pi extension load failed: ');
+  expect(evidence).toContain('Pi extension load failed. ');
   for (const [file, reason] of [
     ['factory.ts', 'factory refused'],
     ['top-level.ts', 'module refused'],
@@ -59,7 +65,10 @@ test('extensions that cannot load fail the turn, which names each one, its reaso
     expect(evidence).toContain(reason);
   }
   expect(evidence).not.toContain('stub-provider.ts');
-  expect(evidence).toContain('assistants.pi.enableExtensions: false');
+  const chatText = formatProviderFailure({ class: 'unknown', evidence }, []);
+  expect(chatText).toContain('…');
+  expect(chatText).toContain('~/.pi/agent/extensions/');
+  expect(chatText).toContain('assistants.pi.enableExtensions: false');
 }, 30_000);
 
 test('two extensions that register the same tool name do not fail the turn', async () => {

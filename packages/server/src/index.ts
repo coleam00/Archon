@@ -336,8 +336,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   tracker?.start();
 
   // Every unhandled rejection or exception exits: vendor error text (such as the Claude
-  // SDK's "Operation aborted") must not decide what gets suppressed. The one exception is
-  // a stack-attested Pi extension failure, which goes back to the Pi turn that loaded it.
+  // SDK's "Operation aborted") must not decide what gets suppressed.
   process.on('unhandledRejection', handleUnhandledRejection);
   process.on('uncaughtException', handleUncaughtException);
 
