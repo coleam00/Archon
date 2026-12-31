@@ -33,6 +33,17 @@ type HeldBy =
   | ({ by: 'resource' } & Pick<RunHeldStart, 'holds' | 'runs'>)
   | { by: 'usage-limit'; usageLimit: UsageLimit };
 
+/** One host's drain of its queued requests on one resource (`drainResourceStarts`). */
+export interface HostQueueDrain {
+  resource: string;
+  hostId: string;
+  /**
+   * The requests the drain may admit; absent for all. Any other keeps its place and is passed
+   * over, as one whose checkout is held.
+   */
+  only?: ReadonlySet<string>;
+}
+
 /** One resource as the walk leaves it: its admitted starts hold a unit and their checkouts. */
 interface SlotState {
   slot: ResourceSlotOccupancy;
@@ -165,19 +176,24 @@ function admit(
 export function drainDecision(
   slot: ResourceSlotOccupancy,
   hostId: string,
-  resource = ''
+  resource = '',
+  only?: HostQueueDrain['only']
 ): HostStartVerdict[] {
   return decideHostStarts({
     hostId,
     slots: new Map([[resource, slot]]),
-    order: slot.queue.map(start => start.id),
+    order: slot.queue.map(start => start.id).filter(id => only?.has(id) ?? true),
     room: Infinity,
   });
 }
 
 /** The queued requests a drain by `hostId` admits now on one resource (`drainDecision`), in order. */
-export function drainableStarts(slot: ResourceSlotOccupancy, hostId: string): QueuedStart[] {
-  return admittedStarts(drainDecision(slot, hostId));
+export function drainableStarts(
+  slot: ResourceSlotOccupancy,
+  hostId: string,
+  only?: HostQueueDrain['only']
+): QueuedStart[] {
+  return admittedStarts(drainDecision(slot, hostId, '', only));
 }
 
 /** The starts `verdicts` admit, in their order. */

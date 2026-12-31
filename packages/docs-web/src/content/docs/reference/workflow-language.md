@@ -83,7 +83,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 | `container` | `enabled`, and `write_back: approve` or `auto`; see [containers](/guides/container-isolation/) |
 | `mutates_checkout` | `false` lets several runs work in one checkout at once; see [runs that share a folder](#runs-that-share-a-folder). Default `true`: one run at a time |
 | `resource` | A named slot each run holds, such as `resource: build` or `{ name: build, capacity: 3 }`. Starts queue while it is full; `--no-queue` refuses instead |
-| `requires` | `[github]` refuses the run unless the user who starts it connected a GitHub identity. Checked only where users connect their own |
+| `requires` | `[github]` refuses to start or resume a run unless the user it runs as connected a GitHub identity, whoever resumes it. Checked only where users connect their own |
 | `observes` | `true` says that the runs watch an item without being a stage of it; see [items and stages](/guides/items-and-stages/) |
 | `tags` | Labels. Archon gives them no meaning |
 | `display` | Words and pictures for the pack graph. Never changes a run |

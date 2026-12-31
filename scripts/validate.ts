@@ -1,6 +1,7 @@
 import { formatDuration } from '@archon/paths/duration';
 import { resolve } from 'node:path';
 import { withScratchArchonHome } from './scratch-home';
+import { withTestResults } from './test-results';
 
 type Command = readonly [string, ...string[]];
 export type CheckCommands = readonly [Command, ...Command[]];
@@ -102,6 +103,13 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     explicitOnly: true,
   },
   {
+    id: 'postgres-tests',
+    label:
+      'Test files marked // @archon-test-postgres, against the scratch server ARCHON_TEST_PG_URL names',
+    commands: [['bun', 'run', 'test', '--postgres']],
+    explicitOnly: true,
+  },
+  {
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
@@ -148,8 +156,8 @@ export function parseOnly(argv: readonly string[]): string[] {
 
 interface CheckResult {
   check: ValidateCheck;
-  milliseconds: number;
-  skipped: boolean;
+  detail: string;
+  exitCode: number;
 }
 
 export async function runCheckCommands(
@@ -175,54 +183,51 @@ export async function runCheckCommands(
   return 0;
 }
 
-async function runChecks(
+async function runCheck(check: ValidateCheck, env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  if (process.platform === 'win32' && check.skipOnWindows !== undefined) {
+    console.log(`\n=== SKIP ${check.id} — ${check.skipOnWindows} ===\n`);
+    return { check, detail: 'skipped', exitCode: 0 };
+  }
+  console.log(`\n=== ${check.id} — ${check.label} ===`);
+  const startedAt = Date.now();
+  const exitCode = await runCheckCommands(check.commands, REPO_ROOT, env);
+  const duration = formatDuration(Date.now() - startedAt);
+  return {
+    check,
+    detail: exitCode === 0 ? duration : `FAILED (exit ${String(exitCode)}) after ${duration}`,
+    exitCode,
+  };
+}
+
+/** Runs every check, whatever failed before it, and returns the first failure's exit code. */
+export async function runChecks(
   checks: readonly ValidateCheck[],
   env: NodeJS.ProcessEnv
 ): Promise<number> {
-  const onWindows = process.platform === 'win32';
-  const results: CheckResult[] = [];
   const startedAt = Date.now();
+  const results: CheckResult[] = [];
+  for (const check of checks) results.push(await runCheck(check, env));
 
-  for (const check of checks) {
-    if (onWindows && check.skipOnWindows !== undefined) {
-      console.log(`\n=== SKIP ${check.id} — ${check.skipOnWindows} ===\n`);
-      results.push({ check, milliseconds: 0, skipped: true });
-      continue;
-    }
-
-    console.log(`\n=== ${check.id} — ${check.label} ===`);
-    const checkStartedAt = Date.now();
-    const exitCode = await runCheckCommands(check.commands, REPO_ROOT, env);
-    const milliseconds = Date.now() - checkStartedAt;
-
-    if (exitCode !== 0) {
-      console.error(
-        [
-          '',
-          `validate failed: ${check.id} exited ${String(exitCode)} after ${formatDuration(milliseconds)}.`,
-          `Re-run just this check with: bun run validate --only ${check.id}`,
-        ].join('\n')
-      );
-      return exitCode;
-    }
-    results.push({ check, milliseconds, skipped: false });
+  const failed = results.filter(result => result.exitCode !== 0);
+  const total = formatDuration(Date.now() - startedAt);
+  console.log(`\n=== validate ${failed.length === 0 ? 'passed' : 'failed'} in ${total} ===`);
+  for (const { check, detail } of results) console.log(`  ${check.id.padEnd(22)} ${detail}`);
+  if (failed.length > 0) {
+    const ids = failed.map(({ check }) => check.id).join(',');
+    console.log(`Re-run what failed with: bun run validate --only ${ids}`);
   }
-
-  const total = Date.now() - startedAt;
-  console.log(`\n=== validate passed in ${formatDuration(total)} ===`);
-  for (const result of results) {
-    const detail = result.skipped ? 'skipped' : formatDuration(result.milliseconds);
-    console.log(`  ${result.check.id.padEnd(22)} ${detail}`);
-  }
-  return 0;
+  return failed[0]?.exitCode ?? 0;
 }
 
 if (import.meta.main) {
   try {
     const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
-    process.exit(await withScratchArchonHome(env => runChecks(checks, env)));
+    // Not `process.exit`: on a pipe it can cut off the list of failing tests written just before.
+    process.exitCode = await withScratchArchonHome(env =>
+      withTestResults(results => runChecks(checks, { ...env, ...results.env }))
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

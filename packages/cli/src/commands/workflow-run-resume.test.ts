@@ -2,7 +2,6 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import { createTestWorkflowHost } from '../test-support/workflow-command-harness';
 
-import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { WorkflowResourceBusyError } from '@archon/workflows/store';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
@@ -34,20 +33,20 @@ describe('executeResumedRun — resume of a prior run', () => {
   });
 
   /**
-   * Stub discovery and a dead prior run. `status` drives the run's terminality;
-   * `running` is an ownerless run its killed process left behind.
+   * Stub discovery and a dead prior run whose worktree survives, for a resume that reaches the
+   * launch. `status` drives the run's terminality; `running` is an ownerless run its killed
+   * process left behind.
    *
    * Queue only values the test's path consumes: the mocks are shared by every file in
    * the grouped Bun process, so an unconsumed `mockResolvedValueOnce` is read by the
    * next file's first call.
    */
-  async function stubPriorRun(
-    status: 'failed' | 'running' | 'paused' = 'failed',
-    requires?: ['github']
+  async function stubFailedPriorRun(
+    status: 'failed' | 'running' | 'paused' = 'failed'
   ): Promise<void> {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'archon-ship', requires }, 'project')],
+      workflows: [makeTestWorkflowWithSource({ name: 'archon-ship' }, 'project')],
       errors: [],
     });
     priorRun = makeContinuationRun({
@@ -58,13 +57,6 @@ describe('executeResumedRun — resume of a prior run', () => {
       user_id: 'run-starter',
       status,
     });
-  }
-
-  /** A dead prior run whose worktree survives, for a resume that reaches the launch. */
-  async function stubFailedPriorRun(
-    status: 'failed' | 'running' | 'paused' = 'failed'
-  ): Promise<void> {
-    await stubPriorRun(status);
     const codebaseDb = await import('@archon/core/db/codebases');
     const isolationDb = await import('@archon/core/db/isolation-environments');
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -198,15 +190,6 @@ describe('executeResumedRun — resume of a prior run', () => {
       expect(lookup).toHaveBeenCalledTimes(1);
       const call = (executeWorkflow as ReturnType<typeof mock>).mock.calls[0] as unknown[];
       expect(call.at(-1)).toMatchObject({ preCreatedRun: { user_id: 'run-starter' } });
-    });
-
-    it('the GitHub requirement gate, which needs that user, names the cause', async () => {
-      const { executeWorkflow } = await import('@archon/workflows/executor');
-      const { isPerUserGitHubEnabled } = await import('@archon/core');
-      await stubPriorRun('failed', ['github']);
-      (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
-      await expect(resume()).rejects.toBeInstanceOf(UserLookupFailedError);
-      expect(executeWorkflow).not.toHaveBeenCalled();
     });
   });
 });

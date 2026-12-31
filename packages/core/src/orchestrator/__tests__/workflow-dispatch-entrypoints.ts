@@ -61,13 +61,13 @@ export function registerNoProjectTests() {
 }
 
 export function registerStartNoticesTests() {
-  // ─── dispatchOrchestratorWorkflow — run-start notices ────────────────────────
+  // ─── dispatchWorkflowRequest — run-start notices ─────────────────────────────
 
-  // #2213 — every chat and console run funnels through dispatchOrchestratorWorkflow,
-  // so this is the one place that covers them all. The console's Start button
+  // #2213 — every chat and console run starts through startInConversation, so this
+  // is the one place that covers them all. The console's Start button
   // synthesizes `/workflow run <name>` into exactly this path, which is why a picker
   // badge alone was not enough.
-  describe('dispatchOrchestratorWorkflow — run-start notices', () => {
+  describe('dispatchWorkflowRequest — run-start notices', () => {
     beforeEach(() => {
       mockGetOrCreateConversation.mockReset();
       mockGetCodebase.mockReset();
@@ -110,7 +110,8 @@ export function registerStartNoticesTests() {
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
-        expect.stringContaining("unknown key 'interactive' will be ignored")
+        expect.stringContaining("unknown key 'interactive' will be ignored"),
+        { category: 'workflow_dispatch_status', segment: 'new' }
       );
       // The warning must not replace the run — it precedes it.
       expect(written).toHaveLength(1);
@@ -165,7 +166,8 @@ export function registerStartNoticesTests() {
         '⚠️ `assist` is deprecated and will be removed in an upcoming release. ' +
           'Switch to the sdlc pack instead. ' +
           'To keep using this workflow after removal, copy the workflow file into your project ' +
-          '`.archon/workflows/` or your global `~/.archon/workflows/`.'
+          '`.archon/workflows/` or your global `~/.archon/workflows/`.',
+        { category: 'workflow_dispatch_status', segment: 'new' }
       );
       // The notice must not replace the run — it precedes it.
       expect(written).toHaveLength(1);

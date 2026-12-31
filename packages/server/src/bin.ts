@@ -22,6 +22,14 @@ export async function runServerEntry(
     const { setLogLevel } = await import('@archon/paths/logger');
     setLogLevel(logLevel);
   }
+  const [{ readArchonCliCommand }, { recordLoadedEngine }] = await Promise.all([
+    import('@archon/paths/cli-command'),
+    import('@archon/paths/engine-fingerprint'),
+  ]);
+  // The launching CLI's file is the one an update replaces. This executable sits in a folder of
+  // its own version, which no update touches, so it would never read as changed.
+  const cli = readArchonCliCommand(env)?.[0];
+  if (cli !== undefined) recordLoadedEngine(cli);
   const { startServer } = await loadServer();
   // Application env loading must not replace the launcher-owned CLI command.
   env.ARCHON_CLI_COMMAND = cliCommand;

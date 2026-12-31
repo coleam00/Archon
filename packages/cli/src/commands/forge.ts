@@ -28,7 +28,7 @@ import {
   type CliForgeItemRecord,
   type CliForgeResponse,
 } from '@archon/forge';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
 import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';

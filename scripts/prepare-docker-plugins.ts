@@ -1,11 +1,24 @@
-import { installPinnedPlugin } from '../packages/cli/src/commands/plugin-install';
+import { latestReleaseTag, releaseHasFile } from '@archon/core/plugins/github-release';
+import { replacePlugin } from '../packages/cli/src/commands/plugin-install';
 import { IMAGE_SLACK_PLUGIN } from '../packages/cli/src/commands/image-chat-plugin';
 import { version } from '../package.json';
 
-const tag = process.env.SLACK_PLUGIN_TAG;
-const commit = process.env.SLACK_PLUGIN_COMMIT;
-if (!tag || !commit) throw new Error('SLACK_PLUGIN_TAG and SLACK_PLUGIN_COMMIT are required');
-await installPinnedPlugin(`${IMAGE_SLACK_PLUGIN}@${tag}`, commit, {
+const REPOSITORY = 'coleam00/Archon';
+
+/**
+ * The release this source belongs to. Between the version bump and the upload of its binaries
+ * that release has no plugin yet, so a build from such source takes the newest release's.
+ */
+async function sourceRelease(): Promise<string> {
+  const own = `v${version}`;
+  if (await releaseHasFile(REPOSITORY, own, 'checksums.txt')) return own;
+  const latest = await latestReleaseTag(REPOSITORY);
+  console.warn(`${own} has no release files yet; using the Slack plugin of ${latest}`);
+  return latest;
+}
+
+const tag = process.env.SLACK_PLUGIN_TAG || (await sourceRelease());
+await replacePlugin(`${IMAGE_SLACK_PLUGIN}@${tag}`, {
   pluginsDir: '/opt/archon/image-plugins',
   archonVersion: version,
 });

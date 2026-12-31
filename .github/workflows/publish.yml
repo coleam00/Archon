@@ -1,11 +1,10 @@
 name: Publish
 
-# Tag pushes already publish releases. A release: published trigger caused duplicate
-# publication in #3012; manual dispatch is the intentional republish route.
+# release.yml calls this for a tag once the release has its binaries, because the image carries
+# the Slack plugin of its own release. It has no trigger of its own for tags or releases: a
+# second one published twice (#3012). Manual dispatch on a tag republishes that release.
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -62,6 +61,8 @@ jobs:
           context: .
           platforms: &publish-platforms linux/amd64,linux/arm64
           push: true
+          build-args: |
+            SLACK_PLUGIN_TAG=${{ github.ref_type == 'tag' && github.ref_name || '' }}
           # Build arguments are published in the attestation; secrets must use secrets:, whose values are excluded.
           provenance: mode=max
           sbom: true

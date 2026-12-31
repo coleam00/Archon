@@ -175,87 +175,102 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(start.written).toHaveLength(1);
   });
 
-  for (const entry of ['slash command', 'batch invocation', 'stream invocation'] as const) {
-    for (const [label, actor, starter, role, allowed] of [
-      ['other member', { kind: 'user', userId: 'member-b' }, 'starter-a', 'member', false],
-      ['unidentified', { kind: 'unidentified' }, 'starter-a', undefined, false],
-      ['null starter', { kind: 'user', userId: 'member-b' }, null, 'member', false],
-      ['starter', { kind: 'user', userId: 'starter-a' }, 'starter-a', 'member', true],
-      ['admin', { kind: 'user', userId: 'admin-b' }, 'starter-a', 'admin', true],
-      ['operator', { kind: 'operator' }, null, undefined, true],
-    ] as const) {
-      test(`implicit continuation authorization: ${entry}, ${label}`, async () => {
-        const users = await import('../../db/users');
-        const lookup = spyOn(users, 'getUserById').mockResolvedValue(
-          role
-            ? {
-                id: actor.kind === 'user' ? actor.userId : 'unused',
-                role,
-                display_name: null,
-                email: null,
-                created_at: new Date(),
-                updated_at: new Date(),
-              }
-            : null
-        );
-        const run = makeResumableRun({ status: 'paused', user_id: starter });
-        const resume = resumeOperatorDeps(run);
-        const start = freshStarts();
-        mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
-        mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-        mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
-        const providers = await import('@archon/providers');
-        const caps = providers.getProviderCapabilities as ReturnType<typeof mock>;
-        caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
-        const platform = makePlatform();
-        if (entry === 'slash command')
-          mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
-        else {
-          mockListCodebaseClaims.mockResolvedValue([makeCodebase()]);
-          platform.getStreamingMode.mockReturnValue(
-            entry === 'stream invocation' ? 'stream' : 'batch'
-          );
-          mockSendQuery.mockImplementationOnce(async function* (_prompt, _cwd, _session, options) {
-            const tool = options?.nativeTools?.find(t => t.name === 'invoke_workflow');
-            if (!tool) throw new Error('Missing workflow launch tool');
-            const result = await tool.handler({
-              workflow: 'test-workflow',
-              project: 'test-repo',
-              prompt: 'Continue the workflow',
-            });
-            expect(result).toContain('Queued');
-            yield { type: 'agent_message_chunk', text: 'Continuing.' };
-            yield { type: 'result', sessionId: 'session-1' };
-          });
-        }
-        try {
-          await handleMessage(
-            platform,
+  for (const [label, actor, starter, role, allowed] of [
+    ['other member', { kind: 'user', userId: 'member-b' }, 'starter-a', 'member', false],
+    ['unidentified', { kind: 'unidentified' }, 'starter-a', undefined, false],
+    ['null starter', { kind: 'user', userId: 'member-b' }, null, 'member', false],
+    ['starter', { kind: 'user', userId: 'starter-a' }, 'starter-a', 'member', true],
+    ['admin', { kind: 'user', userId: 'admin-b' }, 'starter-a', 'admin', true],
+    ['operator', { kind: 'operator' }, null, undefined, true],
+  ] as const) {
+    test(`implicit continuation authorization: ${label}`, async () => {
+      const users = await import('../../db/users');
+      const lookup = spyOn(users, 'getUserById').mockResolvedValue(
+        role
+          ? {
+              id: actor.kind === 'user' ? actor.userId : 'unused',
+              role,
+              display_name: null,
+              email: null,
+              created_at: new Date(),
+              updated_at: new Date(),
+            }
+          : null
+      );
+      const run = makeResumableRun({ status: 'paused', user_id: starter });
+      const resume = resumeOperatorDeps(run);
+      const start = freshStarts();
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+      mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
+      mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+      const platform = makePlatform();
+      try {
+        await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+          operatorDeps: withStartDeps(resume.deps, start.deps),
+          actor,
+        });
+        if (allowed) {
+          expect(resume.continueRun).toHaveBeenCalledWith(run, actor);
+        } else {
+          expect(platform.sendMessage).toHaveBeenCalledWith(
             'conv-1',
-            entry === 'slash command' ? '/workflow run test-workflow' : 'Continue the workflow',
-            { operatorDeps: withStartDeps(resume.deps, start.deps), actor }
+            expect.stringContaining(
+              starter
+                ? 'Only the user who started this run or an admin'
+                : 'This run has no recorded starter'
+            )
           );
-          if (allowed) {
-            expect(resume.continueRun).toHaveBeenCalledWith(run, actor);
-          } else {
-            expect(platform.sendMessage).toHaveBeenCalledWith(
-              'conv-1',
-              expect.stringContaining(
-                starter
-                  ? 'Only the user who started this run or an admin'
-                  : 'This run has no recorded starter'
-              )
-            );
-            expect(resume.continueRun).not.toHaveBeenCalled();
-            expect(start.written).toHaveLength(0);
-          }
-        } finally {
-          lookup.mockRestore();
-          caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
+          expect(resume.continueRun).not.toHaveBeenCalled();
+          expect(start.written).toHaveLength(0);
         }
-      });
-    }
+      } finally {
+        lookup.mockRestore();
+      }
+    });
   }
+
+  test.each(['paused', 'failed'] as const)(
+    "the assistant's runStart starts a new run beside a %s one and posts no menu",
+    async status => {
+      const run = makeResumableRun({ status });
+      const resume = resumeOperatorDeps(run);
+      const start = freshStarts();
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockResolvedValue(makeCodebase());
+      mockListCodebaseClaims.mockResolvedValue([makeCodebase()]);
+      mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
+      const providers = await import('@archon/providers');
+      const caps = providers.getProviderCapabilities as ReturnType<typeof mock>;
+      caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
+      mockSendQuery.mockImplementationOnce(async function* (_prompt, _cwd, _session, options) {
+        const tool = options?.nativeTools?.find(t => t.name === 'runStart');
+        if (!tool) throw new Error('Missing runStart tool');
+        await tool.handler({
+          workflow: 'test-workflow',
+          project: 'test-repo',
+          message: 'fix something else',
+        });
+        yield { type: 'agent_message_chunk', text: 'Started.' };
+        yield { type: 'result', sessionId: 'session-1' };
+      });
+      const platform = makePlatform();
+      try {
+        await handleMessage(platform, 'conv-1', 'fix something else', {
+          operatorDeps: withStartDeps(resume.deps, start.deps),
+          actor: operator,
+        });
+      } finally {
+        caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
+        mockListResumableRunsByParentConversation.mockReset();
+        mockListResumableRunsByParentConversation.mockResolvedValue([]);
+      }
+      expect(start.written).toHaveLength(1);
+      expect(start.written[0]?.bindings[0]?.startOverrides?.message).toBe('fix something else');
+      expect(resume.continueRun).not.toHaveBeenCalled();
+      expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual(['Started.']);
+    }
+  );
 
   test.each([
     {

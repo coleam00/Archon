@@ -209,8 +209,10 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
+    const attention = runAttention(run);
+    if (attention?.kind === 'unreadable') return true;
     const wait = pendingDurableWait(run);
-    if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
+    if (wait === undefined) return attention?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;
     if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
       announced.add(key);

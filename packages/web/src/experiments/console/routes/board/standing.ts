@@ -178,10 +178,13 @@ export function decisionReason(
   if (read.standing.state === 'failed') return `${stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
-  const [givenUp] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  const [cannotContinue] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' &&
+    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
+      ? [question]
+      : []
   );
-  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
+  if (cannotContinue !== undefined) return `${stage} cannot continue: ${cannotContinue.detail}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );

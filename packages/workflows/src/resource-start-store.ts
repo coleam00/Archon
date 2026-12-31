@@ -1,3 +1,4 @@
+import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
@@ -657,10 +658,9 @@ export interface IResourceStartStore
     capacity?: number;
     runId: string;
   }): Promise<boolean>;
-  drainResourceStarts(options: {
-    resource: string;
-    hostId: string;
-  }): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]>;
+  drainResourceStarts(
+    options: HostQueueDrain
+  ): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]>;
   /**
    * Whether this source already holds a receipt for the delivery. Only a gate for checks that
    * belong to a first acceptance; `acceptStartReceipt` still decides replay versus conflict.
@@ -708,7 +708,7 @@ export interface IResourceStartStore
    * Every resource slot (or those `resources` names that have one), sorted by name: the limit
    * admission applies (`admissionCapacity`), its live run holders, the paused runs waiting for a
    * slot (`capacityWaiters`) and the queued starts a drain considers (not one a hold keeps), as
-   * admission reads them, without provider slots (`ai capacity`). Takes no writer lock, releases nothing.
+   * admission reads them, without provider slots (attempts hold those). Locks and releases nothing.
    */
   listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */

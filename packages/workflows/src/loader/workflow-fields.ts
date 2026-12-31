@@ -203,8 +203,8 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 
 /**
  * Parse optional requires — the external-capability enum list (today only
- * `github`) that hard-blocks invocation when the originating user hasn't connected
- * that identity (see assertWorkflowRequirementsMet). Same warn-and-drop policy as
+ * `github`) that refuses a start or a resume when the run's user hasn't connected
+ * that identity (see unmetRequirement). Same warn-and-drop policy as
  * `tags`: invalid entries are dropped with a warning; an absent/empty list leaves
  * `requires` undefined. Without this parser the field is silently discarded at load and
  * the capability gate can never fire for a discovered workflow.

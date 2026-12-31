@@ -9,6 +9,7 @@
  * re-exported here, so this stays the one import path for the port.
  */
 import type { AttentionRead } from './schemas/attention-degraded';
+import type { ContinuationRefusal } from './schemas/continuation-refusal';
 import type { IResourceStartStore } from './resource-start-store';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/resource-start';
 import type { CheckoutObservation } from './schemas/checkout-observation';
@@ -76,6 +77,7 @@ import type {
 
 export type { WorkflowNodeSession, WorkflowRunNodeSession } from './schemas';
 export * from './store/attention-writes';
+export * from './store/wait-writes';
 export * from './store/checkout-claim';
 export * from './store/continuation-cursors';
 export * from './store/errors';
@@ -571,11 +573,16 @@ export interface IWorkflowStore
    * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
-  /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */
+  /**
+   * Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes
+   * nothing. The same write records `refused` as why the run was not continued, or clears an
+   * earlier record when the caller gives none.
+   */
   deferWorkflowContinuation(
     id: string,
     retryAt: string,
-    cursor: WorkflowResumeCursor
+    cursor: WorkflowResumeCursor,
+    refused?: ContinuationRefusal
   ): Promise<void>;
   /**
    * Atomically add one answer to the stored attention wait (`answeredAttentionWait`) and
@@ -627,7 +634,7 @@ export interface IWorkflowStore
    * Rows are raw: `listWorkflowNotices` decides which are read.
    */
   listWorkflowNoticeRows(): Promise<WorkflowNoticeRow[]>;
-  /** Atomically record an unexpired event signal and its audit event without changing lifecycle. */
+  /** Atomically record an event signal with its audit row (`signaledEventWait` says when), without changing lifecycle. */
   signalWorkflowWait(
     id: string,
     wait: Extract<WorkflowWaitContext, { kind: 'event' }>,
@@ -789,10 +796,9 @@ export interface IWorkflowStore
     pause: WorkflowWaitPause
   ): Promise<void>;
   /**
-   * Consume the exact wait cursor and persist its completion snapshot atomically. Both
-   * rows come from `waitCompletionEvents`, and the node's `node_completed` row is
-   * handed back so the caller derives the transcript and emitter from the row that
-   * exists rather than rebuilding it (#3255).
+   * Consume the exact wait (`sitsAtConsumableWait`) and persist its completion atomically.
+   * Both rows come from `waitCompletionEvents`; the `node_completed` one is handed back so the
+   * caller derives the transcript and emitter from it rather than rebuilding it (#3255).
    */
   clearWorkflowWaitContext(
     id: string,

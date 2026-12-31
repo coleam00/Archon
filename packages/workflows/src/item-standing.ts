@@ -231,7 +231,8 @@ type SaysOfItem = 'lost' | 'decision' | 'waits' | 'nothing';
  * What each kind of question says about where its item stands:
  * - `lost`: nothing moves the work until an operator resumes, abandons, executes or recovers it,
  *   though the store says it runs, prepares or waits: the process that owned it is provably
- *   gone, or the continuation host gave up on it. It stops the item even beside a running run.
+ *   gone, or the continuation host gave up on it or was refused it because its user has to
+ *   connect an account first. It stops the item even beside a running run.
  * - `decision`: it takes no answer but needs someone to act, so it does not make the item wait.
  * - `waits`: the item waits on it.
  * - `nothing`: the run is still running (stalled, being stopped, or its process on another
@@ -246,7 +247,8 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
   unmet_hold: 'decision',
   ask: 'waits',
   usage_limit: 'waits',
-  // But `lost` when the continuation host gave up on the run: `saysOfItem` reads the reason.
+  // But `lost` when the continuation host gave up on the run or was refused it: `saysOfItem`
+  // reads the reason.
   unreadable: 'waits',
   overdue_wait: 'waits',
   unreadable_start: 'waits',
@@ -263,9 +265,10 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
   run_failed: 'nothing',
 };
 
-/** What `question` says about its item: its kind's placement, but for the one reason that decides. */
+/** What `question` says about its item: its kind's placement, but for the reasons that decide. */
 function saysOfItem(question: StandingQuestion): SaysOfItem {
-  return question.kind === 'unreadable' && question.reason === 'continuation_given_up'
+  return question.kind === 'unreadable' &&
+    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
     ? 'lost'
     : SAYS_OF_ITEM[question.kind];
 }

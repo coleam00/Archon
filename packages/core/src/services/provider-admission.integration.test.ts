@@ -754,64 +754,58 @@ test('forwards provider diagnostics and model listing without acquiring capacity
   expect(await holderCount()).toBe(0);
 });
 
-test.each([{ pi: 1 }, { pi: 1, host: 2 }, { pi: 2, host: 1 }])(
-  'Pi maxConcurrent $pi with host cap $host serializes real plugin processes and releases an aborted waiter',
-  async ({ pi, host }) => {
-    await writeFile(
-      join(root, 'config.yaml'),
-      `assistants:\n  pi:\n    maxConcurrent: ${pi}\n${host === undefined ? '' : `concurrency:\n  providers:\n    pi: ${host}\n`}`
+test('a Pi cap of 1 serializes real plugin processes and releases an aborted waiter', async () => {
+  await writeFile(join(root, 'config.yaml'), 'concurrency:\n  providers:\n    pi: 1\n');
+  const cleanup = new AbortController();
+  const options = { abortSignal: cleanup.signal };
+  const first = getAgentProvider('pi', POLL_MS).sendQuery('first', root, undefined, options);
+  const secondWaiting = waitingEvent();
+  const secondRun = getAgentProvider('pi', POLL_MS).sendQuery('second', root, undefined, {
+    abortSignal: cleanup.signal,
+    onAdmission: secondWaiting.onAdmission,
+  });
+  const waiting = waitingEvent();
+  const abort = new AbortController();
+  const cancelled = getAgentProvider('pi', POLL_MS).sendQuery('cancelled', root, undefined, {
+    ...options,
+    abortSignal: abort.signal,
+    onAdmission: waiting.onAdmission,
+  });
+  const pending: Promise<unknown>[] = [];
+  try {
+    expect((await first.next()).value).toEqual({ type: 'agent_message_chunk', text: 'started' });
+    const nextSecond = secondRun.next();
+    const cancelledNext = cancelled.next();
+    pending.push(
+      nextSecond.catch(() => undefined),
+      cancelledNext.catch(() => undefined)
     );
-    const cleanup = new AbortController();
-    const options = { abortSignal: cleanup.signal };
-    const first = getAgentProvider('pi', POLL_MS).sendQuery('first', root, undefined, options);
-    const secondWaiting = waitingEvent();
-    const secondRun = getAgentProvider('pi', POLL_MS).sendQuery('second', root, undefined, {
-      abortSignal: cleanup.signal,
-      onAdmission: secondWaiting.onAdmission,
-    });
-    const waiting = waitingEvent();
-    const abort = new AbortController();
-    const cancelled = getAgentProvider('pi', POLL_MS).sendQuery('cancelled', root, undefined, {
-      ...options,
-      abortSignal: abort.signal,
-      onAdmission: waiting.onAdmission,
-    });
-    const pending: Promise<unknown>[] = [];
-    try {
-      expect((await first.next()).value).toEqual({ type: 'agent_message_chunk', text: 'started' });
-      const nextSecond = secondRun.next();
-      const cancelledNext = cancelled.next();
-      pending.push(
-        nextSecond.catch(() => undefined),
-        cancelledNext.catch(() => undefined)
-      );
-      expect(
-        await Promise.race([
-          secondWaiting.reached.then(() => 'waiting'),
-          nextSecond.then(() => 'started'),
-        ])
-      ).toBe('waiting');
-      await waiting.reached;
-      expect(existsSync(join(root, 'turn.second.pid'))).toBe(false);
-      expect(existsSync(join(root, 'turn.cancelled.pid'))).toBe(false);
-      abort.abort();
-      await expect(cancelledNext).rejects.toThrow(ProviderAdmissionAbortedError);
-      await writeFile(join(root, 'turn.first.release'), 'release');
-      await drain(first);
-      expect((await nextSecond).value).toEqual({ type: 'agent_message_chunk', text: 'started' });
-      await writeFile(join(root, 'turn.second.release'), 'release');
-      await drain(secondRun);
-      const rows = await listProviderAttemptHolders();
-      expect(rows).toEqual([]);
-    } finally {
-      cleanup.abort();
-      abort.abort();
-      await Promise.all(pending);
-      await Promise.allSettled([
-        first.return(undefined),
-        secondRun.return(undefined),
-        cancelled.return(undefined),
-      ]);
-    }
+    expect(
+      await Promise.race([
+        secondWaiting.reached.then(() => 'waiting'),
+        nextSecond.then(() => 'started'),
+      ])
+    ).toBe('waiting');
+    await waiting.reached;
+    expect(existsSync(join(root, 'turn.second.pid'))).toBe(false);
+    expect(existsSync(join(root, 'turn.cancelled.pid'))).toBe(false);
+    abort.abort();
+    await expect(cancelledNext).rejects.toThrow(ProviderAdmissionAbortedError);
+    await writeFile(join(root, 'turn.first.release'), 'release');
+    await drain(first);
+    expect((await nextSecond).value).toEqual({ type: 'agent_message_chunk', text: 'started' });
+    await writeFile(join(root, 'turn.second.release'), 'release');
+    await drain(secondRun);
+    const rows = await listProviderAttemptHolders();
+    expect(rows).toEqual([]);
+  } finally {
+    cleanup.abort();
+    abort.abort();
+    await Promise.all(pending);
+    await Promise.allSettled([
+      first.return(undefined),
+      secondRun.return(undefined),
+      cancelled.return(undefined),
+    ]);
   }
-);
+});

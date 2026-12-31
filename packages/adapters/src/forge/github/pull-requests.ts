@@ -11,15 +11,8 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { PrRef, RepoRef } from '@archon/forge';
-import {
-  currentRepositoryPath,
-  GitHubError,
-  githubRequest,
-  location,
-  repositoryPath,
-  type Fetch,
-  type Sleep,
-} from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { currentRepositoryPath, location, repositoryPath, type Sleep } from './api';
 import { authorField, userSchema } from './actor';
 import {
   applied,

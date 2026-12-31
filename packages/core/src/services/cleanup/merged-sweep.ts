@@ -1,14 +1,15 @@
 import type { IsolationEnvironmentRow, PrLookup } from '@archon/isolation';
 import { toBranchName, toRepoPath, toWorktreePath } from '@archon/git';
 import type { RepoPath } from '@archon/git';
+import type { ReadOpenPullRequest } from '@archon/workflows/pull-request-read';
 import { loadRepoConfig } from '../../config/config-loader';
+import { openPullRequestLookups } from '../open-pull-requests';
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import {
   judgeBranchForRemoval,
   NO_MERGE_REMOTE_REASON,
   resolveMergeRemote,
-  skipReasonFor,
   type MergeVerdict,
 } from './merge-verdict';
 import {
@@ -75,6 +76,8 @@ interface MergedSweep {
   remote: string;
   includeClosed: boolean;
   prStateCache: Map<string, PrLookup>;
+  /** Asks forge plugins, found once per sweep (openPullRequestLookups). */
+  readOpenPullRequest: ReadOpenPullRequest;
   remoteTips: RemoteTipsReader;
   result: CleanupOperationResult;
 }
@@ -172,6 +175,7 @@ async function openMergedSweep(
     mainRepoPath,
     remote,
     prStateCache: new Map<string, PrLookup>(),
+    readOpenPullRequest: openPullRequestLookups(),
     remoteTips: sweepRemoteTips(),
     ...shared,
   };
@@ -182,19 +186,17 @@ async function sweepMergedEnvironment(
   sweep: MergedSweep
 ): Promise<void> {
   const verdict = await judgeMergedEnvironment(env, sweep);
-  if (verdict === 'merged' || verdict === 'pr-closed') {
-    await removeMergedEnvironment(env, verdict, sweep);
+  if (!verdict) return;
+  if (verdict.kind === 'merged' || verdict.kind === 'pr-closed') {
+    await removeMergedEnvironment(env, verdict.kind, sweep);
     return;
   }
-  if (!verdict) return;
-  // Only `unmerged`: every tip was found and no open PR was seen. Under `unknown-commit` a
-  // commit the repository lacks is on none of its refs, so nothing here could remove it.
-  if (verdict === 'unmerged' && (await removeOnRemoteEnvironment(env, sweep))) {
+  if (verdict.kind === 'unmerged' && (await removeOnRemoteEnvironment(env, sweep))) {
     return;
   }
   const reason =
-    verdict === 'unmerged' ? 'no cleanup evidence covers all local tips' : skipReasonFor(verdict);
-  if (reason) sweep.result.skipped.push({ branchName: env.branch_name, reason });
+    verdict.kind === 'unmerged' ? 'no cleanup evidence covers all local tips' : verdict.reason;
+  sweep.result.skipped.push({ branchName: env.branch_name, reason });
 }
 
 /**
@@ -233,6 +235,8 @@ async function judgeMergedEnvironment(
       repoPath: sweep.repoPath,
       branchName: toBranchName(env.branch_name),
       prStateCache: sweep.prStateCache,
+      codebaseId: env.codebase_id,
+      readOpenPullRequest: sweep.readOpenPullRequest,
       remote: sweep.remote,
       includeClosed: sweep.includeClosed,
       worktreePath: toWorktreePath(env.working_path),

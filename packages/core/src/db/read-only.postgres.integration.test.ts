@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';

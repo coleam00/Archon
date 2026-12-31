@@ -5,6 +5,7 @@
  * that refuses its start stores the refusal instead and never comes here.
  */
 import { createLogger } from '@archon/paths';
+import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type {
   IResourceStartStore,
   StartBindingInspection,
@@ -30,7 +31,7 @@ type PutBackStore = Pick<IResourceStartStore, 'resetStartBindingPreparation'>;
  * longer prepares it: whoever does now says how it goes. Only the fault's own message is stored:
  * a `cause` can hold what a plugin printed.
  */
-export async function putBackUnprepared(
+async function putBackUnprepared(
   store: PutBackStore,
   identity: BindingIdentity,
   fault: unknown
@@ -62,27 +63,71 @@ export async function recordUnclaimed(
   await putBackUnprepared(store, identity, fault);
 }
 
+/** Why a start waits for a process on the installed engine: this one's was replaced, and `failure`. */
+function forInstalledEngine(failure: string, cause: unknown): Error {
+  return new Error(
+    `Left pending for a process on the installed engine: this process's engine changed since it started, and preparation failed here: ${failure}`,
+    { cause }
+  );
+}
+
+/**
+ * Put a start back whose trigger file could not be followed, and throw why. On a replaced engine
+ * the reason names the installed one, since a file written for it may not read here. The start is
+ * still tried on every pass, so a file the operator repairs starts here.
+ */
+export async function putBackFault(
+  store: PutBackStore,
+  identity: BindingIdentity,
+  error: unknown
+): Promise<never> {
+  const fault = engineChangedSinceLoad() ? forInstalledEngine(storedFault(error), error) : error;
+  await putBackUnprepared(store, identity, fault);
+  throw fault;
+}
+
+/**
+ * The starts this process left for the installed engine, with the reason it stored on each.
+ * Kept in memory and not read from the stored reason: another replaced process may have left a
+ * start that this one, on different code, can prepare.
+ */
+const left = new Map<string, string>();
+
+const startKey = ({ receiptId, bindingId }: Pick<BindingIdentity, 'receiptId' | 'bindingId'>) =>
+  `${receiptId}\n${bindingId}`;
+
+/**
+ * Whether this process already failed to prepare `binding` on its replaced engine, so trying
+ * again would only fail and write the same reason. A start that no longer holds that reason was
+ * prepared or started again since, and is tried.
+ */
+export function leftByThisProcess(
+  binding: Pick<StartBindingInspection, 'error'> & Pick<BindingIdentity, 'receiptId' | 'bindingId'>
+): boolean {
+  const reason = left.get(startKey(binding));
+  return reason !== undefined && binding.error === reason && engineChangedSinceLoad();
+}
+
 /**
  * A preparation that failed in a process whose engine is no longer the installed one is put back
  * instead of being rejected: the failure may be this process's old code reading definitions
  * written for the new engine, so a process on the installed engine prepares it. Nothing was
- * admitted, so the start is neither lost nor run twice. `failure` is the stage it failed at. A
- * start this preparation no longer owns rethrows the original error.
+ * admitted, so the start is neither lost nor run twice. `failure` is the stage it failed at,
+ * or why its trigger file refuses it. This process does not try it again (`leftByThisProcess`).
+ * A start this preparation no longer owns rethrows the original error.
  */
 export async function leaveForInstalledEngine(
   store: PutBackStore,
   identity: BindingIdentity,
   failure: string,
-  error: unknown
+  error: unknown = new Error(failure)
 ): Promise<never> {
-  const left = new Error(
-    `Left pending for a process on the installed engine: this process's engine changed since it started, and preparation ${failure}.`,
-    { cause: error }
-  );
-  if (!(await putBackUnprepared(store, identity, left))) throw error;
+  const reason = forInstalledEngine(failure, error);
+  if (!(await putBackUnprepared(store, identity, reason))) throw error;
+  left.set(startKey(identity), storedFault(reason));
   log.warn(
     { receiptId: identity.receiptId, bindingId: identity.bindingId, failure },
     'resource_start.left_for_installed_engine'
   );
-  throw left;
+  throw reason;
 }

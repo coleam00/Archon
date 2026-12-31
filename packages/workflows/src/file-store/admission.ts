@@ -301,7 +301,8 @@ export function createFileAdmissionStore(
     drainResourceStarts: options =>
       write(async (tx, runs) => {
         const admitted: ResourceStartDisposition[] = [];
-        for (const start of drainableStarts(await tx.occupancy(options.resource), options.hostId)) {
+        const slot = await tx.occupancy(options.resource);
+        for (const start of drainableStarts(slot, options.hostId, options.only)) {
           const row = await tx.request(start.id);
           if (!row) throw new Error('Queued resource request missing');
           admitted.push(await tx.admitExisting(row, runs));

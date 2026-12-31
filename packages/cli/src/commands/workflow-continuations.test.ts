@@ -106,8 +106,8 @@ const writeStdout = mock(async (value: string) => {
 mock.module('../utils/stdout', () => ({ writeStdout }));
 const realNativeSchedule = await import('../triggers/native-schedule');
 let fingerprint: string | undefined = 'engine';
-const realEngineFingerprint = await import('../utils/engine-fingerprint');
-mock.module('../utils/engine-fingerprint', () => ({
+const realEngineFingerprint = await import('@archon/paths/engine-fingerprint');
+mock.module('@archon/paths/engine-fingerprint', () => ({
   ...realEngineFingerprint,
   engineFingerprint: () => fingerprint,
   recordLoadedEngine: () => undefined,

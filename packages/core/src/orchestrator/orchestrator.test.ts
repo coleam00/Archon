@@ -103,13 +103,6 @@ const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
@@ -379,7 +372,7 @@ mock.module('../credentials/selection', () => ({
   selectCredential: mock(async (vendor: string) => ({ state: 'native' as const, vendor })),
 }));
 
-// Workflow DB mock — dispatchOrchestratorWorkflow now consults listResumableRunsByParentConversation
+// Workflow DB mock — dispatchWorkflowRequest consults listResumableRunsByParentConversation
 // for all platforms (not just web), so this module must be stubbed even when these tests don't
 // exercise the resume path. The default null return keeps execution on the "fresh run" branch.
 mock.module('../db/workflows', () => ({
@@ -631,6 +624,7 @@ describe('orchestrator-agent handleMessage', () => {
           expect.anything(),
           `/${name}`,
           operator,
+          unusedOperatorDeps,
           platform
         );
       }

@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import {
   assertPatchSurvivesInterleavedWrites,
   assertStateProcessRaces,

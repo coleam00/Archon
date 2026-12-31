@@ -159,7 +159,7 @@ describe('help shows only flags the command accepts', () => {
     const specs = listed.map(({ spec }) => spec);
     const within = (path: string, prefix: string): boolean => `${path} `.startsWith(`${prefix} `);
     const words = (spec: string, base: readonly string[] = []): string[] =>
-      // A bracketed word may be left out: `ai capacity [list]`.
+      // A bracketed word may be left out: `metrics [name]`.
       invocationsOf(spec.replace(/\[([a-z]+)\]/g, '$1'), base).map(path => path.join(' '));
     const groups = listed.flatMap(({ kind, spec }) => (kind === 'group' ? words(spec) : []));
     const inGroup = (path: string): boolean => groups.some(group => within(path, group));

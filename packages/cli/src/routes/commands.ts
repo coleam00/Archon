@@ -444,7 +444,7 @@ export async function runSetup({ values, cwd, inheritedEnv }: CliRouteContext): 
   });
 }
 
-export async function runProject({ positionals, json }: CliRouteContext): Promise<PlainExit> {
+export async function runProject({ positionals, json }: CliRouteContext): Promise<CliExit> {
   // It validates assistant settings and resolves tier defaults against the provider registry,
   // as the server does.
   const { projectCommand } = await loadRoute(() => import('../commands/project'), {
@@ -587,7 +587,7 @@ export async function runAuth(): Promise<PlainExit> {
 type AiCommands = typeof import('../commands/ai');
 
 export async function runAi(ctx: CliRouteContext): Promise<PlainExit> {
-  const { subcommand, positionals, values, json } = ctx;
+  const { subcommand, positionals, values } = ctx;
   const ai = await loadRoute(() => import('../commands/ai'), { database: true });
   const name = typeof values.name === 'string' ? values.name : undefined;
   switch (subcommand) {
@@ -601,8 +601,6 @@ export async function runAi(ctx: CliRouteContext): Promise<PlainExit> {
       return await runAiTier(ctx, ai);
     case 'alias':
       return await runAiAlias(ctx, ai);
-    case 'capacity':
-      return await ai.aiCapacityListCommand(json);
     case 'default':
       return await ai.aiDefaultCommand(
         positionals[2],

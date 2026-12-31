@@ -33,6 +33,7 @@ import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import { restoredNodeOutput } from '../../resume-state';
 import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
@@ -102,14 +103,7 @@ function threadCompletedInnerNodes(
     const persisted = priorOutputs.get(stepNamePrefix + innerNode.id);
     if (persisted === undefined) continue;
     priorNodes.set(innerNode.id, persisted);
-    nodeOutputs.set(innerNode.id, {
-      state: 'completed',
-      output: persisted.output,
-      ...(persisted.structuredOutput !== undefined
-        ? { structuredOutput: persisted.structuredOutput }
-        : {}),
-      ...(persisted.execution !== undefined ? { execution: persisted.execution } : {}),
-    });
+    nodeOutputs.set(innerNode.id, restoredNodeOutput(innerNode, persisted));
   }
   return { priorNodes, nodeOutputs };
 }
