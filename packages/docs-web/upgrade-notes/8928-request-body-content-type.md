@@ -1,4 +1,4 @@
-## Clients that send a request body without `application/json`
+## Clients that send a request body without `application/json` (PR 8928)
 
 **What breaks.** An HTTP API call whose body has no `Content-Type`, or another one
 than the route takes, is refused with a 400 that says to send `application/json`.
