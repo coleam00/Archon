@@ -27,6 +27,8 @@ const project = (id: string, itemPacks: string[]): Project => ({
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks,
+  duplicateOf: null,
+  problem: null,
 });
 
 let unmount: (() => Promise<void>) | undefined;
