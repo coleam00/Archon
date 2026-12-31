@@ -300,7 +300,7 @@ describe('the attention queue over HTTP', () => {
           `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
         );
         expect(response.status).toBe(404);
-        const refusal = unknownProjectRefusal(project, { byKey: true });
+        const refusal = unknownProjectRefusal(project);
         expect(await response.json()).toEqual({ error: refusal.message, refusal });
       }
 
@@ -566,7 +566,7 @@ describe('reading an item over HTTP', () => {
     ]) {
       const response = await app.request(path);
       expect(response.status).toBe(404);
-      const refusal = unknownProjectRefusal('acem/web', { byKey: true });
+      const refusal = unknownProjectRefusal('acem/web');
       expect(await response.json()).toEqual({ error: refusal.message, refusal });
     }
 

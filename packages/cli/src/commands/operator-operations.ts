@@ -34,7 +34,6 @@ import {
   type InputOf,
   type OperationTable,
   type PermissionDeps,
-  type Refusal,
   type RefusalOf,
   type ResultOf,
   type TableDeps,
@@ -68,7 +67,8 @@ import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
-import { operationExit, refusalExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { printRefusal } from '../utils/print-refusal';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
   ATTENTION_OPERATION_TEXT,
@@ -329,17 +329,6 @@ async function readInput(
   } catch (error) {
     throw new UsageError(`--data-file is not JSON: ${(error as Error).message}`);
   }
-}
-
-/** Print a refusal and return its exit code. */
-async function printRefusal<R extends Refusal>(
-  refusal: R,
-  json: boolean | undefined,
-  text: ((refusal: R) => string) | undefined
-): Promise<CliExit> {
-  if (json) await writeJsonLine({ ok: false, refusal });
-  else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
-  return refusalExit();
 }
 
 /** Print a result, then follow it when the host does, and give the command's exit code. */

@@ -9,6 +9,7 @@
  * re-exported here, so this stays the one import path for the port.
  */
 import type { AttentionRead } from './schemas/attention-degraded';
+import type { ContinuationRefusal } from './schemas/continuation-refusal';
 import type { IResourceStartStore } from './resource-start-store';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/resource-start';
 import type { CheckoutObservation } from './schemas/checkout-observation';
@@ -572,11 +573,16 @@ export interface IWorkflowStore
    * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
-  /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */
+  /**
+   * Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes
+   * nothing. The same write records `refused` as why the run was not continued, or clears an
+   * earlier record when the caller gives none.
+   */
   deferWorkflowContinuation(
     id: string,
     retryAt: string,
-    cursor: WorkflowResumeCursor
+    cursor: WorkflowResumeCursor,
+    refused?: ContinuationRefusal
   ): Promise<void>;
   /**
    * Atomically add one answer to the stored attention wait (`answeredAttentionWait`) and

@@ -6,7 +6,7 @@
  * Status classes are kept separate from accent/primary classes: a primary CTA
  * must never collide with the "running" signal.
  */
-import { REPAIR_LABEL, type Run } from '../primitives/run';
+import { stuckLabel, type Run } from '../primitives/run';
 import { formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
@@ -76,7 +76,7 @@ function pausedStatusLabel(run: Run): string {
       ? 'Paused · owner not answering'
       : 'Paused · stopping';
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
-  if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  if (run.attention?.kind === 'unreadable') return stuckLabel(run.attention);
   // The server's attention decides whether the operator is asked; the wait only says what for.
   if (run.attention?.kind === 'attention') return 'Waiting for action';
   if (run.wait == null) return statusLabel.paused;

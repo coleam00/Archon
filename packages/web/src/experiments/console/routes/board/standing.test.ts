@@ -145,9 +145,8 @@ test('a cancelled run says it was cancelled, not that it ended', () => {
 
 test('an item whose run no host continues says what the server says about it', () => {
   const detail = 'the worktree it runs in was removed. Abandon it, then start it again.';
-  expect(
-    reasonFor({ kind: 'unreadable', reason: 'continuation_given_up', detail, run: { id: 'r1' } })
-  ).toContain(detail);
+  for (const reason of ['continuation_given_up', 'requirement_unmet'])
+    expect(reasonFor({ kind: 'unreadable', reason, detail, run: { id: 'r1' } })).toContain(detail);
 });
 
 test('a queued item reads as preparing only while nothing else of it waits to start', () => {

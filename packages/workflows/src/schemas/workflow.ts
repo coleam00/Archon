@@ -244,9 +244,9 @@ export const workflowBaseSchema = z.object({
   persist_sessions: z.boolean().optional(),
   tags: z.array(z.string().min(1)).optional(),
   /**
-   * External capabilities this workflow needs. When it includes `github`, the
-   * run is hard-blocked at invocation (before any worktree/clone/AI cost) if
-   * the originating user has not connected their GitHub identity. Only enforced
+   * External capabilities this workflow needs. When it includes `github`, a start or
+   * a resume is refused (before any worktree/clone/AI cost) if the user the run runs as
+   * has not connected their GitHub identity (`unmetRequirement`). Only enforced
    * when per-user GitHub is enabled; a no-op for solo PAT installs.
    */
   requires: z.array(workflowRequirementSchema).optional(),

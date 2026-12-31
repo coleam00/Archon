@@ -128,7 +128,7 @@ An install from an older version can hold both. `archon project list` and the co
 ### The checkout was moved or deleted
 
 ```bash
-archon project move --project <id|name> --path <new-absolute-path>
+archon project move --project <id|name|key> --path <new-absolute-path>
 ```
 
 The project keeps its runs, items and state. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
@@ -140,7 +140,7 @@ A chat whose folder is gone refuses each message. Send `/setproject <name>` to c
 The project may have a stored base branch. Remove it to follow the default branch of the remote:
 
 ```bash
-archon project set --project <id|name> --clear-base-branch
+archon project set --project <id|name|key> --clear-base-branch
 ```
 
 `worktree.baseBranch` in the project's `.archon/config.yaml` still wins over both.

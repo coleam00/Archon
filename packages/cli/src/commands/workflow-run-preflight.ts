@@ -11,8 +11,6 @@ import {
   type ResolvedAiProfile,
 } from '@archon/workflows/model-validation';
 import { BUNDLED_VERSION, readTierNoticeState, markTierNoticeShown } from '@archon/paths';
-import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import type { RequirementBearingWorkflow } from '@archon/workflows/utils/workflow-requirements';
 import { formatDeprecationNotice } from '@archon/workflows/deprecation';
 import { resolveContinuationWorkflow } from '@archon/workflows/run-source';
 import type {
@@ -20,43 +18,7 @@ import type {
   WorkflowSource,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import { executionUserIdOf, requireStartActor } from '@archon/core/operations/run-authorization';
-import type { CliUser } from '../utils/cli-user';
 import { getLog } from './workflow-shared';
-
-/**
- * Capability gate for a run the CLI resumes in-process.
- *
- * Mirrors the start drain's `requires: [github]` enforcement
- * (`assertBindingRequirements` in core's resource-start-host.ts) so a workflow that
- * declares `requires: [github]` is hard-blocked BEFORE any container restart or AI
- * cost when the acting CLI user hasn't connected their GitHub identity. Throws WorkflowRequirementError, surfaced by
- * the CLI top-level handler (cli.ts) as a clean, actionable `Error: ...` line.
- *
- * No-op on solo PAT installs: `host.deps.isPerUserGitHubEnabled?.()` is false unless the
- * GitHub App + TOKEN_ENCRYPTION_KEY are both configured — identical semantics
- * to the drain's gate.
- */
-export async function assertCliWorkflowRequirementsMet(
-  host: CliReaders,
-  workflow: RequirementBearingWorkflow,
-  cliUser: CliUser
-): Promise<void> {
-  if (!host.deps.isPerUserGitHubEnabled?.() || !workflow.requires?.length) return;
-
-  // A failed token read means "not connected": fail closed, never silently allow.
-  const userId = executionUserIdOf(requireStartActor(cliUser));
-  let githubConnected = false;
-  if (userId) {
-    try {
-      githubConnected = Boolean(await host.deps.getUserGithubToken?.(userId));
-    } catch (error) {
-      getLog().warn({ err: error as Error, userId }, 'cli.requirement_gate_token_read_failed');
-    }
-  }
-
-  assertWorkflowRequirementsMet(workflow, { githubConnected });
-}
 
 /**
  * Print a one-time per-version tier notice to stderr when the workflow uses

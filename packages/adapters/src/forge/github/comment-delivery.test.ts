@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
+import { GITHUB_COM_HOST } from '@archon/git';
 import { CommentDelivery } from './comment-delivery';
 import { githubApi, type GitHubApi } from './conversation-api';
 import * as log from './log';
@@ -162,7 +163,7 @@ function createFetchDelivery(
   retryDelayMs: (attempt: number) => number = () => 1
 ): CommentDelivery {
   fetchSpy.mockImplementation(fetchMock as unknown as typeof fetch);
-  const api = githubApi('https://github.test', 'token');
+  const api = githubApi(GITHUB_COM_HOST, 'token');
   return new CommentDelivery({
     appMode: false,
     apiFor: unusedApi,
@@ -308,6 +309,10 @@ describe('retry logic', () => {
 
 describe('per-user attribution', () => {
   test('the per-user client posts to the configured API root', async () => {
+    const ghe = {
+      apiBaseUrl: 'https://ghe.example/api/v3',
+      graphqlUrl: 'https://ghe.example/api/graphql',
+    };
     const createComment = makeCreateCommentMock();
     const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ id: 1 }), {
@@ -318,7 +323,7 @@ describe('per-user attribution', () => {
     try {
       const delivery = new CommentDelivery({
         appMode: true,
-        apiFor: token => githubApi('https://ghe.example/api/v3', token),
+        apiFor: token => githubApi(ghe, token),
         callApi: (_owner, _repo, call) => call({ createComment } as unknown as GitHubApi),
         retryDelayMs: () => 0,
         getUserToken: async () => 'user-token',
@@ -349,7 +354,7 @@ describe('per-user attribution', () => {
     try {
       const delivery = new CommentDelivery({
         appMode: true,
-        apiFor: token => githubApi('https://github.test', token),
+        apiFor: token => githubApi(GITHUB_COM_HOST, token),
         callApi: (_owner, _repo, call) => call({ createComment } as unknown as GitHubApi),
         retryDelayMs: () => 0,
         getUserToken: async userId => {
