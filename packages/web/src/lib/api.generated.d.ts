@@ -11528,6 +11528,11 @@ export interface components {
             workflow: string;
           };
         };
+    MessagesStoredSseEvent: {
+      /** @enum {string} */
+      type: 'messages_stored';
+      timestamp: number;
+    };
     /** @enum {string} */
     WorkflowEventType:
       | 'run_attention_changed'
