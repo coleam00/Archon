@@ -89,11 +89,7 @@ import type { PreparingStart } from './resource-start-store';
 
 /** What placing an ask or a wait a run left on its item reads. */
 type LeftOnItemReads =
-  | 'getItem'
-  | 'getItemPriority'
-  | 'getWorkflowRun'
-  | 'getProjectIdentity'
-  | 'getProjectByKey';
+  'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getProjectIdentity' | 'getProjectByKey';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;

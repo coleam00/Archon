@@ -430,9 +430,7 @@ function mapCompactionEnd(
  * independently without reaching into the generator's closure.
  */
 export type BridgeQueueItem =
-  | { kind: 'chunk'; chunk: MessageChunk }
-  | { kind: 'done' }
-  | { kind: 'error'; error: Error };
+  { kind: 'chunk'; chunk: MessageChunk } | { kind: 'done' } | { kind: 'error'; error: Error };
 
 /** Attach the structured output to the result and log which channel produced it. */
 function attachStructuredOutput(

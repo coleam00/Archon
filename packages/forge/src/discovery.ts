@@ -183,9 +183,7 @@ function inspectionFailure(
  * installs, an `archon-forge-` entry skipped and why, or any other file, which is not one.
  */
 export type ScannedEntry =
-  | { kind: 'plugin'; name: string }
-  | { kind: 'skipped'; reason: string }
-  | { kind: 'other' };
+  { kind: 'plugin'; name: string } | { kind: 'skipped'; reason: string } | { kind: 'other' };
 
 export function executableName(
   entry: string,

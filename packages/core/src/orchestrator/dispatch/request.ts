@@ -18,8 +18,7 @@ export interface Continuation {
 }
 
 type ContinuationRead =
-  | ({ kind: 'single' } & Continuation)
-  | { kind: 'ambiguous'; candidates: readonly WorkflowRun[] };
+  ({ kind: 'single' } & Continuation) | { kind: 'ambiguous'; candidates: readonly WorkflowRun[] };
 
 /**
  * Which existing run this dispatch continues, if any; `undefined` after the candidates were

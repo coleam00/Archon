@@ -118,13 +118,7 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
  * by the CLI, so the operation, like every other surface, receives its content.
  */
 export type CliFlagKind =
-  | 'string'
-  | 'path'
-  | 'boolean'
-  | 'strings'
-  | 'integer'
-  | 'pairs'
-  | 'document';
+  'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs' | 'document';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -279,11 +273,7 @@ export interface OperationHttp {
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
 export type OperationPermission =
-  | 'anyone'
-  | 'runStarter'
-  | 'identified'
-  | 'conversationAccess'
-  | 'admin';
+  'anyone' | 'runStarter' | 'identified' | 'conversationAccess' | 'admin';
 
 /** Each permission as people read it: the CLI help and the security page's table. */
 export const PERMISSION_PHRASES: Readonly<Record<OperationPermission, string>> = {

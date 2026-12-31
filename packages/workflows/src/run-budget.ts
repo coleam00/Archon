@@ -54,8 +54,7 @@ export function emptyRunBudgetUsage(): RunBudgetUsage {
 }
 
 export type AttemptSpend =
-  | { kind: 'known'; usd: number }
-  | { kind: 'unavailable'; reason: CostUnavailableReason };
+  { kind: 'known'; usd: number } | { kind: 'unavailable'; reason: CostUnavailableReason };
 
 /** The single spend rule for an `agent` attempt, used live and by the resume fold. */
 export function attemptSpend(

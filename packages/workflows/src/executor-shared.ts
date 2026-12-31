@@ -463,5 +463,4 @@ export function isInlineScript(script: string): boolean {
 
 /** A phase of `executeWorkflow` either hands its value on or ends the execution with a result. */
 export type RunPhase<T> =
-  | { stopped: false; value: T }
-  | { stopped: true; result: WorkflowExecutionResult };
+  { stopped: false; value: T } | { stopped: true; result: WorkflowExecutionResult };

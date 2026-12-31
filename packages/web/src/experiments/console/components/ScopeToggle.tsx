@@ -10,9 +10,7 @@ import { HttpError, errorDetail } from '../lib/http';
  * "feature missing" when the server is actually erroring.
  */
 export type UserScopeStatus =
-  | { kind: 'available' }
-  | { kind: 'no-identity' }
-  | { kind: 'load-failed'; error: Error };
+  { kind: 'available' } | { kind: 'no-identity' } | { kind: 'load-failed'; error: Error };
 
 export function userScopeStatus(prefsError: Error | undefined): UserScopeStatus {
   if (prefsError === undefined) return { kind: 'available' };

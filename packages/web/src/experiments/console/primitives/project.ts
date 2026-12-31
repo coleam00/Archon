@@ -19,8 +19,7 @@ export interface Project {
 
 /** A codebase as the list serves it (with `item_packs`), or as a single read serves it. */
 type RawCodebase =
-  | components['schemas']['CodebaseListResponse'][number]
-  | components['schemas']['Codebase'];
+  components['schemas']['CodebaseListResponse'][number] | components['schemas']['Codebase'];
 
 export function toProject(raw: RawCodebase): Project {
   return {

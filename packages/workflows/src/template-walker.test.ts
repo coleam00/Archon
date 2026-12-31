@@ -18,8 +18,7 @@ import {
 import { isRecord } from '@archon/paths/record';
 
 type StringFieldClassification =
-  | { kind: 'template'; slots: readonly TemplateSlotName[] }
-  | { kind: 'literal'; reason: string };
+  { kind: 'template'; slots: readonly TemplateSlotName[] } | { kind: 'literal'; reason: string };
 
 const HOOK_MATCHER_REASON = 'Hook matcher is an SDK regex, not execution template text';
 const HOOK_RESPONSE_REASON = 'Hook response is static provider configuration';

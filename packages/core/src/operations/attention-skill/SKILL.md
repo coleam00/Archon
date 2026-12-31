@@ -1,4 +1,5 @@
 ---
+
 name: archon-attention
 description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Use when you are connected to an Archon install's /mcp server.
 ---

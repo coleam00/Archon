@@ -9,12 +9,7 @@ type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
 type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
-  | 'owner'
-  | 'nodeId'
-  | 'bodyWaitId'
-  | 'iteration'
-  | 'sessionId'
-  | 'sessionProvider';
+  'owner' | 'nodeId' | 'bodyWaitId' | 'iteration' | 'sessionId' | 'sessionProvider';
 type NormalizedWorkflowWait<T extends WorkflowWait = WorkflowWait> = T extends WorkflowWait
   ? Omit<T, WorkflowWaitOwnerField> & { nodeId: string }
   : never;
@@ -170,13 +165,7 @@ export function runPhaseStart(run: Pick<Run, 'startedAt' | 'activePhaseStartedAt
 
 /** The views a project has, each a route under the project; `runs` is the project root. */
 export type ProjectView =
-  | 'runs'
-  | 'overview'
-  | 'board'
-  | 'needs-you'
-  | 'chat'
-  | 'metrics'
-  | 'forge';
+  'runs' | 'overview' | 'board' | 'needs-you' | 'chat' | 'metrics' | 'forge';
 
 /** A project's view. The one place a project URL is built and its id encoded. */
 export function projectPath(projectId: string, view: ProjectView = 'runs'): string {
@@ -587,11 +576,7 @@ export interface RefusedStartEntry extends EntryFacts {
 }
 
 export type AttentionEntry =
-  | StalledEntry
-  | StoppedEntry
-  | RunFailedEntry
-  | RefusedStartEntry
-  | TextEntry;
+  StalledEntry | StoppedEntry | RunFailedEntry | RefusedStartEntry | TextEntry;
 
 export interface RunsAttention {
   /** When this read was sent (`performance.now()`): it knows of everything answered before. */

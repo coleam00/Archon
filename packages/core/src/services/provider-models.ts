@@ -42,8 +42,7 @@ type StoredCredentialRef = { vendor: string; name: string };
 
 /** Whose login a listing authenticates with. */
 export type ModelListingConnection =
-  | { kind: 'install' }
-  | { kind: 'stored'; credentials: readonly StoredCredentialRef[] };
+  { kind: 'install' } | { kind: 'stored'; credentials: readonly StoredCredentialRef[] };
 
 /** How long a listing answers for its connection before the provider is asked again. */
 export const MODEL_LISTING_TTL_MS = 5 * 60_000;

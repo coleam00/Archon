@@ -59,7 +59,7 @@
     "@archon/git": "workspace:*",
     "@archon/paths": "workspace:*",
     "@archon/providers": "workspace:*",
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.12",
     "@types/bun": "1.4.5",
     "bun-types": "^1.4.5",
     "husky": "^9.1.7",

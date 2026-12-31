@@ -80,8 +80,7 @@ export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'ap
  * is opaque and only the issuing store reads it; null means the pass has reached the end.
  */
 export type RunEventRetentionBatch =
-  | { kind: 'events'; events: number; next: string | null }
-  | { kind: 'append_only' };
+  { kind: 'events'; events: number; next: string | null } | { kind: 'append_only' };
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
@@ -98,8 +97,7 @@ export interface WorkflowWaitCompletion {
  * pause's transaction, so a resume never finds the pause without it.
  */
 export type WorkflowWaitPause =
-  | { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput }
-  | { kind: 'continued' };
+  { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput } | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.

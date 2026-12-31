@@ -36,11 +36,7 @@ export interface ChangeLanding {
 
 /** Why a change was not measured; the measure records it and stores no size. */
 export type ChangeUnmeasured =
-  | 'no_landing_branch'
-  | 'ambiguous_remote'
-  | 'landing_ref'
-  | 'merge_base'
-  | 'git';
+  'no_landing_branch' | 'ambiguous_remote' | 'landing_ref' | 'merge_base' | 'git';
 
 export type ChangeMeasure =
   | { kind: 'measured'; size: ChangeSize }

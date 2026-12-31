@@ -45,9 +45,7 @@ export interface WorkerConfig {
 export type ParentMessage = { type: 'go'; startAt: number };
 
 export type WorkerMessage =
-  | { type: 'ready' }
-  | { type: 'result'; result: WorkerResult }
-  | { type: 'error'; message: string };
+  { type: 'ready' } | { type: 'result'; result: WorkerResult } | { type: 'error'; message: string };
 
 export interface WorkerResult {
   /** Statements that failed SQLITE_BUSY, each one retried or rolled back by the adapter. */

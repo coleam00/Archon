@@ -47,8 +47,7 @@ const POLICY_READ_TIMEOUT_MS = 10_000;
  * `checks.state` its checks.
  */
 export type RequiredContextsRead =
-  | { contexts: string[]; reason: null }
-  | { contexts: null; reason: string };
+  { contexts: string[]; reason: null } | { contexts: null; reason: string };
 
 export async function readRequiredContexts(
   fetchImpl: Fetch,

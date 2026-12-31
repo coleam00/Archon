@@ -35,9 +35,7 @@ interface WebUserContext {
 
 /** `failed`: the request may name a user, and the lookup that would say could not finish. */
 type WebUserLookup =
-  | { kind: 'user'; user: WebUserContext }
-  | { kind: 'absent' }
-  | { kind: 'failed'; error: Error };
+  { kind: 'user'; user: WebUserContext } | { kind: 'absent' } | { kind: 'failed'; error: Error };
 
 /**
  * The user a reverse proxy names on this request, when the operator configured its header

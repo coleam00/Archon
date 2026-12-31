@@ -150,8 +150,7 @@ type CodesOf<E> = E extends Exits ? E[keyof E]['code'] : never;
 
 /** What command `P` ends with: 0, 1, or a code it declares. */
 export type CommandExit<P extends keyof typeof COMMAND_EXITS> =
-  | PlainExit
-  | CodesOf<(typeof COMMAND_EXITS)[P]>;
+  PlainExit | CodesOf<(typeof COMMAND_EXITS)[P]>;
 
 /** What the result of operation `N` gives: 0, 1, or a code it declares. */
 export type OperationExit<N> = N extends keyof typeof OPERATION_EXITS

@@ -115,9 +115,7 @@ SELECT
  * process nobody reads (the wake job, `--json`). `recreateMissingTables` is the way back.
  */
 type SchemaState =
-  | { kind: 'current' }
-  | { kind: 'behind' }
-  | { kind: 'tables_lost'; tables: string[] };
+  { kind: 'current' } | { kind: 'behind' } | { kind: 'tables_lost'; tables: string[] };
 
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);

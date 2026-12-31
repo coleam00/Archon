@@ -8,20 +8,20 @@ To build a forge plugin with it, follow [Write a forge plugin](../docs-web/src/c
 
 A plugin imports these:
 
-| Import | Holds |
-| --- | --- |
-| `@archon/forge` | Identities, operation requests and results, plugin metadata, events and `parseRemoteUrl` |
-| `@archon/forge/operations` | The operation part of the above on its own |
-| `@archon/forge/conformance` | The suites that check a plugin's reads, writes and normalized events |
+| Import                      | Holds                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| `@archon/forge`             | Identities, operation requests and results, plugin metadata, events and `parseRemoteUrl` |
+| `@archon/forge/operations`  | The operation part of the above on its own                                               |
+| `@archon/forge/conformance` | The suites that check a plugin's reads, writes and normalized events                     |
 
 A process that runs plugins imports these:
 
-| Import | Holds |
-| --- | --- |
-| `@archon/forge/host-plugins` | Where an Archon host finds its plugins and their configuration |
-| `@archon/forge/plugin-config` | The schema of the `forge:` block in Archon's config |
-| `@archon/forge/discovery` | Finding plugins, reading their metadata and matching hosts to them |
-| `@archon/forge/dispatch` | Running an operation: credential choice, read retries, response checks and the audit record |
+| Import                        | Holds                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------- |
+| `@archon/forge/host-plugins`  | Where an Archon host finds its plugins and their configuration                              |
+| `@archon/forge/plugin-config` | The schema of the `forge:` block in Archon's config                                         |
+| `@archon/forge/discovery`     | Finding plugins, reading their metadata and matching hosts to them                          |
+| `@archon/forge/dispatch`      | Running an operation: credential choice, read retries, response checks and the audit record |
 
 `@archon/forge/test-fixtures` serves tests in this repository only.
 
