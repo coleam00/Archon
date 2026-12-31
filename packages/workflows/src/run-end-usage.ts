@@ -1,8 +1,8 @@
 /**
  * What a run has spent when it is ended while no node of it runs: an operator's cancel or abandon
- * of a run no process executes, or the engine's end of one. Its executor is not there to store the
- * total, so whoever cancels it reads the total here and commits it with the cancel
- * (`runEndUsageWrite`). The figures are the live reading's (`readRunEvidence`); nothing is summed
+ * of a run no process executes, the engine's end of one, or a signal that stopped its executor. No
+ * executor is left to store the total, so whoever ends it reads the total here and commits it with
+ * that end (`runEndUsageWrite`). The figures are the live reading's (`readRunEvidence`); nothing is summed
  * a second way.
  */
 import { createLogger } from '@archon/paths';
@@ -38,8 +38,8 @@ function endReading(run: WorkflowRun): UsageReading {
 }
 
 /**
- * Reads what each run has spent, right before its cancel and after its processes are stopped. No
- * node of the runs may still run (`RunEndUsage`). Never throws, so a cancel never fails on it: a
+ * Reads what each run has spent, right before its end and after its processes are stopped. No
+ * node of the runs may still run (`RunEndUsage`). Never throws, so no end fails on it: a
  * run whose spend could not be read ends with an unknown total.
  */
 export async function readRunEndUsage(
