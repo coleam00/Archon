@@ -158,12 +158,12 @@ export interface MetricRecordRow {
 }
 
 /**
- * Every metric completion on the install, in the order it was recorded, across runs. Rows
- * are raw: which completions count, for which codebase, and what a record means, is
- * decided once in `queryMetrics`.
+ * Every metric completion on the install, or those whose `metrics` array holds an object named
+ * `name`, each whole, in the order recorded across runs. Rows are raw: which of them count, for
+ * which codebase, and what a record means, is decided once in `queryMetrics`.
  */
 export interface IMetricRecordStore {
-  listMetricRecords(): Promise<MetricRecordRow[]>;
+  listMetricRecords(query?: { name?: string }): Promise<MetricRecordRow[]>;
 }
 
 export interface IWorkflowRunNodeSessionStore {

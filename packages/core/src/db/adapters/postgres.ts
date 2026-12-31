@@ -666,6 +666,16 @@ export const postgresDialect: SqlDialect = {
     return column + keys.map((key, i) => `${i === last ? '->>' : '->'}'${key}'`).join('');
   },
 
+  jsonArrayHasName(column: string, path: string, paramIndex: number): string {
+    const value =
+      column +
+      path
+        .split('.')
+        .map(key => `->'${key}'`)
+        .join('');
+    return `${value} @> jsonb_build_array(jsonb_build_object('name', $${String(paramIndex)}::text))`;
+  },
+
   jsonRemove(column: string, ...keys: string[]): string {
     return [column, ...keys.map(key => `'${key}'`)].join(' - ');
   },

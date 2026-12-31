@@ -294,7 +294,9 @@ describe('provider-key vendor-id migration (#1955)', () => {
 });
 
 test.each([
-  ['idx_workflow_events_metrics', () => metricRecordsSql(sqliteDialect)],
+  ['idx_workflow_events_metrics', () => metricRecordsSql(sqliteDialect, [])],
+  // EXPLAIN binds no value; the plan does not depend on one.
+  ['idx_workflow_events_metrics', () => metricRecordsSql(sqliteDialect, [], 'factory.prs_merged')],
   [
     'idx_workflow_events_run_type',
     () => runEventsSql('*', [], ['run-a', 'run-b'], ['type-a', 'type-b']),

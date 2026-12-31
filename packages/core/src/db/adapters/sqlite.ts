@@ -1217,6 +1217,13 @@ export const sqliteDialect: SqlDialect = {
     return `json_extract(${column}, '$.${path}')`;
   },
 
+  // The CASE keeps json_extract off a bare string entry, which it refuses as malformed JSON.
+  jsonArrayHasName(column: string, path: string, paramIndex: number): string {
+    return `(json_type(${column}, '$.${path}') = 'array' AND EXISTS (
+      SELECT 1 FROM json_each(${column}, '$.${path}') entry
+       WHERE CASE WHEN entry.type = 'object' THEN json_extract(entry.value, '$.name') END = $${String(paramIndex)}))`;
+  },
+
   jsonRemove(column: string, ...keys: string[]): string {
     return `json_remove(${[column, ...keys.map(key => `'$.${key}'`)].join(', ')})`;
   },
