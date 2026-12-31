@@ -59,7 +59,7 @@ describe('buildRoutingRulesWithProject', () => {
       buildRoutingRulesWithProject('tools', OPERATOR),
       buildRoutingRulesWithProject('tools', OPERATOR, 'p'),
     ]) {
-      expect(rules).toContain('invoke_workflow');
+      expect(rules).toContain('runStart');
       expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
       expect(rules).not.toContain('archon project add');
@@ -67,8 +67,8 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test.each([
-    ['tools', undefined, 'but do NOT call `invoke_workflow`'],
-    ['tools', 'p', 'but do NOT call `invoke_workflow`'],
+    ['tools', undefined, 'but do NOT call `runStart`'],
+    ['tools', 'p', 'but do NOT call `runStart`'],
   ] as const)(
     '%s examples (project %s) invoke only the placeholder and answer questions directly',
     (channel, project, noInvoke) => {

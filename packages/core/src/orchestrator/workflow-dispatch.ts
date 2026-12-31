@@ -1,38 +1,15 @@
 /**
- * Chat workflow dispatch: starting, resuming and continuing workflow runs on behalf of a
+ * A typed `/workflow run`: starting, resuming and continuing workflow runs on behalf of a
  * conversation, through the operator table's `runStart` and `runResume`. `handleMessage` in
  * orchestrator-agent.ts stays the public entry and calls in here; the dispatch phases live
- * under `./dispatch/`.
+ * under `./dispatch/`, whose `start.ts` the assistant's `runStart` tool shares.
  */
 import { spellProjectChoice } from '@archon/workflows/deps';
 import type { StartActor } from '../operations/run-authorization';
-import type { IPlatformAdapter, Conversation, Codebase, WorkflowRequest } from '../types';
+import type { IPlatformAdapter, Conversation, WorkflowRequest } from '../types';
 import * as codebaseDb from '../db/codebases';
 import { dispatchWorkflowRequest } from './dispatch/dispatch-request';
 import type { WorkflowDispatchOptions } from './dispatch/scope';
-
-export type { WorkflowDispatchOptions } from './dispatch/scope';
-
-/** Dispatch a workflow request in `codebase` for the conversation. */
-export async function dispatchOrchestratorWorkflow(
-  platform: IPlatformAdapter,
-  conversationId: string,
-  conversation: Conversation,
-  codebase: Codebase,
-  request: WorkflowRequest,
-  actor: StartActor,
-  options: WorkflowDispatchOptions
-): Promise<void> {
-  await dispatchWorkflowRequest({
-    platform,
-    conversationId,
-    conversation,
-    codebase,
-    request,
-    actor,
-    options,
-  });
-}
 
 /**
  * Handle /workflow run command when project context may be missing.
@@ -54,15 +31,15 @@ export async function handleWorkflowRunCommand(
       return;
     }
 
-    await dispatchOrchestratorWorkflow(
+    await dispatchWorkflowRequest({
       platform,
       conversationId,
       conversation,
       codebase,
       request,
       actor,
-      options
-    );
+      options,
+    });
     return;
   }
 
