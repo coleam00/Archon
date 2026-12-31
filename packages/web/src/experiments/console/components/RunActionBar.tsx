@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router';
 import { shortRunId } from '../lib/format';
 import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
-import { workflowEnding } from '../lib/run-status';
 import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
 import {
@@ -200,9 +199,6 @@ function RerunAction({ run }: RunActionBarProps): ReactElement | null {
       </button>
     </>
   ) : run.status === 'completed' || run.status === 'cancelled' ? (
-    <span className="text-console-12 text-text-tertiary">
-      This run {workflowEnding(run) === null ? `is ${run.status}` : 'was ended by the workflow'}.
-      Choose a project to start a new run.
-    </span>
+    <span className="text-console-12 text-text-tertiary">Choose a project to start a new run.</span>
   ) : null;
 }
