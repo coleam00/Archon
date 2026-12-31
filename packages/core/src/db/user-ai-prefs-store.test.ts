@@ -369,6 +369,20 @@ describe('user-ai-prefs-store', () => {
       });
     });
 
+    test('a rejected model change leaves the original pair', async () => {
+      const original = { defaultProvider: 'claude', defaultModel: 'opus' };
+      expect(await getUserAiPrefs(user)).toStrictEqual(original);
+      await getDatabase().query(
+        `CREATE TRIGGER reject_model BEFORE UPDATE OF default_model ON remote_agent_user_ai_prefs
+         WHEN NEW.default_model = 'gpt-5.5'
+         BEGIN SELECT RAISE(ABORT, 'rejected model'); END`
+      );
+
+      await expect(setUserDefault(user, 'codex', 'gpt-5.5')).rejects.toThrow('rejected model');
+
+      expect(await getUserAiPrefs(user)).toStrictEqual(original);
+    });
+
     test('provider without model clears any previous model pin', async () => {
       await setUserDefault(user, 'codex', null);
       expect(await getUserAiPrefs(user)).toStrictEqual({ defaultProvider: 'codex' });
