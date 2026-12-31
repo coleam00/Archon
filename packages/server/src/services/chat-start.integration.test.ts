@@ -6,10 +6,11 @@
  * command that operates a run, so the tests abandon runs through the operations every
  * surface calls.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { registerOperatorOperationRoutes } from '../routes/api.operator-operations';
 import { join } from 'node:path';
@@ -272,5 +273,37 @@ test('a start a fault stopped is answered as not begun over HTTP and in chat, an
   await paused(run.id, 'review');
   await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
   await chat.serverStarts.drain();
+  await chat.settled();
+}, 60_000);
+
+test('a server whose engine was replaced answers that the installed version starts what it cannot load, and why', async () => {
+  const chat = await openChat();
+  const app = new OpenAPIHono();
+  registerOperatorOperationRoutes(app, {
+    ...chat.operatorDeps,
+    runStart: { ...chat.operatorDeps.runStart, runAs: async () => chat.userId },
+  });
+  await writeFile(
+    join(chatStartPaths().project, '.archon', 'workflows', 'newer.yaml'),
+    'name: newer\ndescription: New.\nnodes:\n  - id: a\n    bash: echo a\n  - id: b\n    bash: echo b\n    depends_on: [a]\n    trigger_rule: some_future_rule\n'
+  );
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    const response = await app.request('/api/run/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow: 'newer', project: chat.codebaseId }),
+    });
+    expect(response.status).toBe(409);
+    const { refusal } = (await response.json()) as { refusal: { message: string } };
+    expect(refusal).toMatchObject({
+      code: 'start_not_prepared',
+      reason: expect.stringMatching(/Restart `archon serve`.* What failed: .*trigger_rule/s),
+      retry: { by: 'installed_version', command: 'archon trigger drain --host chat-start-host' },
+    });
+    expect(refusal.message).toContain('does not try it again');
+  } finally {
+    changed.mockRestore();
+  }
   await chat.settled();
 }, 60_000);

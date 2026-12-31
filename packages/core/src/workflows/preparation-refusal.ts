@@ -33,6 +33,16 @@ export function isPreparationStageFailure(error: string | null): boolean {
 }
 
 /**
+ * What failed, as text for the start that stores it (masked there by `storedProblem`). A binding
+ * that starts nothing gives its bare problem: the error's own text names a binding, which a
+ * restart or an operator start does not have, and adds a period after it.
+ */
+export function preparationFailureText(error: unknown): string {
+  if (error instanceof BindingStartsNothingError) return error.problem;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
  * The forge refusal a rejected preparation stores: the pack's forge needs, or the head of
  * the pull request a `checkout: pr-head` start was for, named by its workflow.
  */
@@ -63,10 +73,9 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     (error.kind === 'docker_unreachable' || error.kind === 'runner_image_missing')
   )
     return { refusal: 'container_unavailable', problem: storedProblem(error.message) } as const;
-  // A binding that starts nothing stores its bare problem: the error's own text names a
-  // binding, which a restart or an operator start does not have, and adds a period after it.
+  const problem = storedProblem(preparationFailureText(error));
   if (error instanceof BindingStartsNothingError)
-    return { refusal: 'workflow_unknown', problem: storedProblem(error.problem) } as const;
+    return { refusal: 'workflow_unknown', problem } as const;
   if (error instanceof BindingMissingInputsError)
     return {
       refusal: 'inputs_missing' as const,
@@ -75,6 +84,5 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     };
   if (error instanceof BindingNeedsItemError)
     return { refusal: 'item_missing', problem: storedProblem(error.message) } as const;
-  const text = error instanceof Error ? error.message : String(error);
-  return { refusal: preparationStageFailure(stage), problem: storedProblem(text) };
+  return { refusal: preparationStageFailure(stage), problem };
 }

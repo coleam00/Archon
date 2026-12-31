@@ -15752,7 +15752,7 @@ export interface components {
           reason: string;
           retry: {
             /** @enum {string} */
-            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
           };
@@ -17877,7 +17877,7 @@ export interface components {
           reason: string;
           retry: {
             /** @enum {string} */
-            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
           };
@@ -18222,7 +18222,7 @@ export interface components {
           reason: string;
           retry: {
             /** @enum {string} */
-            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
           };
@@ -19392,7 +19392,7 @@ export interface components {
           reason: string;
           retry: {
             /** @enum {string} */
-            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
           };
