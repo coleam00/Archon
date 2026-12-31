@@ -27,7 +27,7 @@ import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
 import type { Project } from '../primitives/project';
-import type { ArtifactFile } from '../skills/runs';
+import type { RunArtifacts } from '../skills/runs';
 
 type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
 
@@ -211,15 +211,17 @@ function useRunDetailData(runId: string | undefined) {
 
   // Surface the artifact count on the tab even when the user hasn't visited
   // the panel yet. Cheap call — the server walks one directory.
-  const { data: artifactFiles } = useEntity<ArtifactFile[]>(
+  const { data: artifacts } = useEntity<RunArtifacts>(
     runId !== undefined ? K.artifacts(runId) : 'noop:no-run-id',
     () =>
-      runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
+      runId !== undefined
+        ? skill.listRunArtifacts(runId)
+        : Promise.resolve({ files: [], unreadable: [] })
   );
 
   const stuck = useStuckRun(detail?.run);
 
-  return { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck };
+  return { detail, detailRead, projectId, projectRead, messages, artifacts, stuck };
 }
 
 function JumpToBottom({
@@ -319,7 +321,7 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck } =
+  const { detail, detailRead, projectId, projectRead, messages, artifacts, stuck } =
     useRunDetailData(runId);
   const { error: detailError, refetch: retryRun } = detailRead;
 
@@ -519,7 +521,7 @@ export function RunDetailPage(): ReactElement {
       }}
       toolCallCount={log.toolCallCount}
       messageCount={log.messageCount}
-      artifactCount={artifactFiles?.length ?? null}
+      artifactCount={artifacts?.files.length ?? null}
       nodeOptions={nodeOptions}
       selectedNodeId={selectedNodeId}
       onSelectNode={next => select(view, next)}
