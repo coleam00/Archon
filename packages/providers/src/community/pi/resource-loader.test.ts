@@ -4,16 +4,12 @@ import { join } from 'node:path';
 
 import { afterEach, expect, test } from 'bun:test';
 
-import {
-  getOrCreateReloadedExtensionLoader,
-  resetReloadedExtensionLoaderCache,
-} from './resource-loader';
+import { loadPiExtensions } from './resource-loader';
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 let scratchDir: string | undefined;
 
 afterEach(() => {
-  resetReloadedExtensionLoaderCache();
   if (originalAgentDir === undefined) {
     delete process.env.PI_CODING_AGENT_DIR;
   } else {
@@ -51,9 +47,11 @@ test("loads native guidance and only the workflow node's declared skill", async 
   );
   process.env.PI_CODING_AGENT_DIR = agentDir;
 
-  const { loader } = await getOrCreateReloadedExtensionLoader(cwd, {
-    additionalSkillPaths: [declaredSkillPath],
-  });
+  const loader = await loadPiExtensions(
+    cwd,
+    { additionalSkillPaths: [declaredSkillPath] },
+    undefined
+  );
 
   expect(loader.getAgentsFiles().agentsFiles).toEqual(
     expect.arrayContaining([
@@ -64,8 +62,7 @@ test("loads native guidance and only the workflow node's declared skill", async 
   expect(loader.getSkills().skills.map(skill => skill.name)).toEqual(['declared-skill']);
 });
 
-// An extension factory that never settles wedges the one shared reload (issue #3769).
-// The watchdog abort must end the caller's wait without touching the shared reload.
+// An extension factory that never settles would otherwise hold the turn (issue #3769).
 test('an abort ends the wait on a pending extension reload', async () => {
   scratchDir = mkdtempSync(join(tmpdir(), 'archon-pi-hung-'));
   const agentDir = join(scratchDir, 'agent');
@@ -79,8 +76,8 @@ test('an abort ends the wait on a pending extension reload', async () => {
   process.env.PI_CODING_AGENT_DIR = agentDir;
 
   const watchdog = new AbortController();
-  const attempt = getOrCreateReloadedExtensionLoader(cwd, {}, watchdog.signal);
+  const attempt = loadPiExtensions(cwd, {}, watchdog.signal);
   await new Promise(resolve => setTimeout(resolve, 50));
-  watchdog.abort();
-  await expect(attempt).rejects.toThrow('Query aborted');
+  watchdog.abort(new Error('idle watchdog'));
+  await expect(attempt).rejects.toThrow('idle watchdog');
 });

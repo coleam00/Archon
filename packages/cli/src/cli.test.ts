@@ -2964,11 +2964,11 @@ describe('receipt policies in the CLI host', () => {
   });
 });
 
-describe('retained Pi process-error routing', () => {
+describe('fatal process errors in a release binary', () => {
   it.each(['unhandledRejection', 'uncaughtException'] as const)(
-    'routes %s to the extension turn without exiting the CLI',
+    '%s flushes telemetry and exits 1',
     async event => {
-      const root = mkdtempSync(join(tmpdir(), 'archon-cli-pi-error-'));
+      const root = mkdtempSync(join(tmpdir(), 'archon-cli-fatal-error-'));
       const preload = join(root, 'preload.ts');
       writeFileSync(
         preload,
@@ -2977,21 +2977,19 @@ import { mock } from 'bun:test';
 const bundledPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/bundled-build.ts'))};
 const bundled = await import(bundledPath);
 mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
+const telemetryPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/telemetry-transport.ts'))};
+const telemetry = await import(telemetryPath);
+mock.module(telemetryPath, () => ({
+  ...telemetry,
+  shutdownTelemetry: async () => { await Bun.sleep(1); console.log('telemetry flushed'); },
+}));
 mock.module('@archon/core/providers/register-host-providers', () => ({ registerHostProviders: async () => {} }));
-const { beginPiExtensionTurn } = await import(${JSON.stringify(join(repoRoot, 'packages/providers/src/community/pi/extension-error-broker.ts'))});
 mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}, () => ({
-  aiTierListCommand: async () => {
-    const turn = beginPiExtensionTurn(['/extensions/review.ts']);
-    const error = new Error('extension callback failed');
-    error.stack = 'Error: extension callback failed\\n    at callback (/extensions/review.ts:12:3)';
-    try {
-      process.emit('${event}', error${event === 'unhandledRejection' ? ', Promise.resolve()' : ", 'uncaughtException'"});
-      try { turn.throwIfFailed(); } catch (failure) {
-        if (failure === error) { console.log('extension turn failed; host alive'); return 0; }
-        throw failure;
-      }
-      throw new Error('extension error was not routed');
-    } finally { turn.close(); }
+  aiTierListCommand: () => {
+    const error = new Error('engine bug');
+    ${event === 'unhandledRejection' ? 'void Promise.reject(error);' : 'setTimeout(() => { throw error; }, 0);'}
+    // Pending for good: only the fatal handler can end this process.
+    return new Promise(() => { setInterval(() => {}, 1000); });
   },
 }));
 `
@@ -3007,8 +3005,8 @@ mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}
             env: { ...process.env, ARCHON_HOME: root, ARCHON_TELEMETRY_DISABLED: '1' },
           }
         );
-        expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 0 });
-        expect(result.stdout).toContain('extension turn failed; host alive');
+        expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 1 });
+        expect(result.stdout).toContain('telemetry flushed');
       } finally {
         await removeTempTree(root);
       }

@@ -3,15 +3,15 @@
  *
  * Pi's `@earendil-works/pi-coding-agent/dist/config.js` runs
  * `readFileSync(getPackageJsonPath(), 'utf-8')` at module top-level. Inside
- * a compiled Archon binary `getPackageJsonPath()` resolves to
+ * the compiled Pi plugin `getPackageJsonPath()` resolves to
  * `dirname(process.execPath) + '/package.json'`, which doesn't exist — so
- * any static import chain from `@archon/providers` into the Pi SDK crashes
- * archon at startup with ENOENT before any command runs (v0.3.7 symptom).
+ * any static import chain from the plugin's entry into the Pi SDK crashes
+ * the plugin at startup with ENOENT, before it can answer the host.
  *
  * Detection strategy: replace both Pi SDK packages with `mock.module`
  * factories that flip a boolean the first time something resolves them.
- * Walk the same registration path the CLI and server take and assert
- * neither flag tipped. A throwing factory would abort the failing import
+ * Build the provider through its in-process registration, which imports the same
+ * modules as the plugin's entry, and assert neither flag tipped. A throwing factory would abort the failing import
  * before the `expect` calls run, producing a crash at resolution time with
  * no assertion context — counters keep failures actionable.
  *
@@ -39,7 +39,6 @@ mock.module('@earendil-works/pi-ai', async () => {
 });
 
 test('registering and instantiating the Pi provider does not eagerly load the Pi SDK', async () => {
-  // Use the CLI/server registration path so the test covers its transitive imports.
   const { clearRegistry, getAgentProvider } = await import('../../registry');
   const { registerCommunityProviders } = await import('../../in-process');
 

@@ -28,7 +28,6 @@ export function registerInProcessProviders(): void {
   registerCommunityProviders();
 }
 export { registerPiProvider } from './community/pi/registration';
-export { claimPiExtensionProcessError } from './community/pi';
 export { registerProvider } from './registry';
 export { ClaudeProvider } from './claude/provider';
 export { CodexProvider } from './codex/provider';
