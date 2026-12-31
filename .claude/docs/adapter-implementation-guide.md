@@ -109,7 +109,7 @@ Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin
 
 **Conversation ID:** `owner/repo#number` (e.g., `acme/api#42`).
 
-**Sending:** `createComment` in `conversation-api.ts`, over the shared GitHub client (`@archon/forge/github-client`). Only a rate limit is retried (3 attempts, growing waits). Appends `<!-- archon-bot-response -->` marker to every comment.
+**Sending:** `createComment` in `conversation-api.ts`, over the shared GitHub client (`@archon/core/github-auth/github-client`). Only a rate limit is retried (3 attempts, growing waits). Appends `<!-- archon-bot-response -->` marker to every comment.
 
 **Streaming mode:** Always `'batch'` (hardcoded).
 

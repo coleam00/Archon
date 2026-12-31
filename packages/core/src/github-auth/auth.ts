@@ -19,7 +19,7 @@
  * 401 handling is `withApiToken`'s: the one place a call runs on an installation
  * token and its 401 is seen. Everyone else gets a token string and no retry.
  */
-import { githubRefusal, githubSend, GitHubError } from '@archon/forge/github-client';
+import { githubRefusal, githubSend, GitHubError } from './github-client';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { z } from 'zod';

@@ -1,12 +1,14 @@
 /**
- * The one GitHub HTTP client: the GitHub forge plugin, the GitHub adapter and the App
- * authentication in core send every REST and GraphQL call through it. It lives here because its
- * errors are this package's `ForgeError`, and because core cannot import the adapters.
+ * The one GitHub HTTP client: the App authentication beside it, the GitHub adapter and the GitHub
+ * forge plugin send every REST and GraphQL call through it. It lives here because core cannot
+ * import the adapters, and `@archon/forge` is every platform's contract.
+ *
+ * The plugin's executable bundles this file, so it imports nothing else of core.
  *
  * An error never holds the request, so no token and no signed App assertion reaches a log.
  */
 import { z } from 'zod';
-import type { ForgeError } from './operations';
+import type { ForgeError } from '@archon/forge/operations';
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 

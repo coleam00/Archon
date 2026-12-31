@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import type { ForgeError, ForgeRequest, ForgeResponse } from '@archon/forge/operations';
 import { parseRemoteUrl, type RepoRef } from '@archon/forge';
-import { githubRequest, GitHubError, type Fetch } from '@archon/forge/github-client';
+import { githubRequest, GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { parseGitHubHost, resolveGitHubHost, type GitHubHost } from '@archon/git';
 
 export const githubRemoteAliases: ReadonlyMap<string, string> = new Map([

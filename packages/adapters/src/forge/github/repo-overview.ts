@@ -11,7 +11,7 @@ import {
   type RepoOverview,
 } from '@archon/forge/operations';
 import { GRAPHQL_ACTOR_FIELDS, graphqlActor, graphqlActorSchema } from './actor';
-import { GitHubError, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubGraphqlDocument, githubGraphqlRefusal, githubRepository } from './api';
 
 type OverviewRequest = Extract<ForgeRequest, { op: 'repo.overview' }>;

@@ -17,7 +17,7 @@ import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { githubRefusal, githubSend } from '@archon/forge/github-client';
+import { githubRefusal, githubSend } from './github-client';
 import { setLogSink } from '@archon/paths';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { createGitHubAppAuthProvider } from './auth';

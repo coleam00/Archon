@@ -11,7 +11,7 @@ import {
 import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { Fetch } from '@archon/forge/github-client';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import createGitHubWebhookSource from './source-plugin';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';

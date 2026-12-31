@@ -19,7 +19,7 @@ import {
   githubResponseError,
   githubSend,
   type Fetch,
-} from '@archon/forge/github-client';
+} from '@archon/core/github-auth/github-client';
 import { location } from './api';
 
 type LogsRequest = Extract<ForgeRequest, { op: 'checks.logs' }>;

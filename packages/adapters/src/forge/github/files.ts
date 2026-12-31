@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { prFileSchema, type ForgeRequest, type ForgeResponse } from '@archon/forge/operations';
 import type { PrRef } from '@archon/forge';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubPages, location } from './api';
 
 const pullSchema = z.object({

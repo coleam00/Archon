@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
-import { GitHubError, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubPages, location } from './api';
 
 export const workflowRunSchema = z.object({

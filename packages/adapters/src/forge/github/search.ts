@@ -6,7 +6,7 @@ import {
   type ForgeRequest,
   type ForgeResponse,
 } from '@archon/forge/operations';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubRepository, location } from './api';
 import { issueSchema, itemRecord } from './workitems';
 

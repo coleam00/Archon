@@ -17,7 +17,7 @@ import {
   summarizeChecks,
 } from '@archon/forge/operations';
 import type { RepoRef } from '@archon/forge';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubGraphql, githubPages, githubRepository, location } from './api';
 import { readRequiredContexts, type RequiredContextsRead, requiredSet } from './required-checks';
 import { type ListedWorkflowRun, readWorkflowRuns } from './workflow-runs';

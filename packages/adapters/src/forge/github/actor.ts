@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { sourceActorSchema, type SourceActor, type SourceActorAccountType } from '@archon/forge';
 import type { ForgeRequest, ForgeResponse } from '@archon/forge/operations';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { location } from './api';
 
 const actorFields = sourceActorSchema.shape;

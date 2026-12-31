@@ -12,7 +12,7 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from '@archon/forge';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubPages, location, readRepository } from './api';
 import { namesRepository } from './api-url';
 import { actor, authorField, userSchema } from './actor';

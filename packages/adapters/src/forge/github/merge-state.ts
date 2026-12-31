@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { ForgeRequest, ForgeResponse } from '@archon/forge/operations';
-import { GitHubError, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubGraphql, githubRepository } from './api';
 
 const pullSchema = z.object({

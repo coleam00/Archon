@@ -7,7 +7,7 @@ import type {
   ForgeWorkItemRecord,
 } from '@archon/forge/operations';
 import type { PrRef } from '@archon/forge';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { location } from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
 import { issueSchema, subjectRecord } from './workitems';

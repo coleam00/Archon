@@ -39,7 +39,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import type { Fetch } from '@archon/forge/github-client';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import type { PlatformAdapterContext } from './platform-adapters';
 import { getProjectSourcePath, rootLogger } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';

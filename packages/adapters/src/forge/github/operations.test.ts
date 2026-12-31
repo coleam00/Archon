@@ -6,7 +6,7 @@ import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { cancelledWithFailedJob, pushedBranchGitHub } from './pushed-branch.test-fixture';
 import { readRequiredContexts } from './required-checks';
-import { rateLimitRetryAt, type Fetch } from '@archon/forge/github-client';
+import { rateLimitRetryAt, type Fetch } from '@archon/core/github-auth/github-client';
 import { pull } from './lifecycle-fixture';
 
 const invalidRemotePaths = [
@@ -1432,7 +1432,7 @@ test('workflow-run approval enumeration includes later enterprise pages', async 
 });
 
 test('empty-response mode is explicit and never disables existing JSON validation', async () => {
-  const { githubRequest } = await import('@archon/forge/github-client');
+  const { githubRequest } = await import('@archon/core/github-auth/github-client');
   const fetch = async () => new Response(null, { status: 201 });
   await expect(githubRequest(fetch, 'token', 'https://api.github.com/test')).rejects.toThrow(
     'invalid JSON'

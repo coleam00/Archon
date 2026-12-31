@@ -24,7 +24,7 @@ import {
   githubResponseError,
   githubSend,
   type Fetch,
-} from '@archon/forge/github-client';
+} from '@archon/core/github-auth/github-client';
 import { location, readRepository } from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
 

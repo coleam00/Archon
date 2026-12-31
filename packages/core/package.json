@@ -34,6 +34,7 @@
     "./platforms/registry": "./src/platforms/registry.ts",
     "./platforms/types": "./src/platforms/types.ts",
     "./github-auth/config": "./src/github-auth/config.ts",
+    "./github-auth/github-client": "./src/github-auth/github-client.ts",
     "./credentials/setup-token": "./src/credentials/setup-token.ts",
     "./github-auth/errors": "./src/github-auth/errors.ts",
     "./github-auth/credential-helper-install": "./src/github-auth/credential-helper-install.ts",

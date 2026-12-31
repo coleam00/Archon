@@ -13,7 +13,7 @@ import {
   type reviewThreadSchema,
 } from '@archon/forge/operations';
 import type { PrRef, RepoRef } from '@archon/forge';
-import { GitHubError, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubGraphql, repositoryPath } from './api';
 import { GRAPHQL_ACTOR_FIELDS, graphqlActor, graphqlActorSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified } from './mutation-outcome';

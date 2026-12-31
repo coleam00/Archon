@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
-import { GitHubError } from '@archon/forge/github-client';
+import { GitHubError } from '@archon/core/github-auth/github-client';
 import type { GitHubApi, IssueRef } from './conversation-api';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';

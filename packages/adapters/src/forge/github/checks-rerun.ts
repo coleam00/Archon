@@ -4,7 +4,7 @@ import {
   type ForgeResponse,
   type SelectedCheck,
 } from '@archon/forge/operations';
-import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubErrorDetail, location, type Sleep } from './api';
 import { readBackWaits, readUntil } from './read-back';
 import { workflowRunSchema, type WorkflowRun } from './workflow-runs';

@@ -10,7 +10,7 @@
  */
 
 import type { ForgeMutationRequest, ForgeResponse } from '@archon/forge/operations';
-import { GitHubError, type Fetch } from '@archon/forge/github-client';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
 import { githubErrorDetail, type Sleep } from './api';
 import { handleGithubChecksRerun } from './checks-rerun';
 import { refused, unknown, unreadable, type Submit } from './mutation-outcome';

@@ -11,7 +11,7 @@ import {
   mutationTarget,
   mutationAttempt,
 } from '@archon/forge/operations';
-import type { Fetch } from '@archon/forge/github-client';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import {
   githubErrorDetail,
   githubRemoteAliases,

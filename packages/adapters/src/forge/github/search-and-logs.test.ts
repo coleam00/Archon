@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { forgeResponseSchema, type ForgeRequest } from '@archon/forge/operations';
-import type { Fetch } from '@archon/forge/github-client';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import { handleGithubOperation } from './operations';
 
 const repo = { host: 'github.com', path: 'archon/test' };

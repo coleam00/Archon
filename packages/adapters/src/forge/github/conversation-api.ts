@@ -1,4 +1,4 @@
-import { githubRefusal, githubSend } from '@archon/forge/github-client';
+import { githubRefusal, githubSend } from '@archon/core/github-auth/github-client';
 import { z } from 'zod';
 
 interface Repository {
