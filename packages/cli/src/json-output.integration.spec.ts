@@ -130,7 +130,6 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
   'plugin list': () => [{ argv: ['plugin', 'list'] }],
   'ai tier': () => [{ argv: ['ai', 'tier', 'list'] }],
   'ai alias': () => [{ argv: ['ai', 'alias', 'list'] }],
-  'ai capacity': () => [{ argv: ['ai', 'capacity'] }],
   'validate workflows': () => [{ argv: ['validate', 'workflows'] }],
   'validate commands': () => [{ argv: ['validate', 'commands'] }],
   'state put': () => [{ argv: ['state', 'put', 'doc', '--if-revision', '0'], stdin: { a: 1 } }],

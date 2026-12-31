@@ -6650,7 +6650,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue, and every provider attempt that holds capacity, with its id and owner */
     get: {
       parameters: {
         query?: {
@@ -20475,6 +20475,25 @@ export interface components {
           workflowName: string | null;
         }[];
       }[];
+      attempts: (
+        | {
+            provider: string;
+            attemptId: string;
+            acquiredAt: string;
+            owner: {
+              host: string;
+              pid: number;
+            };
+            ownerOnThisHost: boolean;
+          }
+        | {
+            provider: string;
+            attemptId: string;
+            acquiredAt: string;
+            owner: unknown;
+            invalidOwner: string;
+          }
+      )[];
     };
     CapacityRefusalError: {
       error: string;

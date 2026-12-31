@@ -1314,12 +1314,13 @@ Commands:
                              List stored AI credentials, never a value, and every default
   capacity list [--resource <name>] [--data-file <path|->] [--json]
                              Show each resource's limit and its source, holders, the paused runs waiting for it
-                             and its queue (--resource <name> for one)
+                             and its queue (--resource <name> for one), then each provider attempt holding
+                             concurrency.providers capacity, with its id and owner
   capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
   capacity release --attempt <attempt-id> [--data-file <path|->] [--json]
-                             Release a provider attempt that ai capacity lists, once you have verified its owner
+                             Release a provider attempt that capacity list lists, once you have verified its owner
                              process is gone
   pack graph <pack> [--json] Show a pack's stages, their outcomes and the run-ended and asks-settled arrows between them,
                              each active in this install or declared and inactive
@@ -1545,7 +1546,6 @@ Commands:
   ai alias list [--json]     Show configured @custom aliases (install + yours)
   ai alias unset <@name> [--scope <user|install>]
                              Remove a @custom alias
-  ai capacity [list] [--json] Show provider attempts holding concurrency.providers capacity
   ai default <p> [<model>] [--scope <user|install>]
                              Set the default assistant (+ chat model)
                              A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.

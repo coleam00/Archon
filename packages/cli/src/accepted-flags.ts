@@ -50,8 +50,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'ai alias list': ['json'],
   'ai alias set': ['scope', 'effort'],
   'ai alias unset': ['scope'],
-  'ai capacity': ['json'],
-  'ai capacity list': ['json'],
   'ai default': ['scope'],
   'ai key set': ['name'],
   'ai login': ['name', 'token'],
@@ -266,8 +264,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow notice',
   // Read the install.
   'ai alias list',
-  'ai capacity',
-  'ai capacity list',
   'ai tier list',
   'doctor',
   'home backup-schedule status',
