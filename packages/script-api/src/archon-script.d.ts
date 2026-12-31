@@ -302,7 +302,7 @@ declare module 'archon:script' {
             readonly hostClaim?: true;
             readonly claimHost?: string;
           };
-          readonly headRepo: {
+          readonly headRepo?: {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
@@ -966,6 +966,60 @@ declare module 'archon:script' {
           readonly claimHost?: string;
         };
         readonly current_path: string;
+      };
+    };
+    'pr.of-commit': {
+      readonly request: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+      };
+      readonly result: {
+        readonly kind: 'unknown_commit';
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+      } | {
+        readonly kind: 'known';
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+        readonly pull_requests: ReadonlyArray<{
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          };
+          readonly number: number;
+          readonly schemaVersion: 1;
+          readonly url: string;
+          readonly head: string;
+          readonly base: string;
+          readonly is_draft: boolean;
+          readonly state: 'open' | 'closed' | 'merged';
+          readonly head_repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          } | null;
+          readonly head_revision: string | null;
+          readonly base_revision: string | null;
+          readonly maintainer_can_modify: boolean | null;
+        }>;
       };
     };
     'pr.merge': {

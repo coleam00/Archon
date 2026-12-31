@@ -52,7 +52,8 @@ export const workItemViewRequestSchema = requestBase.extend({
  * The head form answers "does this branch already have a pull request", so by
  * default it resolves only the open one, never one closed earlier. `state: "any"`
  * asks instead for the newest pull request on that head in any state, which a
- * plugin must declare it supports with `PR_VIEW_ANY_STATE`.
+ * plugin must declare it supports with `PR_VIEW_ANY_STATE`. Without `headRepo` the branch may be
+ * in any repository, a fork included, which it must declare with `PR_VIEW_ANY_HEAD_REPO`.
  */
 export const prViewRequestSchema = requestBase.extend({
   op: z.literal('pr.view'),
@@ -61,19 +62,13 @@ export const prViewRequestSchema = requestBase.extend({
     z.object({
       kind: z.literal('head'),
       repo: repoRefSchema,
-      headRepo: repoRefSchema,
+      headRepo: repoRefSchema.optional(),
       head: text,
       base: text.optional(),
       state: z.enum(['open', 'any']).optional(),
     }),
   ]),
 });
-/**
- * The capability a plugin advertises when it answers a `pr.view` head selector
- * with `state: "any"`. An older plugin would ignore the field and answer for the
- * open pull request only, so the host refuses the request without it.
- */
-export const PR_VIEW_ANY_STATE = 'pr.view:any-state';
 export const prCreateRequestSchema = requestBase.extend({
   op: z.literal('pr.create'),
   repo: repoRefSchema,
