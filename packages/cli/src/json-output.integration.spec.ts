@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, it, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getProjectStoragePaths } from '@archon/paths';
@@ -297,6 +297,8 @@ it('has a case, or the test that proves it, for every command that accepts --jso
 for (const [argv, reason] of [
   [['plugin', 'check', 'nonsense'], 'Invalid plugin "nonsense"'],
   [['metrics', '--project', 'no-such-project'], 'No project matches'],
+  [['workflow', 'test', 'nope'], "No fixtures found for 'nope'"],
+  [['workflow', 'types', 'nope'], "No pack or workflow 'nope'"],
 ] as const) {
   it(`${argv.join(' ')} reports the failure on stdout with --json`, async () => {
     const { status, stdout, stderr } = await captureCli([...argv, '--json', '--cwd', project]);
@@ -304,6 +306,30 @@ for (const [argv, reason] of [
     expect(stderr).toBe('');
     expect(JSON.parse(stdout)).toEqual({ ok: false, error: expect.stringContaining(reason) });
   });
+}
+
+for (const [setting, config] of [
+  ['tiers.small', 'tiers:\n  small: 5\n'],
+  ['aliases', 'aliases: 5\n'],
+  ['defaultAssistant', 'defaultAssistant: not-installed\n'],
+] as const) {
+  for (const list of ['tier', 'alias']) {
+    it(`ai ${list} list names an unusable ${setting} in the format it was asked for`, async () => {
+      const path = file(`broken-${setting}/config.yaml`, config);
+      const argv = ['ai', list, 'list', '--cwd', project];
+      const env = { ARCHON_HOME: dirname(path) };
+
+      const asJson = await captureCli([...argv, '--json'], env);
+      expect(asJson).toMatchObject({ status: 1, stderr: '' });
+      const { ok, error } = JSON.parse(asJson.stdout) as { ok: boolean; error: string };
+      expect(ok).toBe(false);
+      expect(error).toContain(path);
+      expect(error).toContain(`${setting}: `);
+
+      const asText = await captureCli(argv, env);
+      expect(asText).toMatchObject({ status: 1, stdout: '', stderr: `Error: ${error}\n` });
+    });
+  }
 }
 
 for (const [path, cases] of Object.entries(CASES))

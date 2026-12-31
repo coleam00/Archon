@@ -23,18 +23,8 @@ export async function runWorkflowTest({
   json,
 }: CliRouteContext): Promise<PlainExit> {
   const target = positionals[2];
-  try {
-    const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow-list'));
-    return await workflowTestCommand(cwd, target, { json });
-  } catch (error) {
-    const err = error as Error;
-    if (json) {
-      await writeJsonLine({ ok: false, error: err.message });
-    } else {
-      console.error(`Error: ${err.message}`);
-    }
-    return 1;
-  }
+  const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow-list'));
+  return await workflowTestCommand(cwd, target, { json });
 }
 
 /** `workflow types`: generation reads workflow files only, so it runs before the gate. */
@@ -51,22 +41,12 @@ export async function runWorkflowTypes({
       'Usage: archon workflow types <name|folder|path> [--out <file>] [--check] [--json]'
     );
   }
-  try {
-    const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
-    return await workflowTypesCommand(cwd, target, {
-      json,
-      check: values.check as boolean | undefined,
-      out: values.out as string | undefined,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (json) {
-      await writeJsonLine({ ok: false, error: err.message });
-    } else {
-      console.error(`Error: ${err.message}`);
-    }
-    return 1;
-  }
+  const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
+  return await workflowTypesCommand(cwd, target, {
+    json,
+    check: values.check as boolean | undefined,
+    out: values.out as string | undefined,
+  });
 }
 
 /**
