@@ -43,9 +43,7 @@ import {
   SUBSCRIPTION_PROVIDERS,
   loadConfig,
   getUserAiPrefs,
-  isEffortRung,
   type TiersPatch,
-  type EffortRung,
   type DroppedUserAiPrefs,
   type UserAiPrefs,
 } from '@archon/core';
@@ -53,8 +51,8 @@ import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
 import {
   aliasNameError,
   buildAiProfile,
+  checkPresetEntry,
   isTierName as isTierNameStrict,
-  validEffortsForProvider,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
@@ -346,36 +344,6 @@ function registeredProvidersList(): string {
     .join(', ');
 }
 
-/** Validate provider + effort for a tier/alias entry; prints and returns false on error. */
-function validateEntryInputs(
-  provider: string,
-  effort: string | undefined
-): effort is EffortRung | undefined {
-  if (!isRegisteredProvider(provider)) {
-    console.error(missingProviderMessage(providerRegistry, provider));
-    return false;
-  }
-  if (effort !== undefined && !isEffortRung(effort)) {
-    console.error(`Invalid effort '${effort}'.`);
-    return false;
-  }
-  if (effort !== undefined) {
-    const validEfforts = validEffortsForProvider(providerRegistry, provider);
-    if (validEfforts === null) {
-      console.error(`Provider '${provider}' does not support effort.`);
-      return false;
-    }
-    if (!validEfforts.includes(effort)) {
-      console.error(
-        `Invalid effort '${effort}' for provider '${provider}'. ` +
-          `Valid: ${validEfforts.join(', ')}.`
-      );
-      return false;
-    }
-  }
-  return true;
-}
-
 /** Name the stored entries a user-scope write removed because they were not valid. */
 function reportDropped(column: 'tiers' | 'aliases', dropped: DroppedUserAiPrefs | undefined): void {
   if (!dropped) return;
@@ -402,8 +370,12 @@ export async function aiTierSetCommand(
     );
     return 1;
   }
-  if (!validateEntryInputs(provider, effort)) return 1;
-  const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, { provider, model, effort });
+  if (!checked.ok) {
+    console.error(checked.error);
+    return 1;
+  }
+  const { entry } = checked;
   let dropped: DroppedUserAiPrefs | undefined;
   // Outside the try: a missing identity reaches run-cli's error report, not this command's catch.
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
@@ -548,8 +520,16 @@ export async function aiAliasSetCommand(
     console.error(nameError);
     return 1;
   }
-  if (!validateEntryInputs(provider, effort)) return 1;
-  const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  const checked = checkPresetEntry(providerRegistry, `alias '${name}'`, {
+    provider,
+    model,
+    effort,
+  });
+  if (!checked.ok) {
+    console.error(checked.error);
+    return 1;
+  }
+  const { entry } = checked;
   let dropped: DroppedUserAiPrefs | undefined;
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {

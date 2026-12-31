@@ -8,6 +8,7 @@ import type { ItemReadSource } from './item-read';
 import type { ResourceStartRequestInspection, SkippedItemStart } from './resource-start-store';
 import type { QueuedItemStart } from './schemas/resource-start';
 import { workflowRunStatusSchema } from './schemas/run-status';
+import { runStopRequest, runStopRequestSchema } from './schemas/run-stop-request';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { runOwnerObservationSchema } from './schemas/workflow-run-listing';
 
@@ -15,15 +16,19 @@ import { runOwnerObservationSchema } from './schemas/workflow-run-listing';
  * The run of the same workflow that holds the item, which a start waits behind or was
  * refused for. `owner` is what the reading process observes about that run's execution
  * owner while its state needs one (`observeRunOwner`: running, or paused on a sub-run that
- * runs in its process). `unreachable`: its owner is gone, and only an operator's
- * `archon workflow resume` or `archon workflow abandon` moves it. Null when the run needs
- * no owner now or the reader observes no owners. The engine never ends that run by itself.
+ * runs in its process). `unreachable`: its owner is gone, and only an operator moves it, by
+ * `archon workflow resume` or `archon workflow abandon`. With `stopRequested`, which is absent
+ * when nobody asked the run to stop, only abandon ends it as asked. A paused run without it may
+ * wait on a sub-run whose process is gone: `archon workflow attention <run>` names the run to
+ * move. Null when the run needs no owner now or the reader observes no owners. The engine never
+ * ends that run by itself.
  */
 export const itemHeldBehindSchema = z.object({
   runId: z.string(),
   workflow: z.string(),
   status: workflowRunStatusSchema,
   owner: runOwnerObservationSchema.nullable(),
+  stopRequested: runStopRequestSchema.optional(),
 });
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
@@ -65,11 +70,13 @@ export async function itemHolds(
     if (run === undefined) return null;
     let read = behind.get(runId);
     if (read === undefined) {
+      const stopRequested = runStopRequest(run);
       read = (async () => ({
         runId,
         workflow: run.workflow_name,
         status: run.status,
         owner: source.ownerLost === undefined ? null : await source.ownerLost.observe(run),
+        ...(stopRequested === undefined ? {} : { stopRequested }),
       }))();
       behind.set(runId, read);
     }

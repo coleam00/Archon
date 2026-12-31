@@ -1,5 +1,6 @@
 import {
   CHECKS_COMMIT_SINCE,
+  PR_VIEW_ANY_HEAD_REPO,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
   type ForgeRequest,
@@ -26,6 +27,15 @@ export function neededCapabilities(
     needed.push({
       capability: PR_VIEW_ANY_STATE,
       lacking: 'support pr.view of a head in any state',
+    });
+  if (
+    request.op === 'pr.view' &&
+    request.selector.kind === 'head' &&
+    request.selector.headRepo === undefined
+  )
+    needed.push({
+      capability: PR_VIEW_ANY_HEAD_REPO,
+      lacking: 'support pr.view of a head in any repository',
     });
   if (
     request.op === 'checks.commit' &&

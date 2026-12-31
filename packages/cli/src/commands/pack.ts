@@ -27,7 +27,7 @@
  */
 import { createHash } from 'node:crypto';
 import { access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   defaultGithubSource,
   githubSourceBinding,
@@ -752,9 +752,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
 }
 
 async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const cwd = resolve(options.cwd ?? process.cwd());
-  const workflowSource =
-    options.workflowSource === undefined ? undefined : resolve(options.workflowSource);
+  const { cwd = process.cwd(), workflowSource } = options;
   const graph = await readPackGraph(
     cwd,
     packKey,

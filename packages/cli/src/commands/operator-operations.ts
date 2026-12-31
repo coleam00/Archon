@@ -6,13 +6,12 @@
  * the JSON envelope, the exit code of a refusal, and the host's own part (`OperationHost`): an
  * input default from where it runs. Text is optional per operation; without it, text mode prints the result.
  */
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
-import { setOpenPullRequestSource } from '@archon/core/services/open-pull-requests';
+import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -61,8 +60,8 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
-import { readDataFile } from '../utils/data-file';
+import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
+import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
@@ -193,8 +192,6 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 
-class UsageError extends Error {}
-
 /**
  * A `pairs` flag's values as the map it fills: each `key=value` split at its first `=`. A
  * value without `=`, or a key given twice, is a usage error; whether a key or value is valid
@@ -229,17 +226,6 @@ function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string
   if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
     throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
   return number;
-}
-
-/** The text of the file at `path`, relative to `cwd`, or a usage error naming `what` reads it. */
-async function fileText(path: string, cwd: string, what: string): Promise<string> {
-  const file = resolve(cwd, path);
-  try {
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    throw new UsageError(`${what} cannot read '${file}': ${err.code ?? err.message}`);
-  }
 }
 
 /** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
@@ -323,7 +309,7 @@ async function readInput(
   if (dataFile === undefined) return flagInput(operation, Object.fromEntries(given));
   if (given.length > 0)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
-  const source = await readDataFile(dataFile);
+  const source = await readDataFile(dataFile, cwd);
   try {
     return JSON.parse(source) as unknown;
   } catch {
@@ -558,7 +544,7 @@ export async function cliOperatorDeps(
   const hostWaking = 'wakes_none';
   // Set here and not in `loadRoute`: only the caller knows the environment that may name the
   // plugins, and every CLI path to a worktree cleanup builds these deps.
-  setOpenPullRequestSource(cliOpenPullRequestReads(forgeTrustedEnv));
+  setBranchPullRequestSource(cliBranchPullRequestReads(forgeTrustedEnv));
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
@@ -628,11 +614,11 @@ export async function cliOperatorDeps(
 }
 
 /**
- * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
- * a workflow host of its own. An operation that continues a run in this process (`workflow
- * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
- * that prepares only, so a misconfigured GitHub App fails before anything is written.
+ * Operator operation `name` from its CLI route, on a workflow host of its own. A signal
+ * continues the run it is recorded on in this process, so it builds a host that executes
+ * workflows. A start this process prepares (`workflow run` and `item order`, whose preparation
+ * fetches the project's base with the forge credential) builds one that prepares only. Either
+ * way a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
   name: OperatorOperationName,
@@ -641,20 +627,17 @@ export async function cliOperatorOperation(
   context: {
     forgeTrustedEnv: NodeJS.ProcessEnv;
     cwd: string;
-    subcommand: string | undefined;
     caller: CliCaller;
   }
 ): Promise<CliExit> {
-  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../dispatch-guards'),
-  ]);
-  const { forgeTrustedEnv, cwd, subcommand, caller } = context;
-  const execution = isContinueSubcommand(subcommand)
-    ? { forgeTrustedEnv }
-    : name === 'runStart' || name === 'itemOrder'
-      ? { forgeTrustedEnv, preparesOnly: true as const }
-      : undefined;
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, caller } = context;
+  const execution =
+    name === 'waitSignal'
+      ? { forgeTrustedEnv }
+      : name === 'runStart' || name === 'itemOrder'
+        ? { forgeTrustedEnv, preparesOnly: true as const }
+        : undefined;
   const host = await createCliWorkflowHost(execution);
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd, caller);
 }

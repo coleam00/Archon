@@ -1,47 +1,6 @@
 import type { AliasesPatch, TiersPatch } from '@archon/core';
-import { missingProviderMessage } from '@archon/provider-contract';
-import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import {
-  TIER_NAMES,
-  aliasNameError,
-  validEffortsForProvider,
-} from '@archon/workflows/model-validation';
-import type { EffortLevel } from '@archon/workflows/schemas/effort';
-
-/** Validate a tier/alias entry's provider + effort. Returns an error message or null. */
-function validatePresetEntry(
-  label: string,
-  entry: { provider: string; model: string; effort?: EffortLevel }
-): string | null {
-  if (!isRegisteredProvider(entry.provider)) {
-    return `${label}: ${missingProviderMessage(providerRegistry, entry.provider)}`;
-  }
-  if (entry.effort !== undefined) {
-    const validEfforts = validEffortsForProvider(providerRegistry, entry.provider);
-    if (validEfforts === null) {
-      return `Provider '${entry.provider}' does not support effort (${label}).`;
-    }
-    if (!validEfforts.includes(entry.effort)) {
-      return (
-        `Invalid effort '${entry.effort}' for provider '${entry.provider}' (${label}). ` +
-        `Valid: ${validEfforts.join(', ')}`
-      );
-    }
-  }
-  return null;
-}
-
-function toCleanEntry(entry: { provider: string; model: string; effort?: EffortLevel }): {
-  provider: string;
-  model: string;
-  effort?: EffortLevel;
-} {
-  return {
-    provider: entry.provider,
-    model: entry.model,
-    ...(entry.effort !== undefined ? { effort: entry.effort } : {}),
-  };
-}
+import { providerRegistry } from '@archon/providers';
+import { TIER_NAMES, aliasNameError, checkPresetEntry } from '@archon/workflows/model-validation';
 
 /** What a settings write may store, or why it is refused: the text of the first bad entry. */
 type CheckedPatch<T> = { patch: T } | { refusal: string };
@@ -56,9 +15,9 @@ export function checkTiersPatch(tiers: TiersPatch): CheckedPatch<TiersPatch> {
       patch[tier] = null;
       continue;
     }
-    const refusal = validatePresetEntry(`tier '${tier}'`, entry);
-    if (refusal) return { refusal };
-    patch[tier] = toCleanEntry(entry);
+    const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, entry);
+    if (!checked.ok) return { refusal: checked.error };
+    patch[tier] = checked.entry;
   }
   return { patch };
 }
@@ -74,9 +33,9 @@ export function checkAliasesPatch(aliases: AliasesPatch): CheckedPatch<AliasesPa
       patch[name] = null;
       continue;
     }
-    const refusal = validatePresetEntry(`alias '${name}'`, entry);
-    if (refusal) return { refusal };
-    patch[name] = toCleanEntry(entry);
+    const checked = checkPresetEntry(providerRegistry, `alias '${name}'`, entry);
+    if (!checked.ok) return { refusal: checked.error };
+    patch[name] = checked.entry;
   }
   return { patch };
 }

@@ -7,7 +7,7 @@
  * its result, which for a run its own `cancel:` node ended is success. `--no-follow` returns the run's id at once, Ctrl-C stops following without
  * touching the run, and `--no-queue` refuses a start its slot would queue. `workflow try` starts
  * from a local checkout through the same operation, and `workflow dry-run` writes no run. A node
- * whose command follows a start that waits for the node's own run gets a refusal.
+ * whose command follows a start that waits for the node's own run gets a refusal, exit 2.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -167,7 +167,10 @@ async function startedFromNode(flags: string, runLimit?: number) {
   writeFileSync(join(workflows, 'inner.yaml'), node('inner', `touch '${marker}'`));
   writeFileSync(
     join(workflows, 'outer.yaml'),
-    node('outer', `'${process.execPath}' '${CLI_PATH}' ${inner}`)
+    node(
+      'outer',
+      `'${process.execPath}' '${CLI_PATH}' ${inner} || { code=$?; echo "inner exited $code"; exit $code; }`
+    )
   );
   const outer = await cli(await registered(s), start('outer'));
   const runs = () =>
@@ -192,6 +195,7 @@ test.each([
     const { s, outer, outerId, runs, marker } = await startedFromNode('', runLimit);
     expect(outer.exitCode).toBe(1);
     const transcript = await cli(s, ['workflow', 'logs', outerId]);
+    expect(transcript.stdout).toContain('inner exited 2');
     expect(transcript.stdout).toContain('The start would wait for itself');
     expect(transcript.stdout).toContain(`from inside run ${outerId}, which holds ${held}`);
     // Nothing is left for a later drain to start.

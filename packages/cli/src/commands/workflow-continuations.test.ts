@@ -103,7 +103,12 @@ const host = {
 const writeStdout = mock(async (value: string) => {
   output.push(JSON.parse(value));
 });
-mock.module('../utils/stdout', () => ({ writeStdout }));
+const realStdout = { ...(await import('../utils/stdout')) };
+mock.module('../utils/stdout', () => ({
+  ...realStdout,
+  writeStdout,
+  writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, writeStdout),
+}));
 const realNativeSchedule = await import('../triggers/native-schedule');
 let fingerprint: string | undefined = 'engine';
 const realEngineFingerprint = await import('@archon/paths/engine-fingerprint');

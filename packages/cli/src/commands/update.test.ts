@@ -408,6 +408,7 @@ async function commandLine(
     const code = await updateFromCommandLine(
       values,
       tempDir(),
+      '/projects/site',
       {
         env: {},
         execPath: '/nowhere/archon',
@@ -2637,8 +2638,10 @@ describe('the processes the update names', () => {
 describe('the update flags', () => {
   it('put the backup beside the home by default, so deleting the home keeps it', () => {
     const home = join(tmpdir(), 'install', '.archon');
-    expect(parseUpdateFlags({}, home).backupDir).toBe(join(tmpdir(), 'install', '.archon-backups'));
-    expect(parseUpdateFlags({}, `${home}/`).backupDir).toBe(
+    expect(parseUpdateFlags({}, home, tmpdir()).backupDir).toBe(
+      join(tmpdir(), 'install', '.archon-backups')
+    );
+    expect(parseUpdateFlags({}, `${home}/`, tmpdir()).backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
     );
   });
@@ -2666,7 +2669,7 @@ describe('the update backup', () => {
       GITHUB_APP_PRIVATE_KEY_PATH: '',
     });
     try {
-      const dir = parseUpdateFlags({}, home).backupDir;
+      const dir = parseUpdateFlags({}, home, tmpdir()).backupDir;
       const outcome = await backupHome(dir);
       if (!outcome.ok) throw new Error(outcome.refusal.message);
       expect(dirname(outcome.result.path)).toBe(dir);

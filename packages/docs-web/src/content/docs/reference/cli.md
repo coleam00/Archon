@@ -74,7 +74,7 @@ These commands read the project of the folder you are in:
 
 In a script, do not depend on the folder:
 
-- `--cwd <checkout>` works on all of them.
+- `--cwd <checkout>` works on all of them. A relative path in a flag or an argument is read from `--cwd`, or from your current directory when you leave it out. Only `--stubs` and `--stubs-init` of `workflow dry-run` differ: they are read from the checkout root.
 - `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
 - `--project` works on `workflow attention` and `state`.
 

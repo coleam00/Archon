@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
 import type { HelpFacts } from '../help';
@@ -20,6 +21,14 @@ export interface CliRouteContext {
   forgeTrustedEnv: NodeJS.ProcessEnv;
   /** Who the invocation acts as: the operator, or a chat member by its turn credential. */
   caller: CliCaller;
+}
+
+/**
+ * A path flag or argument as a command receives it: absolute, a relative one read from the
+ * invocation's `cwd`. Undefined when it was not given. `~` is not expanded: the shell does that.
+ */
+export function pathFrom(cwd: string, value: unknown): string | undefined {
+  return typeof value === 'string' ? resolve(cwd, value) : undefined;
 }
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */

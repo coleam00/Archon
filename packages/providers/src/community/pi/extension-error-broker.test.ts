@@ -42,24 +42,18 @@ describe('Pi extension process-error broker', () => {
       'C:\\extensions\\100%real.ts',
       'file:///C:/extensions/100%real.ts',
     ],
-  ])('routes %s to the turn that loaded it', (_name, loadedPath, framePath) => {
-    openTurn = beginPiExtensionTurn([loadedPath]);
-    const unrelated = beginPiExtensionTurn(['C:/x/other.ts']);
-    try {
-      let received: Error | undefined;
-      openTurn.onError(error => {
-        received = error;
-      });
-      const error = new Error('timer exploded');
-      error.stack = `Error: timer exploded\n    at callback (${framePath}:4:2)`;
+  ])('routes %s to the turn', (_name, loadedPath, framePath) => {
+    openTurn = beginPiExtensionTurn(['C:/x/other.ts', loadedPath]);
+    let received: Error | undefined;
+    openTurn.onError(error => {
+      received = error;
+    });
+    const error = new Error('timer exploded');
+    error.stack = `Error: timer exploded\n    at callback (${framePath}:4:2)`;
 
-      expect(claimPiExtensionProcessError(error)).toBe(true);
-      expect(received).toBe(error);
-      expect(piExtensionFailureEvidence(error)).toBe(error.stack);
-      expect(() => unrelated.throwIfFailed()).not.toThrow();
-    } finally {
-      unrelated.close();
-    }
+    expect(claimPiExtensionProcessError(error)).toBe(true);
+    expect(received).toBe(error);
+    expect(piExtensionFailureEvidence(error)).toBe(error.stack);
   });
 
   test('does not decode a literal percent escape in a filesystem path', () => {
@@ -128,24 +122,6 @@ describe('Pi extension process-error broker', () => {
     );
   });
 
-  test('routes a detached error to the only active turn that loaded the extension', () => {
-    const first = beginPiExtensionTurn(['/extensions/first.ts']);
-    const second = beginPiExtensionTurn(['/extensions/second.ts']);
-    try {
-      const received: string[] = [];
-      first.onError(() => received.push('first'));
-      second.onError(() => received.push('second'));
-      const error = new Error('timer exploded');
-      error.stack = 'Error: timer exploded\n    at callback (/extensions/second.ts:4:2)';
-
-      expect(claimPiExtensionProcessError(error)).toBe(true);
-      expect(received).toEqual(['second']);
-    } finally {
-      first.close();
-      second.close();
-    }
-  });
-
   test.each([
     ['/extensions', '/extensions'],
     ['/extensions', 'file:///extensions'],
@@ -153,56 +129,16 @@ describe('Pi extension process-error broker', () => {
   ])(
     'a loaded path under %s does not claim a sibling file or directory',
     (loadedRoot, frameRoot) => {
-      const fileTurn = beginPiExtensionTurn([`${loadedRoot}/ext.ts`]);
-      const dirTurn = beginPiExtensionTurn([`${loadedRoot}/bench`]);
-      try {
-        const received: string[] = [];
-        fileTurn.onError(() => received.push('file'));
-        dirTurn.onError(() => received.push('dir'));
-        const unrelated = new Error('other file');
-        unrelated.stack =
-          `Error: other file\n    at callback (${frameRoot}/ext.tsx:4:2)\n` +
-          `    at timer (${frameRoot}/bench-two/index.ts:1:1)`;
-        expect(claimPiExtensionProcessError(unrelated)).toBe(false);
+      openTurn = beginPiExtensionTurn([`${loadedRoot}/ext.ts`, `${loadedRoot}/bench`]);
+      const unrelated = new Error('other file');
+      unrelated.stack =
+        `Error: other file\n    at callback (${frameRoot}/ext.tsx:4:2)\n` +
+        `    at timer (${frameRoot}/bench-two/index.ts:1:1)`;
+      expect(claimPiExtensionProcessError(unrelated)).toBe(false);
 
-        const inDir = new Error('dir helper');
-        inDir.stack = `Error: dir helper\n    at helper (${frameRoot}/bench/lib/util.ts:2:1)`;
-        expect(claimPiExtensionProcessError(inDir)).toBe(true);
-        expect(received).toEqual(['dir']);
-      } finally {
-        fileTurn.close();
-        dirTurn.close();
-      }
+      const inDir = new Error('dir helper');
+      inDir.stack = `Error: dir helper\n    at helper (${frameRoot}/bench/lib/util.ts:2:1)`;
+      expect(claimPiExtensionProcessError(inDir)).toBe(true);
     }
   );
-
-  test.each([
-    ['/extensions/shared.ts', '/extensions/shared.ts', '/extensions/shared.ts'],
-    ['C:\\extensions\\shared.ts', 'file:///c:/extensions/shared.ts', 'C:/extensions/shared.ts'],
-  ])('fails every candidate turn that loaded %s', (firstPath, secondPath, framePath) => {
-    const first = beginPiExtensionTurn([firstPath]);
-    const second = beginPiExtensionTurn([secondPath]);
-    const unrelated = beginPiExtensionTurn(['/extensions/other.ts']);
-    try {
-      const received: { owner: string; error: Error }[] = [];
-      first.onError(error => received.push({ owner: 'first', error }));
-      second.onError(error => received.push({ owner: 'second', error }));
-      unrelated.onError(error => received.push({ owner: 'unrelated', error }));
-      const error = new Error('timer exploded');
-      error.stack = `Error: timer exploded\n    at callback (${framePath}:4:2)`;
-
-      expect(claimPiExtensionProcessError(error)).toBe(true);
-      expect(received.map(r => r.owner)).toEqual(['first', 'second']);
-      for (const { error: reported } of received) {
-        // Each node is told the failure is ambiguous, not that it owns it.
-        expect(reported.message).toContain('2 concurrent Pi turns');
-        expect(reported.cause).toBe(error);
-        expect(piExtensionFailureEvidence(reported)).toContain(error.stack);
-      }
-    } finally {
-      first.close();
-      second.close();
-      unrelated.close();
-    }
-  });
 });

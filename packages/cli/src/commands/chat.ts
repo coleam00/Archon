@@ -12,7 +12,7 @@ import { ProjectRegistrationError } from '@archon/core/services/registration-rem
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { callingRunId } from '../utils/calling-node';
-import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
+import { COMMAND_EXITS, OPERATION_EXITS, type CommandExit } from '../utils/exit-codes';
 import { followStartedRun } from './workflow-run-follow';
 
 /**
@@ -45,8 +45,8 @@ async function projectOfFolder(host: WorkflowHost, cwd: string): Promise<string 
  * key, else to the registered project `cwd` is in, else to none. A message here never continues
  * a paused run: those are resumed per conversation. Returns 2, with nothing sent, when
  * `project` names no one project. Returns 1 when handling the message failed (its error
- * was printed as the reply), otherwise the exit code of the run that ended worst; 0 when
- * nothing failed. Runs the message started are followed either way.
+ * was printed as the reply) or a start it followed got no run, otherwise the exit code of the run
+ * that ended worst; 0 when nothing failed. Runs the message started are followed either way.
  */
 export async function chatCommand(
   message: string,
@@ -82,7 +82,9 @@ export async function chatCommand(
   for (const start of started) {
     const announce = (runId: string): Promise<void> =>
       adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));
-    const ended = await followStartedRun(host, start, cwd, caller, announce);
+    const followed = await followStartedRun(host, start, cwd, caller, announce);
+    // The follow's 2 is a refused start; chat's own 2 says that nothing was sent.
+    const ended = followed === OPERATION_EXITS.runStart.refused.code ? 1 : followed;
     if (ended > code) code = ended;
   }
   return code;

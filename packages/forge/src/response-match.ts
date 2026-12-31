@@ -16,7 +16,7 @@ import {
   type PluginMetadata,
   type SelectedCheck,
 } from './operations';
-import type { ForgeSubjectRef, PrRef, RepoRef } from './identity';
+import { sameRepo, type ForgeSubjectRef, type PrRef } from './identity';
 import type { DispatchHosts } from './discovery';
 import { normalizeHost } from './plugin-config';
 import { httpsDefaultPortRemoteHost } from './remote-url';
@@ -42,19 +42,6 @@ type WorkitemEvidenceMatcher<Op extends MutationOp> = (
   workitem: SubjectRecord
 ) => boolean;
 
-/**
- * Repository identity, compared the way a forge registers it.
- *
- * Host and owner/name are case-insensitive but case-preserving: a forge echoes
- * back the case it has registered, whatever case the request carried. An exact
- * comparison would read a write that landed exactly as asked as one that did not.
- */
-function sameRepo(left: RepoRef, right: RepoRef): boolean {
-  return (
-    normalizeHost(left.host) === normalizeHost(right.host) &&
-    left.path.toLowerCase() === right.path.toLowerCase()
-  );
-}
 function sameRef(left: PrRef, right: PrRef): boolean {
   return sameRepo(left.repo, right.repo) && left.number === right.number;
 }
@@ -284,8 +271,9 @@ function matchesPrView(request: OpRequest<'pr.view'>, value: OpValue<'pr.view'>)
     (selector.state === 'any' || value.pr.state === 'open') &&
     sameRepo(value.pr.repo, selector.repo) &&
     value.pr.head === selector.head &&
-    value.pr.head_repo !== null &&
-    sameRepo(value.pr.head_repo, selector.headRepo) &&
+    // Any repository may hold the head when none was named, a fork deleted since included.
+    (selector.headRepo === undefined ||
+      (value.pr.head_repo !== null && sameRepo(value.pr.head_repo, selector.headRepo))) &&
     (selector.base === undefined || value.pr.base === selector.base)
   );
 }
@@ -427,6 +415,14 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,
   'repo.identity': (request, value) => sameRepo(value.repo, request.repo),
+  // A record may be in another repository of the fork network, which is on the same forge.
+  'pr.of-commit': (request, value) =>
+    sameRepo(value.repo, request.repo) &&
+    value.commit === request.commit &&
+    (value.kind === 'unknown_commit' ||
+      value.pull_requests.every(
+        pr => normalizeHost(pr.repo.host) === normalizeHost(request.repo.host)
+      )),
   'pr.merge-state': byRef,
   'pr.head': (request, value) => sameRef(value.pr, request.ref),
   'pr.files': byRef,

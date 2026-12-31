@@ -2,15 +2,12 @@
 /**
  * Integration test: holdingRun against a REAL bun:sqlite database.
  *
- * The mock-based isolation-environments.test.ts asserts the SQL string, not its
- * behavior. This file proves the actual query semantics that decide whether
- * `isolation cleanup` may remove an environment (#2868): a non-terminal run pins
- * an env through either attachment route, while historical conversation rows and
- * terminal runs never do.
+ * Proves the query semantics that decide whether `isolation cleanup` may remove an
+ * environment (#2868): a non-terminal run pins an env through either attachment route,
+ * while historical conversation rows and terminal runs never do.
  *
- * Runs in its own `bun test` invocation (declared by @archon-test-isolated) — it mock.module's
- * ./connection with a real adapter, conflicting with isolation-environments.test.ts's
- * fake.
+ * Runs in its own `bun test` invocation (declared by @archon-test-isolated) because it
+ * replaces ./connection with an adapter of its own.
  */
 import type { FailedRunRelease } from '@archon/isolation';
 import { describe, test, expect, mock } from 'bun:test';
