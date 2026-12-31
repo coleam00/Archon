@@ -11,7 +11,11 @@ import {
 } from '../start-commands';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
-import { OPERATOR_START_BINDING_ID, type StartCause } from './resource-start';
+import {
+  OPERATOR_START_BINDING_ID,
+  type SourceReceiptAcceptance,
+  type StartCause,
+} from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import {
   stoppedLimitSchema,
@@ -431,6 +435,34 @@ export function rejectedPreparationRefusal(input: {
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
     ...(inputs === undefined ? {} : { inputs }),
+  };
+}
+
+/**
+ * The refusal a binding that started nothing records with its receipt, the same in every store.
+ * An unmatched binding was not refused; a rejection is the hand-off's, with the binding's own
+ * report when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any
+ * other was made before a start was recorded, by the source while mapping the event or by the
+ * wake's resolution (`rejected_by_source`): only the event coming back starts it, so it records
+ * the route its source named for that (`refusalRedelivers`), the `fault` its source named, which
+ * lists it in attention when it is on no item (`messageEntryKey`), and the reason as `problem`,
+ * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error keeps the
+ * reason whole for `start inspect` and older binaries.
+ */
+export function evaluatedBindingRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  route: SourceReceiptAcceptance['route']
+): BindingRefusal | undefined {
+  if (evaluated.status !== 'rejected') return undefined;
+  if (evaluated.refused !== undefined) {
+    const { workflow: _workflow, reason, ...detail } = evaluated.refused;
+    return { reason, ...detail };
+  }
+  return {
+    reason: 'rejected_by_source' satisfies BindingRefusalReason,
+    ...(route === undefined ? {} : { route }),
+    ...(evaluated.fault === undefined ? {} : { fault: evaluated.fault }),
+    problem: storedProblem(evaluated.reason),
   };
 }
 
