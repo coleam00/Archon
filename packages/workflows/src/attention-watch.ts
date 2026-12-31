@@ -24,9 +24,7 @@ import {
   type AttentionQueueSource,
   type CodebaseCache,
   type RunAttentionQueueItem,
-  heldRunOf,
   itemOccurrence,
-  leftByRun,
 } from './attention-queue';
 import {
   inQuery,
@@ -43,6 +41,13 @@ import type {
   WorkflowEventDoorbell,
   WorkflowRunDelivery,
 } from './engine-port';
+import {
+  closedItemFields,
+  itemContext,
+  lifecycleFields,
+  runContext,
+  type RunView,
+} from './attention-watch-fields';
 import { startAttentionReadClock } from './attention-read-clock';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import { needsOwnProcess } from './run-attention-resolution';
@@ -131,44 +136,6 @@ export type AttentionWatchStore = Pick<
   | 'subscribeAttention'
 >;
 
-/** What the queue reports for one run now: its row, its own items, its project. */
-interface RunView {
-  run: WorkflowRun;
-  items: RunAttentionQueueItem[];
-  project: ProjectRef | null;
-}
-
-interface RunContext {
-  workflow: string | null;
-  parentRunId: string | null;
-}
-
-function runContext(run: WorkflowRun | null): RunContext {
-  return { workflow: run?.workflow_name ?? null, parentRunId: run?.parent_run_id ?? null };
-}
-
-/** The fields of a line about the delivered event's run, from the row the stream read. */
-function lifecycleFields(
-  { cursor, event }: WorkflowRunDelivery,
-  view: RunView | null
-): { cursor: WorkflowEventCursor; project: ProjectRef | null; runId: string } & RunContext {
-  return {
-    cursor,
-    project: view?.project ?? null,
-    runId: event.workflow_run_id,
-    ...runContext(view?.run ?? null),
-  };
-}
-
-/** The run fields of a line about `item`, from the run that holds it or the run that left it. */
-function itemContext(item: AttentionQueueItem): RunContext {
-  const run = heldRunOf(item);
-  return {
-    workflow: run?.workflow ?? leftByRun(item)?.workflow ?? null,
-    parentRunId: run?.parentRunId ?? null,
-  };
-}
-
 /** The key of the item `run`'s tree works on; null for none, or when unreadable so the line still goes out. */
 async function itemKeyOf(store: AttentionWatchStore, run: WorkflowRun): Promise<string | null> {
   try {
@@ -181,15 +148,6 @@ async function itemKeyOf(store: AttentionWatchStore, run: WorkflowRun): Promise<
     );
     return null;
   }
-}
-
-/** How a line names an item that closed. */
-function closedItemFields(item: AttentionQueueItem): { ref: string; runId?: string } & RunContext {
-  return {
-    ref: item.ref,
-    ...(isHeldByRun(item) ? { runId: item.run.id } : {}),
-    ...itemContext(item),
-  };
 }
 
 type OwnerLoss = Awaited<ReturnType<RunOwnerLossWatch>>;
