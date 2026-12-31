@@ -45,7 +45,8 @@ interface OperatorTokenRow {
   created_at: Date | string;
 }
 
-function hashOf(token: string): string {
+/** What is stored of a token, and what a lookup is given in its place. */
+export function operatorTokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
@@ -61,7 +62,7 @@ export async function createOperatorToken(
   const result = await pool.query<OperatorTokenRow>(
     `INSERT INTO remote_agent_operator_tokens (id, name, token_hash)
      VALUES ($1, $2, $3) RETURNING id, name, created_at`,
-    [randomUUID(), name, hashOf(token)]
+    [randomUUID(), name, operatorTokenHash(token)]
   );
   const row = result.rows[0];
   if (row === undefined) throw new Error('The operator token insert returned no row.');
@@ -85,11 +86,11 @@ export async function revokeOperatorToken(id: string): Promise<boolean> {
   return result.rowCount > 0;
 }
 
-/** The name `token` stands for, or null when it is unknown or revoked. */
-export async function operatorTokenName(token: string): Promise<string | null> {
+/** The name the token with this hash stands for, or null when it is unknown or revoked. */
+export async function operatorTokenName(tokenHash: string): Promise<string | null> {
   const result = await pool.query<{ name: string }>(
     'SELECT name FROM remote_agent_operator_tokens WHERE token_hash = $1 AND expires_at IS NULL',
-    [hashOf(token)]
+    [tokenHash]
   );
   return result.rows[0]?.name ?? null;
 }
@@ -113,7 +114,7 @@ export async function mintTurnCredential(
   await pool.query(
     `INSERT INTO remote_agent_operator_tokens (id, name, token_hash, user_id, expires_at)
      VALUES ($1, 'chat-turn', $2, $3, $4)`,
-    [id, hashOf(token), userId, new Date(now + TURN_CREDENTIAL_TTL_MS).toISOString()]
+    [id, operatorTokenHash(token), userId, new Date(now + TURN_CREDENTIAL_TTL_MS).toISOString()]
   );
   return { id, token };
 }
@@ -124,7 +125,7 @@ export async function turnCredentialActor(token: string): Promise<ChatActor | nu
   const result = await pool.query<{ user_id: string | null; expires_at: Date | string }>(
     `SELECT user_id, expires_at FROM remote_agent_operator_tokens
      WHERE token_hash = $1 AND expires_at IS NOT NULL`,
-    [hashOf(token)]
+    [operatorTokenHash(token)]
   );
   const row = result.rows[0];
   if (row === undefined || toHydratedTimestamp(row.expires_at).getTime() <= Date.now()) return null;

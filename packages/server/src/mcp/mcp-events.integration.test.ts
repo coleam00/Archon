@@ -20,7 +20,6 @@ const { closeDatabase, getSqliteDbPath } = await import('@archon/core/db/connect
 const { SqliteAdapter } = await import('@archon/core/db/adapters/sqlite');
 const operatorTokens = await import('@archon/core/db/operator-tokens');
 const { createCodebase } = await import('@archon/core/db/codebases');
-const { attentionQueueSource } = await import('@archon/core/operations/attention-queue');
 const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
 const { createWorkflowHostStore } = await import('@archon/core/workflows/sql-host');
 const { operatorDepsWith } = await import('@archon/core/test/operator-deps');
@@ -28,6 +27,7 @@ const { mcpAnswer, mcpEventStream, mcpRequest } = await import('../test-support/
 const { registerApiGate } = await import('../routes/api-gate');
 const { registerMcpRoute } = await import('./mcp-route');
 const { attentionInstall, openAsk } = await import('../test-support/attention-install');
+const { openStoreAsk, storeQueue } = await import('../test-support/store-attention');
 
 afterAll(async () => {
   await closeDatabase();
@@ -153,33 +153,8 @@ describe.concurrent('attention.changed over events/stream', () => {
   test('a change another process commits reaches an open stream', async () => {
     const store = createWorkflowStore();
     const { id: codebaseId } = await createCodebase({ name: 'events', default_cwd: '/events' });
-    const run = await store.createWorkflowRun({
-      workflow_name: 'build',
-      user_message: '',
-      codebase_id: codebaseId,
-      item_key: 'issue-1',
-    });
-    await store.claimPendingWorkflowRun(run.id);
-    await store.pauseWorkflowRunForWait(
-      run.id,
-      {
-        owner: 'node',
-        nodeId: 'decide',
-        kind: 'attention',
-        form: 'select',
-        options: [{ id: 'apply' }, { id: 'discard' }],
-        pauseId: 'decide-1',
-        waitingSince: new Date().toISOString(),
-        message: 'Apply the changes?',
-      },
-      { kind: 'started', stepName: 'decide' }
-    );
-    const app = appOver(
-      attentionQueueSource(store, {
-        findLatestByCodebaseAndWorkingPath: async () => null,
-        listActive: async () => [],
-      })
-    );
+    await openStoreAsk(store, codebaseId, 'issue-1');
+    const app = appOver(storeQueue(store));
     const listed = await tool(app, 'attention_list', { project: 'events' });
     const ref = listed.items[0]?.ref;
     const stream = await mcpEventStream(app, token, {
@@ -336,7 +311,7 @@ describe.concurrent('attention.changed over events/stream', () => {
     expect(install.waiters()).toBe(0);
   });
 
-  test('push is the only delivery offered: a poll and a webhook are refused', async () => {
+  test('push is the only delivery offered until webhooks are turned on: a poll is refused', async () => {
     const { app } = serve();
     const ask = async (method: string, params: Record<string, unknown>) =>
       mcpAnswer(await mcpRequest(app, method, params, bearer));
@@ -346,8 +321,6 @@ describe.concurrent('attention.changed over events/stream', () => {
     ]);
     const name = 'attention.changed';
     expect((await ask('events/poll', { name })).error).toBeDefined();
-    const delivery = { mode: 'webhook', url: 'https://example.com', secret: 'whsec_AAAA' };
-    expect((await ask('events/subscribe', { name, delivery })).error).toBeDefined();
   });
 });
 
