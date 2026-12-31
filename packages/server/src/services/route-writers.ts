@@ -74,5 +74,3 @@ export const routeWriters = {
   deleteWebPushSubscription: (...args: Parameters<typeof deleteWebPushSubscription>) =>
     deleteWebPushSubscription(...args),
 };
-
-export type RouteWriters = typeof routeWriters;

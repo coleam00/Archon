@@ -29,7 +29,7 @@ const portableFields = {
 const localFields = {
   webSearchMode: z.enum(CODEX_WEB_SEARCH_MODES).optional(),
   additionalDirectories: z.array(z.string()).optional(),
-  /** Path to the Codex CLI binary. Overrides auto-detection in compiled Archon builds. */
+  /** Path to the Codex CLI binary. Overrides auto-detection. */
   codexBinaryPath: configStringSchema.optional(),
   /**
    * Models whose route rejects tools and a strict output schema in one request. On these, a

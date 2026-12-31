@@ -954,7 +954,7 @@ describe('GitHubAdapter', () => {
       expect(mockAcquireLock).not.toHaveBeenCalled();
     });
 
-    test.each(['please help', '/workflow run @alice'])(
+    test.each(['please help', '/setproject @alice'])(
       'dispatches %s without logging command content',
       async message => {
         const adapter = createSelfFilterAdapter();

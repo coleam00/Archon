@@ -2,7 +2,8 @@
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import * as paths from '@archon/paths';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 
 const logger = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
@@ -20,7 +21,7 @@ const mockWithTransaction = mock(
 
 mock.module('./connection', () => ({
   pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabase: () => ({ withTransaction: mockWithTransaction }),
 }));
 

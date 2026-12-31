@@ -59,12 +59,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
     reason: 'Derived IDatabase query method, not a Claude streaming query.',
   },
   {
-    file: 'packages/isolation/src/pr-state.test.ts',
-    name: 'ExecResult',
-    kind: 'independent',
-    reason: 'Git subprocess test result with stdout/stderr, not Pi extension execution output.',
-  },
-  {
     file: 'packages/provider-contract/src/agent-provider.ts',
     name: 'AgentDefinition',
     kind: 'boundary',

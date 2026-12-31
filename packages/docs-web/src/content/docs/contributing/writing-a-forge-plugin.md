@@ -99,7 +99,7 @@ export const metadata = {
 - `name` must match the executable: `archon-forge-example` must report `example`. A name is lowercase letters and digits, in words joined by single hyphens (`gitlab`, `my-forge`). Discovery skips an `archon-forge-` executable whose name breaks this rule, such as `archon-forge-my_forge` or `archon-forge-gl-`, and says why on stderr. On Windows the executable also ends in `.exe`.
 - `forge` names the product. Two plugins for the same product can share it.
 - `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#github-enterprise-and-other-hosts). Two plugins that claim one host fail discovery.
-- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential. Worktree cleanup asks `pr.view` for a branch's open pull request (a `head` selector); without it, cleanup keeps every worktree on your hosts.
+- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential. [Worktree cleanup](#let-worktree-cleanup-recognise-merges) needs it too.
 - `token_env` names the variables that can hold the credential, in the order the host tries them.
 
 `pluginMetadataSchema` in the same file describes the optional fields.
@@ -428,6 +428,19 @@ A failed write must say what happened to the forge, so the caller knows whether 
 
 A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have applied it before it failed. If a failed write carries no outcome, the host reports `outcome_unknown`.
 
+### Let worktree cleanup recognise merges
+
+Cleanup asks your plugin before it removes a worktree. Only the first read is required:
+
+| You declare | Cleanup uses it for | Without it |
+|---|---|---|
+| `pr.view` | The open pull request of a branch (a `head` selector). It keeps the worktree | Every worktree on your hosts is kept |
+| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so squash merges stay. An open pull request from a branch of another name is not seen |
+| `pr.view:any-head-repo` | A `head` selector without `headRepo`: the branch in any repository, forks included | Only pull requests from the project's own repository are found by branch |
+| `pr.view:any-state` | The newest pull request of a branch in any state, asked only beside `pr.of-commit` | A closed one that your commit lookup leaves out is not found, which `--include-closed` needs |
+
+`pr.of-commit` takes a full commit id. Answer `known` with every pull request, or an empty list, and `unknown_commit` when the forge does not have the commit. Read every page: if one fails, fail the read, because a shorter list can hide an open pull request. Return a pull request of another repository in a fork network with its own `repo`.
+
 ## Serve the process
 
 Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials: the host prints up to 1,000 characters of them on its own stderr, also when the operation succeeded, so write nothing there when all is well. An installed wake job discards its stderr, so return anything a caller must act on as a structured failure.
@@ -576,7 +589,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, `runForgePrOfCommitConformance` covers `pr.of-commit`, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
 

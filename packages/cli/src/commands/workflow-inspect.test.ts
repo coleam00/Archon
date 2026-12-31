@@ -592,11 +592,65 @@ describe('workflowStatusCommand', () => {
     });
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
-    expect(printed).toContain('resume: archon workflow resume --run run-orphan');
-    expect(printed).toContain('abandon: archon workflow abandon --run run-orphan');
+    expect(printed).toContain('continue it: archon workflow resume --run run-orphan');
+    expect(printed).toContain('end it: archon workflow abandon --run run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.
     expect((await host.deps.store.getWorkflowRun('run-orphan'))?.status).toBe('running');
+  });
+
+  it('names only abandon for a lost run asked to stop, and for the lost sub-run of a paused parent', async () => {
+    const gone = { host: hostname(), pid: 424242 };
+    const at = '2026-12-01T10:00:00.000Z';
+    const lostRun = (id: string, metadata: Record<string, unknown> = {}) => {
+      const run = recordedOwnerRun(id, gone);
+      return { ...run, metadata: { ...run.metadata, ...metadata } };
+    };
+    const stopped = lostRun('run-stopped', { stop_requested: { at, by: null } });
+    const parentOf = (childId: string) => ({
+      ...lostRun(`parent-of-${childId}`, {
+        wait: {
+          owner: 'node',
+          nodeId: 'sub',
+          kind: 'children',
+          pauseId: 'sub-1',
+          waitingSince: at,
+          childRunIds: [childId],
+        },
+      }),
+      status: 'paused' as const,
+    });
+    const listed = [stopped, parentOf('child-stopped'), parentOf('child-pending')];
+    const rows = [
+      ...listed,
+      {
+        ...lostRun('child-stopped', { stop_requested: { at, by: null } }),
+        parent_run_id: 'parent-of-child-stopped',
+      },
+      {
+        ...lostRun('child-pending'),
+        status: 'pending' as const,
+        parent_run_id: 'parent-of-child-pending',
+      },
+    ];
+    const host = createTestWorkflowHost();
+    host.deps.store.getWorkflowRun = async id => {
+      const row = rows.find(run => run.id === id);
+      return row === undefined ? null : { ...mockWorkflowRun, ...row };
+    };
+    mockListDashboardRuns.mockResolvedValueOnce(statusRuns(listed));
+
+    await workflowStatusCommand(host, '/test/path', { all: true });
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain(`Status: running, stopping since ${at}`);
+    expect(printed).toContain('archon workflow abandon --run run-stopped');
+    expect(printed).toContain(
+      'Owner:  unreachable — waits on its sub-run child-stopped, which is running; end it'
+    );
+    expect(printed).toContain('archon workflow abandon --run child-stopped');
+    expect(printed).toContain('archon workflow abandon --run child-pending');
+    expect(printed).not.toContain('archon workflow resume');
+    expect(printed).not.toContain('abandon --run parent-of');
   });
 
   it('shows no outcome for an active run, even one an older binary wrote early', async () => {

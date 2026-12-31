@@ -15,7 +15,6 @@ import {
   mockAddMessage,
   mockCaptureChatTurn,
   mockDiscoverWorkflowsWithConfig,
-  mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
@@ -516,8 +515,6 @@ describe('assistant command examples are ordinary text', () => {
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockGetPausedWorkflowRun.mockReset();
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
   });
 
   for (const nativeTools of [false, true]) {
@@ -562,7 +559,6 @@ describe('assistant command examples are ordinary text', () => {
         });
         const platform = {
           ...makePlatform(),
-          emitRetract: mock(async () => {}),
           sendStructuredEvent: mock<NonNullable<IPlatformAdapter['sendStructuredEvent']>>(
             async () => {}
           ),
@@ -581,7 +577,6 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain('Provider warning');
           expect(start.written).toHaveLength(0);
           expect(mockSelectConversationProject).not.toHaveBeenCalled();
-          expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
             expect(platform.sendStructuredEvent.mock.calls.map(c => c[1].type)).toEqual([

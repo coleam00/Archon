@@ -1,5 +1,6 @@
 import {
   CHECKS_COMMIT_SINCE,
+  PR_VIEW_ANY_HEAD_REPO,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
   type ForgeError,
@@ -28,7 +29,7 @@ import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
 import { handleGithubPrMergeState } from './merge-state';
 import { handleGithubMutation } from './lifecycle';
-import { handleGithubPrHead, handleGithubPrView } from './pull-requests';
+import { handleGithubPrHead, handleGithubPrOfCommit, handleGithubPrView } from './pull-requests';
 import { handleGithubPrReviews } from './reviews';
 import { handleGithubRepoOverview } from './repo-overview';
 import {
@@ -77,6 +78,8 @@ export const githubPluginMetadata = {
     'repo.label.ensure',
     'pr.view',
     PR_VIEW_ANY_STATE,
+    PR_VIEW_ANY_HEAD_REPO,
+    'pr.of-commit',
     'pr.create',
     'pr.edit',
     'pr.ready',
@@ -146,6 +149,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'workitem.comments': handleGithubWorkItemComments,
   'repo.labels.list': handleGithubRepoLabelsList,
   'pr.view': handleGithubPrView,
+  'pr.of-commit': handleGithubPrOfCommit,
   'pr.reviews': handleGithubPrReviews,
   'pr.threads': handleGithubPrThreads,
   'pr.merge-state': handleGithubPrMergeState,

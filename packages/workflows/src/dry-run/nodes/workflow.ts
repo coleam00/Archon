@@ -28,7 +28,7 @@ function resolveChildRunStub(
   let itemCount: number | undefined;
   if (node.fan_out !== undefined) {
     const shellContext = bindingShellContext(ctx, outputs);
-    const resolvedItems = resolveFanOutItems(node, shellContext, node.fan_out);
+    const resolvedItems = resolveFanOutItems(node, shellContext, node.fan_out, ctx.inputs);
     if ('error' in resolvedItems) throw new Error(resolvedItems.error);
     const resolvedInputs = resolveFanOutStaticInputs(node, shellContext, ctx.inputs);
     if ('error' in resolvedInputs) throw new Error(resolvedInputs.error);

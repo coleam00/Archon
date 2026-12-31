@@ -192,7 +192,6 @@ export function resolveText(
     ctx.artifactsDir,
     'dry-run-base',
     docsDir,
-    undefined,
     loopPrevOutput,
     {
       shellSafe: surface !== 'prompt',
@@ -207,7 +206,7 @@ export function resolveText(
         probe ? { artifactsDir: ctx.artifactsDir, requiredContext: probe.requiredContext } : {}
       ),
     }
-  ).prompt;
+  );
 }
 
 /**

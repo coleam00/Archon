@@ -10,7 +10,6 @@
     "./providers/load-provider-plugins": "./src/providers/load-provider-plugins.ts",
     "./providers/inspect-provider-plugin": "./src/providers/inspect-provider-plugin.ts",
     "./providers/process-registration": "./src/providers/process-registration.ts",
-    "./effort": "./src/effort.ts",
     "./types": "./src/types/index.ts",
     "./db/*": "./src/db/*.ts",
     "./operations": "./src/operations/index.ts",

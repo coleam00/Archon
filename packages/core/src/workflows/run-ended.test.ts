@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
+import { triggerConfigSchema, type EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
   SourceReceiptInput,
@@ -20,6 +20,8 @@ import {
   readStartFiles,
   readTriggerFileHosts,
   rebuiltStart,
+  startRevision,
+  triggerRevision,
   type OnBinding,
 } from './run-ended';
 import { itemAnswers, type ItemAnswers } from './item-answers';
@@ -107,13 +109,15 @@ describe('rebuilt waiting starts', () => {
     file: 'build.json',
     sourceInstanceId: config.sourceInstanceId,
     binding: config.binding,
-    runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
+    kind: 'runEnded',
+    trigger: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
   };
   const asksSettled: OnBinding = {
     file: 'build-after-answers.json',
     sourceInstanceId: config.sourceInstanceId,
     binding: config.binding,
-    asksSettled: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
+    kind: 'asksSettled',
+    trigger: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
   };
   const endedReceipt = {
     sourceActor: {
@@ -1012,6 +1016,52 @@ describe('the triggers directory, each file read on its own', () => {
   });
 });
 
+/**
+ * A waiting start whose recorded revision differs from its file's is taken for an edited one,
+ * so these hashes hold across releases. A change here rebuilds every start that waits.
+ */
+test('the revision of a file of each kind is the one earlier releases recorded', async () => {
+  const directory = track(await mkdtemp(join(tmpdir(), 'archon-revisions-')));
+  const kinds = {
+    runEnded: {
+      workflowName: 'plan',
+      outcome: 'planned',
+      inputs: { plan: { result: '/plan' }, issue: { input: 'issue' } },
+      checkout: 'ended-run',
+    },
+    runFailed: {
+      workflowName: 'plan',
+      inputs: { issue: { input: 'issue' } },
+      checkout: 'ended-run',
+    },
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'answered',
+      option: 'go',
+      inputs: { answers: { answers: true } },
+      checkout: 'asking-run',
+    },
+  };
+  const revisions: Record<string, string> = {};
+  for (const [kind, form] of Object.entries(kinds)) {
+    const file = trigger({ cwd: '/project', sourceInstanceId: kind, on: { [kind]: form } });
+    await writeFile(join(directory, `${kind}.json`), JSON.stringify(file));
+    revisions[kind] = triggerRevision(triggerConfigSchema.parse(file));
+  }
+
+  const read = await readOnBindings(directory);
+
+  expect(read.unread).toEqual([]);
+  expect(
+    Object.fromEntries(read.bindings.map(file => [file.sourceInstanceId, startRevision(file)]))
+  ).toEqual(revisions);
+  expect(revisions).toEqual({
+    runEnded: '6141091f89fdaf2fcfc1572c816ab9d884171e8095a84088a23640b3879563e5',
+    runFailed: '23caf50cf5a3977eff555b50fd80b97d0d689c21d18bab2ac376a6dccb7756ae',
+    asksSettled: 'b26798c7850431d641805a1f5e58953b5407477d46a48008518490e0c58eb411',
+  });
+});
+
 describe('the triggers directory as the check reads it', () => {
   test('is missing, and stays missing, when it does not exist; starts still read no bindings', async () => {
     const missing = join(track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-'))), 'missing');
@@ -1078,13 +1128,15 @@ describe('the outcomes after which an item stops', () => {
           file: 'b.json',
           sourceInstanceId: 'b',
           binding,
-          runEnded: { workflowName: 'deliver', outcome: 'approve' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'approve' },
         },
         {
           file: 'l.json',
           sourceInstanceId: 'l',
           binding: { ...binding, bindingId: 'l' },
-          runEnded: {
+          kind: 'runEnded',
+          trigger: {
             workflowName: 'deliver',
             outcome: 'replan',
             linked: { kind: 'part_of' as const, holder: 'to' as const },
@@ -1098,7 +1150,8 @@ describe('the outcomes after which an item stops', () => {
             bindingId: 'm',
             launch: { ...binding.launch, workflowName: 'gone' },
           },
-          runEnded: { workflowName: 'review', outcome: 'approve' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'review', outcome: 'approve' },
         },
         {
           file: 's.json',
@@ -1108,13 +1161,15 @@ describe('the outcomes after which an item stops', () => {
             bindingId: 's',
             launch: { ...binding.launch, workflowName: 'shadow' },
           },
-          runEnded: { workflowName: 'deliver', outcome: 'advise' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'advise' },
         },
         {
           file: 'u.json',
           sourceInstanceId: 'u',
           binding: { ...binding, bindingId: 'u', runAsUserId: 'alice' },
-          runEnded: { workflowName: 'deliver', outcome: 'replan' },
+          kind: 'runEnded',
+          trigger: { workflowName: 'deliver', outcome: 'replan' },
         },
       ],
       [],

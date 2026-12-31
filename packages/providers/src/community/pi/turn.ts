@@ -35,7 +35,7 @@ type PiTurnModules = Awaited<ReturnType<typeof loadPiTurnModules>>;
 /**
  * Lazy-load Pi SDK and all Pi-dependent helper modules here. Must not move
  * these imports to module scope — see the header comment in ./provider.ts for
- * the failure mode (archon compiled binary crashes at startup when Pi's
+ * the failure mode (the compiled Pi plugin crashes at startup when Pi's
  * config.js reads a package.json that doesn't exist next to the executable).
  *
  * Class constructors (AuthStorage, ModelRegistry, SettingsManager) are
@@ -51,7 +51,7 @@ async function loadPiTurnModules() {
 
   // Register Pi's Bedrock backend override (issue #2154) and subscription OAuth
   // flow loaders once per process so `amazon-bedrock/*` models and
-  // `type: "oauth"` credentials work inside a compiled Archon binary. Kicked
+  // `type: "oauth"` credentials work inside the compiled Pi plugin. Kicked
   // off here to run concurrently with the SDK imports below; awaited before the
   // session streams (both are consulted lazily, when the backend loads or the
   // credential is first resolved).
@@ -271,7 +271,6 @@ async function* streamSession(
       ...(options.skillPaths.length > 0 ? { additionalSkillPaths: options.skillPaths } : {}),
     },
     extensions.enableExtensions,
-    turn.modelRegistry,
     requestOptions?.abortSignal
   );
 
@@ -312,7 +311,7 @@ async function* streamSession(
   if (requestOptions?.abortSignal?.aborted) throw new Error('Query aborted');
   const extensionTurn =
     resources.extensionPaths.length > 0
-      ? beginPiExtensionTurn(resources.extensionPaths, nodeConfig?.nodeId)
+      ? beginPiExtensionTurn(resources.extensionPaths)
       : undefined;
   try {
     const { session, uiBridge } = yield* modules.sessionSetup.openPiSession(modules.pi, {

@@ -12,7 +12,7 @@ import { useKeptResults } from '../lib/action-results';
 import { useBrowserPreference } from '../lib/browser-preference';
 import { usePausedText } from '../lib/use-paused-text';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
-import { waitingCount } from '../lib/pending-input';
+import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 import { useKeymap, type Binding } from '../lib/keymap';
@@ -403,9 +403,7 @@ function RunsHeader({
  * same `waitingCount`. A paused run is still answered on its own card below.
  */
 function WaitingLink(): ReactElement {
-  const { data, error } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data, error } = useInstallAttention();
   // A read that failed or could not cover every run is never an all-clear: the list kept from
   // before may be stale. Needs you says what is missing.
   const unsure = error !== undefined || (data?.degraded.length ?? 0) > 0;

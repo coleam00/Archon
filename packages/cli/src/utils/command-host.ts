@@ -11,7 +11,7 @@
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
-import type { ReadOpenPullRequest, ReadPullRequest } from '@archon/workflows/pull-request-read';
+import type { ReadBranchPullRequests, ReadPullRequest } from '@archon/workflows/pull-request-read';
 import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 import { readCallingSimulation } from './calling-node';
@@ -114,16 +114,16 @@ export function cliPullRequestReader(forgeTrustedEnv: NodeJS.ProcessEnv): ReadPu
 }
 
 /**
- * How a worktree cleanup reads a branch's open pull request, as the project
+ * How a worktree cleanup reads the pull requests of a branch, as the project
  * (`hostBranchPullRequestReads`); loaded on the first read, as `cliPullRequestReader` is. One
  * call opens one set of reads, so `archon chat` finds the plugins again for each cleanup.
  */
-export function cliOpenPullRequestReads(
+export function cliBranchPullRequestReads(
   forgeTrustedEnv: NodeJS.ProcessEnv
-): () => ReadOpenPullRequest {
+): () => ReadBranchPullRequests {
   return () => {
-    let opened: Promise<ReadOpenPullRequest> | undefined;
-    const open = async (): Promise<ReadOpenPullRequest> => {
+    let opened: Promise<ReadBranchPullRequests> | undefined;
+    const open = async (): Promise<ReadBranchPullRequests> => {
       const { hostBranchPullRequestReads } = await import('@archon/adapters/pull-request-reader');
       return hostBranchPullRequestReads(createCliGithubDeps, forgeTrustedEnv, process.env)();
     };

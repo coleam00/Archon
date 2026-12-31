@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import {
+  missingProviderMessage,
   requireProvider,
   type ProviderRegistry,
   type ProviderDescriptor,
@@ -13,6 +14,7 @@ import {
   aliasNameError,
   applyResolvedRunModelOverrides,
   buildAiProfile,
+  checkPresetEntry,
   createRunModelBindingsMetadata,
   parseRunModelAssignments,
   readRunModelBindingsMetadata,
@@ -884,9 +886,44 @@ describe('validEffortsForProvider', () => {
   });
 
   test('returns null for an unregistered provider rather than throwing', () => {
-    // getProviderCapabilities throws on an unknown id; both write paths call
-    // this before their own registration check would fire.
+    // getProviderCapabilities throws on an unknown id.
     expect(validEffortsForProvider(providerRegistry, 'not-a-provider')).toBeNull();
+  });
+});
+
+// The one decider of what `archon ai tier|alias set` and the settings routes may store.
+describe('checkPresetEntry', () => {
+  const check = (entry: { provider: string; model: string; effort?: string }) =>
+    checkPresetEntry(providerRegistry, "tier 'large'", entry);
+
+  test('refuses an unregistered provider, naming the entry', () => {
+    expect(check({ provider: 'bogus', model: 'x' })).toEqual({
+      ok: false,
+      error: `tier 'large': ${missingProviderMessage(providerRegistry, 'bogus')}`,
+    });
+  });
+
+  test.each(['extreme', ''])('refuses the effort %j and lists the valid ones', effort => {
+    expect(check({ provider: 'claude', model: 'opus', effort })).toEqual({
+      ok: false,
+      error: `tier 'large': effort: Invalid option: expected one of ${EFFORT_LEVELS.map(level => `"${level}"`).join('|')}`,
+    });
+  });
+
+  test('refuses an effort on a provider with no reasoning control', () => {
+    expect(check({ provider: NO_EFFORT, model: 'x', effort: 'high' })).toEqual({
+      ok: false,
+      error: "Provider 'no-effort' does not support effort (tier 'large').",
+    });
+  });
+
+  test('returns only the fields an entry has', () => {
+    const entry = { provider: 'claude', model: 'opus' };
+    expect(check({ ...entry, extra: 1 } as typeof entry)).toStrictEqual({ ok: true, entry });
+    expect(check({ ...entry, effort: 'high' })).toStrictEqual({
+      ok: true,
+      entry: { ...entry, effort: 'high' },
+    });
   });
 });
 

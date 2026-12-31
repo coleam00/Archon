@@ -3,8 +3,18 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
-import { toRun, type AttentionEntry, type RunsAttention, type StuckRun } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import {
+  type AttentionEntry,
+  type RunsAttention,
+  type StuckRun,
+  toDetailRun,
+} from '../primitives/run';
+import {
+  abandonAnswer,
+  detailFixture,
+  detailRun,
+  type DetailRun,
+} from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -22,21 +32,21 @@ let unmount = async (): Promise<void> => undefined;
 afterEach(async () => {
   // First, so no page is left to hear a later file's cache writes.
   await unmount();
-  for (const key of ['run', 'artifacts', 'rail', 'health']) invalidate(key);
+  for (const key of ['run', 'artifacts', 'attention', 'health']) invalidate(key);
 });
 
-type RawRun = Parameters<typeof toRun>[0];
-
 /** Puts the run of `raw` in the cache, as a read of it would. */
-function cacheRun(raw: Partial<RawRun>): void {
-  const run = toRun({
-    id: 'run-1',
-    workflow_name: 'build',
-    codebase_id: null,
-    status: 'running',
-    started_at: '2026-12-07T00:00:00.000Z',
-    ...raw,
-  });
+function cacheRun(raw: Partial<DetailRun>): void {
+  const run = toDetailRun(
+    detailRun({
+      id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-12-07T00:00:00.000Z',
+      ...raw,
+    })
+  );
   set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
   set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
@@ -57,7 +67,7 @@ async function open(runId: string): Promise<void> {
 
 /** The page of `raw`, while the install's attention list holds `stuck` and `entries`. */
 async function page(
-  raw: Partial<RawRun>,
+  raw: Partial<DetailRun>,
   stuck: StuckRun[],
   entries: AttentionEntry[] = []
 ): Promise<HTMLElement> {
@@ -74,7 +84,7 @@ async function page(
     degraded: [],
     askedAt: 0,
   };
-  set(K.railAttention, attention);
+  set(K.attention, attention);
   const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
       <Navigator />
@@ -126,7 +136,7 @@ test('a run an older version paused at a removed gate opens, and asks for repair
       // What a gate an older version stored looks like: the server reports it, never reads it.
       metadata: {
         approval: { nodeId: 'review', message: 'Ship it?' },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
       attention: {
         kind: 'unreadable',
         runId: 'run-1',
@@ -154,7 +164,7 @@ test('a parent blocked on sub-runs links each one on its page, and offers only C
           waitingSince: '2026-12-07T00:01:00.000Z',
           childRunIds: ['child-one', 'child-two'],
         },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
       attention: {
         kind: 'blocked_on_children',
         runId: 'run-1',
@@ -197,7 +207,7 @@ test("a sub-run whose process on another machine went quiet says so on its page 
   const child = await page(
     {
       owner_observation: 'unknown',
-      metadata: { tool_call_attention: [call] } as unknown as RawRun['metadata'],
+      metadata: { tool_call_attention: [call] } as unknown as DetailRun['metadata'],
     },
     [],
     [quietSubRun('run-1')]
@@ -250,25 +260,27 @@ test('a list that could not be read again does not hide the question the run ask
           pauseId: 'p2',
           form: 'approval',
         },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
     },
     [stuck({})]
   );
   expect(root.textContent).not.toContain('Ship it?');
-  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  await act(() => reload(K.attention, () => Promise.reject(new Error('offline'))));
   expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
   expect(root.textContent).toContain('Ship it?');
 });
 
 test("a refused cancel stays on its own run's page when the operator opens another run", async () => {
   set(K.run('child-one'), {
-    run: toRun({
-      id: 'child-one',
-      workflow_name: 'build',
-      codebase_id: null,
-      status: 'paused',
-      started_at: '2026-12-07T00:00:00.000Z',
-    }),
+    run: toDetailRun(
+      detailRun({
+        id: 'child-one',
+        workflow_name: 'build',
+        codebase_id: null,
+        status: 'paused',
+        started_at: '2026-12-07T00:00:00.000Z',
+      })
+    ),
     events: [],
     nodes: [],
     knownPaths: [],
@@ -320,7 +332,7 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
 });
 
 /** A run paused at the question `pauseId`. */
-const asking = (runId: string, pauseId: string, message: string): Partial<RawRun> => ({
+const asking = (runId: string, pauseId: string, message: string): Partial<DetailRun> => ({
   id: runId,
   status: 'paused',
   attention: {
@@ -457,7 +469,7 @@ async function askedWith(
   }
 }
 
-const detailWith = (open_restart: RawRun['open_restart']): Response =>
+const detailWith = (open_restart: DetailRun['open_restart']): Response =>
   Response.json({
     ...detailFixture,
     run: { ...detailFixture.run, status: 'failed', open_restart },
@@ -611,7 +623,7 @@ test("what an abandon left behind stays on an owner-gone run's page once it read
   const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
   const root = await page({}, [stuck({})]);
   const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
-  let status: RawRun['status'] = 'running';
+  let status: DetailRun['status'] = 'running';
   globalThis.confirm = () => true;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> => {

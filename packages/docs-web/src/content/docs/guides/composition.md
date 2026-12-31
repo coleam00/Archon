@@ -96,7 +96,7 @@ By default a child works in your run's checkout and sees its uncommitted files. 
 
 ## Run once per item of a list
 
-`fan_out` runs the workflow once for each item of a JSON array that an earlier node made:
+`fan_out` runs the workflow once for each item of a JSON array. An earlier node makes it, as here, or a workflow input holds it (`items: $INPUTS.areas`):
 
 ```yaml
 name: review-files
@@ -122,7 +122,7 @@ nodes:
 
 | Key | What it does |
 |---|---|
-| `items` | A whole output or one field that is a JSON array. Anything else fails the node. An empty array is fine |
+| `items` | A whole output, one field of it, or an input (`$INPUTS.<name>`) that is a JSON array. Anything else fails the node. An empty array is fine |
 | `as` | The input that gets the item. Required on `include`. On `workflow` the child also gets the item as `$ARGUMENTS` |
 | `max_parallel` | How many run at the same time. Default 5. On `workflow`, also `all` |
 | `join` | `all_done` (default) or `all_success` |

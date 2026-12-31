@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { AttentionAnswerForm, AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { RunActionBar } from './RunActionBar';
-import { toRun, type Run } from '../primitives/run';
+import { type Run, toAttentionRun } from '../primitives/run';
+import { attentionRun } from '../primitives/run.test-fixtures';
 
 // A DOM for the one test that types into the panel; restored after this file.
 const dom = new Window({ url: 'http://localhost' });
@@ -54,14 +55,16 @@ const attention = {
   form: 'select',
   options: [{ id: 'use-main', label: 'Use main' }, { id: 'use-dev' }],
 } as const satisfies NonNullable<Run['attention']>;
-const run = toRun({
-  id: 'ask-run',
-  workflow_name: 'pick-base',
-  codebase_id: null,
-  status: 'paused',
-  started_at: '2026-10-14T00:00:00.000Z',
-  attention,
-});
+const run = toAttentionRun(
+  attentionRun({
+    id: 'ask-run',
+    workflow_name: 'pick-base',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-10-14T00:00:00.000Z',
+    attention,
+  })
+);
 
 test('a select wait is answered with the chosen option by its ref, never resumed', async () => {
   let click: (() => void) | undefined;

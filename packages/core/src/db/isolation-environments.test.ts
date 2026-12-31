@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { setPlatformPolicies } from '../platforms/registry';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { resolve } from 'node:path';
 import { InvalidCodebaseDefaultCwdError } from './codebases';
@@ -18,7 +19,7 @@ mock.module('./connection', () => ({
   getDatabase: () => ({
     withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
   }),
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => databaseType,
 }));
 
@@ -29,7 +30,6 @@ import {
   findLatestByCodebaseAndWorkingPath,
   create,
   updateStatus,
-  updateMetadata,
   countActiveByCodebase,
   findStaleEnvironments,
   listAllActiveWithCodebase,
@@ -373,20 +373,6 @@ describe('isolation-environments', () => {
         "UPDATE remote_agent_isolation_environments SET status = $1 WHERE id = $2 AND provider = 'container'",
         ['destroyed', 'env-123']
       );
-    });
-  });
-
-  describe('updateMetadata', () => {
-    test('merges metadata with existing', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateMetadata('env-123', { pr_number: 42 });
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('metadata = (metadata ||'), [
-        '{"pr_number":42}',
-        'env-123',
-      ]);
     });
   });
 
