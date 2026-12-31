@@ -36,10 +36,7 @@ export interface EventsCaller {
 export const WEBHOOK_TTL_MS = 10 * 60 * 1000;
 
 export type McpWebhooksOffReason =
-  | 'not_turned_on'
-  | 'bad_value'
-  | 'no_public_url'
-  | 'public_url_not_https';
+  'not_turned_on' | 'bad_value' | 'no_public_url' | 'public_url_not_https';
 export type McpWebhooks = { kind: 'on' } | { kind: 'off'; reason: McpWebhooksOffReason };
 
 /** What an operator does to turn webhook delivery on, per reason it is off. */

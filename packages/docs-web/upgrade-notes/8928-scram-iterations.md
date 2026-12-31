@@ -4,6 +4,7 @@
 Archon stops with `exceeds scramMaxIterations of 100000`. PostgreSQL uses 4096
 unless someone raised `scram_iterations`, so few installs are affected.
 
-**What to do.** Before you update, set the role's password again with 100,000
-iterations or fewer:
-`SET scram_iterations = 100000; ALTER ROLE <role> PASSWORD '<password>';`.
+**What to do.** Before you update, lower `scram_iterations` on the PostgreSQL server to
+100,000 or fewer. Then set the role's password again, to the same password, because
+Archon keeps using the one in `DATABASE_URL`:
+`ALTER ROLE <role> PASSWORD '<the password in DATABASE_URL>';`.
