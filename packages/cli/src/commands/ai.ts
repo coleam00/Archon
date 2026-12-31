@@ -310,8 +310,6 @@ async function pollLoginLoop(
 /** Where a tier/alias/default write should land. */
 export type PrefsScope = 'install' | 'user';
 
-const TIER_WORDS = `The tier is one of: ${TIER_NAMES.join(', ')}.`;
-
 function isTierName(v: string | undefined): v is TierName {
   return v !== undefined && isTierNameStrict(v);
 }
@@ -380,7 +378,8 @@ export async function aiTierSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier) || !provider || !model) throw new WrongUse(TIER_WORDS);
+  if (!isTierName(tier) || !provider || !model)
+    throw new WrongUse(`Pass a tier (${TIER_NAMES.join(', ')}), a provider and a model.`);
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
   let dropped: DroppedUserAiPrefs | undefined;
@@ -415,7 +414,7 @@ export async function aiTierUnsetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier)) throw new WrongUse(TIER_WORDS);
+  if (!isTierName(tier)) throw new WrongUse(`The tier is one of: ${TIER_NAMES.join(', ')}.`);
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
     if (cliId !== undefined) {
@@ -513,7 +512,8 @@ export async function aiAliasSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!name || !provider || !model) throw new WrongUse();
+  if (!name || !provider || !model)
+    throw new WrongUse('Pass a name such as @fast, a provider and a model.');
   const nameError = aliasNameError(name);
   if (nameError !== null) {
     console.error(nameError);

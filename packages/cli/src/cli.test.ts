@@ -43,7 +43,9 @@ import { dirname, join } from 'node:path';
 import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
+import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
+import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
@@ -2357,13 +2359,13 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
 
 /** One wrong call of each command outside the operator table that checks its own arguments. */
 const WRONG_USES: readonly (readonly [command: string, args: string[], says?: string])[] = [
-  ['ai alias set', [], '--effort'],
+  ['ai alias set', ['@x', 'claude'], 'a provider and a model'],
   ['ai alias unset', []],
   ['ai default', [], 'Providers: '],
   ['ai key set', [], 'Vendors: '],
   ['ai login', ['anthropic'], 'Every stored credential has a name'],
   ['ai logout', []],
-  ['ai tier set', ['huge'], 'small, medium, large'],
+  ['ai tier set', ['large', 'claude'], '(small, medium, large), a provider and a model'],
   ['ai tier unset', []],
   ['chat', ['']],
   ['docs', ['a', 'b']],
@@ -2423,15 +2425,21 @@ describe('a command used wrongly', () => {
     });
     expect({ status: result.status, stdout: result.stdout }).toEqual({ status: 1, stdout: '' });
     expect(result.stderr).toContain(says);
-    const usage = result.stderr.split('\n').filter(line => line.startsWith('Usage: archon '));
-    expect(usage).toHaveLength(1);
-    // `--help` indents the line, and puts a short line's description after it.
-    const line = usage[0]?.replace('Usage: archon ', '  ') ?? '';
-    expect(
-      renderHelpFor(words)
-        .split('\n')
-        .some(help => help === line || help.startsWith(`${line} `))
-    ).toBe(true);
+    // Its own entry, not a sibling's: `ai tier` has one for each of its words.
+    const specs = helpEntries
+      .map(({ spec }) => spec)
+      .filter(spec => `${spec} `.startsWith(`${command} `));
+    expect(specs).toHaveLength(1);
+    const lines = result.stderr.trimEnd().split('\n');
+    const usage = lines.filter(line => line.startsWith('Usage: '));
+    expect(usage).toEqual([`Usage: archon ${specs[0]}`]);
+    expect(renderHelpFor(words)).toContain(`\n  ${specs[0]}`);
+    // Every flag the command declares reaches the operator, in the line or an option row.
+    const rows = lines.filter(line => /^ {2}\S/.test(line));
+    const path = declaredCommand([...words, ...args]).path.join(' ');
+    expect(flagsIn([...usage, ...rows].join('\n'))).toEqual(
+      expect.arrayContaining([...(COMMAND_FLAGS[path] ?? [])])
+    );
   });
 
   it.each([
