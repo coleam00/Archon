@@ -591,6 +591,20 @@ test('a start held behind a run whose owner is gone prints the moves of that run
   expect(textOf(paused, [itself])).toContain(
     'has lost its owner; continue it: archon workflow resume'
   );
+
+  // The holder waits on a sub-run that never began: the read's own question ends that one.
+  const child = 'sub-run-1';
+  const neverBegan = {
+    ...itself,
+    ref: child,
+    observedStatus: 'pending',
+    run: { ...itself.run, id: child, parentRunId: holder },
+  } as const;
+  const behindPending = textOf(paused, [neverBegan]);
+  expect(behindPending).toContain(`archon workflow attention ${holder}`);
+  expect(behindPending).toContain(`archon workflow abandon --run ${child}`);
+  expect(behindPending).not.toContain(`abandon --run ${holder}`);
+  expect(behindPending).not.toContain('resume');
 });
 
 test('an admitted start shows the execute command only when nobody runs it', () => {

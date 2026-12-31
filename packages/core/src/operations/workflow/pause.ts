@@ -1,4 +1,5 @@
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { ownerLostMovesText, ownerLostRun } from '@archon/workflows/owner-lost-text';
 import type { OperatorPauseRequest } from '@archon/workflows/store';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
@@ -114,7 +115,6 @@ async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Prom
     'no_owner_answered',
     `No live owner answered for run ${run.id} on this host (recorded owner: ${ownerName}). ` +
       `No executor would honour the pause, so run ${run.id} was not changed. ` +
-      'If its process is gone, resume it with runResume or abandon it with runAbandon ' +
-      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\` or \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`).`
+      `If its process is gone: ${ownerLostMovesText(ownerLostRun(run))}`
   );
 }

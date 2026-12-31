@@ -591,7 +591,7 @@ export const runPauseRefusals = refusalSet({
     no_owner_answered: {
       kind: 'conflict',
       meaning:
-        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.',
+        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it; only abandon it when it was asked to stop.',
     },
     owner_unreachable: {
       kind: 'conflict',

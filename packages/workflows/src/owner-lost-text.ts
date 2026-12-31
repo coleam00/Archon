@@ -1,7 +1,7 @@
 /**
  * What moves a run on whose owner is gone: the one rule, and the sentence that names its
- * commands. Every surface that offers these moves asks here, so none offers a resume that
- * undoes a requested cancel. Archon ends no such run by itself.
+ * commands. Whoever finds a run's owner gone and says what to do asks here, so none offers a
+ * resume that undoes a requested cancel. Archon ends no such run by itself.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
 import { runStopRequest, type RunStopRequest } from './schemas/run-stop-request';
