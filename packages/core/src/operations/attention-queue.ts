@@ -92,7 +92,7 @@ import { readObservedRules } from '../workflows/event-files';
 import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
 import { eventSourceReports } from '../workflows/events-read';
 import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
-import { drainedHosts } from '../workflows/trigger-host';
+import { knownDrainedHosts } from '../workflows/trigger-host';
 import { wakerStanding } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
@@ -154,6 +154,7 @@ export function attentionQueueSource<Store extends QueueStore>(
         await stoppedItems(store, scope),
         await refusedStartItems(store)
       );
+      const drained = await knownDrainedHosts(store);
       return [
         ...(await openAskItems(store)),
         ...(await overdueWaitItems(store)),
@@ -162,7 +163,8 @@ export function attentionQueueSource<Store extends QueueStore>(
         ...refused,
         ...(await preparationLostItems(store, reads?.preparing)),
         ...unreadable,
-        ...(await undrainedStartItems(store, await drainedHosts(store))),
+        // While the trigger files cannot be listed, any other host may be one they name.
+        ...(drained.complete ? await undrainedStartItems(store, drained.hostIds) : []),
         ...(await unmetHoldItems(store)),
         ...(await drainFailedItems(store, failedDrains, unreadable)),
         ...(await usageLimitedStartItems(store)),
@@ -387,10 +389,11 @@ type NoWakerStore = Pick<
  * included, is left out: no waker could start it. A binding start not yet prepared is moved by
  * any drain unless a hold keeps it. What `drain_failed` lists is left out, so a start is listed
  * once: each on a host whose last drain failed, and one that says why it was not prepared.
+ * While the triggers directory cannot be listed, only the hosts already kept are read.
  */
 async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart[]> {
   const failed = new Set((await store.listFailedHostDrains()).map(({ hostId }) => hostId));
-  const hosts = [...(await drainedHosts(store))].filter(hostId => !failed.has(hostId));
+  const hosts = [...(await knownDrainedHosts(store)).hostIds].filter(hostId => !failed.has(hostId));
   const waiting = [...(await waitingStartsByHost(store, hosts)).values()].flat();
   if (waiting.length === 0 || (await listLiveRuns({ deps: { store } })).live.length > 0) return [];
   const drainable = new Set(await store.listDrainableStarts());
