@@ -22,7 +22,7 @@ function formatPriorRunPromptPreview(message: string | null): string {
   return `${normalized.slice(0, FAILED_RUN_PROMPT_PREVIEW_MAX)}…`;
 }
 
-export function formatResumableRunState(status: WorkflowRun['status']): string {
+function formatResumableRunState(status: WorkflowRun['status']): string {
   return status === 'running' ? 'interrupted' : status;
 }
 

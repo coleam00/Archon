@@ -35,6 +35,7 @@ import {
   createServerResourceStartHost,
   type ServerResourceStartHost,
 } from '../services/resource-start-hosting';
+import { serverContinueRun } from '../services/workflow-resume-service';
 
 /** Pauses at two attention waits, in the project checkout, so it holds that checkout. */
 export const GATED = `name: gated
@@ -226,7 +227,7 @@ export interface Chat {
 /**
  * Operator deps as the server builds them (`serverOperatorDeps`) over real SQLite and the real
  * engine: a `runStart` is recorded for this server's resource-start host and drained at once,
- * streaming to `platforms`. `submitted` keeps each run's result, so a test can wait for every
+ * streaming to `platforms`, and a resumed run continues there. `submitted` keeps each run's result, so a test can wait for every
  * run it started before its database closes.
  */
 export function drainingOperatorDeps(
@@ -255,6 +256,7 @@ export function drainingOperatorDeps(
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    continueRun: serverContinueRun(platforms, { sendNotice: async () => {} }),
     hostWaking: 'wakes',
     drainsHost: hostId => hostId === HOST_ID,
     ...runStartDeps(host, {

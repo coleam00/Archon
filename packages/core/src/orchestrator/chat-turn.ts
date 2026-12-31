@@ -58,10 +58,8 @@ export interface ChatTurn {
   readonly startedAt: number;
   reported: boolean;
   result?: TurnResult;
-  /** A failed turn drops any launch queued during it. */
+  /** The turn ended in failure, which `handleMessage` returns as its outcome. */
   failed: boolean;
-  /** The operator stopped the turn; it drops a queued launch as a failed one does. */
-  stopped: boolean;
 }
 
 /**
@@ -89,7 +87,6 @@ export function reportChatTurn(
 ): void {
   turn.reported = true;
   turn.failed = props.outcome === 'failed';
-  turn.stopped = props.outcome === 'cancelled';
   captureChatTurn({
     ...props,
     costUsd: turn.result?.cost,

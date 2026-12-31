@@ -667,15 +667,15 @@ describe('chat adapter project selection and capability transport', () => {
         expect(mockDeactivateSession).toHaveBeenCalledWith('old-session', 'project-changed');
         mockSendQuery.mockImplementationOnce(async function* (_prompt, _cwd, _session, options) {
           if (nativeTools) {
-            const launch = options?.nativeTools?.find(t => t.name === 'invoke_workflow');
+            const launch = options?.nativeTools?.find(t => t.name === 'runStart');
             if (!launch) throw new Error('Missing scoped chat tools');
             expect(
               await launch.handler({
                 workflow: 'test-workflow',
                 project: project.name,
-                prompt: 'Inspect the selected project',
+                message: 'Inspect the selected project',
               })
-            ).toContain('Queued');
+            ).toContain('"status":"admitted"');
           }
           yield { type: 'agent_message_chunk', text: 'Ready.' };
           yield { type: 'result', sessionId: 'new-session' };

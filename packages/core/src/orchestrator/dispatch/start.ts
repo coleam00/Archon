@@ -1,0 +1,156 @@
+import { formatDeprecationNotice } from '@archon/workflows/deprecation';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import { inspectStartCommand, type StartName } from '@archon/workflows/start-commands';
+import {
+  invokeOperation,
+  type OperationOutcome,
+  type RefusalOf,
+  type ResultOf,
+} from '../../operations/operation';
+import { operatorOperations } from '../../operations/operator-operations';
+import { choosesCheckout, type RunStarted } from '../../operations/run-start-operation';
+import { resolveTargetProject } from '../../operations/run-target';
+import { isNotBegunRefusal } from '../../operations/start-read-back';
+import { toError } from '../../utils/error';
+import { getLog } from '../agent-log';
+import { chatWriters } from '../chat-writers';
+import type { DispatchScope } from './scope';
+
+/** The conversation a start is asked for in, and what the message that asks carries. */
+type StartingChat = Pick<
+  DispatchScope,
+  'platform' | 'conversationId' | 'conversation' | 'actor' | 'options'
+>;
+
+/** A workflow as discovery read it: what `sendRunStartNotices` reports about it. */
+export type NoticedWorkflow = Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'>;
+
+type RunStart = (typeof operatorOperations)['runStart'];
+
+/**
+ * Start a run for a conversation through the operator table's `runStart`: the one way a chat
+ * message starts one, typed (`/workflow run`) or through the assistant's tool. It fills in the
+ * conversation and its pull request, moves the conversation to the run's project, and tells the
+ * conversation what it must know even when the reply that asked fails: what the workflow
+ * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
+ * caller's to report; a refusal is posted here only for a start that is recorded and may still
+ * run. `definitionOf` reads the named workflow for its notices, in the project the start names.
+ */
+export async function startInConversation(
+  chat: StartingChat,
+  raw: unknown,
+  via: RecordSurface,
+  definitionOf: (codebaseId: string, workflow: string) => Promise<NoticedWorkflow | undefined>
+): Promise<OperationOutcome<ResultOf<RunStart>, RefusalOf<RunStart>>> {
+  const { conversation, conversationId, actor, options } = chat;
+  const { operatorDeps, pullRequest, onRunStarted } = options;
+  // A start may name another conversation; this one then neither moves nor hears of it.
+  let here = false as boolean;
+  const outcome = await invokeOperation(
+    operatorOperations.runStart,
+    operatorDeps,
+    raw,
+    actor,
+    via,
+    async input => {
+      if (input.conversation !== undefined && input.conversation !== conversation.id) return input;
+      here = true;
+      const filled = {
+        ...input,
+        conversation: conversation.id,
+        // A default, so a checkout the caller chose wins. `prepare` runs after the schema has
+        // refused the two together, so filling it beside one would skip that rule.
+        ...(pullRequest === undefined || input.pullRequest !== undefined || choosesCheckout(input)
+          ? {}
+          : { pullRequest }),
+      };
+      const target = await resolveTargetProject(operatorDeps.runTargets.codebases, input.project);
+      // `runStart` gives the refusal, and the conversation stays where it is.
+      if (!target.ok) return filled;
+      const { codebaseId } = target.project;
+      const definition = await definitionOf(codebaseId, input.workflow);
+      if (definition !== undefined) await sendRunStartNotices(chat, definition);
+      // Before the start is recorded: the drain binds the run's checkout only while the
+      // conversation is on this project (`bindConversationCheckout`). A conversation on another
+      // project drops that project's checkout.
+      await chatWriters.selectConversationProject(conversation.id, codebaseId, 'keep-same-project');
+      return { ...filled, project: codebaseId };
+    }
+  );
+  if (!outcome.ok) {
+    const { refusal } = outcome;
+    getLog().info({ conversationId, via, refusal: refusal.code }, 'orchestrator.run_start_refused');
+    if (here && isNotBegunRefusal(refusal)) await postNotice(chat, refusal.message);
+    return outcome;
+  }
+  onRunStarted?.(outcome.result);
+  const notice = here ? startNotice(outcome.result) : undefined;
+  if (notice !== undefined) await postNotice(chat, notice);
+  return outcome;
+}
+
+/**
+ * Tell the conversation what its workflow's definition warns of: the keys the engine dropped
+ * from its YAML (#2213), and that it is deprecated (#2781). A copied override of a bundled
+ * workflow drops the marker and the notice with it. Sent before the run starts, apart from its
+ * output.
+ */
+export async function sendRunStartNotices(
+  chat: Pick<StartingChat, 'platform' | 'conversationId'>,
+  { workflow, parseWarnings }: NoticedWorkflow
+): Promise<void> {
+  if (parseWarnings && parseWarnings.length > 0) {
+    const lines = parseWarnings.map(w => `- ${w}`).join('\n');
+    await postNotice(chat, `⚠️ \`${workflow.name}\` declares keys the engine ignores:\n${lines}`);
+  }
+  const deprecationNotice = formatDeprecationNotice(workflow);
+  if (deprecationNotice) await postNotice(chat, deprecationNotice);
+}
+
+/**
+ * Post a notice about a start as a message of its own, as its host announces a run: the category
+ * keeps it apart from the text of a reply that is still being written. One that cannot be sent is
+ * logged, never thrown: the start goes on, and a tool call reported as failed for a start that
+ * exists would have the assistant start it twice.
+ */
+async function postNotice(
+  { platform, conversationId }: Pick<StartingChat, 'platform' | 'conversationId'>,
+  text: string
+): Promise<void> {
+  try {
+    await platform.sendMessage(conversationId, text, {
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+    });
+  } catch (error) {
+    getLog().warn({ err: toError(error), conversationId }, 'orchestrator.start_notice_failed');
+  }
+}
+
+export const inspectIt = (start: StartName): string =>
+  `Inspect it: \`${inspectStartCommand(start)}\``;
+
+/**
+ * What the conversation is told of a start its host did not admit at once: what a queued
+ * start waits behind, or that no host has prepared it yet (a hold keeps it, or no host is
+ * running), with the command that says which, as `archon workflow run` prints.
+ */
+function startNotice(started: RunStarted): string | undefined {
+  const { workflowName } = started;
+  if (started.status === 'pending')
+    return (
+      `⏳ The start of **${workflowName}** is recorded, but no host has prepared it yet: a hold ` +
+      'may keep it, or no host is running. It starts once one prepares it. ' +
+      inspectIt(started)
+    );
+  if (started.status !== 'queued') return undefined;
+  const disposition = started.start.bindings[0]?.disposition;
+  const behind =
+    disposition?.status !== 'queued'
+      ? 'the runs holding its slot'
+      : disposition.blocker.kind === 'run'
+        ? `run \`${disposition.blocker.id}\``
+        : `queued start \`${disposition.blocker.id}\``;
+  return `⏳ **${workflowName}** is queued as run \`${String(started.runId)}\` behind ${behind}; it starts when that ends.`;
+}

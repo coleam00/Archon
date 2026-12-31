@@ -149,6 +149,23 @@ function checked<T>(check: (value: T) => unknown) {
   };
 }
 
+/**
+ * Whether the input chooses its own checkout, which a pull request's head takes the place of:
+ * a start gives one or the other.
+ */
+export function choosesCheckout(
+  input: Pick<RunStartInput, 'branch' | 'from' | 'base' | 'noWorktree' | 'container' | 'adopt'>
+): boolean {
+  return (
+    input.branch !== undefined ||
+    input.from !== undefined ||
+    input.base !== undefined ||
+    input.noWorktree === true ||
+    input.container !== undefined ||
+    input.adopt !== undefined
+  );
+}
+
 export const runStartInputSchema = z
   .strictObject({
     workflow: z.string().min(1),
@@ -192,13 +209,7 @@ export const runStartInputSchema = z
     if (input.container && checkout.length > 0)
       refuse(`${checkout.join(', ')} names a worktree, which a container run does not use.`);
     // A pull request's head is its own checkout, cut fresh at that commit.
-    if (
-      input.pullRequest !== undefined &&
-      (checkout.length > 0 ||
-        input.noWorktree ||
-        input.container !== undefined ||
-        input.adopt !== undefined)
-    )
+    if (input.pullRequest !== undefined && choosesCheckout(input))
       refuse(
         "pullRequest works in a worktree at the pull request's head; it takes no branch, from, base, noWorktree, container or adopt."
       );

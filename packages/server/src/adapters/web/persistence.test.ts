@@ -209,6 +209,34 @@ describe('MessagePersistence', () => {
     });
   });
 
+  test('a run that begins and ends during a reply leaves the text of the reply and its own whole', async () => {
+    persistence.appendText('conv-1', "I'll ");
+    persistence.appendText('conv-1', 'start it.');
+    persistence.appendToolCall('conv-1', { toolCallId: 't1', name: 'runStart', input: {} });
+    persistence.appendText('conv-1', 'Started, run r-1', {
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+    });
+    persistence.appendToolResult('conv-1', 't1', '{"ok":true}', 5);
+    persistence.appendText('conv-1', 'It ');
+    persistence.appendText('conv-1', 'runs.');
+    persistence.appendText('conv-1', 'Done: r-1', { category: 'workflow_result', segment: 'new' });
+    persistence.appendText('conv-1', 'Anything ');
+    persistence.appendText('conv-1', 'else?');
+    await persistence.flush('conv-1');
+
+    expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+      "I'll start it.",
+      'Started, run r-1',
+      'It runs.',
+      'Done: r-1',
+      'Anything else?',
+    ]);
+    expect(mockAddMessage.mock.calls[0]?.[3]).toMatchObject({
+      toolCalls: [{ name: 'runStart', output: '{"ok":true}' }],
+    });
+  });
+
   describe('retractLastSegment', () => {
     test('removes last segment', async () => {
       persistence.appendText('conv-1', 'first segment');
