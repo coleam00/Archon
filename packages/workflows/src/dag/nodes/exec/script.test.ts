@@ -186,9 +186,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
       expect(cmd).toBe('uv');
       expect(args.slice(-3)).toEqual(['python', '-c', "import os; print(os.environ['ARGUMENTS'])"]);
       expect(opts.env.ARGUMENTS).toBe('py-message');
-      // Retired names: a script that reads one sees only what its project sets.
-      for (const name of ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'])
-        expect(opts.env).not.toHaveProperty(name);
     } finally {
       execSpy.mockRestore();
     }
@@ -1526,6 +1523,9 @@ describe('executeDagWorkflow -- script nodes', () => {
       // The engine's own bag: the host's process env is merged in below this stub.
       const names = Object.keys(runSpy.mock.calls[0]?.[3].env ?? {});
       expect(names).toEqual(expect.arrayContaining(['ARCHON_CLI_COMMAND', 'PATH']));
+      // Retired names: a script that reads one sees only what its project or host sets.
+      for (const name of ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'])
+        expect(names).not.toContain(name);
 
       const result = parseWorkflow(
         `name: engine-names
