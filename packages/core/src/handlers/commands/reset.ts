@@ -6,9 +6,8 @@ import {
   type WorkflowOperations,
 } from '../../operations/workflow-operations';
 import type { CommandReply, Conversation } from '../../types';
-import * as db from '../../db/conversations';
 import * as sessionDb from '../../db/sessions';
-import { safeDeactivateSession } from '../../state/session-transitions';
+import { chatWriters } from '../../orchestrator/chat-writers';
 import { getLog } from './log';
 
 /**
@@ -29,7 +28,7 @@ import { getLog } from './log';
 export async function handleResetCommand(
   conversation: Conversation,
   actor: RunActor,
-  operations: WorkflowOperations
+  operations: Pick<WorkflowOperations, 'abandonResumableRunsForConversation'>
 ): Promise<CommandReply> {
   let abandonedRuns: AbandonConversationRunsResult;
   try {
@@ -67,7 +66,7 @@ async function clearActiveSession(
     const session = await sessionDb.getActiveSession(conversationId);
     hadActiveSession = session !== null;
     if (session) {
-      await safeDeactivateSession(session.id, 'reset');
+      await chatWriters.deactivateSession(session.id, 'reset');
     }
   } catch (error) {
     const err = error as Error;
@@ -79,7 +78,7 @@ async function clearActiveSession(
 
 async function clearWorkspaceBinding(conversationId: string): Promise<Error | null> {
   try {
-    await db.updateConversation(conversationId, { cwd: null, isolation_env_id: null });
+    await chatWriters.updateConversation(conversationId, { cwd: null, isolation_env_id: null });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, conversationId }, 'cmd.reset_clear_binding_failed');

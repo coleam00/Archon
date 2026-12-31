@@ -103,13 +103,6 @@ const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
@@ -631,6 +624,7 @@ describe('orchestrator-agent handleMessage', () => {
           expect.anything(),
           `/${name}`,
           operator,
+          unusedOperatorDeps,
           platform
         );
       }

@@ -1,6 +1,6 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
-import type { WorkflowOperations } from '../operations/workflow-operations';
 import { CHAT_COMMANDS, handleCommand } from './command-handler';
 import {
   operator,
@@ -41,7 +41,12 @@ describe('CommandHandler', () => {
   describe('handleCommand', () => {
     describe('unknown command', () => {
       test('should return error for unknown command', async () => {
-        const result = await handleCommand(baseConversation, '/unknown', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/unknown',
+          operator,
+          unusedOperatorDeps
+        );
         expect(result.success).toBe(false);
         expect(result.message).toContain('Unknown command');
         expect(result.message).toContain('/help');
@@ -49,13 +54,6 @@ describe('CommandHandler', () => {
     });
 
     describe('removed commands', () => {
-      /** Fails the test if a removed command reaches any workflow operation. */
-      const untouchable = new Proxy({} as WorkflowOperations, {
-        get: (_target, operation) => {
-          throw new Error(`removed command reached operations.${String(operation)}`);
-        },
-      });
-
       // Every removed name, listed here and not read from `removed.ts`, so a dropped row or
       // a name turned back into an alias fails. `webUi`: the run page has a control for it.
       for (const { command, cli, webUi, assistant } of [
@@ -105,8 +103,8 @@ describe('CommandHandler', () => {
             makeConversation({ ...baseConversation, codebase_id: 'codebase-123' }),
             command,
             operator,
-            {},
-            untouchable
+            // Any operation a removed command reached would throw.
+            unusedOperatorDeps
           );
           expect(result.success).toBe(false);
           expect(result.message).toContain(cli);
@@ -144,7 +142,13 @@ describe('CommandHandler', () => {
         '/workflow reset-sessions',
       ]) {
         test(`${command} reply`, async () => {
-          const result = await handleCommand(projectConversation, command, operator, slack);
+          const result = await handleCommand(
+            projectConversation,
+            command,
+            operator,
+            unusedOperatorDeps,
+            slack
+          );
           expectSlackSpelling(replyText(result));
         });
       }
@@ -155,6 +159,7 @@ describe('CommandHandler', () => {
           projectConversation,
           '/workflow run nope',
           operator,
+          unusedOperatorDeps,
           slack
         );
         expectSlackSpelling(replyText(result));
@@ -165,6 +170,7 @@ describe('CommandHandler', () => {
           projectConversation,
           '/workflow resume abc',
           operator,
+          unusedOperatorDeps,
           slack
         );
         expect(result.message).toContain('Unknown command: /archon-workflow resume');
@@ -175,13 +181,25 @@ describe('CommandHandler', () => {
         mockGetActiveWorkflowRun.mockResolvedValueOnce(
           makeWorkflowRun({ id: 'wf-active', workflow_name: 'investigate', user_message: 'x' })
         );
-        const result = await handleCommand(baseConversation, '/status', operator, slack);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps,
+          slack
+        );
         expect(result.message).toContain('`archon workflow cancel --run wf-active`');
         expect(result.message).not.toContain('/archon-workflow cancel');
       });
 
       test('a surface without its own spelling keeps /workflow', async () => {
-        const result = await handleCommand(projectConversation, '/workflow invalid', operator, {});
+        const result = await handleCommand(
+          projectConversation,
+          '/workflow invalid',
+          operator,
+          unusedOperatorDeps,
+          {}
+        );
         expect(result.message).toContain('/workflow list');
         expect(result.message).not.toContain('/archon-workflow');
       });
