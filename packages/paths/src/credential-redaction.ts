@@ -74,7 +74,8 @@ export function registerSecret(value: string): void {
   if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
 }
 
-const boundSecrets = new AsyncLocalStorage<ReadonlySet<string>>();
+/** Each bound value with its `longestUnescapedRun`, kept here so that both go when the run ends. */
+const boundSecrets = new AsyncLocalStorage<ReadonlyMap<string, string>>();
 
 /**
  * Run `fn` with a run's `secrets` masked in each log line written inside it and in each text
@@ -86,8 +87,10 @@ const boundSecrets = new AsyncLocalStorage<ReadonlySet<string>>();
  * sentence.
  */
 export function runWithSecrets<T>(secrets: readonly string[], fn: () => T): T {
-  const own = secrets.filter(value => value.length >= MIN_PROCESS_SECRET_LENGTH);
-  return boundSecrets.run(new Set([...(boundSecrets.getStore() ?? []), ...own]), fn);
+  const bound = new Map(boundSecrets.getStore());
+  for (const value of secrets)
+    if (value.length >= MIN_PROCESS_SECRET_LENGTH) bound.set(value, longestUnescapedRun(value));
+  return boundSecrets.run(bound, fn);
 }
 
 /**
@@ -330,7 +333,7 @@ export function redactKnownSecrets(input: string, values: readonly string[] = []
 
 /** `input` with the secrets {@link runWithSecrets} bound masked, and those `redactKnownSecrets` knows. */
 export function redactBoundSecrets(input: string): string {
-  return redactKnownSecrets(input, [...(boundSecrets.getStore() ?? [])]);
+  return redactKnownSecrets(input, [...(boundSecrets.getStore()?.keys() ?? [])]);
 }
 
 /**
@@ -369,13 +372,17 @@ export function redactAuthoredText(text: string): string {
   return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
+/** The longest run of `value` that is written as is everywhere; empty when every character is escaped. */
+function longestUnescapedRun(value: string): string {
+  return (value.match(UNESCAPED_RUN) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '');
+}
+
 const unescapedRuns = new Map<string, string>();
 
-/** The longest run of `value` that is written as is everywhere; empty when every character is escaped. */
 function unescapedRun(value: string): string {
-  let run = unescapedRuns.get(value);
+  let run = boundSecrets.getStore()?.get(value) ?? unescapedRuns.get(value);
   if (run === undefined) {
-    run = (value.match(UNESCAPED_RUN) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '');
+    run = longestUnescapedRun(value);
     unescapedRuns.set(value, run);
   }
   return run;
@@ -395,7 +402,10 @@ const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
  * and `login@host: ` becomes `***@host: `.
  */
 export function redactLogLine(line: string): string {
-  const values = secretValues([...(boundSecrets.getStore() ?? [])], MIN_PROCESS_SECRET_LENGTH);
+  const values = secretValues(
+    [...(boundSecrets.getStore()?.keys() ?? [])],
+    MIN_PROCESS_SECRET_LENGTH
+  );
   // Most lines hold no secret. A value nested in a string, such as a JSON payload in a
   // message, is escaped once per level, but its longest run of characters nothing escapes
   // survives every level, so a line without any such run cannot hold the value.
