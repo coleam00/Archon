@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import { RUN_ID_PATTERN } from '@archon/paths/archon-paths';
-import { offsetTimeSchema } from './iso-time';
+import { isoTime } from '@archon/provider-contract/iso-time';
 
 export const metricNameSchema = z
   .string()
@@ -35,12 +35,23 @@ const metricDimensionValueSchema = z
 
 const MAX_DIMENSIONS = 8;
 
+const offsetTimeSchema = isoTime({ offset: true });
+
+/**
+ * An ISO time with an offset. Published as `format: date-time` (RFC 3339, which requires
+ * the offset) rather than as zod's generated pattern, which no provider needs to see.
+ */
+const isoTimeSchema = z
+  .string()
+  .refine(value => offsetTimeSchema.safeParse(value).success, 'must be an ISO time with an offset')
+  .meta({ format: 'date-time' });
+
 const recordFields = {
   name: metricNameSchema,
   unit: metricUnitSchema,
   subject: z.string().max(256).nullable(),
   /** When the outcome happened; defaults to the node's completion time. */
-  at: offsetTimeSchema.optional(),
+  at: isoTimeSchema.optional(),
   /** The runs that produced the outcome; without it, the run that returned the record. */
   runs: z
     .array(runIdSchema)

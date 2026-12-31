@@ -217,7 +217,8 @@ test('bidirectional requests preserve messages, every action result, send, foote
           runId: 'run',
           workflowName: 'nightly',
           nodeId: 'inspect',
-          quietSince: '2026-12-07T02:36:00.000Z',
+          // A time may leave out its seconds.
+          quietSince: '2026-12-07T02:36Z',
           tools: ['shell'],
         },
       },

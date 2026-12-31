@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@archon/paths": "workspace:*",
+    "@archon/provider-contract": "workspace:*",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

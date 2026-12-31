@@ -134,6 +134,7 @@
       "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
+        "@archon/provider-contract": "workspace:*",
         "zod": "^4.6.7",
       },
       "peerDependencies": {

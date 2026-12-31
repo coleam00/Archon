@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { metricDimensionKeySchema } from './schemas/metric';
-import { offsetTimeSchema } from './schemas/iso-time';
+import { isoTime } from '@archon/provider-contract/iso-time';
 
 /**
  * How a query splits each group. A model split stands alone; a dimension split may also
@@ -71,7 +71,7 @@ const DURATION_UNIT_MS = new Map([
   ['d', DAY_MS],
   ['w', 7 * DAY_MS],
 ]);
-const instantSchema = z.union([z.iso.date(), offsetTimeSchema]);
+const instantSchema = z.union([z.iso.date(), isoTime({ offset: true })]);
 
 const INSTANT_FORMS =
   'an ISO date or a time with an offset, such as 2026-10-01 or 2026-10-01T12:00:00Z';

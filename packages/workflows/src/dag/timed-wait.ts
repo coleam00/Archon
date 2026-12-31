@@ -1,6 +1,6 @@
 import { canonicalValueText, parseWholeInputsRef, type JsonValue } from '../output-ref';
 import type { WaitCondition, WorkflowNodeWaitContext } from '../schemas';
-import { utcTimeSchema } from '../schemas/iso-time';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { isAttentionExpiry } from '../schemas/run-wait';
 import {
   substituteNodeOutputRefs,
@@ -70,7 +70,7 @@ function renderUntil(
   } else {
     rendered = substituteNodeOutputRefs(timestamp, sources.nodeOutputs, sources.loopBodyScopes);
   }
-  if (!utcTimeSchema.safeParse(rendered).success) {
+  if (!isoTime().safeParse(rendered).success) {
     throw new Error(
       `Wait node '${nodeId}' has an invalid 'until' timestamp after substitution: '${rendered}'`
     );

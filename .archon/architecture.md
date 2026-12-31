@@ -14,7 +14,7 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `chat-contract` | `ChatPlugin`, the chat plugin wire, `splitMessage` for platform message limits | `provider-contract` | |
 | `plugin-manifest` | Plugin manifest schema for the `provider`, `chat`, `forge` and `workflow-pack` kinds, install receipts | `chat-contract`, `paths`, `provider-contract` | |
 | `git` | Git operations | `paths` | |
-| `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths` | |
+| `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths`, `provider-contract` | |
 | `providers` | Claude and Codex, Pi (maintained, though it sits under `community/`), the provider registry | `paths`, `provider-contract` | |
 | `workflows` | The engine: loading, validation, DAG execution, durable pauses, attention queue, store contract, file store | `forge`, `git`, `paths`, `plugin-manifest`, `provider-contract`, `script-api` | `providers` |
 | `isolation` | Worktree provider, in-place and container backends, isolation resolver | `git`, `paths`, `provider-contract`, `workflows` | |

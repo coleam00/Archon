@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import { pluginNameSchema } from '@archon/paths/plugin-command';
 import {
@@ -375,7 +376,7 @@ export const forgeErrorSchema = z.object({
    * When a `rate_limited` limit ends, as the forge reported it. Absent when it reported
    * none. Readers act on it only with `kind: 'rate_limited'`.
    */
-  retryAt: z.iso.datetime({ offset: true }).optional(),
+  retryAt: isoTime({ offset: true }).optional(),
 });
 export type ForgeError = z.infer<typeof forgeErrorSchema>;
 const responseBase = z.object({ operationId: z.string().min(1) });
@@ -688,7 +689,7 @@ export const forgeOperationAuditSchema = z.object({
   textMasked: textMaskedSchema.optional(),
   // Set on a refused attempt the host waits out; it resends the same operation at `until`
   // unless a signal ends the wait first, when the refusal is the call's answer.
-  limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
+  limitWait: z.object({ until: isoTime({ offset: true }) }).optional(),
 });
 
 export function summarizeChecks(
