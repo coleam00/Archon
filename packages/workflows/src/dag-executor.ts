@@ -63,7 +63,7 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
-import { runWithFailureSecrets } from './failure-text';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { subprocessCredentialValues } from './subprocess';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
@@ -134,7 +134,7 @@ export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<
     { kind: 'host' },
     { env: envVars ?? {}, protectedEnvKeys, protectedCredentialValues }
   );
-  return runWithFailureSecrets(secrets, () => executePass(options));
+  return runWithSecrets(secrets, () => executePass(options));
 }
 
 type DagPassResult =

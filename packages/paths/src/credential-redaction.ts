@@ -9,7 +9,9 @@
  * - in text Archon shows or logs, it is the value of a secret-named key in this process's
  *   env, read at redaction time, so an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN,
  *   GITEA_TOKEN, ...) is covered from the moment it is in the env, whichever code loaded it.
- *   A workflow input (`INPUTS_*`) is not secret-named, whatever its name ends in.
+ *   A workflow input (`INPUTS_*`) is not secret-named, whatever its name ends in;
+ * - it was bound with `runWithSecrets` around the work that logs or fails: a run's own values,
+ *   which must not outlive the run or reach the text of another.
  *
  * Child output Archon parses (a forge plugin's reply) goes through `redactKnownSecrets`, which
  * leaves out the env scan: there a false positive corrupts the data rather than a display.
@@ -23,6 +25,7 @@
  * forge write, which a workflow means to publish as written, through `redactAuthoredText`.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 import { AFTER_ESCAPE } from './regexp';
 import { shellQuote } from './shell-word';
@@ -69,6 +72,22 @@ const registeredSecrets = new Set<string>();
  */
 export function registerSecret(value: string): void {
   if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
+}
+
+const boundSecrets = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Run `fn` with a run's `secrets` masked in each log line written inside it and in each text
+ * given to `redactBoundSecrets`, so no caller has to pass them. A sub-run keeps its parent's
+ * too: its inputs can hold them.
+ *
+ * Only values of at least {@link MIN_PROCESS_SECRET_LENGTH} characters count: every stored
+ * project variable is a secret, and one set to `1` would hide each exit code in Archon's own
+ * sentence.
+ */
+export function runWithSecrets<T>(secrets: readonly string[], fn: () => T): T {
+  const own = secrets.filter(value => value.length >= MIN_PROCESS_SECRET_LENGTH);
+  return boundSecrets.run(new Set([...(boundSecrets.getStore() ?? []), ...own]), fn);
 }
 
 /**
@@ -173,8 +192,13 @@ const inAnsiCOctal = (text: string): string =>
     Array.from(Buffer.from(run), byte => `\\${byte.toString(8)}`).join('')
   );
 
-/** The characters JSON or a shell writes in another way, so a value without any has one form. */
-const ESCAPED_SOMEWHERE = /['"\\\u0000-\u001f\u007f-\uffff]/;
+/**
+ * The characters JSON or a shell writes in another way, as the inside of a character class. A
+ * value without any has one form, and a run of others reads the same at every level.
+ */
+const ESCAPED = String.raw`'"\\\u0000-\u001f\u007f-\uffff`;
+const ESCAPED_SOMEWHERE = new RegExp(`[${ESCAPED}]`);
+const UNESCAPED_RUN = new RegExp(`[^${ESCAPED}]+`, 'g');
 
 /**
  * The forms text can hold each value in: as it is or as JSON, either of them as a shell quotes
@@ -304,6 +328,11 @@ export function redactKnownSecrets(input: string, values: readonly string[] = []
   return replaceSecrets(input, writtenForms(knownSecrets(values)));
 }
 
+/** `input` with the secrets {@link runWithSecrets} bound masked, and those `redactKnownSecrets` knows. */
+export function redactBoundSecrets(input: string): string {
+  return redactKnownSecrets(input, [...(boundSecrets.getStore() ?? [])]);
+}
+
 /**
  * `text` as an operator may see it: remote addresses masked (also the secret parts of the
  * known `addresses` wherever they stand), then every secret `redactCredentialValues` knows.
@@ -340,8 +369,6 @@ export function redactAuthoredText(text: string): string {
   return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
-/** Characters neither JSON nor a shell escapes, so a run of them reads the same at every level. */
-const UNESCAPED_RUN = /[^'"\\\u0000-\u001f\u007f-\uffff]+/g;
 const unescapedRuns = new Map<string, string>();
 
 /** The longest run of `value` that is written as is everywhere; empty when every character is escaped. */
@@ -368,7 +395,7 @@ const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
  * and `login@host: ` becomes `***@host: `.
  */
 export function redactLogLine(line: string): string {
-  const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
+  const values = secretValues([...(boundSecrets.getStore() ?? [])], MIN_PROCESS_SECRET_LENGTH);
   // Most lines hold no secret. A value nested in a string, such as a JSON payload in a
   // message, is escaped once per level, but its longest run of characters nothing escapes
   // survives every level, so a line without any such run cannot hold the value.
