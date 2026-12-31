@@ -6,7 +6,8 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
-import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { githubPages, location } from './api';
 
 const ruleSchema = z.object({ type: z.string(), parameters: z.unknown().optional() });
 const statusParametersSchema = z.object({

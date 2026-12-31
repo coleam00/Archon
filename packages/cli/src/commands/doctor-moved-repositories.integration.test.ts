@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { Fetch } from '@archon/forge/github-client';
 import {
   githubPluginMetadata,
   handleGithubOperation,

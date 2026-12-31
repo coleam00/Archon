@@ -18,9 +18,9 @@ import {
   githubRequest,
   githubResponseError,
   githubSend,
-  location,
   type Fetch,
-} from './api';
+} from '@archon/forge/github-client';
+import { location } from './api';
 
 type LogsRequest = Extract<ForgeRequest, { op: 'checks.logs' }>;
 type LogsValue = Extract<

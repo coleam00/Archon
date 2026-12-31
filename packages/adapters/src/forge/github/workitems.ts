@@ -12,14 +12,8 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from '@archon/forge';
-import {
-  GitHubError,
-  githubPages,
-  githubRequest,
-  location,
-  readRepository,
-  type Fetch,
-} from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { githubPages, location, readRepository } from './api';
 import { namesRepository } from './api-url';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';

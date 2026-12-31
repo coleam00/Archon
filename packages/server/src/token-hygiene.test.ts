@@ -16,7 +16,7 @@
  *
  * What counts as output: a value a path must hand on is not output. The env a subprocess
  * receives, the credential git is given, the token the git-credential endpoint answers with
- * and an Octokit client's `auth` are the path's job; this file checks only what the path
+ * and the header a GitHub call carries are the path's job; this file checks only what the path
  * prints, logs, returns as a failure, or throws.
  *
  * Failure fixtures echo the token back the way git, `gh`, curl and plugins can: the `git`
@@ -39,7 +39,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { Fetch } from '@archon/forge/github-client';
 import type { PlatformAdapterContext } from './platform-adapters';
 import { getProjectSourcePath, rootLogger } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
@@ -121,9 +121,8 @@ function fakeGitHub(request: Request): Response {
       const expires = new Date(Date.now() + 3_600_000).toISOString();
       return Response.json({ token: fake.appToken, expires_at: expires }, { status: 201 });
     }
-    // GitHub's own refusal. The token still reaches the failure: Octokit's error carries the
-    // request, Authorization header included, unless Octokit masks it. A 403, not a 401:
-    // Octokit's App auth retries a 401 on a new token for seconds (replication delay).
+    // GitHub's own refusal. A 403, not a 401: App auth retries a 401 on a new token for
+    // seconds, until it has spread.
     if (fake.api === 'refuse') {
       return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 });
     }

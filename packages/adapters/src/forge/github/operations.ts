@@ -11,13 +11,13 @@ import {
   mutationTarget,
   mutationAttempt,
 } from '@archon/forge/operations';
+import type { Fetch } from '@archon/forge/github-client';
 import {
   githubErrorDetail,
   githubRemoteAliases,
   handleGithubRepoIdentity,
   parseRemote,
   parseSubjectUrl,
-  type Fetch,
   type Sleep,
 } from './api';
 import { handleGithubActorSelf } from './actor';

@@ -3,7 +3,7 @@
  * GitHub App credentials reach every node a CLI host executes.
  *
  * GitHub is a server in this process that GITHUB_URL points at, so the real App JWT and
- * Octokit path runs. It also serves git smart HTTP for the fixture repository through
+ * token path runs. It also serves git smart HTTP for the fixture repository through
  * `git http-backend`, so a run's push goes through Archon's helper and the CLI process's
  * credential source as it does against GitHub. Its tokens expire inside the refresh margin,
  * so every resolution mints again and a refreshed token is visible as a new one. Commands run

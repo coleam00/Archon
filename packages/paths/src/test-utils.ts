@@ -267,7 +267,7 @@ export interface CapturedOutput {
  * `spyOn` so a capture also nests inside a test's own spy.
  *
  * A function that kept its own reference to a console method before the capture started
- * (Octokit binds `console.warn` when it loads) still prints past it.
+ * still prints past it.
  */
 export function captureOutput(): CapturedOutput {
   const entries: CapturedEntry[] = [];

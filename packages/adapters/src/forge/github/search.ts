@@ -6,7 +6,8 @@ import {
   type ForgeRequest,
   type ForgeResponse,
 } from '@archon/forge/operations';
-import { GitHubError, githubRepository, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/forge/github-client';
+import { githubRepository, location } from './api';
 import { issueSchema, itemRecord } from './workitems';
 
 type SearchRequest = Extract<ForgeRequest, { op: 'workitem.search' }>;

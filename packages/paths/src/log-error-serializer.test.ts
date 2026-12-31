@@ -17,8 +17,8 @@ describe('serializeLoggedError', () => {
       code: 50035,
       requestBody: { files: undefined, json: { content: 'Help @alice' } },
     });
-    // Octokit RequestError: request holds the comment body.
-    const octokit = Object.assign(new Error('Validation Failed'), {
+    // An HTTP client's error: request holds the comment body.
+    const http = Object.assign(new Error('Validation Failed'), {
       name: 'HttpError',
       status: 422,
       request: { method: 'POST', url: 'https://api.github.com/x', body: '{"body":"Help @alice"}' },
@@ -35,7 +35,7 @@ describe('serializeLoggedError', () => {
       client: { user: 'archon_user', host: 'db.internal', secretKey: 987654321 },
     });
 
-    const logged = JSON.stringify([grammy, discord, octokit, pg, pgPool].map(serializeLoggedError));
+    const logged = JSON.stringify([grammy, discord, http, pg, pgPool].map(serializeLoggedError));
 
     expect(logged).not.toContain('alice');
     expect(logged).not.toContain('123456789');
@@ -43,7 +43,7 @@ describe('serializeLoggedError', () => {
     expect(logged).not.toContain('archon_user');
     expect(serializeLoggedError(grammy)).toMatchObject({ name: 'GrammyError', error_code: 400 });
     expect(serializeLoggedError(discord)).toMatchObject({ code: 50035 });
-    expect(serializeLoggedError(octokit)).toMatchObject({ status: 422 });
+    expect(serializeLoggedError(http)).toMatchObject({ status: 422 });
     expect(serializeLoggedError(pg)).toMatchObject({
       message: 'duplicate key value violates unique constraint',
       code: '23505',
