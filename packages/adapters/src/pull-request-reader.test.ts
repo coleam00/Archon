@@ -52,7 +52,7 @@ function access(
   answer: Answer | ((request: ForgeRequest) => Answer),
   over: Partial<PullRequestAccess> = {}
 ) {
-  const asked: { op: string; env: NodeJS.ProcessEnv | undefined }[] = [];
+  const asked: { op: string; env?: NodeJS.ProcessEnv; appRefresh?: boolean }[] = [];
   const requests: ForgeRequest[] = [];
   const as: unknown[] = [];
   let searches = 0;
@@ -62,7 +62,8 @@ function access(
       return discovery;
     },
     dispatch: async (request: ForgeRequest, options) => {
-      asked.push({ op: request.op, env: options.credentialEnv });
+      const { credentialEnv: env, appRefreshInCredentialEnv: appRefresh } = options;
+      asked.push({ op: request.op, env, appRefresh });
       requests.push(request);
       if (request.op !== 'resolve') return typeof answer === 'function' ? answer(request) : answer;
       const { operationId } = request;
@@ -117,7 +118,7 @@ test('a read asks as the waiting project, with no user, and one pass searches fo
   expect(forge.as[0]).toEqual(['project-1', undefined, ['PULLS_TOKEN']]);
   expect(forge.asked.slice(0, 2)).toEqual([
     { op: 'resolve', env: undefined },
-    { op: 'pr.view', env: { PULLS_TOKEN: 'project' } },
+    { op: 'pr.view', env: { PULLS_TOKEN: 'project' }, appRefresh: true },
   ]);
   expect(forge.searches()).toBe(1);
   await forge.open()(URL7, 'project-1');
@@ -262,9 +263,15 @@ test('a branch read asks as the project for the open one, each commit, then the 
   expect(forge.as).toEqual(
     Array.from({ length: 4 }, () => ['project-1', undefined, ['PULLS_TOKEN']])
   );
-  expect(forge.asked.map(({ env }) => env)).toEqual([
-    undefined,
-    ...Array.from({ length: 4 }, () => ({ PULLS_TOKEN: 'project' })),
+  // Without `appRefresh`, dispatch refreshes an App's token through the host's `gh`, which an
+  // App-only server does not have.
+  const asProject = { env: { PULLS_TOKEN: 'project' }, appRefresh: true };
+  expect(forge.asked).toEqual([
+    { op: 'resolve' },
+    { op: 'pr.view', ...asProject },
+    { op: 'pr.of-commit', ...asProject },
+    { op: 'pr.of-commit', ...asProject },
+    { op: 'pr.view', ...asProject },
   ]);
 });
 
@@ -274,13 +281,15 @@ test('an open pull request ends the read: by branch, by commit, or in another re
   expect(await byBranch.read(topic)).toEqual({ state: 'open', url: URL7 });
   expect(byBranch.requests).toHaveLength(2);
 
-  for (const held of [pull(7, 'open'), pull(7, 'open', elsewhere)])
+  // The branch lookup finds neither: the pull request was opened from a branch of another name.
+  const published = { head: 'published' };
+  for (const held of [pull(7, 'open', published), pull(7, 'open', { ...published, ...elsewhere })])
     expect(
       await forgeWith({ commits: { [COMMIT]: [pull(2, 'merged'), held] } }).read(topic)
     ).toEqual({ state: 'open', url: URL7 });
   // One tip's open pull request counts although the forge does not have the other tip.
   expect(
-    await forgeWith({ commits: { [COMMIT]: [pull(7, 'open')] } }).read({
+    await forgeWith({ commits: { [COMMIT]: [pull(7, 'open', published)] } }).read({
       ...topic,
       commits: ['e'.repeat(40), COMMIT],
     })
