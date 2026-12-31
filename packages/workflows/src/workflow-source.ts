@@ -66,6 +66,7 @@ export {
   installedWorkflowName,
   isPublishedAs,
   listInstalledPacks,
+  looseFilesOfPack,
   packDirectory,
   packagedWorkflowDirectory,
   splitInstalledPackKey,

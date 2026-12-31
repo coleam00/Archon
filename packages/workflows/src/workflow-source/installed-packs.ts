@@ -14,6 +14,8 @@ import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { WorkflowResourceOwner } from '../packaged-workflow';
 import { installedPackKey, isPublishedAs, splitInstalledPackKey } from '../pack-key';
 import type { WorkflowSource } from '../schemas/workflow';
+import { liveFiles } from '../workflow-discovery/files';
+import { loosePackFiles } from '../workflow-discovery/pack-layout';
 import { loadablePackFolder } from './source-pack';
 import { INSTALLED_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
 
@@ -238,4 +240,23 @@ export async function packDirectory(
       return packs.find(p => p.key === pack.key)?.dir ?? null;
     }
   }
+}
+
+/**
+ * A line for each workflow file lying directly in the folder of the pack `packKey` names, in
+ * the project and the Archon home (`loosePackFiles`): why a workflow the author wrote is not
+ * the pack's.
+ */
+export async function looseFilesOfPack(
+  roots: WorkflowSourceRoots,
+  packKey: string
+): Promise<string[]> {
+  const lines = new Set<string>();
+  for (const source of ['project', 'global'] as const) {
+    const dir = await packDirectory(roots, { source, key: packKey });
+    if (dir === null) continue;
+    for (const { message, hint } of await loosePackFiles(liveFiles, dir, packKey))
+      lines.add(`${message} ${hint}`);
+  }
+  return [...lines];
 }

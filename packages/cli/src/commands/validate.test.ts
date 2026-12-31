@@ -1198,6 +1198,40 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('warns about a workflow file directly in a declared pack folder, whatever name is given', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [projectWorkflow({ name: 'hello', nodes: [{ id: 'run', bash: 'true' }] })],
+      errors: [],
+    });
+    const home = join(validationCwd, 'home');
+    const loose = async (workflows: string, pack: string, declared: boolean) => {
+      await mkdir(join(workflows, pack, '.pack'), { recursive: true });
+      await writeFile(join(workflows, pack, 'hello.yaml'), 'name: hello\n');
+      if (declared) await writeFile(join(workflows, pack, '.pack', 'pack.yaml'), '');
+    };
+    await loose(join(validationCwd, '.archon', 'workflows'), 'mornings', true);
+    await loose(join(validationCwd, '.archon', 'workflows'), 'team', false);
+    await loose(join(home, 'workflows'), 'evenings', true);
+    const originalHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'hello', true)).toBe(0);
+      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: validator.WorkflowValidationResult[];
+      };
+      const layout = results.filter(r => r.issues.some(issue => issue.field === 'pack_layout'));
+      expect(layout.map(r => [r.workflowName, r.issues.map(issue => issue.level)])).toEqual([
+        ['evenings: .pack/pack.yaml', ['warning']],
+        ['mornings: .pack/pack.yaml', ['warning']],
+      ]);
+    } finally {
+      write.mockRestore();
+      if (originalHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = originalHome;
+    }
+  });
+
   test('rejects bundled @custom model refs via discovered source', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
       workflows: [
