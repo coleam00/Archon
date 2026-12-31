@@ -662,7 +662,6 @@ function dagArgs(
     baseBranch,
     docsDir: dispatch.docsDir,
     config,
-    configuredCommandFolder: config.commands.folder,
     issueContext: opts.issueContext,
     priorCompletedNodes: opts.priorCompletedNodes,
     // Only a run continued after a pause has moved past its earlier failures.

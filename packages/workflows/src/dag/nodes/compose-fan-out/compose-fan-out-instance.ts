@@ -209,7 +209,6 @@ function instanceRunContext(
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    configuredCommandFolder: ctx.configuredCommandFolder,
     issueContext: ctx.issueContext,
     persistScope: ctx.persistScope,
     itemScope: ctx.itemScope,

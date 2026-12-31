@@ -138,7 +138,6 @@ export interface RunInputs {
   logDir: string;
   baseBranch: string;
   docsDir: string;
-  configuredCommandFolder?: string;
   issueContext?: string;
 }
 
