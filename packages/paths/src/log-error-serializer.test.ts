@@ -56,13 +56,13 @@ describe('serializeLoggedError', () => {
 
   test('drops those fields from every error inside the logged one', () => {
     const sdk = (): Error =>
-      Object.assign(new Error('sdk failed'), { payload: 'private', code: 1 });
+      Object.assign(new Error('sdk failed'), { payload: 'payload-text', code: 1 });
     const group = new AggregateError([sdk()], 'all failed');
     const holder = Object.assign(new Error('held'), { inner: sdk(), errors: [sdk()] });
     for (const error of [group, holder, new Error('outer', { cause: sdk() })]) {
       const logged = JSON.stringify(serializeLoggedError(error));
       expect(logged).toContain('sdk failed');
-      expect(logged).not.toContain('private');
+      expect(logged).not.toContain('payload-text');
     }
   });
 
