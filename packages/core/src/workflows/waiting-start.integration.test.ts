@@ -4,7 +4,7 @@
  * again, follows the file's start config: rebuilt when it is prepared, or taken from its
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -916,6 +917,40 @@ test('a start refused after its causing run was deleted is listed, with the reas
   expect(await setupped.store.listRefusedStarts()).toMatchObject([
     { receiptId, workflow: 'stage-b', itemKey: 'issue-1' },
   ]);
+});
+
+test('on a replaced engine a refusal by the trigger file waits for the installed one, and an unreadable file is still tried', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+  const file = join(getTriggersPath(), 'stage-b.json');
+  const registered = await readFile(file, 'utf8');
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    await writeFile(file, '{ not json');
+    for (let pass = 0; pass < 2; pass += 1)
+      await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine.*stage-b\.json/),
+    });
+
+    await rm(file);
+    await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine/),
+    });
+    expect(setupped.refusedStarts).toEqual([]);
+
+    await writeFile(file, registered);
+    changed.mockReturnValue(false);
+    await setupped.pass();
+    expect(setupped.started).toHaveLength(1);
+  } finally {
+    changed.mockRestore();
+  }
 });
 
 test('an unreadable trigger file of another source does not affect a start whose own file is found', async () => {

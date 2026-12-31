@@ -38,6 +38,7 @@ One event can make several starts, one for each rule it matched. They share a re
 |---|---|---|
 | Waiting under a hold | An install, project or item hold keeps it | `archon hold list`, then withdraw the hold or allow this work through |
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
+| Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |

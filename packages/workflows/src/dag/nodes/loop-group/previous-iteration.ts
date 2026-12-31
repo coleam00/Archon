@@ -5,10 +5,11 @@ import {
   type ReadExecutionEvent,
 } from '../../../node-record-reader';
 import { isExecutionEvent } from '../../../node-record-serialization';
-import { definedOutputPaths, type NodeOutput } from '../../../schemas';
+import type { NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
 import type { NodeInvocation } from '../../../schemas/node-execution';
+import { restoredNodeOutput } from '../../resume-state';
 import type { InterruptedIteration, LoopGroupRun } from './loop-group-state';
 
 type PreviousIterationRun = Pick<LoopGroupRun, 'node' | 'bodyNodes' | 'bodyStepNamePrefix'> & {
@@ -38,12 +39,7 @@ export async function restorePreviousIteration(
     const prior = snapshot.completedNodeOutputs.get(path);
     if (!prior || prior.outputTruncation)
       throw restorationError(run, iteration, body.id, 'full historical output unavailable');
-    const declaredOutputPaths = definedOutputPaths(body) ?? prior.declaredOutputPaths;
-    outputs.set(body.id, {
-      ...prior,
-      state: 'completed',
-      ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
-    });
+    outputs.set(body.id, restoredNodeOutput(body, prior));
   }
   return outputs;
 }

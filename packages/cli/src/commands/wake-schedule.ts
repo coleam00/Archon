@@ -28,7 +28,7 @@ import {
 } from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { installationOf, scheduledCliProgramArguments } from '../utils/cli-program-arguments';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { describeScheduleHealth } from './schedule-command';
