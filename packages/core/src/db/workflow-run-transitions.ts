@@ -487,10 +487,9 @@ export async function completeWorkflowRun(
  * is dead. Both are non-terminal states owned by this process, so failing either is the
  * same decision. Terminal rows still never transition.
  *
- * `exitReason` is the run's categorical cause, recorded on the terminal event and — with
- * `signal`, when a signal arriving at the owning process is what stopped the run — on the
- * run row as `metadata.stop_reason` for the operator surfaces to read (#3479). A
- * `preflightRefusal` is recorded beside it on both, and `baseChanged` on the run row only.
+ * `exitReason` is the run's categorical cause, recorded on the terminal event and, with the
+ * `signal` that stopped the run at its owning process, on the run row as `metadata.stop_reason`
+ * (#3479). `preflightRefusal` is recorded beside it on both, `baseChanged` on the run row only.
  */
 export async function failWorkflowRun(
   id: string,
@@ -552,6 +551,7 @@ export async function failWorkflowRun(
         { query }
       );
       if ((update.rowCount ?? 0) > 0) {
+        await writeEndUsage(query, locked && { id, ...locked }, options.usage, 'failed');
         const record = await insertTerminalWorkflowEvent(
           query,
           {
