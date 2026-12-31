@@ -1,21 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { holdTurnEnd, OpenSubtasks } from './turn-end-hold';
+import { askWhileIdle, holdTurnEnd, OpenSubtasks } from './turn-end-hold';
 
 const GAP_MS = 40;
-const STRUCTURED = { structuredOutput: true };
-const TEXT_ONLY = { structuredOutput: false };
 
 const settle = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-function setup({ structuredOutput }: { structuredOutput: boolean }) {
+function setup() {
   const subtasks = new OpenSubtasks();
   const sent: string[] = [];
-  const hooks = holdTurnEnd({
+  const agent = {
     subtasks,
-    structuredOutput,
-    send: text => sent.push(text),
+    send: (text: string) => void sent.push(text),
     firstQuestionMs: GAP_MS,
-  });
+  };
+  const hooks = holdTurnEnd(agent);
   const run = async (event: 'PostToolUse' | 'Stop', signal = new AbortController().signal) => {
     const hook = hooks[event][0]?.hooks[0];
     if (!hook) throw new Error(`no ${event} hook`);
@@ -34,6 +32,7 @@ function setup({ structuredOutput }: { structuredOutput: boolean }) {
     subtasks.track({ type: 'subtask', taskId, status, taskType, description });
   };
   return {
+    agent,
     sent,
     report,
     answer: () => run('PostToolUse'),
@@ -49,32 +48,28 @@ async function pending(call: Promise<unknown>): Promise<boolean> {
 }
 
 describe('holdTurnEnd', () => {
-  for (const mode of [STRUCTURED, TEXT_ONLY]) {
-    describe(mode.structuredOutput ? 'with structured output' : 'without structured output', () => {
-      test('a turn that ended in text goes back with a question naming the open command', async () => {
-        const { report, stop, sent } = setup(mode);
-        report('sh1', 'started', 'local_bash', 'Run the tests');
-        const { decision, reason } = await stop();
-        expect(decision).toBe('block');
-        expect(reason).toContain('sh1 (Run the tests): open for less than a minute');
-        expect(sent).toEqual([]);
-      });
+  test('a turn that ended in text goes back with a question naming the open command', async () => {
+    const { report, stop, sent } = setup();
+    report('sh1', 'started', 'local_bash', 'Run the tests');
+    const { decision, reason } = await stop();
+    expect(decision).toBe('block');
+    expect(reason).toContain('sh1 (Run the tests): open for less than a minute');
+    expect(sent).toEqual([]);
+  });
 
-      test('a command that closes in time is not asked about', async () => {
-        const { report, stop, sent } = setup(mode);
-        report('sh1', 'started', 'local_bash', 'Run the tests');
-        const held = stop();
-        report('sh1', 'completed');
-        const { decision, reason } = await held;
-        expect(decision).toBe(mode.structuredOutput ? 'block' : undefined);
-        expect(reason ?? '').not.toContain('sh1');
-        expect(sent).toEqual([]);
-      });
-    });
-  }
+  test('a command that closes in time is not asked about', async () => {
+    const { report, stop, sent } = setup();
+    report('sh1', 'started', 'local_bash', 'Run the tests');
+    const held = stop();
+    report('sh1', 'completed');
+    const { decision, reason } = await held;
+    expect(decision).toBe('block');
+    expect(reason).not.toContain('sh1');
+    expect(sent).toEqual([]);
+  });
 
   test('a turn that ended in a structured answer gets the question on the session input', async () => {
-    const { report, answer, stop, sent } = setup(STRUCTURED);
+    const { report, answer, stop, sent } = setup();
     report('sh1', 'started', 'local_bash', 'Run the tests');
     await answer();
     expect(await stop()).toEqual({ continue: true });
@@ -87,7 +82,7 @@ describe('holdTurnEnd', () => {
   test.each(['local_agent', undefined])(
     'a task of type %p is waited for without a question',
     async taskType => {
-      const { report, stop, sent } = setup(STRUCTURED);
+      const { report, stop, sent } = setup();
       report('helper', 'started', taskType);
       const held = stop();
       await settle(GAP_MS * 3);
@@ -95,15 +90,11 @@ describe('holdTurnEnd', () => {
       report('helper', 'completed');
       expect((await held).reason).not.toContain('helper:');
       expect(sent).toEqual([]);
-
-      const textOnly = setup(TEXT_ONLY);
-      textOnly.report('helper', 'started', taskType);
-      expect(await textOnly.stop()).toEqual({ continue: true });
     }
   );
 
   test('a command beside a helper is asked about only after the helper closed', async () => {
-    const { report, stop } = setup(STRUCTURED);
+    const { report, stop } = setup();
     report('helper', 'started', 'local_agent');
     report('sh1', 'started', 'local_bash');
     const held = stop();
@@ -116,14 +107,14 @@ describe('holdTurnEnd', () => {
   });
 
   test('a progress event without a type leaves a shell a shell', async () => {
-    const { report, stop } = setup(STRUCTURED);
+    const { report, stop } = setup();
     report('sh1', 'started', 'local_bash', 'Run the tests');
     report('sh1', 'running');
     expect((await stop()).reason).toContain('sh1 (Run the tests)');
   });
 
   test('an agent that waits is asked at doubling gaps, and a new command starts over', async () => {
-    const { report, stop } = setup(STRUCTURED);
+    const { report, stop } = setup();
     const heldMs = async (): Promise<number> => {
       const start = performance.now();
       expect((await stop()).decision).toBe('block');
@@ -143,12 +134,56 @@ describe('holdTurnEnd', () => {
   });
 
   test('an abort during the wait releases the turn end without a question', async () => {
-    const { report, stop, sent } = setup(STRUCTURED);
+    const { report, stop, sent } = setup();
     report('sh1', 'started', 'local_bash');
     const aborted = new AbortController();
     const held = stop(aborted.signal);
     aborted.abort();
     expect(await held).toEqual({ continue: true });
     expect(sent).toEqual([]);
+  });
+});
+
+describe('askWhileIdle', () => {
+  function idleSetup() {
+    const { agent, report, sent } = setup();
+    const { onSessionState, stop } = askWhileIdle(agent);
+    report('sh1', 'started', 'local_bash', 'Run the tests');
+    return { report, sent, onSessionState, stop };
+  }
+
+  test('an idle session with an open command gets the question, then again at a doubled gap', async () => {
+    const { sent, onSessionState } = idleSetup();
+    onSessionState('idle');
+    await settle(GAP_MS + 20);
+    expect(sent).toEqual([expect.stringContaining('sh1 (Run the tests)')]);
+    onSessionState('running');
+    onSessionState('idle');
+    await settle(GAP_MS + 20);
+    expect(sent).toHaveLength(1);
+    await settle(GAP_MS + 20);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('an agent that something else woke is not asked while it works', async () => {
+    const { report, sent, onSessionState } = idleSetup();
+    report('sh2', 'started', 'local_bash');
+    onSessionState('idle');
+    report('sh2', 'completed');
+    onSessionState('running');
+    await settle(GAP_MS * 3);
+    expect(sent).toEqual([]);
+  });
+
+  test('a helper, a command that closes in time and an ended query get no question', async () => {
+    const helper = idleSetup();
+    helper.report('helper', 'started', 'local_agent');
+    const closed = idleSetup();
+    const ended = idleSetup();
+    for (const { onSessionState } of [helper, closed, ended]) onSessionState('idle');
+    closed.report('sh1', 'completed');
+    ended.stop();
+    await settle(GAP_MS * 3);
+    expect([helper.sent, closed.sent, ended.sent]).toEqual([[], [], []]);
   });
 });

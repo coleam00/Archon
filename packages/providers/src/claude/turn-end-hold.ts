@@ -81,7 +81,7 @@ const FIRST_QUESTION_MS = 5 * 60_000;
 const FINISHED_WORK_TEXT =
   "The background work you started has finished, but its results have not reached this conversation yet. They arrive after your next tool call. Before you give your result, make one tool call that reads that work's output, such as reading a helper's output file. Then finish your task and give your result. A result you give replaces any earlier one.";
 
-function openShellQuestion(subtasks: OpenSubtasks, structuredOutput: boolean): string {
+function questionText(subtasks: OpenSubtasks, structuredOutput: boolean): string {
   const commands = subtasks.entries().map(([taskId, { description, openedAt }]) => {
     const minutes = Math.floor((Date.now() - openedAt) / 60_000);
     const age =
@@ -93,59 +93,41 @@ function openShellQuestion(subtasks: OpenSubtasks, structuredOutput: boolean): s
     ...commands,
     'Archon does not stop them, and this node does not end while they run.',
     'If you do not need a command, or it hangs, stop it, for example with TaskStop or by ending its process.',
-    'If you need its result, say so and end your turn again. You will get the result when the command ends.',
-    ...(structuredOutput ? ['A result you give later replaces any earlier one.'] : []),
+    'If you need the output of a command, say so and end your turn again.',
+    ...(structuredOutput
+      ? [
+          'You will hear that a command has ended at the latest when none is open any more.',
+          'A result you give later replaces any earlier one.',
+        ]
+      : ['You will hear when a command ends.']),
   ].join('\n');
 }
 
-/**
- * Holds the main agent's turn end while background work it started is open, and asks it
- * about shell commands that stay open. Archon cannot tell a hung command from a slow one,
- * so the agent decides; helpers are waited for without a question.
- *
- * With structured output, any open subtask holds the turn end. Claude Code asks for the
- * structured result whenever a turn ends, including a turn that ends only to wait for
- * background helpers, and an agent that answers then gives a result its helpers' work
- * never reaches (#5923). The agent sees the CLI's request for the result only after the
- * hold. The release asks for a tool call before the result: Claude Code attaches the
- * helpers' queued task notifications only after a tool result, and its own enforcement
- * asks for the result in the same block, so an agent that answers first answers without
- * them (#7401).
- *
- * Without structured output, only shell commands hold it, for the question's sake. The
- * session otherwise goes idle and Claude Code's own notification wakes the agent.
- *
- * The question has two routes, because neither reaches the agent after both endings:
- * - After an accepted StructuredOutput call, Claude Code reports the result and goes idle
- *   without reading a `block` reason, so the question goes to the session's input.
- * - After a turn that ended in text, `block` sends the agent back at once. A message on
- *   the input would be read only after the CLI has asked for the structured result.
- *
- * The hold never refuses a StructuredOutput call: Claude Code counts every call toward its
- * structured-output retry limit, refused or not, and ends the query with
- * `error_max_structured_output_retries` after the fifth with none accepted.
- */
-export function holdTurnEnd({
-  subtasks,
-  structuredOutput,
-  send,
-  firstQuestionMs = FIRST_QUESTION_MS,
-}: {
+/** What the question to a finished agent is made from, and how it reaches the agent. */
+export interface FinishedAgent {
   subtasks: OpenSubtasks;
-  structuredOutput: boolean;
   /** Writes a user message to the live session's input. */
   send: (text: string) => void;
   /** Tests shorten the wait. */
   firstQuestionMs?: number;
-}): { PostToolUse: HookCallbackMatcher[]; Stop: HookCallbackMatcher[] } {
-  let answered = false;
+}
+
+/**
+ * When a finished agent is asked about the shell commands it left open, and with what text.
+ * Archon cannot tell a hung command from a slow one, so the agent decides; helpers are
+ * waited for without a question. The returned function waits until a question is due, and
+ * resolves without one when all work has closed or `signal` aborts.
+ */
+function openShellQuestions(
+  { subtasks, firstQuestionMs = FIRST_QUESTION_MS }: FinishedAgent,
+  structuredOutput: boolean
+): (signal: AbortSignal) => Promise<string | undefined> {
   // Doubles after each question, so an agent that keeps waiting is asked ever less often
   // and stays below Claude Code's cap of 8 consecutive `block` decisions.
   let gapMs = firstQuestionMs;
   const askedAbout = new Set<string>();
 
-  /** Waits until a question is due (true), or all work has closed or `signal` aborts (false). */
-  async function questionDue(signal: AbortSignal): Promise<boolean> {
+  return async signal => {
     let deadline: number | undefined;
     while (subtasks.size > 0 && !signal.aborted) {
       if (!subtasks.onlyShells()) {
@@ -155,11 +137,77 @@ export function holdTurnEnd({
         deadline = Date.now() + gapMs;
       }
       const leftMs = deadline === undefined ? undefined : deadline - Date.now();
-      if (leftMs !== undefined && leftMs <= 0) return true;
+      if (leftMs !== undefined && leftMs <= 0) {
+        getLog().info(
+          { openCommands: subtasks.size, waitedMs: gapMs },
+          'claude.open_shell_question'
+        );
+        for (const [taskId] of subtasks.entries()) askedAbout.add(taskId);
+        gapMs *= 2;
+        return questionText(subtasks, structuredOutput);
+      }
       await subtasks.changed(signal, leftMs);
     }
-    return false;
-  }
+    return undefined;
+  };
+}
+
+/**
+ * For a node without structured output: asks an agent whose session is idle about the shell
+ * commands it left open. The turn end itself is not held, because Claude Code wakes the
+ * agent for a finished command or a Monitor event only from an idle session. Whatever wakes
+ * the agent ends the wait, and its next idle starts a new one.
+ */
+export function askWhileIdle(agent: FinishedAgent): {
+  onSessionState: (state: string | undefined) => void;
+  stop: () => void;
+} {
+  const nextQuestion = openShellQuestions(agent, false);
+  let wait: AbortController | undefined;
+  const stop = (): void => {
+    wait?.abort();
+  };
+  return {
+    onSessionState(state): void {
+      stop();
+      if (state !== 'idle') return;
+      wait = new AbortController();
+      void nextQuestion(wait.signal).then(question => {
+        if (question !== undefined) agent.send(question);
+      });
+    },
+    stop,
+  };
+}
+
+/**
+ * For a node with structured output: holds the main agent's turn end while background work
+ * it started is open. Claude Code asks for the structured result whenever a turn ends,
+ * including a turn that ends only to wait for background helpers, and an agent that answers
+ * then gives a result its helpers' work never reaches (#5923). The agent sees the CLI's
+ * request for the result only after the hold. The release asks for a tool call before the
+ * result: Claude Code attaches the helpers' queued task notifications only after a tool
+ * result, and its own enforcement asks for the result in the same block, so an agent that
+ * answers first answers without them (#7401).
+ *
+ * The question about open shell commands has two routes, because neither reaches the agent
+ * after both endings:
+ * - After an accepted StructuredOutput call, Claude Code reports the result and goes idle
+ *   without reading a `block` reason, so the question goes to the session's input.
+ * - After a turn that ended in text, `block` sends the agent back at once. A message on
+ *   the input would be read only after the CLI has asked for the structured result.
+ *
+ * The hold never refuses a StructuredOutput call: Claude Code counts every call toward its
+ * structured-output retry limit, refused or not, and ends the query with
+ * `error_max_structured_output_retries` after the fifth with none accepted.
+ */
+export function holdTurnEnd(agent: FinishedAgent): {
+  PostToolUse: HookCallbackMatcher[];
+  Stop: HookCallbackMatcher[];
+} {
+  const { subtasks, send } = agent;
+  const nextQuestion = openShellQuestions(agent, true);
+  let answered = false;
 
   const noteAnswer = (input: PostToolUseHookInput): Promise<{ continue: true }> => {
     if (input.agent_id === undefined) answered = true;
@@ -175,28 +223,18 @@ export function holdTurnEnd({
     if (input.agent_id !== undefined) return { continue: true };
     const endedInAnswer = answered;
     answered = false;
-    if (subtasks.size === 0 || !(structuredOutput || subtasks.onlyShells())) {
-      return { continue: true };
-    }
+    if (subtasks.size === 0) return { continue: true };
     getLog().info({ openSubtasks: subtasks.size }, 'claude.turn_end_held');
-    if (!(await questionDue(signal))) {
-      return signal.aborted || !structuredOutput
-        ? { continue: true }
-        : { decision: 'block', reason: FINISHED_WORK_TEXT };
-    }
-    getLog().info({ openCommands: subtasks.size, waitedMs: gapMs }, 'claude.open_shell_question');
-    for (const [taskId] of subtasks.entries()) askedAbout.add(taskId);
-    gapMs *= 2;
-    const question = openShellQuestion(subtasks, structuredOutput);
+    const question = await nextQuestion(signal);
+    if (signal.aborted) return { continue: true };
+    if (question === undefined) return { decision: 'block', reason: FINISHED_WORK_TEXT };
     if (!endedInAnswer) return { decision: 'block', reason: question };
     send(question);
     return { continue: true };
   };
 
   return {
-    PostToolUse: structuredOutput
-      ? [{ matcher: 'StructuredOutput', hooks: [noteAnswer as HookCallback] }]
-      : [],
+    PostToolUse: [{ matcher: 'StructuredOutput', hooks: [noteAnswer as HookCallback] }],
     Stop: [{ timeout: HOLD_TIMEOUT_SECONDS, hooks: [hold as HookCallback] }],
   };
 }

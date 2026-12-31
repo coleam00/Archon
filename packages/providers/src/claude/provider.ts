@@ -74,7 +74,7 @@ import { ClaudeFirstEventTimeoutError, thrownErrorChunks } from './failure';
 import { applyNodeConfig, isWorkflowNode } from './node-config';
 import { requireMcpConnections } from '../mcp/readiness';
 import { streamClaudeMessages, type ToolResultEntry } from './stream';
-import { holdTurnEnd, OpenSubtasks } from './turn-end-hold';
+import { askWhileIdle, holdTurnEnd, OpenSubtasks, type FinishedAgent } from './turn-end-hold';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -325,11 +325,7 @@ function buildBaseClaudeOptions(
     : {};
 
   const captureHooks = buildToolCaptureHooks(run.toolResultQueue);
-  const structuredOutput = requestOptions?.outputFormat !== undefined;
-  const hold =
-    structuredOutput || isWorkflowNode(requestOptions?.nodeConfig)
-      ? holdTurnEnd({ subtasks: run.openSubtasks, structuredOutput, send: run.sendToAgent })
-      : undefined;
+  const hold = requestOptions?.outputFormat !== undefined ? holdTurnEnd(run.agent) : undefined;
 
   return {
     cwd,
@@ -450,9 +446,7 @@ interface QueryRun {
   controller: AbortController;
   stderrLines: string[];
   toolResultQueue: ToolResultEntry[];
-  openSubtasks: OpenSubtasks;
-  /** Writes a user message to the live session's input. */
-  sendToAgent: (text: string) => void;
+  agent: FinishedAgent;
 }
 
 /**
@@ -698,8 +692,15 @@ export class ClaudeProvider implements IAgentProvider {
     let resultReported = false;
     let closeInput: (() => void) | undefined;
     let preparedQuery: ReturnType<typeof query> | undefined;
-    const openSubtasks = new OpenSubtasks();
     const providerMessages = createTurnMessageQueue();
+    const agent: FinishedAgent = {
+      subtasks: new OpenSubtasks(),
+      send: text => void providerMessages.push(text),
+    };
+    const idleQuestion =
+      requestOptions?.outputFormat === undefined && isWorkflowNode(requestOptions?.nodeConfig)
+        ? askWhileIdle(agent)
+        : undefined;
 
     try {
       if (requestOptions?.abortSignal?.aborted) {
@@ -716,8 +717,7 @@ export class ClaudeProvider implements IAgentProvider {
           controller,
           stderrLines,
           toolResultQueue,
-          openSubtasks,
-          sendToAgent: text => void providerMessages.push(text),
+          agent,
         }
       );
 
@@ -759,14 +759,20 @@ export class ClaudeProvider implements IAgentProvider {
       // whenever a resume was requested.
       for await (const chunk of withResumedOutcome(
         closeOpenToolCalls(
-          streamClaudeMessages(events, toolResultQueue, spendBaseline, closeInput),
+          streamClaudeMessages(
+            events,
+            toolResultQueue,
+            spendBaseline,
+            closeInput,
+            idleQuestion?.onSessionState
+          ),
           // A result can arrive while background agents still run their tools.
           { resultEndsTurn: false }
         ),
         resumedOutcome(resumeSessionId, true)
       )) {
         if (chunk.type === 'result') resultReported = true;
-        else if (chunk.type === 'subtask') openSubtasks.track(chunk);
+        else if (chunk.type === 'subtask') agent.subtasks.track(chunk);
         yield chunk;
       }
     } catch (error) {
@@ -776,9 +782,10 @@ export class ClaudeProvider implements IAgentProvider {
         stderr: stderrLines.join('\n'),
         hostCwd,
         resultReported,
-        subtasksOpen: openSubtasks.size > 0,
+        subtasksOpen: agent.subtasks.size > 0,
       });
     } finally {
+      idleQuestion?.stop();
       closeInput?.();
       preparedQuery?.close();
       if (closeInput) controller.signal.removeEventListener('abort', closeInput);
