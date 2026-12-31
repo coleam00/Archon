@@ -184,13 +184,24 @@ test("a limit on the provider's own login says to store a credential before swit
 
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
-  const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
-    opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
-  expect(unreadable('paused_without_wait')).toContain('archon workflow resume --run run-1');
-  expect(unreadable('paused_without_wait')).toContain('archon workflow abandon --run run-1');
-  // A run an older version paused at a removed pause is offered only abandon.
-  expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon --run run-1');
-  expect(unreadable('removed_approval_gate')).not.toContain('resume');
+  // The item's own moves are printed, so one a removed worktree left has no resume.
+  const unreadable = (...actions: ('resume' | 'abandon')[]) =>
+    opened({
+      ...base,
+      kind: 'unreadable',
+      ref: 'run-1',
+      run: held,
+      reason: 'continuation_given_up',
+      detail: 'detail',
+      moves: actions.map(action => ({
+        action,
+        via: 'server',
+        command: `archon workflow ${action} --run run-1`,
+      })),
+    });
+  expect(unreadable('resume', 'abandon')).toContain('Resume: `archon workflow resume --run run-1`');
+  expect(unreadable('abandon')).toContain('Abandon: `archon workflow abandon --run run-1`');
+  expect(unreadable('abandon')).not.toContain('Resume');
   const failed = text({
     type: 'terminal',
     ...run,

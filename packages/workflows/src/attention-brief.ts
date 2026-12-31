@@ -9,9 +9,10 @@ import {
   type RunAttentionQueueItem,
 } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
-import { attentionItemWithoutRunLines, stalledLines, unreadableRunLines } from './attention-text';
-import { CLI_WORKFLOW_SURFACE } from './deps';
+import { attentionItemWithoutRunLines, stalledLines } from './attention-text';
 import { ownerElsewhereLines } from './owner-elsewhere-text';
+import { ownerLostReason } from './owner-lost-text';
+import { unreadableLead } from './stuck-run';
 
 const BRIEF_LENGTH = 200;
 
@@ -45,20 +46,13 @@ export function heldItemLead(item: RunAttentionQueueItem): string {
     case 'owner_elsewhere':
       return ownerElsewhereLines(item)[0] ?? '';
     case 'unreadable':
-      return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: item.run.id })[0] ?? '';
+      return unreadableLead(item);
     case 'stopping':
       return `stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`;
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;
-      if (item.start !== undefined)
-        return `admitted but not started, and no process runs it${holding}`;
-      // The executor that would record the cancel is gone: only abandon ends the run.
-      if (item.stopRequested !== undefined)
-        return `stop requested at ${item.stopRequested.at}, but no live owner carries it out${holding}`;
-      return item.observedStatus === 'pending'
-        ? `never started, and the process that made it is gone${holding}`
-        : `${item.observedStatus} but its owner is gone${holding}`;
+      return `${ownerLostReason({ ...item, status: item.observedStatus })}${holding}`;
     }
   }
 }

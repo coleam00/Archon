@@ -76,6 +76,7 @@
     "./owner-observation": "./src/owner-observation.ts",
     "./owner-elsewhere-text": "./src/owner-elsewhere-text.ts",
     "./owner-lost-text": "./src/owner-lost-text.ts",
+    "./stuck-run": "./src/stuck-run.ts",
     "./item-window": "./src/item-window.ts",
     "./item-list": "./src/item-list.ts",
     "./run-ended-list": "./src/run-ended-list.ts",

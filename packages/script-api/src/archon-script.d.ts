@@ -3429,6 +3429,12 @@ declare module 'archon:script' {
       };
       readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet';
       readonly detail: string;
+      readonly cause?: string;
+      readonly moves?: ReadonlyArray<{
+        readonly action: 'resume' | 'abandon' | 'execute';
+        readonly via: 'server' | 'terminal';
+        readonly command: string;
+      }>;
     } | {
       readonly kind: 'owner_lost';
       readonly ref: string;
@@ -3472,6 +3478,12 @@ declare module 'archon:script' {
         readonly at: string;
         readonly by: string | null;
       };
+      readonly cause?: string;
+      readonly moves?: ReadonlyArray<{
+        readonly action: 'resume' | 'abandon' | 'execute';
+        readonly via: 'server' | 'terminal';
+        readonly command: string;
+      }>;
     } | {
       readonly kind: 'owner_elsewhere';
       readonly ref: string;
@@ -5259,6 +5271,12 @@ declare module 'archon:script' {
         };
         readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet';
         readonly detail: string;
+        readonly cause?: string;
+        readonly moves?: ReadonlyArray<{
+          readonly action: 'resume' | 'abandon' | 'execute';
+          readonly via: 'server' | 'terminal';
+          readonly command: string;
+        }>;
       } | {
         readonly kind: 'owner_lost';
         readonly ref: string;
@@ -5302,6 +5320,12 @@ declare module 'archon:script' {
           readonly at: string;
           readonly by: string | null;
         };
+        readonly cause?: string;
+        readonly moves?: ReadonlyArray<{
+          readonly action: 'resume' | 'abandon' | 'execute';
+          readonly via: 'server' | 'terminal';
+          readonly command: string;
+        }>;
       } | {
         readonly kind: 'owner_elsewhere';
         readonly ref: string;

@@ -443,6 +443,11 @@ describe('a continuation a host gave up on', () => {
     branchOf: async () => null,
   };
 
+  const wayOut = (item: object | undefined) => {
+    const { cause, moves } = item as { cause: string; moves: { action: string }[] };
+    return { cause, actions: moves.map(({ action }) => action) };
+  };
+
   test('is listed while the run is at that continuation, with what to do', async () => {
     const [item] = await attentionQueueItemsForRun(
       source,
@@ -452,6 +457,11 @@ describe('a continuation a host gave up on', () => {
     expect(item && 'detail' in item ? item.detail : '').toContain(
       'archon workflow resume --run parked'
     );
+    expect(wayOut(item)).toEqual({
+      actions: ['resume', 'abandon'],
+      cause:
+        'a host stopped resuming it after 3 failed reads of its frozen workflow source (/src/manifest.json) at 2026-11-25T09:03:00.000Z. Resume it on a host that can read it',
+    });
   });
 
   test('is inert once the run waits at another continuation', async () => {
@@ -464,7 +474,7 @@ describe('a continuation a host gave up on', () => {
   });
 
   test('a gone checkout sends a sub-run to its parent, whatever its continuation', async () => {
-    const goneDetail = async (parent: string | null) => {
+    const gone = async (parent: string | null) => {
       const run = paused({
         wait,
         continuation_given_up: {
@@ -473,12 +483,20 @@ describe('a continuation a host gave up on', () => {
         },
       });
       const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
-      return item && 'detail' in item ? item.detail : '';
+      return { detail: item && 'detail' in item ? item.detail : '', ...wayOut(item) };
     };
-    expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
-    const child = await goneDetail('parent-run');
-    expect(child).toContain('archon workflow abandon --run parent-run');
-    expect(child).not.toContain('restart --run parked');
+    const top = await gone(null);
+    expect(top.detail).toContain('archon workflow abandon --run parked');
+    expect(top.actions).toEqual(['abandon']);
+    expect(top.cause).toEndWith('end it, then start it again from its record');
+    const child = await gone('parent-run');
+    expect(child.detail).toContain('archon workflow abandon --run parent-run');
+    expect(child.detail).not.toContain('restart --run parked');
+    expect(child.actions).toEqual(['abandon']);
+    expect(child.cause).toContain(
+      'end the parent (run parent-run), then start it again from its record'
+    );
+    for (const { cause } of [top, child]) expect(cause).not.toContain('archon');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

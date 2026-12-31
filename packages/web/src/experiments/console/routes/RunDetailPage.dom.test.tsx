@@ -97,6 +97,12 @@ async function page(
   return mounted.container;
 }
 
+const ABANDON = {
+  action: 'abandon',
+  via: 'server',
+  command: 'archon workflow abandon --run run-1',
+} as const;
+
 const stuck = (facts: Partial<StuckRun>): StuckRun => ({
   runId: 'run-1',
   workflow: 'build',
@@ -104,9 +110,11 @@ const stuck = (facts: Partial<StuckRun>): StuckRun => ({
   projectName: null,
   itemKey: null,
   label: 'Owner gone',
-  reason: 'The process that ran it is gone.',
-  command: null,
-  resumable: true,
+  reason: 'running but its owner is gone',
+  moves: [
+    { action: 'resume', via: 'server', command: 'archon workflow resume --run run-1' },
+    ABANDON,
+  ],
   ...facts,
 });
 
@@ -121,9 +129,29 @@ test('a run whose owner is gone offers on its page what its Needs you card offer
   expect(actions(root)).toEqual(['Resume', 'Abandon']);
 });
 
+test('a run paused with no wait recorded offers Resume and Abandon on its page', async () => {
+  const facts = { label: 'Repair needed', reason: 'paused with no durable wait recorded' };
+  const root = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'unreadable',
+        runId: 'run-1',
+        reason: 'paused_without_wait',
+        detail: facts.reason,
+      },
+    },
+    [stuck(facts)]
+  );
+  expect(root.querySelector('header')?.textContent).toContain(facts.reason);
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+});
+
 test('an admitted start no process runs is not shown as running, and cannot be resumed', async () => {
   const command = 'archon start execute run-1 --host h1';
-  const root = await page({ status: 'pending' }, [stuck({ resumable: false, command })]);
+  const root = await page({ status: 'pending' }, [
+    stuck({ moves: [{ action: 'execute', via: 'terminal', command }, ABANDON] }),
+  ]);
   expect(root.querySelector('header')?.textContent).not.toContain('Running');
   expect(root.querySelector('header')?.textContent).toContain(command);
   expect(actions(root)).toEqual(['Abandon']);

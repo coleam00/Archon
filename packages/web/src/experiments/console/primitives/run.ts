@@ -423,7 +423,7 @@ export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
  * A run nothing moves until an operator acts, from the queue's entry for it: its owner is gone
  * (`owner_lost`), or it is paused and nothing can read or continue it (`unreadable`). It keeps
  * what it holds, its item and its resource slot among them. It can be a sub-run, and one item
- * can have several. Needs you and the run page draw it from these words and offer these steps.
+ * can have several. Needs you, the run's card and its page draw it from this.
  */
 export interface StuckRun {
   runId: string;
@@ -433,11 +433,10 @@ export interface StuckRun {
   /** The item's key; null when the run is on no item or its item could not be read. */
   itemKey: string | null;
   label: string;
+  /** The engine's words for why it is stuck (`cause`). */
   reason: string;
-  /** A step only a terminal can take. */
-  command: string | null;
-  /** Whether `resume` can move it; `abandon` always can. */
-  resumable: boolean;
+  /** What the engine says can be done now: a button for `server`, a command for `terminal`. */
+  moves: components['schemas']['RunMove'][];
 }
 
 type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable' }>;
@@ -462,44 +461,6 @@ export function stuckLabel(
   return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
 }
 
-function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'command' | 'resumable'> {
-  const label = stuckLabel(item);
-  if (item.kind === 'unreadable')
-    return {
-      label,
-      reason: item.detail,
-      command: null,
-      // Once the user connected, a resume continues it. Any other detail names the resume that
-      // can still work, if one can.
-      resumable: item.reason === 'requirement_unmet',
-    };
-  if (item.start !== undefined)
-    return {
-      label,
-      reason: 'Admitted but not started, and no process runs it.',
-      command: `archon start execute ${item.start.requestId} --host ${item.start.hostId}`,
-      resumable: false,
-    };
-  // The process that would have recorded the cancel is gone; only abandon ends the run.
-  if (item.stopRequested !== undefined)
-    return {
-      label,
-      reason: 'Cancelled, but the process that would stop it is gone.',
-      command: null,
-      resumable: false,
-    };
-  // A run that never began has nothing to resume.
-  const began = item.observedStatus !== 'pending';
-  return {
-    label,
-    reason: began
-      ? `Recorded as ${item.observedStatus}, but the process that ran it is gone.`
-      : 'Not started, and the process that would start it is gone.',
-    command: null,
-    resumable: began,
-  };
-}
-
 const isStuckItem = (item: AttentionQueueItem): item is StuckItem =>
   item.kind === 'owner_lost' || item.kind === 'unreadable';
 
@@ -510,7 +471,9 @@ export function toStuckRuns(items: AttentionQueueItem[]): StuckRun[] {
     projectId: item.project?.codebaseId ?? null,
     projectName: item.project?.name ?? null,
     itemKey: item.item?.key ?? null,
-    ...stuckWords(item),
+    label: stuckLabel(item),
+    reason: item.cause ?? '',
+    moves: item.moves ?? [],
   }));
 }
 

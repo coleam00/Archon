@@ -284,15 +284,13 @@ test('a card whose run lost its owner says so and offers no answer', async () =>
     ...base,
     item: { ...base.item, id: 'id-issue-10', key: 'issue-10' },
     standing: { runId, state: 'stopped', pack: base.standing.pack },
-    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, observedStatus: 'running' }],
+    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, cause: 'its owner is gone' }],
   } as unknown as ItemRead;
   const view = await mount([read]);
   try {
     const card = view.container.querySelector('[data-item="issue-10"]');
     expect(card?.textContent).not.toContain('waits for an answer');
-    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
-      'lost the process running it'
-    );
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain('its owner is gone');
   } finally {
     await view.unmount();
   }
@@ -327,16 +325,14 @@ test('a live stalled sub-run still shows on a card whose run lost its owner', as
     item: { ...base.item, id: 'id-issue-12', key: 'issue-12' },
     standing: { runId: 'parent', state: 'stopped', pack: base.standing.pack },
     questions: [
-      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, observedStatus: 'paused' },
+      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, cause: 'its owner is gone' },
       { kind: 'stalled', ref: 'live-child:stream', run: { id: 'live-child' } },
     ],
   } as unknown as ItemRead;
   const view = await mount([read]);
   try {
     const card = view.container.querySelector('[data-item="issue-12"]');
-    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
-      'lost the process running it'
-    );
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain('its owner is gone');
     expect(card?.querySelector('[data-stalled-link]')?.getAttribute('href')).toBe(
       '/console/p/web/r/live-child'
     );

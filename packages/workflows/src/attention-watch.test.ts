@@ -1529,7 +1529,7 @@ describe('watchAttentionQueue', () => {
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
   });
 
-  test('the line of a lost run that was asked to stop carries the request', async () => {
+  test('the line of a lost run that was asked to stop carries the request and offers no resume', async () => {
     const store = await makeStore();
     const runId = await running(store);
     const stopRequested = { at: '2026-12-07T04:00:00.000Z', by: 'ana' };
@@ -1538,7 +1538,11 @@ describe('watchAttentionQueue', () => {
       {},
       { ...host, ownerLoss: async () => ({ observedStatus: 'running', stopRequested }) }
     );
-    expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({ stopRequested });
+    expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({
+      stopRequested,
+      cause: expect.stringContaining('once its processes are gone'),
+      moves: [{ action: 'abandon', via: 'server' }],
+    });
     await stream.close();
   });
 

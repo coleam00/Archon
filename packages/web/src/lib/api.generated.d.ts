@@ -13139,7 +13139,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. With reason `requirement_unmet` the user the run runs as has to connect an account, which `detail` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13190,8 +13190,18 @@ export interface components {
         | 'continuation_given_up'
         | 'requirement_unmet';
       detail: string;
+      cause?: string;
+      moves?: components['schemas']['RunMove'][];
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), only abandon it when it was asked to stop or never began, or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
+    /** @description One move open on a run now. `via` is `server` when an operation of the server can make it, and `terminal` when it has to be made on a machine with `command`: the one that has the container of a run, or the host of an admitted start. `command` is the CLI command either way. */
+    RunMove: {
+      /** @enum {string} */
+      action: 'resume' | 'abandon' | 'execute';
+      /** @enum {string} */
+      via: 'server' | 'terminal';
+      command: string;
+    };
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: `cause` says why it is stuck, `moves` what can be done now (`runResume`, `runAbandon`, or running the start on its machine). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /** @enum {string} */
       kind: 'owner_lost';
@@ -13241,6 +13251,8 @@ export interface components {
         at: string;
         by: string | null;
       };
+      cause?: string;
+      moves?: components['schemas']['RunMove'][];
     };
     /** @description A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends. */
     AttentionQueueOwnerElsewhereItem: {
@@ -25667,6 +25679,8 @@ export interface components {
             at: string;
             by: string | null;
           };
+          cause?: string;
+          moves?: components['schemas']['RunMove'][];
         }
       | {
           /** @enum {string} */

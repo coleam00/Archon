@@ -31,7 +31,6 @@ import {
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
-  unreadableRunLines,
 } from '@archon/workflows/attention-text';
 import {
   firstFailedNodeState,
@@ -46,6 +45,7 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
+import { unreadableRunLines } from '@archon/workflows/stuck-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';

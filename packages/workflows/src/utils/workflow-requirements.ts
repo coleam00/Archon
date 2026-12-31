@@ -76,6 +76,14 @@ export async function assertStartRequirements(
   if (unmet !== undefined) throw new WorkflowRequirementError(unmet);
 }
 
+/** Why a run cannot continue for `userId`, the user it runs as; null when its row names none. */
+const unmetForResumeText = (userId: string | null): string =>
+  `its workflow requires a GitHub connection, and the user it runs as${userId === null ? '' : ` ('${userId}')`} has no usable one`;
+
+/** What `ResumeRequirementUnmetError` says, without a command: attention shows it as the cause. */
+export const connectForResumeText = (userId: string | null): string =>
+  `${unmetForResumeText(userId)}. That user must connect GitHub, for example on the Web UI Settings page; then the run can be resumed`;
+
 /**
  * A resume was refused because the user the run runs as does not meet a requirement of its
  * workflow. Nothing changed the run, so it can be resumed once that user connects.
@@ -87,7 +95,7 @@ export class ResumeRequirementUnmetError extends Error {
     readonly userId: string
   ) {
     super(
-      `Run ${run.id} cannot continue: its workflow requires a GitHub connection, and the user it runs as ('${userId}') has no usable one. ` +
+      `Run ${run.id} cannot continue: ${unmetForResumeText(userId)}. ` +
         `It stays ${run.status}. That user must ${CONNECT_GITHUB_STEP}; then the run can be resumed.`
     );
     this.name = 'ResumeRequirementUnmetError';

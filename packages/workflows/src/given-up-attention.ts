@@ -1,4 +1,4 @@
-import { readContinuationGiveUp } from './schemas/continuation-give-up';
+import { readContinuationGiveUp, type ContinuationGiveUp } from './schemas/continuation-give-up';
 import type { QueuedRunAttention, WorkflowRun } from './schemas/workflow-run';
 import { resumeCursorMatches } from './store/continuation-cursors';
 import { checkoutGoneAdvice } from './store/errors';
@@ -10,20 +10,46 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from './deps';
  * the host gave up on (`readContinuationGiveUp`), since a later pause makes that record inert.
  */
 export function givenUpAttention(run: WorkflowRun): QueuedRunAttention | undefined {
-  const givenUp = run.status === 'paused' ? readContinuationGiveUp(run.metadata) : undefined;
+  const givenUp = openGiveUp(run);
   if (givenUp === undefined) return undefined;
-  if (givenUp.reason === 'checkout_gone')
-    return {
-      kind: 'unreadable',
-      runId: run.id,
-      reason: 'continuation_given_up',
-      detail: `the worktree it runs in (${givenUp.path ?? 'path unavailable'}) was removed, so no host resumes it; the wake stopped at ${givenUp.at}. ${checkoutGoneAdvice(run)}`,
-    };
-  if (!resumeCursorMatches(run, givenUp.cursor)) return undefined;
+  const advice =
+    givenUp.reason === 'checkout_gone'
+      ? checkoutGoneAdvice(run)
+      : `${RESUME_WHERE_READABLE} with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`;
   return {
     kind: 'unreadable',
     runId: run.id,
     reason: 'continuation_given_up',
-    detail: `a host stopped resuming it after ${String(givenUp.attempts)} failed reads of its frozen workflow source (${givenUp.path ?? 'path unavailable'}) at ${givenUp.at}. Resume it on a host that can read it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`,
+    detail: `${givenUpFact(givenUp)}. ${advice}`,
   };
+}
+
+/** What `givenUpAttention` says of `run`, without commands; undefined when it says nothing. */
+export function givenUpCause(run: WorkflowRun): string | undefined {
+  const givenUp = openGiveUp(run);
+  if (givenUp === undefined) return undefined;
+  const advice =
+    givenUp.reason === 'checkout_gone'
+      ? checkoutGoneAdvice(run, { commands: false })
+      : RESUME_WHERE_READABLE;
+  return `${givenUpFact(givenUp)}. ${advice}`;
+}
+
+const RESUME_WHERE_READABLE = 'Resume it on a host that can read it';
+
+/** The give-up that still holds for `run`. */
+function openGiveUp(run: WorkflowRun): ContinuationGiveUp | undefined {
+  const givenUp = run.status === 'paused' ? readContinuationGiveUp(run.metadata) : undefined;
+  return givenUp === undefined ||
+    givenUp.reason === 'checkout_gone' ||
+    resumeCursorMatches(run, givenUp.cursor)
+    ? givenUp
+    : undefined;
+}
+
+function givenUpFact({ reason, path, at, attempts }: ContinuationGiveUp): string {
+  const where = path ?? 'path unavailable';
+  return reason === 'checkout_gone'
+    ? `the worktree it runs in (${where}) was removed, so no host resumes it; the wake stopped at ${at}`
+    : `a host stopped resuming it after ${String(attempts)} failed reads of its frozen workflow source (${where}) at ${at}`;
 }

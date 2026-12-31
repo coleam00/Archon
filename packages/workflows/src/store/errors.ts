@@ -237,21 +237,23 @@ const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
  * restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
  * ended and restarted. A run on a pull request's head is started again by what started it.
+ * Without `commands` it names no step's operation or command, and names the parent by its id.
  */
-export function checkoutGoneAdvice(run: GoneCheckoutRun): string {
+export function checkoutGoneAdvice(run: GoneCheckoutRun, { commands = true } = {}): string {
   const { id: runId, status, parent_run_id: parentRunId } = run;
+  const by = (step: string): string => (commands ? ` with ${step}` : '');
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${abandonStep(parentRunId)}, then start it again from its record with ${restartStep(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
   const restart = restartFrom(run);
   if (restart !== 'record') {
     const again = `start its work again with ${START_AGAIN_WITH[restart]}`;
     return status === 'failed'
       ? `If the checkout is gone, ${again}`
-      : `If the checkout is gone, end it with ${abandonStep(runId)}, then ${again}`;
+      : `If the checkout is gone, end it${by(abandonStep(runId))}, then ${again}`;
   }
   return status === 'failed'
-    ? `If the checkout is gone, start the run again from its record with ${restartStep(runId)}`
-    : `If the checkout is gone, end it with ${abandonStep(runId)}, then start it again from its record with ${restartStep(runId)}`;
+    ? `If the checkout is gone, start the run again from its record${by(restartStep(runId))}`
+    : `If the checkout is gone, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
 }
 
 /**
