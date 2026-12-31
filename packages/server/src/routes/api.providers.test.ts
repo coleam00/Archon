@@ -115,6 +115,7 @@ mock.module('@archon/workflows/defaults', () => ({
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),

@@ -114,15 +114,6 @@ export const ranGitOn = (token: string, path: string): boolean =>
       args.some(arg => path === arg || path.startsWith(`${arg}/`) || path.startsWith(`${arg}\\`))
   );
 
-const syncResult = (branch = 'main'): git.WorkspaceSyncResult => ({
-  branch: git.toBranchName(branch),
-  synced: true,
-  state: 'in_sync',
-  previousHead: '',
-  newHead: '',
-  updated: false,
-});
-
 export const REPO = git.toRepoPath('/workspace/repo');
 export const issueRequest: IsolationRequest = {
   codebaseId: 'cb-123',
@@ -241,7 +232,14 @@ export function resetWorktreeMocks(): void {
   inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: false });
   chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'origin' });
   fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('main'));
-  syncWorkspaceSpy.mockResolvedValue(syncResult());
+  syncWorkspaceSpy.mockResolvedValue({
+    branch: git.toBranchName('main'),
+    synced: true,
+    state: 'in_sync',
+    previousHead: '',
+    newHead: '',
+    updated: false,
+  });
   // The real refresh waits for the next wall-clock second.
   refreshWorktreeIndexSpy.mockResolvedValue(undefined);
 }
