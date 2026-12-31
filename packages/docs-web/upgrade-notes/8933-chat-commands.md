@@ -26,9 +26,10 @@ new run. It goes on with a paused or failed one only when you ask it to resume t
 - **You wrote a chat plugin:** delete `workflowCommand` from its descriptor when you build
   against the new contract. A plugin that still has it keeps working.
 - **You go back to an older Archon:** a chat plugin that declares `workflowCommand`, and
-  that the new Archon installed or updated, does not connect there: "descriptor changed
-  since install". Run `archon plugin update <id>` with the older Archon, with the plugin's
-  tag as `<id>@<tag>` if you pin one, and restart the server. Other plugins need nothing.
+  that the new Archon installed or updated, does not connect there. The server log shows
+  only `chat.plugin.failed`. Run `archon plugin update <id>` with the older Archon, with
+  the plugin's tag as `<id>@<tag>` if you pin one, and restart the server. Other plugins
+  need nothing.
   The new Slack plugin connects to an older Archon, but its `/archon-workflow` starts
   nothing. To get the old one back, run
   `archon plugin update coleam00/Archon/plugins/chat-slack@<older tag>` there.

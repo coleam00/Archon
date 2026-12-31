@@ -191,13 +191,13 @@ export function initGitProject(checkout: string): void {
 }
 
 /** Calls one of the chat turn's tools and returns its answer. */
-export type ToolCall = (
+type AssistantCall = (
   tool: string,
   input: Record<string, unknown>
 ) => Promise<Record<string, unknown>>;
 
 /** Put a scripted provider in the model's place: `act` is what it does in each reply from now on. */
-export function scriptAssistant(act: (call: ToolCall) => Promise<void>): void {
+export function scriptAssistant(act: (call: AssistantCall) => Promise<void>): void {
   const claude = getRegistration('claude');
   const scripted: IAgentProvider = {
     getType: () => 'claude',
