@@ -355,17 +355,23 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect((await admitted(outcome)).run?.status).toBe('running');
     });
 
-    test('retrying a refused restart while a later one is open starts nothing', async () => {
+    test('retrying a refused restart that a later one replaced is refused, names it, and starts nothing', async () => {
       const failed = await failedRun();
       const definition = join(failed.source, '.archon', 'workflows', `${failed.workflow}.yaml`);
       await rm(definition);
       const { receiptId } = refusedRestart(await call('runRestart', { run: failed.runId }));
       await writeFile(definition, PROBE(failed.workflow));
       const outcome = await call('runRestart', { run: failed.runId });
+      const { newRunId } = restartOf(outcome);
       expect(await call('startRetry', { start: receiptId })).toMatchObject({
-        ok: true,
-        result: { receiptId: restartOf(outcome).receiptId, retries: receiptId, replay: true },
+        ok: false,
+        refusal: {
+          code: 'not_refused',
+          message: expect.stringContaining(`later work replaced it: ${newRunId ?? ''}`),
+        },
       });
+      // The later restart is admitted at once, so a start the retry made would wait here.
+      expect(await queuedOn(failed.workflow)).toEqual([]);
       await admitted(outcome);
     });
 

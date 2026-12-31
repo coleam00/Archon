@@ -50,6 +50,8 @@ export type StartState =
   | { status: 'withdrawn' }
   | { status: 'skipped' }
   | { status: 'refused'; refused: RefusedStart }
+  /** It was refused, and later work ended it: run or start `by`. */
+  | { status: 'replaced'; by: string }
   | { status: 'unmatched'; reason: string | null }
   /** Its record is damaged or gone, so nothing runs it and where it stood is not known. */
   | { status: 'unreadable'; error: string };
@@ -102,6 +104,7 @@ export function startStateOf(
       preparing: status === 'preparing',
       problem: binding.error,
     };
+  if (binding.replaced) return { status: 'replaced', by: binding.replaced.by };
   if (binding.withdrawn) return { status: 'withdrawn' };
   if (status === 'rejected') return { status: 'refused', refused: refusedStart(receipt, binding) };
   if (status === 'unmatched')

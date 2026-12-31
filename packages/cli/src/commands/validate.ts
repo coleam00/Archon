@@ -52,7 +52,11 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { includeIssues } from './validate-include';
-import { bindingInputIssues, packBindingResults } from './validate-pack-bindings';
+import {
+  bindingInputIssues,
+  loosePackFileResults,
+  packBindingResults,
+} from './validate-pack-bindings';
 import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
@@ -151,8 +155,8 @@ export async function validateWorkflowsCommand(
   const selected = await selectReported(discovery, request, json);
   if (selected === undefined) return 1;
   let results = await collectWorkflowResults(cwd, source, selected, forgeTrustedEnv);
-  // A pack's bindings, the manifest, the pack document and the settings a run would use are not
-  // workflows, so the name filter does not apply to them.
+  // A pack's bindings and layout, the manifest, the pack document and the settings a run would
+  // use are not workflows, so the name filter does not apply to them.
   const carried = new Set(results.flatMap(({ issues }) => issues.map(issue => issue.message)));
   results.push(
     ...(await packSettingsResults(
@@ -168,6 +172,7 @@ export async function validateWorkflowsCommand(
       source === undefined ? pluginRoot : undefined,
       workflowEntries
     )),
+    ...(await loosePackFileResults(source ?? cwd, source === undefined)),
     ...(await manifestResults(source ?? pluginRoot)),
     ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
   );

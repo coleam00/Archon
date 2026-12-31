@@ -150,9 +150,9 @@ export function startConformance(host: ConformanceHost): void {
             error: null,
             retryable: false,
             refusal: null,
-            // Not yet prepared, so admission has decided nothing.
-            disposition: null,
+            disposition: null, // Not yet prepared, so admission has decided nothing.
             withdrawn: false,
+            replacedBy: null,
           },
         ],
       };

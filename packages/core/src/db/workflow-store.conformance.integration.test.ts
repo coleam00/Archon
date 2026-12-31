@@ -49,6 +49,7 @@ import { describeSqlGuardedStartConformance } from './guarded-starts.conformance
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
+import { describeReplacedStartConformance } from './replaced-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
@@ -131,6 +132,7 @@ describeSqlUsageHistoryConformance(makeHarness);
 describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);
+describeReplacedStartConformance(makeHarness);
 describeKeptMessageConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);

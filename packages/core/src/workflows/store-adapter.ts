@@ -258,7 +258,7 @@ async function itemIn(
 /**
  * The refused starts listed on their own item that still stop it, each placed in its project
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
- * listed, not one the item moved on from, one that work on the item holds, or one an end holds
+ * listed, not one later work replaced, one that work on the item holds, or one an end holds
  * over. One whose item does not resolve has no standing and is listed, as is one that names no
  * item, which `listStoredRefusedStarts` alone decides.
  */
@@ -276,7 +276,8 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
             itemId: item.id,
           });
     if (standing !== null && standing.state !== 'outstanding') continue;
-    starts.push({ ...start, codebase, item });
+    const laterRun = standing?.laterRun ?? null;
+    starts.push({ ...start, laterRun, codebase, item });
   }
   return starts;
 }

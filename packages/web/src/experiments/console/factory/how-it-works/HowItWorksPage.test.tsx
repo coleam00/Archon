@@ -157,6 +157,21 @@ describe('How it works', () => {
     namesNoProject(opened);
   });
 
+  test("a table in the pack's document is a table, its cells' markdown kept", async () => {
+    const text = '| Outcome | Means |\n| --- | --- |\n| `return` | The **builder** goes again |';
+    const opened = await mount(page, {
+      ...testGraph,
+      document: { path: 'how-it-works.md', problems: [], text },
+    });
+    const table = opened.querySelector('[data-document] table');
+    expect([...(table?.querySelectorAll('th') ?? [])].map(cell => cell.textContent)).toEqual([
+      'Outcome',
+      'Means',
+    ]);
+    expect(table?.querySelector('td code')?.textContent).toBe('return');
+    expect(table?.querySelector('td strong')?.textContent).toBe('builder');
+  });
+
   test('a pack with no document shows no How it works section, only its workflow', async () => {
     const opened = await mount(page, { ...testGraph, document: null });
     expect(opened.querySelector('section[aria-label="How it works"]')).toBeNull();

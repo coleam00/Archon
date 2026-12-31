@@ -49,16 +49,19 @@ rootTurnId?: string | null, toolOutput?: TurnToolOutput | null,
  * Optional metadata to enrich Codex's ResponsesAPI turn metadata.
  * Replaces unprotected client-provided entries when supplied; an empty map clears them.
  *
- * Entries are flattened into the JSON string sent as
- * `client_metadata["x-codex-turn-metadata"]` on ResponsesAPI HTTP and websocket requests.
+ * Ordinary entries are flattened into the JSON string sent as
+ * `client_metadata["x-codex-turn-metadata"]` on Responses API HTTP and WebSocket requests.
+ * Reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.
  *
- * They are not sent as top-level ResponsesAPI `client_metadata` keys, and reserved keys
- * such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.
+ * `ws_request_header_oai_client_session` supplies client-session attribution when this request
+ * starts a turn. Core forwards it as a top-level `client_metadata` entry on eligible Responses
+ * API WebSocket requests. If both metadata maps supply the key, the patch value wins.
  */
 responsesapiClientMetadata?: { [key in string]?: string } | null,
 /**
  * Merge entries into the ResponsesAPI turn metadata without removing existing entries.
- * Applied after `responsesapiClientMetadata` if both are provided; reserved keys remain protected.
+ * Applied after `responsesapiClientMetadata` if both are provided.
+ * The same reserved-key rules and turn-start session attribution exception apply.
  */
 responsesapiClientMetadataPatch?: { [key in string]?: string } | null,
 /**

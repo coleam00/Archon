@@ -132,7 +132,8 @@ async function mcpServer(
 ): Promise<McpServer> {
   const server = new McpServer(
     { name: 'archon', version: appVersion },
-    { instructions: MCP_INSTRUCTIONS }
+    // Skill resources and tools/list are reads, which every honoured token covers.
+    { instructions: MCP_INSTRUCTIONS, extensions: [await mcpSkill()] }
   );
   for (const [name, tool] of Object.entries(MCP_OPERATION_TOOLS))
     registerTool(server, name, mcpToolDefinition(tool), stepUps, input =>
@@ -142,8 +143,6 @@ async function mcpServer(
     registerTool(server, name, tool.definition, stepUps, input =>
       callOperate(tool, deps, input, actor)
     );
-  // Skill resources and tools/list are reads, which every honoured token covers.
-  (await mcpSkill()).attach(server);
   return server;
 }
 
