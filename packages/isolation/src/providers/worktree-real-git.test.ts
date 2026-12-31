@@ -6,7 +6,7 @@
  * request's head arrives only through the ref the forge named, a create recovers once
  * another git process releases its lock or finishes its worktree entry, a clone Archon
  * manages keeps the work it holds, a repository with no remote is cut from its exact
- * current branch, and a failed add
+ * current branch, a path git still lists is refused, and a failed add
  * leaves no branch of its own, or names commands that show and delete one that holds
  * commits. The logic around those calls (base selection, adoption, rollback order, the
  * setup lock) is proved fast in worktree-create.test.ts and worktree-destroy.test.ts.
@@ -384,6 +384,21 @@ describe('WorktreeProvider against real git', () => {
     expect(await branchCommit('new-task')).toBeNull();
     // An add that got as far as its checkout is never tried again.
     expect(await readFile(join(repoPath, '.git', 'hook-runs'), 'utf8')).toBe('ran\n');
+  });
+
+  test('a path Git still lists after its directory was deleted is refused, and nothing changes', async () => {
+    const attempt = newTaskAttempt();
+    const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+    await git(repoPath, 'worktree', 'add', '-q', '-b', 'earlier', path);
+    await rm(path, { recursive: true });
+
+    const failure = await typedFailure(provider.create(attempt));
+
+    expect(failure.kind).toBe('worktree_registered');
+    // Nothing was created, so the refusal must not speak of a workspace left behind.
+    expect(failure).not.toHaveProperty('cleanupFailure');
+    expect(await registeredWorktrees()).toContain(resolve(path));
+    expect(await branchCommit('new-task')).toBeNull();
   });
 
   describe("a create that meets another start's half-written worktree entry", () => {

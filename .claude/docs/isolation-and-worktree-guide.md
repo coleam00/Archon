@@ -62,10 +62,10 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 - `findExisting()` → checks if path already exists or PR branch already has a worktree
 
 **2. Sync workspace**
-- Calls `syncWorkspace(repoPath, baseBranch)` from `@archon/git/repo.ts`
+- Calls `syncWorkspace` for a clone Archon manages and `fetchBaseBranch` for any other repository, both in `packages/git/src/repo.ts`
 - Runs `git fetch origin <branch>` (60s timeout)
-- In an Archon-managed clone, fast-forwards the clone when it is clean, on that branch and only behind; otherwise leaves it, and the run says what work it holds
-- Auto-detects default branch: `symbolic-ref` → `origin/main` → `master`
+- `syncWorkspace` then fast-forwards the clone when it is clean, on that branch and only behind; otherwise leaves it, and the run says what work it holds
+- With no base named, uses the default branch the remote advertises as its `HEAD` (`getDefaultBranch`)
 
 **3. Create worktree**
 - For PRs (same-repo): `git fetch origin prBranch` → `git worktree add path -b prBranch origin/prBranch`
