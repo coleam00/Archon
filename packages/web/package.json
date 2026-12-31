@@ -30,7 +30,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^9.0.0",
-    "react-router": "^7.18.8",
+    "react-router": "^8.5.5",
     "rehype-highlight": "^7.0.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "4"
