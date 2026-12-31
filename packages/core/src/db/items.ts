@@ -190,11 +190,8 @@ export async function listItemsInWindow(query: {
     query.since.toISOString(),
     query.until.toISOString(),
   ];
-  // Julian days compare SQLite's datetime('now') text with an ISO parameter correctly.
-  const [from, to] =
-    getDatabaseType() === 'sqlite'
-      ? ['julianday(r.started_at) >= julianday($2)', 'julianday(r.started_at) < julianday($3)']
-      : ['r.started_at >= $2::timestamptz', 'r.started_at < $3::timestamptz'];
+  const sql = getDialect();
+  const startedAt = sql.instant('r.started_at');
   let after = '';
   if (query.afterItemId !== null) {
     params.push(query.afterItemId);
@@ -205,7 +202,9 @@ export async function listItemsInWindow(query: {
     `SELECT ${ITEM_COLUMNS} FROM remote_agent_items i
       WHERE i.project_key = $1 ${after}
         AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs r
-                     WHERE r.item_id = i.id AND ${from} AND ${to})
+                     WHERE r.item_id = i.id
+                       AND ${startedAt} >= ${sql.instant('$2')}
+                       AND ${startedAt} < ${sql.instant('$3')})
       ORDER BY CAST(i.id AS TEXT) LIMIT $${String(params.length)}`,
     params
   );

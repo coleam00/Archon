@@ -282,7 +282,6 @@ const mockListItemPacks = mock(async () => new Map<string, string[]>());
 const realItems = await import('@archon/core/db/items');
 mock.module('@archon/core/db/items', () => ({ ...realItems, listItemPacks: mockListItemPacks }));
 
-/** Rows as the list returns them when no project has an item on a pack stage. */
 /** The API rows of stored ones: the storage identity stays out of them. */
 const listed = <T extends { storage_key: string | null; commands: unknown }>(rows: T[]) =>
   rows.map(({ storage_key: _storageKey, commands: _commands, ...row }) => ({
@@ -351,8 +350,6 @@ mock.module('@archon/core/db/messages', () => ({
 
 // Import the module under test AFTER all mock.module() calls
 import { registerApiRoutes } from './api';
-import * as registrationIdentity from '@archon/core/services/project-registration-identity';
-import { getLog } from './api-route-kit';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -446,185 +443,64 @@ describe('GET /api/codebases', () => {
     ]);
   });
 
-  test('deduplicates GitHub transport spellings and keeps the owner, the oldest row, regardless of order', async () => {
-    // registration-remote.test.ts owns which spellings are one identity; this pins the list's use of it.
-    const variants = [
-      'https://github.com/user/repo.git/',
-      'git@github.com:user/repo.git',
-      'https://GitHub.com/USER/Repo',
-    ].map((repository_url, index) => ({
-      ...MOCK_CODEBASE,
-      id: `variant-${String(index)}`,
-      name: 'zebra-project',
-      repository_url,
-      created_at: '2024-02-01T00:00:00.000Z',
-      updated_at: '2024-06-01T00:00:00.000Z',
-    }));
-    const owner = {
-      ...MOCK_CODEBASE,
-      id: 'owner',
-      name: 'zebra-project',
-      created_at: '2024-01-01T00:00:00.000Z',
-      updated_at: '2024-01-01T00:00:00.000Z',
-    };
-    const unrelated = {
-      ...MOCK_CODEBASE,
-      id: 'unrelated',
-      name: 'alpha-project',
-      repository_url: 'https://github.com/user/other',
-    };
-    mockListCodebaseClaims.mockImplementationOnce(async () => [
-      ...variants.slice(0, 1),
-      owner,
-      ...variants.slice(1),
-      unrelated,
-    ]);
-
-    const response = await makeApp().request('/api/codebases');
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(listed([unrelated, owner]));
-  });
-
-  test('keeps URL-bearing folders separate from each other and repository owners', async () => {
-    const repo = { ...MOCK_CODEBASE, id: 'repo', name: 'repo' };
-    const folders = ['first', 'second'].map(id => ({
-      ...MOCK_CODEBASE,
-      id,
-      name: `folder-${id}`,
-      kind: 'folder',
-      repository_url: 'git@github.com:user/repo.git',
-    }));
-    mockListCodebaseClaims.mockResolvedValueOnce([repo, ...folders]);
-
-    const response = await makeApp().request('/api/codebases');
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(listed([...folders, repo]));
-  });
-
-  test('deduplicates equivalent absolute local paths and keeps the owner, the older row', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'archon-list-local-'));
+  test('every project is listed by name: a second checkout names the first, and a missing one its repair', async () => {
+    // project-list.test.ts in core owns which project stands for a remote and what a problem is.
+    const checkout = await mkdtemp(join(tmpdir(), 'archon-list-codebases-'));
     try {
-      const older = {
+      const row = (id: string, name: string, fields: Partial<typeof MOCK_CODEBASE>) => ({
         ...MOCK_CODEBASE,
-        id: 'older',
-        repository_url: `${root}/segment/../missing.git`,
+        id,
+        name,
+        default_cwd: checkout,
+        ...fields,
+      });
+      const web = row('web', 'acme/web', {
+        repository_url: 'https://github.com/acme/web',
         created_at: '2024-01-01T00:00:00.000Z',
-        updated_at: '2024-01-01T00:00:00.000Z',
-      };
-      const newer = {
-        ...older,
-        id: 'newer',
-        repository_url: join(root, 'missing.git'),
+      });
+      const second = row('web-2', 'acme/web-2', {
+        repository_url: 'https://user:synthetic-secret@github.com/acme/web.git',
         created_at: '2024-02-01T00:00:00.000Z',
-        updated_at: '2024-06-01T00:00:00.000Z',
-      };
-      mockListCodebaseClaims.mockResolvedValueOnce([newer, older]);
+      });
+      const gone = row('gone', 'gone', {
+        kind: 'folder',
+        repository_url: 'https://github.com/acme/gone',
+        default_cwd: join(checkout, 'gone'),
+      });
+      mockListCodebaseClaims.mockResolvedValueOnce([gone, second, web]);
 
       const response = await makeApp().request('/api/codebases');
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(listed([older]));
+      const body = await response.text();
+      expect(body).not.toContain('synthetic-secret');
+      const rows = JSON.parse(body) as Record<string, unknown>[];
+      const [listedWeb, listedSecond, listedGone] = listed([web, second, gone]);
+      expect(rows).toEqual([
+        listedWeb,
+        {
+          ...listedSecond,
+          repository_url: rows[1]?.repository_url,
+          duplicate_of: { id: 'web', name: 'acme/web' },
+        },
+        {
+          ...listedGone,
+          problem: {
+            kind: 'missing_checkout',
+            message: expect.stringContaining('archon project move --project gone'),
+          },
+        },
+      ]);
     } finally {
-      await removeTempTree(root);
-    }
-  });
-
-  test('retains invalid stored checkout paths alongside healthy rows, warning for each', async () => {
-    const invalid = [
-      { id: 'first', kind: 'repo', repository_url: '../remote.git' },
-      { id: 'second', kind: 'repo', repository_url: '../remote.git' },
-      { id: 'network', kind: 'repo', repository_url: MOCK_CODEBASE.repository_url },
-      { id: 'folder-url-less', kind: 'folder', repository_url: null },
-    ].map(row => ({
-      ...MOCK_CODEBASE,
-      ...row,
-      name: `broken-${row.id}`,
-      default_cwd: 'relative/checkout',
-      storage_key: null,
-    }));
-    const healthy = { ...MOCK_CODEBASE, id: 'healthy', name: 'healthy' };
-    const rows = [...invalid, healthy].sort((a, b) => a.name.localeCompare(b.name));
-    mockListCodebaseClaims.mockResolvedValueOnce(rows);
-    const warningSpy = spyOn(getLog(), 'warn');
-    warningSpy.mockClear();
-    try {
-      const response = await makeApp().request('/api/codebases');
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(listed(rows));
-      expect(warningSpy).toHaveBeenCalledTimes(invalid.length);
-    } finally {
-      warningSpy.mockRestore();
-    }
-  });
-
-  test('keeps different hosts and case-sensitive non-GitHub repository paths separate', async () => {
-    const rows = [
-      'https://example.com/user/repo',
-      'https://other.example/user/repo',
-      'https://example.com/User/Repo',
-    ].map((repository_url, index) => ({
-      ...MOCK_CODEBASE,
-      id: `distinct-${String(index)}`,
-      repository_url,
-    }));
-    mockListCodebaseClaims.mockImplementationOnce(async () => rows);
-
-    const response = await makeApp().request('/api/codebases');
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(listed(rows));
-  });
-
-  test('retains every unresolved and URL-less row, warning for each unresolved one', async () => {
-    const unresolved = ['first', 'second'].map(id => ({
-      ...MOCK_CODEBASE,
-      id,
-      name: `broken-${id}`,
-      repository_url: '../unreadable.git',
-      default_cwd: `/projects/${id}`,
-      storage_key: null,
-    }));
-    const urlLess = ['folder-one', 'folder-two'].map(id => ({
-      ...MOCK_CODEBASE,
-      id,
-      name: 'folder',
-      repository_url: null,
-    }));
-    const healthy = {
-      ...MOCK_CODEBASE,
-      id: 'healthy',
-      name: 'healthy',
-      created_at: '2024-01-01T00:00:00.000Z',
-    };
-    const duplicate = {
-      ...healthy,
-      id: 'duplicate',
-      repository_url: 'git@github.com:user/repo.git',
-      created_at: '2024-02-01T00:00:00.000Z',
-    };
-    const rows = [healthy, ...unresolved, duplicate, ...urlLess];
-    mockListCodebaseClaims.mockImplementationOnce(async () => rows);
-    const originalError = new Error('local remote access denied');
-    const realIdentity = registrationIdentity.remoteIdentity;
-    const identitySpy = spyOn(registrationIdentity, 'remoteIdentity').mockImplementation(
-      async (url, cwd) => {
-        if (url === '../unreadable.git') throw originalError;
-        return realIdentity(url, cwd);
-      }
-    );
-    const warningSpy = spyOn(getLog(), 'warn');
-    warningSpy.mockClear();
-    try {
-      const response = await makeApp().request('/api/codebases');
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(listed([...unresolved, ...urlLess, healthy]));
-      expect(warningSpy).toHaveBeenCalledTimes(unresolved.length);
-    } finally {
-      identitySpy.mockRestore();
-      warningSpy.mockRestore();
+      await removeTempTree(checkout);
     }
   });
 
   test('neither project route returns the stored commands', async () => {
-    const stored = { ...MOCK_CODEBASE, commands: { plan: { path: 'plan.md', description: '' } } };
+    const stored = {
+      ...MOCK_CODEBASE,
+      default_cwd: tmpdir(),
+      commands: { plan: { path: 'plan.md', description: '' } },
+    };
     mockListCodebaseClaims.mockImplementationOnce(async () => [stored]);
     mockGetCodebase.mockImplementationOnce(async () => stored);
 

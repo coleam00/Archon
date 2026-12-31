@@ -45,6 +45,34 @@ export async function bindingRefusal(
   };
 }
 
+/** What admission asks of the install before it records a delivery. */
+export interface DeliveryChecks {
+  isKnownUser: IsKnownUser;
+  hasDeliveryReceipt: (sourceInstanceId: string, deliveryId: string) => Promise<boolean>;
+}
+
+/**
+ * Whether a delivery is already recorded and, for a new one, why its first refused binding is
+ * refused. A redelivery keeps the binding snapshot of its first acceptance, so today's users
+ * must not turn a recorded delivery into a failure; the store answers replay or conflict for
+ * it. This lookup is the only run-as gate before persistence. It holds because receipts are
+ * never deleted: retention would let a vanished receipt pass here as an unvalidated first
+ * acceptance.
+ */
+export async function judgeDelivery(
+  { sourceInstanceId, deliveryId }: { sourceInstanceId: string; deliveryId: string | null },
+  bindings: readonly Pick<ResourceStartBindingIntent, 'runAsUserId'>[],
+  checks: DeliveryChecks
+): Promise<{ recorded: boolean; refusal: BindingRefusal | null }> {
+  if (deliveryId !== null && (await checks.hasDeliveryReceipt(sourceInstanceId, deliveryId)))
+    return { recorded: true, refusal: null };
+  for (const binding of bindings) {
+    const refusal = await bindingRefusal(binding, checks.isKnownUser);
+    if (refusal !== null) return { recorded: false, refusal };
+  }
+  return { recorded: false, refusal: null };
+}
+
 /** A refusal as the one message a start throws; without a last period, which reports add. */
 export function refusalText({ problem, fix }: BindingRefusal): string {
   return `${problem}. Fix: ${fix}`;

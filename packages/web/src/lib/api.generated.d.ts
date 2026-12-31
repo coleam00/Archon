@@ -1405,7 +1405,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List codebases with the project that owns each resolved repository remote */
+    /** Every registered project, with the project that stands for a remote several share and what is wrong with a checkout */
     get: {
       parameters: {
         query?: never;
@@ -2723,7 +2723,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair */
+    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists or cannot be read, is still listed and carries a problem: its kind (relative_path, missing_checkout or unreadable_checkout) and a message naming its repair. When several projects share a remote, the oldest stands for it and each other row names that project in duplicateOf */
     get: {
       parameters: {
         query?: never;
@@ -12020,6 +12020,17 @@ export interface components {
     CodebaseListResponse: (components['schemas']['Codebase'] & {
       /** @description The keys of the workflow packs with a run on an item of this project, as GET /api/packs/{pack}/graph takes them. Empty when the project has no item on a pack stage; null when the item runs could not be scanned. */
       item_packs: string[] | null;
+      /** @description The project that stands for the remote of this one, by ID and name: the oldest that shares it. Absent when this project stands for its own remote, has none, or remotes could not be compared. A client that wants one row for each remote leaves out the rows that have it. */
+      duplicate_of?: {
+        id: string;
+        name: string;
+      };
+      /** @description What is wrong with the checkout of this project, with the operation that repairs it. Absent when the checkout can be used. */
+      problem?: {
+        /** @enum {string} */
+        kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
+        message: string;
+      };
     })[];
     Codebase: {
       id: string;
@@ -15046,8 +15057,12 @@ export interface components {
         baseBranch: string | null;
         problem?: {
           /** @enum {string} */
-          kind: 'relative_path' | 'missing_checkout';
+          kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
           message: string;
+        };
+        duplicateOf?: {
+          id: string;
+          name: string;
         };
       }[];
     };
@@ -20722,7 +20737,7 @@ export interface components {
         path: string;
         problem?: {
           /** @enum {string} */
-          kind: 'relative_path' | 'missing_checkout';
+          kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
           message: string;
         };
         environments: {

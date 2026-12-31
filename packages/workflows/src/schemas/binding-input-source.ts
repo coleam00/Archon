@@ -53,7 +53,6 @@ export const runFailedInputSourceSchema = z.union([
   endedItemKeySourceSchema,
   itemAnswersSourceSchema,
 ]);
-export type RunFailedInputSource = z.infer<typeof runFailedInputSourceSchema>;
 
 /**
  * Where an asks-settled binding reads one input of the stage it starts: what a run-ended

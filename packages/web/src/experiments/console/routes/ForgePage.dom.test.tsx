@@ -27,6 +27,8 @@ const PROJECT: Project = {
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks: [],
+  duplicateOf: null,
+  problem: null,
 };
 
 function forge(overview: ForgeProject['overview']): ForgeProject {
