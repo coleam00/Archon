@@ -103,22 +103,21 @@ export function resolveFanOutItems(
       error: `fan_out.items on '${node.id}' could not be resolved to a JSON array: ${(err as Error).message}`,
     };
   }
+  const needed = `'${fanOut.items}' must reference a node output that produces a JSON array.`;
   let parsedItems: unknown;
   try {
     parsedItems = JSON.parse(itemsText);
   } catch {
     // The parser's message quotes a part of the value, which no mask of whole values catches.
     return {
-      error:
-        `fan_out.items on '${node.id}' resolved to text that is not a JSON array. ` +
-        `'${fanOut.items}' must reference a node output that produces a JSON array.`,
+      error: `fan_out.items on '${node.id}' resolved to text that is not a JSON array. ` + needed,
     };
   }
   if (!Array.isArray(parsedItems)) {
     return {
       error:
         `fan_out.items on '${node.id}' resolved to ${typeof parsedItems}, not a JSON array. ` +
-        `'${fanOut.items}' must reference a node output that produces a JSON array.`,
+        needed,
     };
   }
   return { items: parsedItems };

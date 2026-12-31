@@ -252,8 +252,12 @@ export class InMemoryStore {
   // without items refuses start receipts. Async so a refusal the decision throws rejects.
   failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
     if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
-    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
-    if (!failed) return { failed: false };
+    const current = this.runs.get(id);
+    const failed = prepareWorkflowRunFailure(id, current, error, options);
+    if (!current || !failed) return { failed: false };
+    const spent = runEndUsageWrite(current, options?.usage, 'failed');
+    failed.metadata = mergeRunMetadata(failed.metadata, spent?.metadata);
+    this.events.push(...(spent?.rows ?? []));
     this.runs.set(id, { ...failed, completed_at: new Date() });
     return { failed: true };
   };

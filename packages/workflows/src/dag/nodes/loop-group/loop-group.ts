@@ -3,7 +3,7 @@ import { safeSendMessage } from '../../../platform-messages';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError, recordNodeState, recordedError } from '../../../node-event-write';
+import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../../../node-event-write';
 import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
 import { loopBodyStepNamePrefix } from '../../../graph-plan';
@@ -107,7 +107,7 @@ export async function executeLoopGroupNode(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop-group node '${node.id}' failed: ${recordedError(failed)}`,
+      `Loop-group node '${node.id}' failed: ${recordedNodeError(failed)}`,
       { workflowId: ctx.workflowRun.id, nodeName: node.id }
     );
     return failed;

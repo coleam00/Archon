@@ -355,6 +355,31 @@ describe("a refused restart on its run's stop", () => {
       expect(lines).not.toContain('start retry');
     }
   );
+
+  // Only `restartFrom` reads the record here, so one that does not parse counts too.
+  test.each([
+    ['failed', { pr_head: { pr: { number: 7 }, commit: 'a'.repeat(40), ref: 'refs/pull/7/head' } }],
+    ['failed', { pr_head: 'unreadable' }],
+    ['cancelled', { pr_head: { pr: { number: 7 } } }],
+  ] as const)(
+    "on a %s run that started on a pull request's head offers no restart from its record: %j",
+    async (status, prHead) => {
+      const run = stoppedRun(status);
+      for (const metadata of [
+        { error: 'boom', ...prHead },
+        { ...run.metadata, ...prHead },
+      ]) {
+        const item = await stoppedQueueItem(store, { ...run, metadata });
+        if (item === null) throw new Error('The stop is not listed.');
+        expect(item.restartable).toBeUndefined();
+        const lines = attentionItemWithoutRunLines(item).join('\n');
+        expect(lines).not.toContain('workflow restart');
+        expect(lines).not.toContain('--supersedes');
+        if (status === 'failed')
+          expect(lines).toContain('start it again with a new event its binding matches');
+      }
+    }
+  );
 });
 
 describe('a refused start on an item that may end', () => {

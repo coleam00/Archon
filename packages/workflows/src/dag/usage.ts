@@ -118,7 +118,8 @@ function tokensAgree(a: RunUsageFigures, b: RunUsageFigures): boolean {
 }
 
 /**
- * The stored total a failed run keeps when it is cancelled, or undefined when `recorded`, what its
+ * The stored total a failed run keeps when it is cancelled, or a live one when a signal fails it
+ * (`runEndUsageWrite`), or undefined when `recorded`, what its
  * rows say it spent, replaces it. A stored total may be left from an earlier stop: a resume does
  * not clear it, and a run whose process died has failed without a new one. It may also hold more
  * than the rows, which are written best-effort. So it stands unless the rows recorded something it

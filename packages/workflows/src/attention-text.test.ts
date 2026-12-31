@@ -338,7 +338,8 @@ describe('how a failed run goes on', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
   const stopped = (
-    failed: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['failed']>
+    failed: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['failed']>,
+    restart: 'record' | 'binding' = 'record'
   ): Extract<AttentionQueueItem, { kind: 'stopped' }> => ({
     ...base,
     kind: 'stopped',
@@ -347,6 +348,7 @@ describe('how a failed run goes on', () => {
     stoppedIn: { runId: 'run-9', workflow: 'build', outcome: null },
     summary: null,
     failed,
+    ...(restart === 'record' ? { restartable: true as const } : {}),
   });
   const runFailed = (
     failed: Extract<AttentionQueueItem, { kind: 'run_failed' }>['failed'],

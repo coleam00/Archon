@@ -3,7 +3,7 @@ import { subprocessCredentialValues } from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { recordNodeState, recordedError } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
 import { readFile } from 'node:fs/promises';
 import {
   discoverScriptsForCwd,
@@ -287,7 +287,7 @@ async function recordScriptConfigFailure(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    recordedError(failed),
+    recordedNodeError(failed),
     execMessageContext(ctx, node)
   );
   return failed;

@@ -462,7 +462,7 @@ process.exit(9);`,
     expect(result.trace[0]?.reason).toBe(
       process.platform === 'win32'
         ? "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"
-        : "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]"
+        : "Script node 'code' failed [signal SIGTERM] running 'bun': no diagnostic output"
     );
   });
 
@@ -470,7 +470,7 @@ process.exit(9);`,
     [
       null,
       'SIGTERM',
-      "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]",
+      "Script node 'code' failed [signal SIGTERM] running 'bun': no diagnostic output",
     ],
     [1, null, "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"],
   ] as const)('reports termination code %s and signal %s', async (code, signal, reason) => {

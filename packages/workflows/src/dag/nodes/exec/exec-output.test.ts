@@ -1594,4 +1594,27 @@ describe('bash and script nodes record one subprocess result the same way', () =
       runSpy.mockRestore();
     }
   });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['bash', 'sh', 'kill -9 $$'],
+    ['script', 'bun', "process.kill(process.pid, 'SIGKILL')"],
+  ] as const)(
+    'a killed %s node records the signal in its error',
+    async (_kind, runtime, script) => {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'exec-killed', nodes: [{ id: 'run', kind: 'exec', runtime, script }] },
+          workflowRun: makeWorkflowRun(`exec-killed-${runtime}`),
+        })
+      );
+      const failed = store.createWorkflowEvent.mock.calls
+        .map(([event]) => event as { event_type: string; data?: Record<string, unknown> })
+        .find(event => event.event_type === 'node_failed')?.data;
+      expect(failed?.error).toContain("node 'run' failed [signal SIGKILL] running ");
+      expect(failed?.failure_kind).toBe('exec_failed');
+    }
+  );
 });

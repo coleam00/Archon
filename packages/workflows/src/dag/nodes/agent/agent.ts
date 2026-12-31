@@ -2,7 +2,7 @@ import { finishNodeExecution } from '../../../node-execution';
 import type { InvocationListings } from '../../../invocation-listings';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState, recordedError } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
 import type { SendQueryOptions, ProviderFailure } from '@archon/provider-contract';
 import type { AgentNode, EffortLevel, NamedSessionRecord } from '../../../schemas';
 import { isNodeContextResume } from '../../../schemas';
@@ -127,7 +127,7 @@ export async function executeAgentNode(
       await safeSendMessage(
         platform,
         conversationId,
-        `Node '${node.id}' failed: ${recordedError(result)}`,
+        `Node '${node.id}' failed: ${recordedNodeError(result)}`,
         nodeContext
       );
     }
