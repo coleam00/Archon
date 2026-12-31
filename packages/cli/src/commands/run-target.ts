@@ -5,6 +5,7 @@
  */
 import type { CliReaders } from '../utils/command-host';
 import { resolveProjectRun } from '@archon/core/workflows/run-id';
+import { replacedStartText } from '@archon/workflows/start-commands';
 import { type NamedStart, startNamed, type StartState } from '@archon/core/workflows/start-state';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -123,6 +124,8 @@ export function endedStartText(state: EndedStart): string {
   switch (state.status) {
     case 'withdrawn':
       return 'The start was withdrawn before it ran.';
+    case 'replaced':
+      return `The start ${replacedStartText(state.by)}.`;
     case 'skipped':
       return 'The start was skipped, so it will not run.';
     case 'refused':

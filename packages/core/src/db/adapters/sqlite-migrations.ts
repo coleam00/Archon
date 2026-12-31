@@ -649,12 +649,14 @@ function addReceiptBindingColumns(db: Database): void {
     'withdrawn_by_proof',
     'withdrawn_from_run_id',
     'withdrawn_from_node_path',
+    'replaced_at',
+    'replaced_by',
     'start_id',
     'codebase_id',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
-  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
+  // Set by the refusal's write, with the runs it saw; see migrations/000_combined.sql.
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
@@ -672,10 +674,8 @@ function addReceiptBindingColumns(db: Database): void {
   // leads with host_id, cannot serve any of them. The ordering column follows the status and the
   // binding id closes it, so `preparing` and `rejected` — the two single-status reads, both ordered
   // by `updated_at, binding_id` — neither scan nor sort. The held starts ask for two statuses and
-  // order by `created_at, binding_id`, so their rows are merged and sorted however they are
-  // indexed: one index serves them too, and a second on `created_at` would be write cost and
-  // schema surface for no read.
-  // See migrations/000_combined.sql.
+  // order by `created_at, binding_id`, so their rows are sorted however they are indexed: one
+  // index serves them too. See migrations/000_combined.sql.
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
        ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id)`

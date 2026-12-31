@@ -3,7 +3,7 @@ import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
 import type { IHoldStore } from './store/holds';
 export type * from './store/holds';
-import type { IStartWithdrawalStore, StartWithdrawn } from './store/start-withdrawal';
+import type { IStartWithdrawalStore, StartEnded } from './store/start-withdrawal';
 export * from './store/start-withdrawal';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
@@ -148,7 +148,7 @@ export function startIdOf({
 }
 
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> &
-  StartWithdrawn & {
+  StartEnded & {
     /** The start's id (`startIdOf`). */
     startId: string | null;
     /**
@@ -160,7 +160,7 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
     requestId: string | null;
     requestStatus: ResourceStartRequestInspection['status'] | null;
     disposition: ResourceStartDisposition | null;
-    /** Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn since. */
+    /** Why the binding was refused (`bindingRefusalSchema`), kept when its start ended since. */
     refusal?: BindingRefusal;
     /**
      * Set while the message this refusal is of is kept, so a retry maps it again. Not stored on
@@ -219,13 +219,9 @@ export interface SkippedItemStart {
 export type { HeldStart } from './schemas/hold';
 
 /**
- * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
- * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it or the binding cannot start;
- * one on no item (`itemKey` null) is its binding's newest start, any operator's start, or the
- * newest of the messages a rule refused for one fault (`messages`). Its
- * `codebase` is the project recorded with it or its checkout is registered as or, when neither
- * resolves, the project of the run that caused it; `item` is the item its key names there.
+ * A binding start refused for a stored reason (`refusal`) that no stop shows. `codebase` is the project
+ * recorded with it or its checkout's or, failing both, its causing run's; `item` is its key's
+ * there. `laterRun`: a run on the item since, which did not answer a `standsAlone` one.
  */
 export interface RefusedStart {
   startId: string | null;
@@ -236,11 +232,15 @@ export interface RefusedStart {
   itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
-  /** Set when this entry stands for every message of a source that failed its rule the same way. */
+  /** Set on the newest message of a source that failed its rule, for every one that failed the same way. */
   messages: RefusedMessages | null;
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
+  /** A timer made it, so its rule's next start replaces it; an event did, so only its retry answers it. */
+  timer: boolean;
+  standsAlone: boolean;
+  laterRun: string | null;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;

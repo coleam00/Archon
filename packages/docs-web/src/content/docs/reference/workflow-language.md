@@ -142,7 +142,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `output_type` | Files the output under a type, so later nodes find it; see [passing data](/reference/variables/#collect-every-output-of-one-type) |
 | `retry` | `max_attempts`, `delay_ms`, `on_error`; see [when a node fails](/guides/failure-and-resume/#retry-a-node) |
 | `always_run` | `true` runs the node again on resume, even when it completed before |
-| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/` |
+| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/`, and a notice in the run's output and transcript names them |
 | `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [asks](/guides/asks/) |
 
 ## Agent node fields
@@ -172,7 +172,7 @@ A `loop` takes `provider`, `model`, `pi`, `allowed_tools`, `denied_tools`, `idle
 
 ## Keys that are wrong
 
-- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing.
+- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing. `archon validate workflows`, `archon workflow list` and `archon workflow run` name the key, and `archon workflow get <id> --verbose` lists the keys a run ignored.
 - **A key of another node kind is an error.** So is a loop setting outside `loop:` or `loop_group:`.
 - **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format` on `loop_group`.
 - A warning belongs to the file that has the key. Validate an included workflow by its own name.

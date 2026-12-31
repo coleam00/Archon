@@ -734,6 +734,74 @@ describe('messages a rule refused for the same fault', () => {
   });
 });
 
+describe('what clears a refused start on its item', () => {
+  type Made = { timer?: true; standsAlone?: true; laterRun?: string; workflow?: string };
+  const base = {
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
+  };
+  const startMade = (made: Made) => ({
+    startId: 's-1',
+    receiptId: 'r-1',
+    bindingId: 'tick',
+    hostId: null,
+    workflow: 'triage',
+    itemKey: 'issue-7',
+    reason: 'workflow_unknown' as const,
+    reasonText: 'unknown workflow',
+    retryable: true,
+    ...made,
+  });
+  const linesFor = (made: Made) =>
+    attentionItemWithoutRunLines({
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:tick',
+      start: startMade(made),
+    }).join('\n');
+  const stopLinesFor = (...made: Made[]) =>
+    attentionItemWithoutRunLines({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-1',
+      stoppedIn: { runId: 'run-1', workflow: 'plan', outcome: null },
+      summary: null,
+      refusedStarts: made.map(startMade),
+    }).join('\n');
+
+  test("a timer's is replaced by its next tick, a refused one too", () => {
+    expect(linesFor({ timer: true })).toContain('a refusal of that start takes its place');
+  });
+
+  test("an event's is not cleared by a step", () => {
+    const lines = linesFor({ standsAlone: true });
+    expect(lines).toContain('this start stays until it is retried');
+    expect(lines).not.toContain('this start clears when');
+    expect(lines).not.toContain('archon start withdraw');
+    expect(linesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+      'archon start withdraw --start s-1'
+    );
+  });
+
+  test("a stop does not offer an event's refused start as the step that closes it, and says what answers that start", () => {
+    const lines = stopLinesFor({ standsAlone: true });
+    expect(lines).toContain('this start stays until it is retried');
+    expect(lines).toContain('which closes this stop');
+    expect(lines).toContain('archon workflow run --workflow <workflow>');
+    expect(stopLinesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+      'archon start withdraw --start s-1'
+    );
+    // Another refused start a step does clear is still offered.
+    expect(stopLinesFor({ workflow: 'build' }, { standsAlone: true })).toContain(
+      'archon workflow run --workflow build'
+    );
+  });
+});
+
 describe('a start its source rejected, listed on its item', () => {
   const linesFor = (
     route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']
@@ -775,7 +843,7 @@ describe('a start its source rejected, listed on its item', () => {
     [undefined, 'or when its source delivers the event again'],
   ])('clears through its route %p, never a fire', (route, clears) => {
     const lines = linesFor(route);
-    expect(lines).toContain(`${clears} and binding b-1 starts it`);
+    expect(lines.join('\n')).toContain(`${clears} and binding b-1 starts it`);
     expect(lines.filter(line => line.includes('fires again'))).toEqual([]);
   });
 });

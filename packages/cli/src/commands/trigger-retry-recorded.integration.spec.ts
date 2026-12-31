@@ -221,7 +221,7 @@ describe('a fire refused before launch, retried', () => {
 });
 
 describe('a fire that names no item, refused before launch', () => {
-  test('shows once in attention for its binding, and its retry takes its place', async () => {
+  test('shows by itself in attention, and its retry takes its place', async () => {
     const fixture = await makeFixture(track, 'fire-no-item');
     // ask-plan declares returns.asks, so it runs on an item; the fire names none.
     const config = fixture.fireConfig('plan-tick', 'ask-plan', 'ask-plan');
@@ -241,13 +241,17 @@ describe('a fire that names no item, refused before launch', () => {
            JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
       );
 
-    // Two ticks of the binding, each refused: one entry, the newer, on no item.
+    // Two fires of the binding, each refused: neither answers the other, so each is an entry.
     await fire();
     await fire();
-    const [, second] = receipts();
+    const [first, second] = receipts();
     expect(second?.refusal).toContain('item_missing');
-    const listed = await refusedStarts();
+    // Both may be refused in one second, which orders them no further.
+    const listed = (await refusedStarts()).sort(
+      (a, b) => Number(a.ref.includes(second?.id ?? '')) - Number(b.ref.includes(second?.id ?? ''))
+    );
     expect(listed).toEqual([
+      expect.objectContaining({ ref: `refused:${first?.id ?? ''}:plan-tick` }),
       expect.objectContaining({
         ref: `refused:${second?.id ?? ''}:plan-tick`,
         start: expect.objectContaining({
@@ -258,20 +262,51 @@ describe('a fire that names no item, refused before launch', () => {
         }),
       }),
     ]);
-    expect(listed[0]).not.toHaveProperty('item');
-    expect(await fixture.cli(route.attention, ['workflow', 'attention'])).toContain(
-      `archon start inspect ${startIdOf(fixture, second?.id)}`
-    );
+    expect(listed[1]).not.toHaveProperty('item');
+    const text = await fixture.cli(route.attention, ['workflow', 'attention']);
+    expect(text).toContain(`archon start inspect ${startIdOf(fixture, second?.id)}`);
+    expect(text).toContain('a later start of binding plan-tick does not clear it');
 
-    // Nothing changed, so the retry is refused again, and is the one entry now.
+    // Nothing changed, so the retry is refused again, and takes the place of what it retried.
     const again = await fixture.attempt(route.retry, [
       ...['start', 'retry', '--start', second?.id ?? '', '--binding', 'plan-tick'],
     ]);
     expect(again.exitCode, again.stderr).toBe(2);
     const retry = receipts()[2];
-    expect((await refusedStarts()).map(item => item.ref)).toEqual([
-      `refused:${retry?.id ?? ''}:plan-tick`,
-    ]);
+    expect((await refusedStarts()).map(item => item.ref).sort()).toEqual(
+      [first, retry].map(start => `refused:${start?.id ?? ''}:plan-tick`).sort()
+    );
+  });
+
+  test("a timer's ticks show as one entry, and an older tick names the one that replaced it", async () => {
+    const fixture = await makeFixture(track, 'fire-ticks');
+    const config = fixture.fireConfig('plan-tick', 'ask-plan', 'ask-plan');
+    // A fire with --config counts as the timer's when the file has a schedule.
+    writeFileSync(
+      config,
+      JSON.stringify({
+        ...(JSON.parse(readFileSync(config, 'utf8')) as object),
+        schedule: { intervalSeconds: 300, runAtLoad: false },
+      })
+    );
+    for (let tick = 0; tick < 3; tick += 1)
+      await fixture.attempt(route.trigger, [
+        ...['trigger', 'fire', '--config', config, '--input', 'issue=i1'],
+      ]);
+    const ids = fixture
+      .rows<{ id: string }>('SELECT id FROM remote_agent_start_receipts ORDER BY rowid')
+      .map(({ id }) => startIdOf(fixture, id));
+    expect(ids).toHaveLength(3);
+    const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    expect(ids.filter(id => text.includes(id))).toEqual([ids[2]]);
+    expect(text).toContain("this is binding plan-tick's newest start");
+    const inspected = JSON.parse(
+      await fixture.cli(route.start, ['start', 'inspect', ids[0] ?? ''])
+    ) as { start: unknown };
+    expect(inspected.start).toEqual({ status: 'replaced', by: ids[1] });
+    const retried = await fixture.attempt(route.retry, ['start', 'retry', '--start', ids[0] ?? '']);
+    expect(retried.exitCode).toBe(2);
+    expect(retried.stderr).toContain(`later work replaced it: ${ids[1]}`);
   });
 });
 
