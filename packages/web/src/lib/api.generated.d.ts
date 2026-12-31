@@ -23428,6 +23428,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -23678,6 +23683,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -23693,6 +23703,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -24531,6 +24546,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         capacityWait?: {
           since: string;
@@ -24781,6 +24801,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
         waitsForRunLimit: boolean;
         movesItem: boolean;
@@ -24796,6 +24821,11 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         } | null;
       }[];
       withdrawn: {
@@ -25610,6 +25640,11 @@ export interface components {
           /** @enum {string} */
           observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           item?: string | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+          };
         }
       | {
           /** @enum {string} */

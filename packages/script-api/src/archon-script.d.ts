@@ -2824,6 +2824,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
       readonly capacityWait?: {
         readonly since: string;
@@ -3024,6 +3028,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
       readonly waitsForRunLimit: boolean;
       readonly movesItem: boolean;
@@ -3037,6 +3045,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
     }>;
     readonly withdrawn: ReadonlyArray<{
@@ -4642,6 +4654,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
         readonly capacityWait?: {
           readonly since: string;
@@ -4842,6 +4858,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
         readonly waitsForRunLimit: boolean;
         readonly movesItem: boolean;
@@ -4855,6 +4875,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
       }>;
       readonly withdrawn: ReadonlyArray<{

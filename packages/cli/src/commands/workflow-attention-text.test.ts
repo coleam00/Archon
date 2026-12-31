@@ -217,6 +217,17 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   expect(lost).toContain('item issue-7');
   expect(lost).toContain('archon workflow resume --run run-1');
   expect(lost).toContain('archon workflow abandon --run run-1');
+  const stopRequested = { at: '2026-12-01T10:00:00.000Z', by: null };
+  for (const facts of [
+    { observedStatus: 'running', stopRequested },
+    { observedStatus: 'pending' },
+  ] as const) {
+    const lostItem = { ...base, kind: 'owner_lost', ref: 'run-1', run: held, ...facts } as const;
+    for (const only of [text({ type: 'owner_lost', ...run, ...facts }), opened(lostItem)]) {
+      expect(only).toContain('archon workflow abandon --run run-1');
+      expect(only).not.toContain('resume');
+    }
+  }
   // The list's item for the same holder names its item and both actions too.
   const listed = opened({
     ...base,
