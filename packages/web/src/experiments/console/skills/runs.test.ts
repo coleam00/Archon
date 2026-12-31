@@ -8,6 +8,7 @@ import {
   cancelRun,
   fetchArtifact,
   getRun,
+  getRunGraph,
   listRuns,
   listRunsNeedingAttention,
 } from './runs';
@@ -38,6 +39,30 @@ describe('run responses', () => {
     expect(detail.events).toMatchObject([
       { id: 'event-1', runId: 'run-1', kind: 'node_transition', transition: 'completed' },
     ]);
+  });
+
+  test("getRunGraph reads the run's own graph and leaves out loop body nodes", async () => {
+    const node = { blocks: [], fanOut: null, loopGroup: null };
+    const graph: components['schemas']['WorkflowRunGraph'] = {
+      nodes: [
+        { ...node, id: 'sh', kind: 'bash', dependsOn: [] },
+        { ...node, id: 'rounds', kind: 'loop_group', dependsOn: ['sh'] },
+        { ...node, id: 'rounds.inner', kind: 'prompt', dependsOn: [], loopGroup: 'rounds' },
+      ],
+    };
+    const requested: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return Response.json(graph);
+      },
+      { preconnect: originalFetch.preconnect }
+    );
+    expect(await getRunGraph('run-1')).toEqual([
+      { id: 'sh', dependsOn: [], kind: 'bash' },
+      { id: 'rounds', dependsOn: ['sh'], kind: 'loop_group' },
+    ]);
+    expect(requested).toEqual(['/api/workflows/runs/run-1/graph']);
   });
 
   test('listRuns retains dashboard enrichment without a terminal record', async () => {

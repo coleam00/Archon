@@ -52,6 +52,7 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
+import { registerRunGraphRoute } from './api.run-graph';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
@@ -135,6 +136,10 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app, stores);
   registerConversationProcessingRoute(app, { lockManager });
   registerWorkflowRunReadRoutes(app, stores);
+  registerRunGraphRoute(app, {
+    getRun: id => stores.store.getWorkflowRun(id),
+    workflowOfRun: stores.workflowOfRun,
+  });
   registerMetricsRoute(app, stores.store);
   registerMetricViewsRoute(app, {
     codebaseCwd: async id => (await codebaseDb.getCodebase(id))?.default_cwd ?? null,

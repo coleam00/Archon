@@ -9496,6 +9496,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflows/runs/{runId}/graph': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get the nodes and dependencies of the workflow a run ran
+     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup. The states of the nodes are in the run detail.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          runId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowRunGraph'];
+          };
+        };
+        /** @description Workflow run not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The workflow the run ran cannot be read: its recorded source is gone or changed, or the run is in no registered project */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/metrics': {
     parameters: {
       query?: never;
@@ -26989,6 +27057,25 @@ export interface components {
           };
       runId: string;
       stepName: string;
+    };
+    WorkflowRunGraph: {
+      nodes: {
+        id: string;
+        kind: components['schemas']['WorkflowNodeKind'];
+        dependsOn: string[];
+        loopGroup: string | null;
+        blocks: {
+          include: string;
+          workflow: string;
+        }[];
+        fanOut: {
+          workflow: string;
+        } | null;
+        display?: {
+          label: string;
+          text?: string;
+        };
+      }[];
     };
     MetricsReport: {
       window: {

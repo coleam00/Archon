@@ -71,6 +71,7 @@ import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
+import { describePostgresItemTurnConformance } from './item-turns.conformance';
 import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeKeptMessageConformance } from './kept-messages.conformance';
@@ -100,6 +101,7 @@ import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
 import { endPgPool } from '../test/end-pg-pool';
+import { lockWaiters } from '../test/lock-waiters';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
@@ -581,6 +583,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
+  describePostgresItemTurnConformance(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
@@ -945,9 +948,10 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   });
   test('two completions of one workflow on one item that overlap leave one open set: the later one', async () => {
     const harness = await makeHarness();
-    // Holding the item row FOR UPDATE parks each completion at its ask insert, whose
-    // foreign-key check needs the row. Without serialization both are parked after their
-    // replace has already run, so neither sees the other's set.
+    // Holding the item row FOR UPDATE parks the first completion at its ask insert, whose
+    // foreign-key check needs the row, and the second at the item's turn (`takeItemTurn`).
+    // Without the turn both are parked after their replace has already run, so neither sees
+    // the other's set.
     const gate = new Pool({ connectionString: harness.url, max: 1 });
     let gateOpen = false;
     try {
@@ -985,19 +989,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         recommendation: { option: 'keep', why: 'Nothing depends on dropping it.' },
         artifacts: [],
       });
-      const waiters = async (count: number) => {
-        for (let tries = 0; tries < 200; tries++) {
-          // Outside the gate: a transaction reads one pg_stat_activity snapshot throughout.
-          const waiting = await db.query<{ n: number }>(
-            `SELECT count(*)::int AS n FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'`
-          );
-          if ((waiting.rows[0]?.n ?? 0) >= count) return;
-          await new Promise(resolve => setTimeout(resolve, 25));
-        }
-        throw new Error(`Expected ${count} completions waiting on a lock`);
-      };
-
       await gate.query('BEGIN');
       gateOpen = true;
       await gate.query('SELECT id FROM remote_agent_items WHERE id = $1 FOR UPDATE', [itemId]);
@@ -1005,11 +996,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       const firstDone = store.completeWorkflowRun(first, { duration_ms: 1 }, undefined, {
         asks: [askOf('First?')],
       });
-      await waiters(1);
+      await lockWaiters(db, 1);
       const secondDone = store.completeWorkflowRun(second, { duration_ms: 1 }, undefined, {
         asks: [askOf('Second?')],
       });
-      await waiters(2);
+      await lockWaiters(db, 2);
       await gate.query('COMMIT');
       gateOpen = false;
       await Promise.all([firstDone, secondDone]);

@@ -19,7 +19,7 @@ import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
 import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
-import { useEntity, invalidate, type EntityView } from '../store/cache';
+import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { projectPath, runMessageConversationId } from '../primitives/run';
@@ -281,51 +281,6 @@ function AttentionGate({ run }: { run: RunDetailView['run'] }): ReactElement | n
       <p className="whitespace-pre-wrap text-sm text-text-primary">{attention.message}</p>
       <AttentionAnswerPanel run={run} attention={attention} />
     </div>
-  );
-}
-
-interface RunGraphViewProps {
-  run: RunDetailView['run'];
-  nodes: RunDetailView['nodes'];
-  projectId: string | undefined;
-  projectRead: EntityView<Project | null>;
-  selectedNodeId: string | null;
-  onNodeSelect: (nodeId: string) => void;
-}
-
-/** The graph needs the project's checkout to read the workflow; until then, say why it is missing. */
-function RunGraphView({
-  run,
-  nodes,
-  projectId,
-  projectRead: { data: project, error, refetch },
-  selectedNodeId,
-  onNodeSelect,
-}: RunGraphViewProps): ReactElement {
-  return (
-    <>
-      {error && (
-        <div className="p-6">
-          <ReadFailure retry={refetch}>Could not load project: {error.message}</ReadFailure>
-        </div>
-      )}
-      {project ? (
-        <RunGraphPanel
-          workflowName={run.workflow}
-          projectCwd={project.path}
-          nodes={nodes}
-          live={isRunLive(run)}
-          selectedNodeId={selectedNodeId}
-          onNodeSelect={onNodeSelect}
-        />
-      ) : !error ? (
-        <div className="p-6 text-console-12 text-text-tertiary">
-          {projectId === undefined
-            ? 'This run has no project. Its logs and artifacts are available in the other views.'
-            : 'Loading project…'}
-        </div>
-      ) : null}
-    </>
   );
 }
 
@@ -616,17 +571,24 @@ export function RunDetailPage(): ReactElement {
     graph: (
       <>
         <div className="px-6">{toolbar}</div>
-        <RunGraphView
-          run={run}
-          nodes={nodes}
-          projectId={projectId}
-          projectRead={projectRead}
-          selectedNodeId={selectedNodeId}
-          onNodeSelect={(nodeId): void => {
-            pendingNodeIdRef.current = nodeId;
-            select('log', nodeId);
-          }}
-        />
+        {projectId === undefined ? (
+          // The server resolves a run's workflow through its project, so there is no graph to ask for.
+          <div className="p-6 text-console-12 text-text-tertiary">
+            This run has no project. Its logs and artifacts are available in the other views.
+          </div>
+        ) : (
+          <RunGraphPanel
+            runId={runId}
+            knownPaths={detail.knownPaths}
+            nodes={nodes}
+            live={isRunLive(run)}
+            selectedNodeId={selectedNodeId}
+            onNodeSelect={(nodeId): void => {
+              pendingNodeIdRef.current = nodeId;
+              select('log', nodeId);
+            }}
+          />
+        )}
       </>
     ),
     artifacts: (
