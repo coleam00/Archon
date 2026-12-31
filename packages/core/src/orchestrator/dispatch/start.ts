@@ -37,7 +37,8 @@ type RunStart = (typeof operatorOperations)['runStart'];
  * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
  * caller's to report; a refusal is posted here only for a start that is recorded and may still
  * run. After any other refusal nothing will run, so the conversation goes back to the project and
- * checkout it had. That holds for one start at a time. `definitionOf` reads the named workflow for its notices, in the project the start names.
+ * checkout it had; so a conversation makes one start at a time. `definitionOf` reads the named
+ * workflow for its notices, in the project the start names.
  */
 export async function startInConversation(
   chat: StartingChat,
@@ -50,6 +51,7 @@ export async function startInConversation(
   // A start may name another conversation; this one then neither moves nor hears of it.
   let here = false as boolean;
   let recorded = false as boolean;
+  // The conversation as it was on another project, once this start has moved it.
   let left: Conversation | null = null;
   const goBack = async (): Promise<void> => {
     if (left === null) return;
