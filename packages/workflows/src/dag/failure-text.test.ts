@@ -1,11 +1,12 @@
 // @archon-test-isolated
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import type { RunChildWorkflowFn } from './child-run';
+import { rootLogger, setLogSink } from '@archon/paths/logger';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import {
   createMockDeps,
@@ -15,7 +16,7 @@ import {
   deliveredMessages,
   makeWorkflowRun,
   minimalConfig,
-  mockLogger,
+  mockLogFn,
   mockSendQueryDag,
   persistedEvents,
   type TestWorkflowDefinition,
@@ -26,7 +27,14 @@ const track = trackTempRoots();
 
 beforeEach(() => {
   mockSendQueryDag.mockClear();
-  mockLogger.error.mockClear();
+  // Through the real line writer, which is where a log line is masked.
+  mockLogFn.mockImplementation((data, message) => {
+    rootLogger.error(data as object, message);
+  });
+});
+
+afterEach(() => {
+  setLogSink(undefined);
 });
 
 /** Run `nodes` with the secret as a project variable, and gather every text of its failure. */
@@ -44,6 +52,8 @@ async function runFailing(
   const store = createMockStore();
   const platform = createMockPlatform();
   const live: unknown[] = [];
+  const logged: string[] = [];
+  setLogSink(line => logged.push(line));
   const run = makeWorkflowRun(`failure-text-${crypto.randomUUID()}`);
   const unsubscribe = getWorkflowEventEmitter().subscribe(event => {
     live.push(event);
@@ -82,7 +92,7 @@ async function runFailing(
       : '',
     chat: deliveredMessages(platform).join('\n'),
     live: JSON.stringify(live.filter(event => /_failed"/.test(JSON.stringify(event)))),
-    log: JSON.stringify(mockLogger.error.mock.calls),
+    log: logged.join(''),
   };
 }
 
@@ -179,7 +189,21 @@ describe('the text of a failure', () => {
     expect(texts.recorded).toContain('loop_iteration_failed');
     // The node event stores the provider's evidence beside the message built from it.
     expect(texts.recorded).toContain('"evidence":"refused [REDACTED]"');
-    for (const place of ['recorded', 'runError', 'transcript', 'live'] as const)
+    expect(texts.log).toContain('refused [REDACTED]');
+    for (const place of ['recorded', 'runError', 'transcript', 'live', 'log'] as const)
+      expect(texts[place], place).not.toContain(SECRET);
+  });
+
+  it('of an agent node shows no secret the provider repeats', async () => {
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield* [];
+      throw new Error('gateway error', { cause: new Error(`invalid key ${SECRET}`) });
+    });
+    const texts = await runFailing({
+      nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
+    });
+    expect(texts.log).toContain('invalid key [REDACTED]');
+    for (const place of ['recorded', 'runError', 'transcript', 'chat', 'live', 'log'] as const)
       expect(texts[place], place).not.toContain(SECRET);
   });
 

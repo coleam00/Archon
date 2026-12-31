@@ -63,8 +63,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
-import { runWithFailureSecrets } from './failure-text';
 import { configCredentialValues } from './config-credentials';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -129,7 +129,7 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Called from executeWorkflow() in executor.ts.
  */
 export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
-  return runWithFailureSecrets(configCredentialValues(options.config), () => executePass(options));
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
 }
 
 type DagPassResult =

@@ -53,7 +53,7 @@ import { formatDryRunFire } from './dry-run/fires';
 import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 import { shownDryRunResult } from './dry-run/shown-result';
-import { runWithFailureSecrets } from './failure-text';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { configCredentialValues } from './config-credentials';
 
 export {
@@ -323,7 +323,7 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     // repository; with neither, its scripts are told there is none.
     const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
     const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
-    await runWithFailureSecrets(secrets, () =>
+    await runWithSecrets(secrets, () =>
       runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
     );
     notices = await ctx.store.notices();
