@@ -486,6 +486,8 @@ bun run check:sqlite-vintages
 
 After the tag is pushed, `.github/workflows/release.yml` builds platform binaries and uploads them to the GitHub release. This takes 5-10 minutes. The Homebrew formula SHA256 values cannot be known until these binaries exist.
 
+**Two runs may wait for an OK.** The job that uploads the binaries (`release.yml`) and the one that pushes the Docker image (`publish.yml`) use the repository's `release` environment. When it names reviewers, one of them must open each run on GitHub and press **Review deployments**, then **Approve and deploy**. Ask for both right after the tag is pushed. An agent never approves them. A dry run needs no OK.
+
 **Wait for all assets to appear on the release:**
 
 ```bash

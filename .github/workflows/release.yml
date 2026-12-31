@@ -158,6 +158,9 @@ jobs:
     needs:
       - build
     runs-on: ubuntu-latest
+    # Waits for the OK of a reviewer the repository's `release` environment names. Without
+    # reviewers there, or without that environment, it starts at once.
+    environment: release
     permissions:
       contents: write
     steps:
