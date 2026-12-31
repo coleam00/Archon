@@ -2,7 +2,7 @@ import pino from 'pino';
 
 // Vendor SDK errors carry the request that failed: grammy's `payload` (a chat id,
 // which is the user's id in a private chat, and the message text), discord.js's
-// `requestBody` (message content) and Octokit's `request` (the comment body).
+// `requestBody` (message content) and an HTTP client's `request` (headers and body).
 // pg constraint errors put the conflicting row values in `detail`, and pg-pool puts
 // the whole client on an idle-connection error as `client`: its host, user, database
 // and `secretKey`, the key that cancels its queries.

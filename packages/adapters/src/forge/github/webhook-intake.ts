@@ -206,15 +206,8 @@ export async function fetchCommentHistory(
   number: number
 ): Promise<string[]> {
   try {
-    const { data: comments } = await callApi(owner, repo, octokit =>
-      octokit.rest.issues.listComments({
-        owner,
-        repo,
-        issue_number: number,
-        per_page: 20, // Last 20 comments for context
-        sort: 'created',
-        direction: 'desc',
-      })
+    const comments = await callApi(owner, repo, api =>
+      api.listComments({ owner, repo, issue_number: number })
     );
 
     // Reverse to get chronological order (oldest first)
