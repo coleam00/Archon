@@ -1158,6 +1158,28 @@ test('a preparation failure is stored as a refusal with its credentials masked',
   }
 });
 
+test('a start left for the installed engine stores what failed with its credentials masked', async () => {
+  const token = 'ghs_SECRET1234567890';
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  const { store, receiptId, drain, restore } = await prHeadBinding(async () => {
+    throw new Error(`forge refused token ${token}`);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    const bindings = (await store.getStartReceipt(receiptId))?.bindings;
+    expect(bindings).toMatchObject([
+      {
+        status: 'pending',
+        error: expect.stringContaining('What failed: forge refused token [REDACTED]'),
+      },
+    ]);
+    expect(JSON.stringify(bindings)).not.toContain(token);
+  } finally {
+    restore();
+    changed.mockRestore();
+  }
+});
+
 test('a binding whose pack forge this checkout cannot reach is refused before admission', async () => {
   const { store, receiptId, started, drain } = await pendingForgeBinding();
   const error = await drain().catch((caught: unknown) => caught);
@@ -1198,11 +1220,10 @@ test('a start a replaced engine cannot prepare is left once for the installed on
     await drain();
     expect(writes).toEqual({ claimed: 1, putBack: 1 });
     expect(started).toEqual([]);
-    // The stored reason names the stage, never the failure's own text, which a plugin can print.
     expect(await store.listStartsNotPrepared()).toEqual([
       expect.objectContaining({
         receiptId,
-        reason: expect.stringMatching(/installed engine.*: launch_preparation_failed$/),
+        reason: expect.stringMatching(/Restart `archon serve`.* What failed: .*forge/),
       }),
     ]);
     // A process on the installed engine prepares it as any pending start: here it is refused.
