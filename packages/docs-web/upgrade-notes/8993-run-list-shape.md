@@ -64,6 +64,7 @@ and a `select` matches nothing or everything.
 | `--verbose` | Adds nothing |
 | `--data-file` | The input of the list. With `--since`, use flags |
 | `--chat-project-id` | Refused: use `--project` |
+| `--item` with `--limit` | Refused. The limit was ignored before: `--item` prints every run on the item |
 
 **Also different**
 
