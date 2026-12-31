@@ -66,7 +66,7 @@ async function projectKeyFor(
     throw new FireRefusedError(
       found.kind === 'ambiguous'
         ? ambiguousProjectNameMessage(spec, found.candidates)
-        : unknownProjectMessage(spec, { byKey: true })
+        : unknownProjectMessage(spec)
     );
   }
   if (firing === null)

@@ -30,7 +30,6 @@ import {
 import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
 import type { Codebase } from '../schemas/codebase';
 import { listProjects } from '../services/project-list';
-import { resolveProjectReference } from '../services/project-reference';
 import { storedCheckoutProblemSchema } from '../utils/codebase-path';
 import { shellWord } from '@archon/paths/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
@@ -39,15 +38,14 @@ import {
   operationOver,
   refusalSet,
   type DeclaredRefusal,
-  type RefusedOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { setProjectBaseBranch } from './project-base-branch';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  projectAmbiguousRefusal,
   projectAmbiguousRefusalSchema,
   projectTargetRefusals,
+  resolveProjectClaim,
   targetProjectSchema,
   unknownProjectRefusal,
   unknownProjectRefusalSchema,
@@ -205,36 +203,15 @@ export const projectRefusals = refusalSet({
 const operation = operationOver<ProjectOperationDeps>();
 const { refuse } = projectRefusals;
 
-type Found =
-  | { ok: true; project: Codebase }
-  | RefusedOutcome<Extract<ProjectRefusal, { code: 'unknown_project' | 'project_ambiguous' }>>;
-
-/**
- * The row `selector` (ID or name) names, by the install-wide rule, as stored: its path may be
- * one an older version stored relative. A move repairs it, and a removal needs no checkout
- * unless the project has worktrees (`deleteProject`).
- */
-async function findClaim(
-  codebases: ProjectOperationDeps['projects']['codebases'],
-  selector: string
-): Promise<Found> {
-  const reference = resolveProjectReference(await codebases.listCodebaseClaims(), selector);
-  if (reference.kind === 'ambiguous')
-    return refuse(projectAmbiguousRefusal(selector, reference.candidates));
-  if (reference.kind === 'not_found')
-    return refuse(unknownProjectRefusal(selector, { byKey: false }));
-  return { ok: true, project: reference.project };
-}
-
-/** The registered project `selector` (ID or name) names, its stored path validated. */
+/** The registered project `selector` (id, name or key) names, its stored path validated. */
 async function findProject(
   codebases: ProjectOperationDeps['projects']['codebases'],
   selector: string
-): Promise<Found> {
-  const found = await findClaim(codebases, selector);
+): ReturnType<typeof resolveProjectClaim> {
+  const found = await resolveProjectClaim(codebases, selector);
   if (!found.ok) return found;
   const project = await codebases.getCodebase(found.project.id);
-  if (project === null) return refuse(unknownProjectRefusal(selector, { byKey: false }));
+  if (project === null) return refuse(unknownProjectRefusal(selector));
   return { ok: true, project };
 }
 
@@ -250,7 +227,7 @@ function registrationRefusal(error: unknown) {
   return undefined;
 }
 
-/** The project's ID or exact name. */
+/** The project's id, name or key. */
 const namedProject = { project: z.string().min(1) };
 
 export const setBaseBranchInputSchema = z.union(
@@ -319,7 +296,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
 });
 
 export const removeProjectInputSchema = z.strictObject({
-  /** The project's ID or exact name. */
+  /** The project's id, name or key. */
   project: z.string().min(1),
   /**
    * Remove even while runs, waiting starts, or open asks or waits hold its checkouts, and
@@ -340,7 +317,7 @@ const projectRemove = operation(operatorDeclarations.projectRemove, {
     codes: ['unknown_project', 'project_ambiguous', ...REMOVAL_CODES],
   },
   run: async ({ projects }, input) => {
-    const found = await findClaim(projects.codebases, input.project);
+    const found = await resolveProjectClaim(projects.codebases, input.project);
     if (!found.ok) return found;
     const { project } = found;
     try {
@@ -393,7 +370,7 @@ export const addProjectInputSchema = z.union(
 /** One registered project as an operator reads it, the row `projectList` and `projectAdd` return. */
 export const projectRowSchema = targetProjectSchema.extend({
   kind: z.enum(['repo', 'folder']),
-  /** The project key, which the hold, attention and state operations take beside its id and name. */
+  /** The project key, which a rename keeps. Every operation that names a project takes it beside the id and name. */
   key: z.string(),
   /** Its checkout: the managed clone, or the registered directory. */
   path: z.string(),
@@ -518,7 +495,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
 });
 
 export const renameProjectInputSchema = z.strictObject({
-  /** The project's ID or exact name. */
+  /** The project's id, name or key. */
   project: z.string().min(1),
   /** Its new name. */
   name: z.string().trim().min(1).max(255),
@@ -572,14 +549,14 @@ const projectRename = operation(operatorDeclarations.projectRename, {
         return refuse({ code: 'follow_refused', message: error.message });
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)
-        return refuse(unknownProjectRefusal(input.project, { byKey: false }));
+        return refuse(unknownProjectRefusal(input.project));
       throw error;
     }
   },
 });
 
 export const moveProjectInputSchema = z.strictObject({
-  /** The project's ID or exact name. */
+  /** The project's id, name or key. */
   project: z.string().min(1),
   /** The directory to move it to; a path in a git repository moves a repository project to its root. */
   path: localPathSchema,
@@ -619,7 +596,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
     ],
   },
   run: async ({ projects }, input) => {
-    const found = await findClaim(projects.codebases, input.project);
+    const found = await resolveProjectClaim(projects.codebases, input.project);
     if (!found.ok) return found;
     const { project } = found;
     const canonical = await canonicalPath(input.path);
@@ -664,7 +641,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
       if (refused) return refused;
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)
-        return refuse(unknownProjectRefusal(input.project, { byKey: false }));
+        return refuse(unknownProjectRefusal(input.project));
       throw error;
     }
   },

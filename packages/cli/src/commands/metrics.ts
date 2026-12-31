@@ -65,7 +65,7 @@ async function resolveProject(host: MetricsHost, spec: string): Promise<MetricsP
   const { project } = resolved;
   const codebase = await host.records.codebases.getCodebase(project.codebaseId);
   // Removed between the two reads: the project names nothing now.
-  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec, { byKey: true }));
+  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec));
   return {
     key: project.key,
     name: project.name,

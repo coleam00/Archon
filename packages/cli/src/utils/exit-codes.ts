@@ -25,8 +25,8 @@ export const PLAIN_EXITS = [
 ] as const satisfies readonly ExitCode[];
 
 /**
- * The refusal of an operator operation or a schedule command. The JSON `refusal.code` says
- * which refusal; scripts branch on it, never on the message.
+ * The refusal of an operator operation, a schedule command or `project config`. The JSON
+ * `refusal.code` says which refusal; scripts branch on it, never on the message.
  */
 export const REFUSAL_EXIT = {
   code: 2,
@@ -91,6 +91,7 @@ export const COMMAND_EXITS = {
   },
   'home backup-schedule': { refused: REFUSAL_EXIT },
   'isolation cleanup schedule': { refused: REFUSAL_EXIT },
+  'project config': { refused: REFUSAL_EXIT },
   metrics: {
     unknownSplit: {
       code: 2,

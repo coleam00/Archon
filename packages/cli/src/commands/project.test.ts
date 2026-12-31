@@ -20,6 +20,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import * as projectDelete from '@archon/core/operations/project-delete';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
 import { captureCli } from '../test-support/command';
+import { refusalExit } from '../utils/exit-codes';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
@@ -115,7 +116,7 @@ describe('archon project list', () => {
         expect(await projectCommand(args, { json: true })).toBe(1);
         expect(JSON.parse(stdout.join(''))).toEqual({
           ok: false,
-          error: 'Usage: archon project config <id|name> [--json]',
+          error: 'Usage: archon project config <id|name|key> [--json]',
         });
       }
     } finally {
@@ -233,14 +234,33 @@ describe('projectConfigCommand', () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
-  it('refuses an ambiguous name and an unknown project', async () => {
-    rows.push(codebase({ id: 'cb-other', name: 'acme/widget', kind: 'repo' }));
-    expect(await projectConfigCommand(store(), 'acme/widget', { json: true })).toBe(1);
-    expect(JSON.parse(stdout.join('')).error).toContain('cb-repo, cb-other');
+  it('finds a renamed project by its key', async () => {
+    rows = [{ ...rows[0]!, name: 'shop', storage_key: 'acme/app' }];
+    expect(await projectConfigCommand(store(), 'acme/app', { json: true })).toBe(0);
+    expect(JSON.parse(stdout.join('')).project).toEqual({ id: 'cb-repo', name: 'shop' });
+  });
+
+  it("refuses a name that is another project's key, and an unknown project, with exit 2", async () => {
+    rows.push(codebase({ id: 'cb-other', name: 'shop', kind: 'repo', storage_key: 'acme/widget' }));
+    expect(await projectConfigCommand(store(), 'acme/widget', { json: true })).toBe(refusalExit());
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: false,
+      refusal: {
+        code: 'project_ambiguous',
+        message: expect.any(String),
+        candidates: [
+          { id: 'cb-repo', name: 'acme/widget' },
+          { id: 'cb-other', name: 'shop' },
+        ],
+      },
+    });
 
     stdout = [];
-    expect(await projectConfigCommand(store(), 'nope', { json: true })).toBe(1);
-    expect(JSON.parse(stdout.join('')).error).toContain('archon project list');
+    expect(await projectConfigCommand(store(), 'nope', { json: true })).toBe(refusalExit());
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: false,
+      refusal: { code: 'unknown_project', message: expect.any(String) },
+    });
   });
 });
 
