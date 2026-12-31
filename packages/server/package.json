@@ -47,7 +47,8 @@
       "src/host-command.binary.test.ts"
     ],
     [
-      "src/scripts/generate-api-types.test.ts"
+      "src/scripts/generate-api-types.test.ts",
+      "src/scripts/openapi-types.test.ts"
     ],
     [
       "src/routes/api.workflows.test.ts"
