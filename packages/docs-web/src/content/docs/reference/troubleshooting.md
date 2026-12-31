@@ -123,6 +123,8 @@ A skipped node says why:
 
 Archon has one project per remote. A second clone is refused with "already registered". Use the registered clone and `--branch` for work side by side. `archon project list` shows where it is.
 
+An install from an older version can hold both. `archon project list` and the console then name the project that stands for the remote, the oldest, beside the other one.
+
 ### The checkout was moved or deleted
 
 ```bash

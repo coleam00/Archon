@@ -1,4 +1,6 @@
 // @archon-test-isolated
+import { createSqlWorkflowOperations } from '../../workflows/sql-host';
+import { operatorDepsWith } from '../../test/operator-deps';
 import { RunActionForbiddenError } from '../../operations/run-authorization';
 import { describe, test, expect, beforeEach, afterAll, spyOn } from 'bun:test';
 import { handleCommand } from '../command-handler';
@@ -17,6 +19,9 @@ import {
   baseConversation,
   resetCommandHandlerMocks,
 } from './test-harness';
+
+/** `/reset` abandons a conversation's runs with the SQL host's operations, over the mocked store. */
+const operatorDeps = operatorDepsWith({ operations: createSqlWorkflowOperations() });
 
 describe('CommandHandler', () => {
   beforeEach(resetCommandHandlerMocks);
@@ -41,7 +46,7 @@ describe('CommandHandler', () => {
       test('clears the execution binding but preserves the project attachment', async () => {
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(true);
         // cwd + isolation env go; codebase_id is deliberately absent from the
@@ -64,7 +69,7 @@ describe('CommandHandler', () => {
           ])
         );
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
           baseConversation.id,
@@ -86,7 +91,7 @@ describe('CommandHandler', () => {
           }),
         ]);
         mockReclaimContainerEnv.mockRejectedValueOnce(new Error('docker down'));
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
         expect(result.message).toContain('Abandoned 1 resumable run(s).');
         expect(result.message).toContain('Could not reclaim container environment env-a');
         expect(result.message).toContain('resources may remain allocated');
@@ -103,7 +108,7 @@ describe('CommandHandler', () => {
           Promise.reject(new Error('Conversation not found: conv-123'))
         );
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Abandoned 1 resumable run(s).');
@@ -132,10 +137,15 @@ describe('CommandHandler', () => {
             );
           }
           try {
-            const result = await handleCommand(baseConversation, '/reset', {
-              kind: 'user',
-              userId: 'member-b',
-            });
+            const result = await handleCommand(
+              baseConversation,
+              '/reset',
+              {
+                kind: 'user',
+                userId: 'member-b',
+              },
+              operatorDeps
+            );
             expect(result.success).toBe(false);
             expect(result.message).toContain('Could not reset conversation');
             expect(mockDeactivateSession).not.toHaveBeenCalled();
@@ -151,7 +161,12 @@ describe('CommandHandler', () => {
           authorize?.([makeWorkflowRun({ user_id: 'starter', status: 'paused' })]);
           return [];
         });
-        const result = await handleCommand(baseConversation, '/reset', { kind: 'unidentified' });
+        const result = await handleCommand(
+          baseConversation,
+          '/reset',
+          { kind: 'unidentified' },
+          operatorDeps
+        );
         expect(result.success).toBe(false);
         expect(result.message).toContain(new RunActionForbiddenError('abandon', 'starter').message);
         expect(mockDeactivateSession).not.toHaveBeenCalled();
@@ -164,7 +179,7 @@ describe('CommandHandler', () => {
           check?.([makeWorkflowRun({ status: 'paused' })]);
           return [];
         });
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
         expect(result).toEqual({
           success: false,
           message:
@@ -185,7 +200,7 @@ describe('CommandHandler', () => {
         );
         mockDeactivateSession.mockResolvedValue(undefined);
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
         expect(result.success).toBe(true);
         expect(result.message).toContain('cleared');
         expect(mockDeactivateSession).toHaveBeenCalledWith('session-123', 'reset-requested');
@@ -194,7 +209,7 @@ describe('CommandHandler', () => {
       test('should handle no active session gracefully', async () => {
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
         expect(result.success).toBe(true);
         expect(result.message).toContain('No active session');
       });
@@ -205,7 +220,7 @@ describe('CommandHandler', () => {
           makeWorkflowRun({ id: 'run-a', status: 'paused' }),
         ]);
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Could not clear the AI session: session DB unavailable');
@@ -233,7 +248,7 @@ describe('CommandHandler', () => {
         );
         mockDeactivateSession.mockRejectedValueOnce(new Error('deactivation failed'));
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Could not clear the AI session: deactivation failed');
@@ -253,7 +268,7 @@ describe('CommandHandler', () => {
         mockGetActiveSession.mockResolvedValue(null);
         mockCancelResumableRunsForConversation.mockRejectedValueOnce(new Error('database busy'));
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Could not reset conversation: database busy');
@@ -294,7 +309,7 @@ describe('CommandHandler', () => {
           return Promise.resolve(null);
         });
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Parent run parent-stuck was blocked');
@@ -312,7 +327,7 @@ describe('CommandHandler', () => {
         );
         mockGetWorkflowRun.mockResolvedValue(makeWorkflowRun({ id: 'run-b', status: 'running' }));
 
-        const result = await handleCommand(baseConversation, '/reset', operator);
+        const result = await handleCommand(baseConversation, '/reset', operator, operatorDeps);
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Abandoned 2 resumable run(s).');

@@ -6,6 +6,7 @@ import {
   selectTestSetFiles,
   TEST_SET_DIRECTIVES,
   testSetFlag,
+  testSetRefusal,
   type TestSet,
 } from './package-test-groups';
 import { junitDestination, parseTestArguments } from './package-test-requests';
@@ -43,6 +44,10 @@ import {
  *
  * `--scheduled` runs only the files that carry `SCHEDULED_TEST_DIRECTIVE`, the same way. The
  * plan leaves those files out, and CI runs them in its daily scheduled run on `dev`.
+ *
+ * `--postgres` runs only the files that carry `POSTGRES_TEST_DIRECTIVE`, the same way, against
+ * the scratch server `POSTGRES_TEST_URL_ENV` names, and refuses to run without one. CI's
+ * `postgres-parity` job runs it. The plan runs those files too, without a server.
  */
 
 /**
@@ -316,10 +321,10 @@ export function rootStepFiles(step: { selectors: readonly string[] }, root = REP
 }
 
 /**
- * Every test file that carries the set's directive, as a repository-relative path: the
- * workspace packages' discovered tests and the root-owned directories' tests.
+ * Every test file, as a sorted repository-relative path: the workspace packages' discovered
+ * tests and the root-owned directories' tests.
  */
-export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
+export function repositoryTestFiles(root = REPO_ROOT): string[] {
   const packageFiles = [...new Bun.Glob('packages/*/package.json').scanSync({ cwd: root })]
     .map(manifest => normalizePath(dirname(manifest)))
     .flatMap(packageDirectory =>
@@ -330,10 +335,15 @@ export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
   const rootFiles = ROOT_TEST_PLAN.flatMap((step: RootTestStep): string[] =>
     step.kind === 'root' ? rootStepFiles(step, root) : []
   );
-  return selectTestSetFiles(root, [...packageFiles, ...rootFiles], set).sort();
+  return [...packageFiles, ...rootFiles].sort();
 }
 
-/** The shared package test script: the one that reads `--windows` and `--scheduled`. */
+/** Every test file that carries the set's directive, as a repository-relative path. */
+export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
+  return selectTestSetFiles(root, repositoryTestFiles(root), set);
+}
+
+/** The shared package test script: the one that reads `--<set>` for every `TestSet`. */
 export const PACKAGE_TEST_RUNNER = 'bun run ../../scripts/package-tests.ts';
 
 function assertSharedPackageRunner(packageDirectory: string, label: string, set: TestSet): void {
@@ -388,6 +398,11 @@ export function testSetRuns(
 }
 
 async function runTestSet(set: TestSet): Promise<number> {
+  const refusal = testSetRefusal(set);
+  if (refusal !== undefined) {
+    console.error(refusal);
+    return 1;
+  }
   const files = testSetFiles(set);
   if (files.length === 0) {
     // A green run that tested nothing would read as "the set passed".

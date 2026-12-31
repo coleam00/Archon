@@ -1,6 +1,7 @@
 /**
  * Chat project commands: /remove-project, /setproject and /detach-project. A project is
- * registered and moved through the `projectAdd` and `projectMove` operations.
+ * registered, moved and removed through the `projectAdd`, `projectMove` and `projectRemove`
+ * operations.
  */
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase } from '../schemas/codebase';
@@ -8,17 +9,14 @@ import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
-import { adminOnlyRefusal } from '../operations/operation';
-import { operatorDeclarations } from '../operations/operator-declarations';
-import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
-import * as userDb from '../db/users';
+import { invokeOperation } from '../operations/operation';
+import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
+import { UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import { getLog } from './agent-log';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
 import { chatWriters } from './chat-writers';
-import { toError } from '../utils/error';
 
 /**
  * How a chat user registers a project: the assistant does it with its `projectAdd` tool, or
@@ -38,49 +36,41 @@ function ambiguousProjectReply(
 }
 
 /**
- * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
- * refusing while something holds one of them. Only the operator or an admin may, as the
- * `projectRemove` operation declares and the operator table checks.
+ * Handle /remove-project command: runs the `projectRemove` operation, which owns who may remove
+ * a project, which one the words name and every refusal. The words are the project's id,
+ * name or key, quoted or not.
  */
-export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
-  const { args } = parseSlashCommand(message);
-  if (args.length < 1) {
-    return 'Usage: /remove-project <id|name|key>';
-  }
+export async function handleRemoveProject(
+  message: string,
+  conversation: Pick<Conversation, 'id' | 'platform_type'>,
+  actor: RunActor,
+  operatorDeps: OperatorDeps
+): Promise<string> {
+  const project = parseSlashCommand(message).args.join(' ');
+  if (!project) return 'Usage: /remove-project <id|name|key>';
   try {
-    if (!(await adminMay(actor, userDb.getUserById)))
-      return adminOnlyRefusal(operatorDeclarations.projectRemove).message;
-  } catch (error) {
-    if (error instanceof UserLookupFailedError) {
-      getLog().error({ err: error.cause }, 'project.remove_caller_lookup_failed');
-      return error.message;
-    }
-    throw error;
-  }
-
-  const projectName = args[0];
-
-  const reference = resolveProjectReference(await codebaseDb.listCodebaseClaims(), projectName);
-  if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
-  if (reference.kind === 'ambiguous')
-    return ambiguousProjectReply(
-      projectName,
-      reference.candidates,
-      'Name one by id: /remove-project <id>'
+    const outcome = await invokeOperation(
+      operatorOperations.projectRemove,
+      operatorDeps,
+      { project },
+      actor,
+      conversation.platform_type
     );
-  const codebase = reference.project;
-
-  try {
-    await deleteProject(codebase);
+    if (!outcome.ok) {
+      getLog().warn(
+        { conversationId: conversation.id, refusal: outcome.refusal.code },
+        'project.remove_refused'
+      );
+      return outcome.refusal.message;
+    }
+    const { removed } = outcome.result;
+    getLog().info({ name: removed.name, id: removed.id }, 'project.remove_completed');
+    return `Project "${removed.name}" removed.`;
   } catch (error) {
-    const refusal = projectRemovalRefusalOf(error);
-    if (!refusal) throw error;
-    const err = toError(error);
-    getLog().warn({ err, id: codebase.id, kind: refusal.kind }, 'project.remove_refused');
-    return refusal.message;
+    if (!(error instanceof UserLookupFailedError)) throw error;
+    getLog().error({ err: error.cause }, 'project.remove_caller_lookup_failed');
+    return error.message;
   }
-  getLog().info({ name: codebase.name, id: codebase.id }, 'project.remove_completed');
-  return `Project "${codebase.name}" removed.\nPath was: ${codebase.default_cwd}`;
 }
 
 /**

@@ -226,7 +226,10 @@ export function attentionFeedConformance(host: ConformanceHost): void {
         },
       };
       expect(await host.call('attentionFeed', { after: 'not-a-cursor' })).toEqual(refused);
-      const foreign = encodeFeedCursor([{ ref: 'x', digest: 'y' }], randomBytes(32));
+      const foreign = encodeFeedCursor(
+        { seed: 's', entries: [{ ref: 'x', digest: 'y' }] },
+        randomBytes(32)
+      );
       expect(await host.call('attentionFeed', { after: foreign, timeout: 0 })).toEqual(refused);
     });
 

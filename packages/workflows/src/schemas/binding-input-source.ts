@@ -53,7 +53,6 @@ export const runFailedInputSourceSchema = z.union([
   endedItemKeySourceSchema,
   itemAnswersSourceSchema,
 ]);
-export type RunFailedInputSource = z.infer<typeof runFailedInputSourceSchema>;
 
 /**
  * Where an asks-settled binding reads one input of the stage it starts: what a run-ended
@@ -108,6 +107,11 @@ export function readsLinkedEntry(
   source: object
 ): source is z.infer<typeof linkedEntrySourceSchema> {
   return 'entry' in source;
+}
+
+/** Whether an input source is `{ input: <name> }`, one of the run's own inputs. */
+export function readsRunInput(source: object): source is z.infer<typeof runOwnInputSourceSchema> {
+  return 'input' in source;
 }
 
 export type ItemAnswersSource = z.infer<typeof itemAnswersSourceSchema>;

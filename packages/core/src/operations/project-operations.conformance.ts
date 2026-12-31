@@ -160,6 +160,31 @@ export function projectConformance(host: ConformanceHost): void {
       });
     }
 
+    test('a second project on one remote is listed, and names the oldest, which stands for the remote', async () => {
+      const { getDatabase } = await import('../db/connection');
+      const [older, newer] = [await registered('repo'), await registered('repo')];
+      // Registration refuses the second one; an older install may still hold both.
+      for (const [{ id }, createdAt] of [
+        [older, '2020-01-01 00:00:00'],
+        [newer, '2020-01-02 00:00:00'],
+      ] as const)
+        await getDatabase().query(
+          'UPDATE remote_agent_codebases SET repository_url = $1, created_at = $2 WHERE id = $3',
+          ['https://git.example/acme/shared', createdAt, id]
+        );
+      const listed = await call('projectList', {});
+      if (!listed.ok) throw new Error('the list was refused');
+      const rows = projectOperationEntries.projectList.result.parse(listed.result).projects;
+      expect(rows.find(row => row.id === older.id)).not.toHaveProperty('duplicateOf');
+      expect(rows.find(row => row.id === newer.id)?.duplicateOf).toEqual({
+        id: older.id,
+        name: older.name,
+      });
+      // Later fixtures never meet the pair.
+      for (const { id } of [newer, older])
+        expect(await call('projectRemove', { project: id })).toMatchObject({ ok: true });
+    });
+
     test('a row stored as `.` is listed without a key, and is moved or removed with its repair', async () => {
       const { getDatabase } = await import('../db/connection');
       const [moved, removed] = [await registered('repo'), await registered('repo')];

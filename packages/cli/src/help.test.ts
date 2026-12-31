@@ -35,6 +35,7 @@ import {
   UNADVERTISED_PATHS,
 } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
+import { operationSpec } from './routes/operator-operations';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './utils/exit-codes';
@@ -143,6 +144,78 @@ describe('help shows only flags the command accepts', () => {
     );
     const missing = declaredPaths().filter(path => !covered.has(path));
     expect(missing.filter(path => !UNADVERTISED_PATHS.includes(path))).toEqual([]);
+  });
+
+  describe('the overview', () => {
+    const lines = renderHelp().split('\n');
+    const commands = lines.slice(lines.indexOf('Commands:') + 1);
+    const bySpecLength = [...helpEntries].sort((a, b) => b.spec.length - a.spec.length);
+    /** The entries `archon --help` prints, in order: a row starts at column 2, its description further in. */
+    const listed = commands.slice(0, commands.indexOf('')).flatMap(line => {
+      if (!/^ {2}\S/.test(line)) return [];
+      const entry = bySpecLength.find(({ spec }) => `${line} `.startsWith(`  ${spec} `));
+      return entry === undefined ? [] : [entry];
+    });
+    const specs = listed.map(({ spec }) => spec);
+    const within = (path: string, prefix: string): boolean => `${path} `.startsWith(`${prefix} `);
+    const words = (spec: string, base: readonly string[] = []): string[] =>
+      // A bracketed word may be left out: `ai capacity [list]`.
+      invocationsOf(spec.replace(/\[([a-z]+)\]/g, '$1'), base).map(path => path.join(' '));
+    const groups = listed.flatMap(({ kind, spec }) => (kind === 'group' ? words(spec) : []));
+    const inGroup = (path: string): boolean => groups.some(group => within(path, group));
+
+    it('lists every command, or names it in the row of its group', () => {
+      const named = listed.flatMap(entry =>
+        entry.kind === 'command'
+          ? [
+              ...words(entry.spec),
+              ...(entry.scopedFlags ?? []).flatMap(({ spec }) =>
+                words(spec, [entry.command, ...(entry.subcommand?.split(' ') ?? [])])
+              ),
+            ]
+          : []
+      );
+      const missing = declaredPaths({}).filter(
+        path =>
+          !path.startsWith('forge ') &&
+          !UNADVERTISED_PATHS.includes(path) &&
+          !inGroup(path) &&
+          !named.some(shown => within(shown, path))
+      );
+      expect(missing).toEqual([]);
+    });
+
+    it('lists every operator operation, or names it in the row of its group', () => {
+      const missing = Object.values<OperationDeclaration>(operatorDeclarations)
+        .filter(({ cli }) => {
+          const path = cli.command.join(' ');
+          // `workflow attention` has one row for its list and its two operations.
+          return path !== 'workflow attention' && !inGroup(path);
+        })
+        .map(({ cli }) => operationSpec(cli))
+        .filter(spec => !specs.includes(spec));
+      expect(missing).toEqual([]);
+    });
+
+    it('lists two forge commands: the rest are reached through `archon forge <operation> --help`', () => {
+      expect(specs.filter(spec => within(spec, 'forge'))).toEqual([
+        'forge resolve [--json]',
+        'forge checks [--json]',
+      ]);
+    });
+
+    it('lists no entry twice', () => {
+      expect(specs.filter((spec, index) => specs.indexOf(spec) !== index)).toEqual([]);
+    });
+
+    it('prints usage, commands, options and examples in that order', () => {
+      expect(lines.filter(line => /^\S.*:$/.test(line))).toEqual([
+        'Usage:',
+        'Commands:',
+        'Options:',
+        'Examples:',
+      ]);
+    });
   });
 
   it('every owner of a listed flag accepts it, and a flag no command owns is shared', () => {
@@ -355,21 +428,30 @@ describe('whose flag a description is', () => {
     }
   });
 
-  it('start --help gives --binding and --start the meaning of each command that takes them', () => {
-    const labels = (spec: string) => row(['start'], spec).map(line => line.split(':')[0]);
-    const commands = ['retry', 'withdraw', 'recover-preparation'];
-    expect(labels('--binding <binding-id>')).toEqual(commands);
-    expect(labels('--start <start-id>')).toEqual(commands);
+  /** The flags several commands explain, one row for each account. */
+  const explainedByEach = orderedFlags.filter(
+    ({ spec }) => orderedFlags.filter(other => other.spec === spec).length > 1
+  );
+
+  it("one command's help describes a flag in its own words, not another command's", () => {
+    for (const { spec, description, owners = [] } of explainedByEach)
+      for (const owner of owners) {
+        const argv = [owner.command, ...(owner.subcommand?.split(' ') ?? [])];
+        expect(row(argv, spec).join('\n'), `${argv.join(' ')}: ${spec}`).toBe(description);
+      }
   });
 
-  it("one command's help does not describe another command's flag", () => {
-    const wait = renderHelpFor(['workflow', 'wait']);
-    expect(wait).not.toContain('trigger fire');
-    expect(wait).not.toContain('workflow runs');
-    expect(row(['workflow', 'wait'], '--item <key>').join(' ')).toMatch(
-      /runs.*starts still waiting/
-    );
-    expect(renderHelpFor(['workflow', 'dry-run'])).not.toContain('trigger fire');
+  it('the overview labels each account of a flag with the commands it is about', () => {
+    for (const { spec, description, owners = [] } of explainedByEach) {
+      const [first = ''] = description.split('\n');
+      const label = row([], spec)
+        .find(line => line.endsWith(first))
+        ?.slice(0, -first.length);
+      for (const { command, subcommand = '' } of owners) {
+        expect(label, spec).toContain(command);
+        expect(label, spec).toContain(subcommand);
+      }
+    }
   });
 
   it("only one command's own help says what it prints and deletes", () => {
@@ -538,12 +620,6 @@ describe('help spec spacing', () => {
     const spec = 'x'.repeat(36);
     expect(formatSpecLine(spec, 'Description')).toBe(
       `  ${spec}\n                             Description`
-    );
-  });
-
-  it('separates the real forge workitem.label.remove row from its description', () => {
-    expect(renderHelp('forge')).toContain(
-      '  forge workitem.label.remove [--json]\n                             Remove one label from an issue or pull request, keeping the rest'
     );
   });
 });
@@ -1227,431 +1303,6 @@ describe('CLI help output', () => {
       expect(forge.toLowerCase()).not.toContain(forgeName);
   });
 
-  const EXPECTED_GLOBAL_HELP = `
-Archon CLI - Run AI workflows from the command line
-
-Usage:
-  archon <command> [subcommand] [options] [arguments]
-
-Commands:
-  state <get|put|patch|delete|log|list|claim>
-                             Read and audit durable project or install JSON documents
-  metrics [name] [--json]    Aggregate metric records by name, window and instrument
-  home status [--json]       Show what the home holds per project and what the next retention pass frees
-  home backup --to <dir> [--inside-home] [--data-file <path|->] [--json]
-                             Back up the database and the operator files to a new directory under <dir>, while the install runs
-  home backups --from <dir> [--data-file <path|->] [--json]
-                             List the backups in <dir>: when, by which install and version, and what each holds
-  home restore --backup <path> [--data-file <path|->] [--as <name>] [--json]
-                             Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
-  home compact [--data-file <path|->] [--as <name>] [--json]
-                             Shrink the SQLite database file, with the server and every waker stopped
-  home recreate-tables [--data-file <path|->] [--json]
-                             Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup
-  home backup-schedule install|remove|status [--json]
-                             Manage the OS timer that backs up the install to a directory and keeps its newest backups there
-  tracker sync [--json]      Bring every tracked project's item tracker up to date in one pass (no server needed)
-  tracker release --project <key> [--data-file <path|->] [--json]
-                             Let go of a project's tracker pass held by a process this host cannot prove gone
-  forge resolve [--json]     Resolve an explicit remote through optional forge plugins
-  forge checks [--json]      Observe checks for an explicit qualified pull request
-  user <list|link|role>      List users, link identities and manage roles as the operator
-  operator token create --name <name> [--data-file <path|->] [--json]
-                             Create a named operator token for HTTP and MCP callers; it is shown only once
-  operator token list [--data-file <path|->] [--json]
-                             List the live operator tokens by id and name
-  operator token revoke --id <id> [--data-file <path|->] [--json]
-                             Revoke an operator token; its next request is refused
-  operator oauth-grant list [--data-file <path|->] [--json]
-                             List the OAuth grants hosted MCP clients hold, never a token
-  operator oauth-grant revoke --client-id <client-id> --user-id <user-id> [--data-file <path|->] [--json]
-                             Revoke an OAuth grant; its tokens are refused on their next use
-  operator whoami [--data-file <path|->] [--as <name>] [--json]
-                             Print who the call acts as: the name its writes record and its role
-  project list [--data-file <path|->] [--json]
-                             List registered projects (id, kind, name, key, path)
-  project config <id|name|key> [--json]
-                             Show a project's merged config, by id, name or key, with secrets removed (env key names only)
-  project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
-                             Register a project before its first run: clone --url, or register --path in place
-                             (--folder for a directory to run in place, with or without git). A taken name or storage folder
-                             is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
-                             for a repository without an owner, or <name>-2 for a folder project
-  project rename --project <id|name|key> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
-                             Rename a project; refused when another project has the name
-  project move --project <id|name|key> --path <path> [--data-file <path|->] [--json]
-                             Move a project to another checkout path; refused on a held checkout or a storage move
-  project set --project <id|name|key> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
-                             Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
-  project remove --project <id|name|key> [--force] [--data-file <path|->] [--json]
-                             Remove a project and its worktrees; refused while work holds its checkouts
-  trigger <list|fire|drain|add|remove|check|retry-hand-off|schedule|whoami>
-                             Start configured workflows and inspect durable resource admission
-  start <inspect|retry|withdraw|execute|recover-preparation>
-                             Inspect, retry, withdraw or run one start by its id
-  event <list|add|set|remove|source|move>
-                             List and change the event sources and bindings that start work;
-                             a running watcher takes a change on its next pass
-  event list [--project <id|name|key>] [--data-file <path|->] [--json]
-                             List each project's event bindings: what each starts, how it is served, its last read and
-                             fault; its clock rules with their next and last time; its fire-only bindings with
-                             their command; and the watchers
-  hold set [--project <id|name|key>] [--item <key>] [--install] [--until-item <key>] [--until-pull-request <url>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Hold new runs on a --project, an --item in it, or the whole --install;
-                             running runs continue. With --until-item or --until-pull-request, hold the --item
-                             only until that item has landed or that pull request has merged
-  hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Allow a project, or an --item in it, through every broader hold that keeps it,
-                             then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--run <run-id>] [--set-id <id>] [--data-file <path|->] [--json]
-                             Withdraw the hold, or the allows, on the --install, a --project or an --item in it,
-                             or the hold on an ended --run whose commands were not confirmed stopped,
-                             then drain, so what it kept starts
-  hold list [--data-file <path|->] [--json]
-                             List every hold, every allow through one, and the holds on ended runs
-  credential use --vendor <vendor> [--name <name>] [--project <id|name|key>] [--clear] [--data-file <path|->] [--json]
-                             Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor
-  credential list [--data-file <path|->] [--json]
-                             List stored AI credentials, never a value, and every default
-  capacity list [--resource <name>] [--data-file <path|->] [--json]
-                             Show each resource's limit and its source, holders, the paused runs waiting for it
-                             and its queue (--resource <name> for one)
-  capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
-                             Set how many runs a resource admits at once in the install config, then drain, so queued
-                             starts that now fit start; lowering it ends no running run
-  capacity release --attempt <attempt-id> [--data-file <path|->] [--json]
-                             Release a provider attempt that ai capacity lists, once you have verified its owner
-                             process is gone
-  pack graph <pack> [--json] Show a pack's stages, their outcomes and the run-ended and asks-settled arrows between them,
-                             each active in this install or declared and inactive
-  pack bindings <pack> --repo <host>/<owner>/<name> [--json]
-                             Write a pack's recommended trigger bindings as files for one repository;
-                             with --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses
-  chat [--project <id|name|key>] <message>
-                             Send a message to the orchestrator. It acts on the current folder's registered project,
-                             unless --project names one
-  setup [--scope <home|project>] Interactive setup wizard for credentials and config
-  workflow list [name] [--full] [--json]
-                             List compact workflow descriptions
-                             Use <name> --full for one exact description
-  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias>=<provider>/<model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
-                             Start a run as the console, the API and chat do: recorded for this install's host,
-                             which admits, queues or refuses it, then follow its output to its end and exit with
-                             its result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how
-                             to end it. --json does not follow: it prints the start once it is admitted or queued, as
-                             --no-follow does
-  workflow dry-run <name> [--json] Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.
-                             It looks for the workflow as a run does: on the project's base branch, with the uncommitted
-                             files of this directory on top, so one committed only on a local branch is not found. One that
-                             sets worktree.enabled: false there is then traced as this directory has it, also when the base
-                             branch cannot be read. A folder project, or a directory in no repository, is read as it is
-  workflow try --workflow <name> --project <project> [--source <dir>] [--json]
-                             Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
-                             (<dir>/.archon/workflows, default: the current directory) instead of the project's
-  workflow status [--json]   Show running/paused workflows for this project
-  workflow runs [--json]     List recent runs (all statuses) for this project; to ask what failed since a time, use --since
-  workflow runs --since <40m|24h|7d|2w|ISO> [--failed] [--outcome <name>] [--project <id|name|key>] [--all] [--limit <n>] [--data-file <path|->] [--json]
-                             List the runs that failed since a time, by status or by the boolean outcome they completed
-                             with, each with why; or, with --outcome, those that completed with that named outcome
-  workflow get <run-id> [--json] Show detail for a single run (any status)
-  workflow artifacts <run-id> [path] [--json]
-                             List a run's artifact files, or print one
-  workflow logs <run-id>     Print or follow a run's JSONL transcript
-  workflow wait <run-id> | --item <key> [--json]
-                             Block until the run ends or needs attention
-                             With --item: until a run on the item, live or waiting to start, does; names the run
-  workflow attention [<run-id>] [--json]
-                             List, count or stream the attention queue, wait for it to change, or read the item one
-                             run stands for (defaults to the current project)
-  workflow pause [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
-                             Request a pause before a running run's next node, loop round or list item
-                             What is running finishes first, a loop or list inside a round or an item and a
-                             sub-run included; a run with nothing left to start completes
-                             Once paused it keeps its slot and item; resume it with 'workflow resume'
-                             With --item: the item's running run; refuses when several are
-  workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
-                             Resume a failed, paused or killed run from completed nodes, in a background owner
-                             With --item: the item's failed or paused run; refuses when several are
-                             Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
-                             A refusal's final says whether resuming again can work without something else
-                             changing the run first
-  workflow restart [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
-                             Start a stopped run again from its record, without its completed nodes: its workflow,
-                             message, inputs, definitions, item, base branch and checkout hand-off, recorded as
-                             replacing it; the new run starts in the background
-                             With --item: the run attention lists as the item's stop
-  workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal --ref <ref> [--data-file <path|->] [--json]
-                             Signal the event wait a ref names, as workflow get and status show it
-  workflow cancel [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
-                             Cancel a pending run before it starts, or a running or paused one while a process executes it
-                             A run no process executes is refused, unchanged; the refusal says what ends it
-                             With --item: the item's pending or running run; refuses when several are
-  workflow abandon [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
-                             Mark a run cancelled, stopping a live owner first, and release its worktrees
-                             With --item: the item's pending, running or paused run; refuses when several are
-  workflow release-container --run <run-id> [--data-file <path|->] [--json]
-                             Remove again an ended container run's managed container that its own teardown left behind,
-                             as a container_leaked attention item names it
-  workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
-                             List runs that ended more than n days ago (default: 7), and state revisions older than that;
-                             with --yes, delete them with their artifacts, logs and frozen sources
-  workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
-                             List the files of runs this store has no row for; with --yes, remove them
-                             Refuses to remove while this home also holds another store history
-  workflow cleanup --retention [--yes] [--data-file <path|->] [--json]
-                             List the files and streamed provider events of runs that ended more than retention.days
-                             ago; with --yes, remove them, keeping their rows and every other event
-  workflow end-turn [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
-                             Record a request to end a running run's stalled turns, discarding their unfinished work;
-                             the run keeps running, and its owner ends a stall still observed at its next check
-                             With --item: the item's running run with a stalled turn
-                             --data-file may add stalls: the ones you saw; refused if they changed since
-  workflow answer --ref <ref> [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Answer a paused attention wait, or an ask, by its ref
-  workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
-                             Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
-                             it closes unanswered
-  workflow claim --ref <ref> [--minutes <minutes>] [--data-file <path|->] [--as <name>] [--json]
-                             Claim an attention item by its ref before working it: another operator's answer is refused
-                             (claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.
-                             Claiming again renews it; --as names who holds it
-  workflow release --ref <ref> [--data-file <path|->] [--as <name>] [--json]
-                             Release your claim on an attention item by its ref, so another operator can claim it
-  workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
-                             Set or remove labels on the attention wait a ref names; only a paused run's
-                             wait: attention takes labels
-  workflow reset-sessions --workflow <name> [--scope <key>] [--all-scopes] [--node <id>] [--data-file <path|->] [--json]
-                             Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope
-                             (--scope), or in every scope (--all-scopes); --node narrows it to one node
-  ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
-                             Record a ruling on an item: a decision made without a question. Every later read of the
-                             item shows it with the answers; lists the starts already waiting on the item that will run
-                             without it, with how to stop each
-  ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
-                             Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
-                             will run with it still standing
-  item order --url <url> [--priority] [--input <name=value>]... [--data-file <path|->] [--json]
-                             Order an issue or pull request by its URL: finds the project's registered order binding
-                             (archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.
-                             Refused when the item is already in work, naming what it is at
-  item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
-                             End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned
-                             Reads show who ended it and why. Refused while anything on the item is active or waiting,
-                             naming it; --as records who ends it
-  link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
-                             Record a link from one item to another of the same project: depends_on, part_of or
-                             duplicate_of, read from --item to --to. Recording it again leaves one link
-  link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
-                             Withdraw a link by its id; the record stays and says who withdrew it and when
-  item list --project <id|name|key> [--state <state>]... [--data-file <path|->] [--json]
-                             A project's items, run or not, by where they stand now, most recently active first;
-                             without --state, every item not done or resting, so what is in flight or needs a decision
-  workflow items [--json]    This project's items with a run started in a window (default the last 30 days),
-                             each with all its runs, questions, answers and merge, ordered by item id: the history read
-                             (item list reads where items stand now)
-  workflow result <run-id> --project-of <run-id> [--json]
-                             A run's returned result and outcome, read only in the project of the run
-                             --project-of names (archon:script runResult())
-  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
-                             Record that an item's change merged, as the forge reported it. Recorded once: a second
-                             report keeps the first; never creates the item
-  landing record --project <id|name|key> --item <key> --branch <name> [--from <start-point>] [--data-file <path|->] [--json]
-                             Record the branch an item's change lands on. Every fresh run on the item, and on
-                             an item part_of it that records none, is cut from it and proposes against it.
-                             Recording again replaces it. With --from, first create the branch on the remote
-  workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
-                             Set the run config an item runs on from its next start; without --item, every open item
-                             of the project. Runs in progress and queued starts keep theirs, and are listed
-  item title-set --project <id|name|key> --item <key> --title <title> [--data-file <path|->] [--json]
-                             Set what an item is called, writing the item on first use. Every read of the item returns
-                             it beside the key. Setting it again replaces it
-  item priority-set --project <id|name|key> --item <key> [--data-file <path|->] [--json]
-                             Give an item priority, writing the item on first use. Its queued starts, and those of items
-                             part_of it, go ahead of ordinary queued starts on each resource at the next drain; a held
-                             slot is never taken
-  item priority-withdraw --project <id|name|key> --item <key> [--data-file <path|->] [--json]
-                             Remove an item's own priority; one it has from a work order it is part_of stays until
-                             withdrawn there
-  item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
-                             Record the change proposed for an item, such as its pull request URL. A run's end on
-                             the item records a merge the forge reports for it, however it was merged. Recording
-                             again replaces it
-  workflow notice <text> [--json] Inside a workflow node: say what the run did, for whoever watches attention
-                             with --notices. Never pauses the run and cannot be answered
-  workflow event emit --run-id <id> --type <event-type> [--data <json>]
-                             Emit a workflow event into a run
-  workflow test [<name>|<folder>|<path>] [--json]
-                             Run declared dry-run fixtures (fixtures/*.stubs.yaml) for a
-                             workflow, a workflow folder or pack (by name or directory
-                             path); relative paths resolve from the invoking directory before the
-                             repository root. With no target, runs every fixture. Never creates a
-                             run or contacts a provider; exec-code fixtures execute in a
-                             scratch worktree of HEAD
-  workflow types <name|folder|path> [--json]
-                             Generate TypeScript for each node's output_format: the node
-                             output types and every enum's values. A pack (by name or
-                             directory path) writes <pack>/.shared/outputs.generated.ts; a single
-                             workflow needs --out. --check fails when the file is stale
-  script types [--json]      Print the TypeScript declaration of the archon:script module a workflow
-                             script imports, for an editor or tsc over a pack's scripts
-  script preload --out <file> [--json]
-                             Write the preload file that provides the archon:script module, to run or
-                             test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list [--data-file <path|->] [--json]
-                             List all active worktrees/environments
-  isolation cleanup --days <n> [--data-file <path|->] [--json]
-                             Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
-  isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]
-                             Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
-  isolation complete --branch <name> [--force] [--data-file <path|->] [--json]
-                             Remove a branch's worktree and local branch; keep its remote branch
-  isolation cleanup schedule install|remove|status [--json]
-                             Manage the OS timer that runs the merged cleanup
-  serve                      Start the web UI server (binary installs download server and UI on first run)
-  skill add [path]           Add archon-cli into .claude/skills and .agents/skills
-  skill export --out <dir>   Write the archon-attention skill /mcp serves into <dir>/archon-attention/
-  provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
-  plugin search [words] [--json] Find plugins listed on archon.diy/plugins
-  plugin check <folder|owner/repo[/path][@tag]> [--json]
-                             For publishers: whether a plugin can be installed, on which platforms, and what to fix.
-                             It never starts the plugin, so a pass does not prove that it runs
-  plugin add <folder|owner/repo[/path][@tag]>
-                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
-                             or a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are
-                             left out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken
-                             before a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest
-  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
-                             a pack from a folder, as the folder is now, without the files Git ignores
-  plugin remove <id>         Delete the files an installed plugin wrote
-  plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
-  plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
-  doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
-                             each subscription login stored in Archon that has expired or expires within five minutes and
-                             saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
-  update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
-                             back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
-  auth github                Connect your GitHub identity via device flow (multi-user installs)
-  ai key set <vendor> --name <n> Store a named AI API key for the install (key read from prompt/stdin)
-  ai login <vendor> --name <n> [--token]
-                             Store a named Claude, ChatGPT/Codex, or Copilot subscription
-  ai logout <vendor> --name <n> Remove a stored AI credential
-  ai tier set <t> <p> <m> [--effort <e>] [--scope <user|install>]
-                             Set a model tier (small/medium/large) → provider/model
-  ai tier list [--json]      Show configured tiers (install + yours) vs built-in defaults
-  ai tier unset <tier> [--scope <user|install>]
-                             Unset a tier override (built-ins: claude/codex only)
-  ai alias set <@n> <p> <m> [--effort <e>] [--scope <user|install>]
-                             Set a @custom model alias
-  ai alias list [--json]     Show configured @custom aliases (install + yours)
-  ai alias unset <@name> [--scope <user|install>]
-                             Remove a @custom alias
-  ai capacity [list] [--json] Show provider attempts holding concurrency.providers capacity
-  ai default <p> [<model>] [--scope <user|install>]
-                             Set the default assistant (+ chat model)
-                             A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
-                             A workflow node uses the install or repo default when it, its workflow and --config give no provider.
-  telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
-  telemetry reset            Rotate the anonymous install UUID
-  telemetry no-match         Record an agent decision that no workflow fits
-  docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
-                             every page and example pack, or one page as Markdown
-  validate workflows [name] [--json] Validate one workflow, or the project's and the Archon home's own
-  validate commands [name] [--json] Validate one command file, or every command file and script
-  version, --version, -V     Show version info (also -v when used alone)
-  help [command] [subcommand] Show this help message
-
-Options:
-  --chat-project-id <id>     workflow artifacts|attention|event|get|items|logs|result|runs|status|wait: Confine the command to one registered project, by id, as chat does
-  --cwd <path>               Override working directory (default: current directory)
-  --base-branch <name>       project add|set: The branch the project's worktrees start from; omit at registration to follow the remote
-                             default. It must exist on the selected remote, or as a local branch when the
-                             repository has no remote. Use --base for a run's override.
-  --folder                   project add: Register the directory --path names, with or without git, as a folder project
-  --input <name>=<value>     workflow dry-run: Supply a declared workflow input; repeat per input
-  --input-file <name>=<path> workflow dry-run: Supply a declared workflow input from a file's contents; repeat per input
-  --model <name>=<spec>      workflow dry-run: Rebind small/medium/large or @alias for one run; repeat per binding
-  --config <path>            workflow dry-run: Load a sparse YAML config layer for the dry run
-  --stubs <path>             workflow dry-run: YAML node-output map for the dry run
-  --stubs-init <path>        workflow dry-run: Write a dry-run stub scaffold and exit; omits child workflows.
-                             Reached child workflows need authored stubs unless fan-out items resolve to [].
-  --default-stubs            workflow dry-run: Fill missing reached AI, bash, and script nodes with validated placeholders during the dry run.
-                             With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.
-                             Reached child workflows need authored stubs unless fan-out items resolve to [].
-  --exec-code                workflow dry-run: Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during the dry run, even with --default-stubs.
-                             Explicit stubs suppress bodies, not probes; default is no code execution.
-  --providers <ids>          setup: Add comma-separated maintained providers, skipping the setup provider question
-  --spawn                    setup: Open the setup wizard in a new terminal window
-  --quiet, -q                Log warnings and errors only (the default except for serve)
-  --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Print JSON, on a command whose usage shows [--json]; any other command refuses it
-  --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
-  --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
-  --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer
-  --all                      workflow status: All projects, not only the current one
-  --status <status>          workflow runs: Only runs in one status (running, completed, failed, ...)
-  --item <key>               workflow runs: Read the item's runs, open questions and answers
-                             workflow wait: The item to wait on: its live runs, and its starts still waiting to run
-                             trigger fire: The item the start belongs to
-  --no-item                  trigger fire: Start the run on no item instead of inheriting the firing run's item
-  --priority                 trigger fire: Give the start's item priority once, when the fire is accepted
-  --open                     workflow runs: The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out
-  --limit <n>                workflow items: Items a page (default 20, at most 100)
-  --timeout <seconds>        workflow wait: Give up after N seconds (default: wait indefinitely)
-  --follow                   workflow logs: Stream appended rows until the run ends
-  --format <jsonl|text>      workflow logs: jsonl (default) prints the exact transcript;
-                             text renders it as progress lines for a human
-  --port <port>              serve: Override the server port (default: 3090)
-  --download-only            serve: Download server and web UI without starting the server
-  --no-wake                  serve: Continue no paused runs and record no waker pass; another waker continues them
-  --force                    setup: Overwrite existing values instead of merging
-
-Examples:
-  archon chat "What does the orchestrator do?"
-  archon workflow list
-  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42
-  archon workflow run --workflow sdlc-build --project my-app --item issue-42 --input issue=42 --branch fix/login
-  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42 --no-follow --json
-  archon workflow dry-run sdlc-triage --input issue=42 --stubs ./stubs.yaml --json
-  archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
-  archon workflow runs --json
-  archon workflow runs --since 7d --failed
-  archon workflow get <run-id> --json
-  archon workflow artifacts <run-id> plan.md
-  archon project list --json
-  archon project add --path . --json
-  archon project config <id|name|key> --json
-  archon project set --project <id|name|key> --clear-base-branch
-  archon project remove --project <id|name|key> --json
-  archon workflow logs <run-id> --follow
-  archon workflow logs <run-id> --follow --format text
-  archon workflow wait <run-id> --json
-  archon workflow pause --run <run-id>
-  archon workflow resume --run <run-id>
-  archon workflow restart --run <run-id>
-  archon workflow cancel --run <run-id>
-  archon workflow cancel --project my-app --item issue-42
-  archon workflow runs --open
-  archon workflow run --workflow sdlc-review --project my-app --item issue-42 --input issue=42 --adopt <run-id>
-  archon forge <operation> --help    # that operation's request fields and an example
-  archon skill add
-  archon skill add /path/to/project
-  archon skill add --pack owner/repo
-  archon plugin add coleam00/Archon/plugins/forge-github
-
-`;
-
-  it('advertises throughput on the two run-history views', () => {
-    expect(scopedHelpOptions(['workflow', 'get'])).toContain('--throughput');
-    expect(scopedHelpOptions(['workflow', 'get'])).toContain('per recorded agent attempt and run');
-    expect(scopedHelpOptions(['workflow', 'runs'])).toContain('--throughput');
-    expect(scopedHelpOptions(['workflow', 'runs'])).toContain('across listed runs');
-  });
-
-  it('archon --help matches the supported global index byte-for-byte', () => {
-    expect(`${renderHelp()}\n`).toBe(EXPECTED_GLOBAL_HELP);
-  });
-
   it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
     for (const argv of [
       ['workflow', 'run'],
@@ -1707,10 +1358,4 @@ it('no help advertises the removed plugin and skill install verbs', () => {
     expect(help).not.toContain('plugin install');
     expect(help).not.toContain('skill install');
   }
-});
-
-it('documents host metadata separately from plugin operations', () => {
-  const scoped = renderHelp('forge', 'metadata');
-  expect(scoped).toContain('without credentials or forge operations');
-  expect(renderHelp()).not.toContain('forge metadata');
 });

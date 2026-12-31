@@ -779,20 +779,30 @@ describe('workflow run config argument', () => {
     }
   );
 
-  it('reads a relative --config from the requested subdirectory cwd', async () => {
+  it('reads a relative --config from the requested subdirectory cwd, and a refusal names that file', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-config-cwd-'));
     const subdir = join(root, 'bench');
     mkdirSync(subdir, { recursive: true });
-    writeFileSync(join(subdir, 'config.yaml'), 'paths: {}\n');
+    writeFileSync(
+      join(subdir, 'config.yaml'),
+      'assistants:\n  pi:\n    maxConcurrent: 7919\nconcurrency:\n  providers:\n    pi: 1\n'
+    );
     try {
       const argv = ['workflow', 'run', '--workflow', 'x', '--project', 'none', '--json'];
-      // Read from --cwd, the file reaches the operation, which refuses its unknown key.
+      // Read from --cwd, the file reaches the operation, which refuses the removed Pi cap.
       const read = await captureCli([...argv, '--cwd', subdir, '--config', './config.yaml'], {
         ARCHON_HOME: join(root, 'home'),
       });
       expect(read.status, read.stdout + read.stderr).toBe(2);
       expect(JSON.parse(read.stdout)).toMatchObject({
-        refusal: { code: 'input_invalid', message: "config: Unknown run config key 'paths'." },
+        refusal: {
+          code: 'input_invalid',
+          message:
+            "config: Invalid run config at 'assistants.pi.maxConcurrent': " +
+            'assistants.pi.maxConcurrent has been removed. ' +
+            'Set concurrency.providers.pi in ~/.archon/config.yaml instead, and delete this line. ' +
+            `(--config read '${join(subdir, 'config.yaml')}')`,
+        },
       });
       const unread = await captureCli([...argv, '--cwd', root, '--config', './config.yaml'], {
         ARCHON_HOME: join(root, 'home'),

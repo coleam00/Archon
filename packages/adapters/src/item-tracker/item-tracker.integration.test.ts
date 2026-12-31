@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { SQL } from 'bun';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { setLogSink } from '@archon/paths';

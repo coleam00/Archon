@@ -2,9 +2,8 @@
  * The provider-attempt admission seam. Every provider Archon calls comes from this
  * `getAgentProvider`; lint forbids importing the registry's unadmitted one elsewhere.
  *
- * Without a provider cap or Pi `maxConcurrent`, queries run unchanged: no database
- * access and no waiting. With a cap, each `sendQuery` takes one
- * slot before the provider starts and gives it back only after the provider's own
+ * Without a provider cap, queries run unchanged: no database access and no waiting.
+ * With a cap, each `sendQuery` takes one slot before the provider starts and gives it back only after the provider's own
  * stream has closed, so an aborted attempt keeps its slot until the provider has
  * actually stopped. Waiting for a slot is an abortable in-process poll.
  */

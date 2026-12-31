@@ -637,6 +637,10 @@ export const postgresDialect: SqlDialect = {
     return at.toISOString();
   },
 
+  instant(expr: string): string {
+    return `${expr}::timestamptz`;
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
     // Non-object values (JSON null, array, scalar, or SQL NULL) read as {} everywhere,
     // so merge into {} instead: `||` on a non-object concatenates into an array and hides

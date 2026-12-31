@@ -31,17 +31,16 @@ describe('repository assistant defaults', () => {
     });
   });
 
-  test.each([
-    ['maxConcurrent', 4],
-    ['env', { PLANNOTATOR_REMOTE: '1' }],
-  ] as const)('refuses process-scoped Pi %s with Pi not registered', async (key, value) => {
+  test('refuses process-scoped Pi env with Pi not registered', async () => {
     expect(isRegisteredProvider('pi')).toBe(false);
-    mockFsReadFile.mockResolvedValue(Bun.YAML.stringify({ assistants: { pi: { [key]: value } } }));
+    mockFsReadFile.mockResolvedValue(
+      Bun.YAML.stringify({ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '1' } } } })
+    );
 
     const loading = loadRepoConfig('/test/repo');
     await expect(loading).rejects.toThrow(InvalidConfigError);
     await expect(loading).rejects.toThrow(join('/test/repo', '.archon', 'config.yaml'));
-    await expect(loading).rejects.toThrow(`assistants.pi.${key}`);
+    await expect(loading).rejects.toThrow('assistants.pi.env');
     await expect(loading).rejects.toThrow('~/.archon/config.yaml');
   });
 
@@ -58,22 +57,16 @@ describe('repository assistant defaults', () => {
 
   // A process-scoped key can never work in a repository layer, so the refusal and its
   // global-file remedy win over the install-scope value error Pi's own parser would raise.
-  test.each([
-    ['maxConcurrent', 0],
-    ['env', { DUMMY: 1 }],
-  ] as const)(
-    'refuses process-scoped Pi %s with Pi registered and an invalid value',
-    async (key, value) => {
-      registerPiProvider();
-      expect(isRegisteredProvider('pi')).toBe(true);
-      mockFsReadFile.mockResolvedValue(
-        Bun.YAML.stringify({ assistants: { pi: { [key]: value } } })
-      );
+  test('refuses process-scoped Pi env with Pi registered and an invalid value', async () => {
+    registerPiProvider();
+    expect(isRegisteredProvider('pi')).toBe(true);
+    mockFsReadFile.mockResolvedValue(
+      Bun.YAML.stringify({ assistants: { pi: { env: { DUMMY: 1 } } } })
+    );
 
-      const loading = loadRepoConfig('/test/repo');
-      await expect(loading).rejects.toThrow(InvalidConfigError);
-      await expect(loading).rejects.toThrow(`assistants.pi.${key}`);
-      await expect(loading).rejects.toThrow('~/.archon/config.yaml');
-    }
-  );
+    const loading = loadRepoConfig('/test/repo');
+    await expect(loading).rejects.toThrow(InvalidConfigError);
+    await expect(loading).rejects.toThrow('assistants.pi.env');
+    await expect(loading).rejects.toThrow('~/.archon/config.yaml');
+  });
 });

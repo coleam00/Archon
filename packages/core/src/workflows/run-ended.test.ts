@@ -496,6 +496,38 @@ describe('run-ended starts', () => {
     expect(receipts[0]?.reason).toContain('secret');
   });
 
+  test.each([undefined, '/start'])(
+    "a linked binding that reads an undeclared input is refused once, on the ended run's item (items: %p)",
+    async items => {
+      const starts = await triggersWith({
+        'each.json': trigger({
+          on: {
+            runEnded: {
+              workflowName: 'plan',
+              outcome: 'planned',
+              linked: { kind: 'part_of', holder: 'to', ...(items ? { items } : {}) },
+              inputs: { x: { input: 'secret' } },
+            },
+          },
+        }),
+      });
+      const result = { outcome: 'planned', start: ['m1', 'm2'] };
+      const { receipts, linked } = await starts(facts({ result }));
+      expect(linked).toEqual([]);
+      expect(receipts).toMatchObject([
+        {
+          receipt: { itemKey: ITEM.key, deliveryId: endedRun().id },
+          evaluatedBindings: [
+            {
+              reason: "input 'x' reads 'secret', which 'plan' does not declare",
+              refused: { reason: 'inputs_unmapped' },
+            },
+          ],
+        },
+      ]);
+    }
+  );
+
   // `trigger check` reports it: no end of the workflow could start it.
   test('a binding naming an outcome the ended workflow cannot complete with matches no end', async () => {
     const starts = await triggersWith({
@@ -1085,6 +1117,7 @@ describe('the outcomes after which an item stops', () => {
           runEnded: { workflowName: 'deliver', outcome: 'replan' },
         },
       ],
+      [],
       {
         loadConfig: async () => ({
           assistant: 'claude' as const,
@@ -1165,7 +1198,7 @@ test('each binding of a project reads the workflows of its own definition source
     };
   };
 
-  const stops = await runEndedStops([await fireOnly('alpha'), await fireOnly('beta')], deps);
+  const stops = await runEndedStops([], [await fireOnly('alpha'), await fireOnly('beta')], deps);
 
   expect(stops.map(stop => stop.workflow).sort()).toEqual(['alpha', 'beta']);
 });

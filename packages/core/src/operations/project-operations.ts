@@ -29,7 +29,8 @@ import {
 } from '../db/codebases';
 import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
 import type { Codebase } from '../schemas/codebase';
-import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
+import { listProjects } from '../services/project-list';
+import { storedCheckoutProblemSchema } from '../utils/codebase-path';
 import { shellWord } from '@archon/paths/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
@@ -389,20 +390,19 @@ function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
   };
 }
 
-/** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
+/** A listed project: its row, with what `listProjects` found about its remote and its checkout. */
 const projectListRowSchema = projectRowSchema.extend({
   /** Null for a project with no key of its own (a stored path such as `.`); its `projectMove` records one. */
   key: projectRowSchema.shape.key.nullable(),
   /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
   problem: storedCheckoutProblemSchema.optional(),
+  /** Present only when another project stands for this one's remote: that project. */
+  duplicateOf: targetProjectSchema.optional(),
 });
 
 /**
- * Every registered project, each row as stored; anyone may read them, as anyone reads the holds
- * and attention naming them. A row whose checkout cannot be used (a relative path older versions
- * wrote, or a directory that no longer exists) is listed and marked with its `problem`, not
- * allowed to hide the rest, since this list is how an operator finds the project to repair.
- * Listing writes nothing.
+ * Every registered project, as `listProjects` answers; anyone may read them, as anyone reads
+ * the holds and attention naming them.
  */
 const projectList = operation(operatorDeclarations.projectList, {
   input: z.strictObject({}),
@@ -411,17 +411,12 @@ const projectList = operation(operatorDeclarations.projectList, {
   run: async ({ projects }) => ({
     ok: true,
     result: {
-      projects: await Promise.all(
-        (await projects.codebases.listCodebaseClaims()).map(async claim => {
-          const problem = await storedCheckoutProblem(claim.default_cwd, claim.name);
-          // A clean row carries no `problem` key, so it reads exactly as `projectAdd` returns it.
-          return {
-            ...projectRow(claim),
-            key: storageKeyToRecord(claim),
-            ...(problem ? { problem } : {}),
-          };
-        })
-      ),
+      projects: (await listProjects(projects.codebases)).map(({ codebase, ...found }) => ({
+        ...projectRow(codebase),
+        key: storageKeyToRecord(codebase),
+        // Absent facts carry no key, so a clean row reads exactly as `projectAdd` returns it.
+        ...found,
+      })),
     },
   }),
 });
