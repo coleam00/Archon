@@ -438,6 +438,7 @@ export function stuckLabel(
     | { kind: 'unreadable'; reason: string }
 ): string {
   if (entry.kind === 'owner_lost') return entry.start === undefined ? 'Owner gone' : 'Not started';
+  if (entry.reason === 'requirement_unmet') return 'GitHub not connected';
   return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
 }
 
@@ -448,8 +449,9 @@ function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'comma
       label,
       reason: item.detail,
       command: null,
-      // The detail names the resume that can still work, if one can.
-      resumable: false,
+      // Once the user connected, a resume continues it. Any other detail names the resume that
+      // can still work, if one can.
+      resumable: item.reason === 'requirement_unmet',
     };
   if (item.start !== undefined)
     return {

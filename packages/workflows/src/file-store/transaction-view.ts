@@ -3,6 +3,7 @@ import {
   initialRunMetadata,
   mutableRunMetadata,
 } from '../schemas/run-metadata';
+import { CONTINUATION_REFUSED_METADATA_KEY } from '../schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import { failureEventData, prepareWorkflowRunFailure } from '../workflow-run-failure';
 import { isAutomaticClaim, liveUnknownOutcomes } from '../unknown-outcome';
@@ -346,10 +347,12 @@ export function createTransactionView(
   };
   const store: TransactionView = {
     ...createTransactionReads(runs, events, getCodebase),
-    deferWorkflowContinuation: async (id, retryAt, cursor) => {
+    deferWorkflowContinuation: async (id, retryAt, cursor, refused) => {
       const run = runs.get(id);
-      if (run && resumeCursorMatches(run, cursor))
-        run.metadata[CONTINUATION_RETRY_METADATA_KEY] = retryAt;
+      if (!run || !resumeCursorMatches(run, cursor)) return;
+      run.metadata[CONTINUATION_RETRY_METADATA_KEY] = retryAt;
+      if (refused === undefined) delete run.metadata[CONTINUATION_REFUSED_METADATA_KEY];
+      else run.metadata[CONTINUATION_REFUSED_METADATA_KEY] = refused;
     },
     answerAttentionWait: async (id, write) => {
       const run = runs.get(id);

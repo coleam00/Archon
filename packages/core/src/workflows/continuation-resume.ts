@@ -2,6 +2,7 @@ import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
 } from '@archon/workflows/schemas/continuation-give-up';
+import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -296,6 +297,8 @@ export type WakeAdmission =
     }
   /** The install's run limit is full; the run keeps its state and a later wake retries it. */
   | { kind: 'run_limit_full'; message: string }
+  /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries a paused one. */
+  | { kind: 'requirement_unmet'; message: string }
   | { kind: 'failed'; error: unknown };
 
 /** The wake pass's projection of an admission. */
@@ -314,6 +317,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
           };
     case 'run_limit_full':
       return { kind: 'run_limit_full', message: refusal.message };
+    case 'requirement_unmet':
+      return { kind: 'requirement_unmet', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
     // Missing on this host only: no record says which host's disk holds the checkout, so the
@@ -433,12 +438,13 @@ async function wakeAt(
     return outcome;
   if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
   if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
-  if (outcome.kind !== 'accepted') await deferRefused(store, outcome, now, cursor);
+  if (outcome.kind !== 'accepted') await deferRefused(store, run, outcome, now, cursor);
   return outcome;
 }
 
 /**
- * Record when a refused continuation may be tried again. A failed write is reported on the outcome.
+ * Record when a refused continuation may be tried again, and why it was refused when only an
+ * operator can clear that. A failed write is reported on the outcome.
  *
  * A full slot adds no delay: the due list leaves the run out until its slot has room
  * (`resumeRunHolder`). The time is still written, because a follow of `workflow run` may be the
@@ -446,15 +452,18 @@ async function wakeAt(
  */
 async function deferRefused(
   store: Pick<ContinuationStore, 'deferWorkflowContinuation'>,
+  run: WorkflowRun,
   outcome: ContinuationWakeOutcome,
   now: Date,
   cursor: WorkflowResumeCursor
 ): Promise<void> {
-  const { runId } = outcome;
+  const runId = run.id;
   const delay = outcome.kind === 'waiting_for_capacity' ? 0 : CONTINUATION_RETRY_MS;
   try {
     const retryAt = new Date(now.getTime() + delay).toISOString();
-    await store.deferWorkflowContinuation(runId, retryAt, cursor);
+    const refused =
+      outcome.kind === 'requirement_unmet' ? continuationRefusal(run.metadata, outcome) : undefined;
+    await store.deferWorkflowContinuation(runId, retryAt, cursor, refused);
   } catch (error) {
     log.error({ err: error, runId }, 'workflow_continuation_defer_failed');
     outcome.deferError = error;
@@ -462,9 +471,10 @@ async function deferRefused(
 }
 
 /**
- * Settle a refusal that a later wake cannot clear, instead of deferring it: a gone checkout is
- * given up on, and a run holding an unknown outcome is ended. False when the refusal is one to
- * retry, or ending the run failed and the wake must defer it as before.
+ * Settle a refusal instead of deferring it: a gone checkout is given up on, a run holding an
+ * unknown outcome is ended, and a failed run whose user lacks a required connection stands as
+ * failed. False when the refusal is one to retry, or settling the run failed and the wake must
+ * defer it as before.
  */
 async function endsWithoutRetry(
   store: ContinuationStore,
@@ -478,6 +488,12 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
+  if (
+    run.status === 'failed' &&
+    admission.kind === 'refused' &&
+    admission.refusal.kind === 'requirement_unmet'
+  )
+    return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
   if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;
   return false;
@@ -530,6 +546,25 @@ async function stopOnUnknownOutcome(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_outcome_unknown_stop_failed');
+    return false;
+  }
+}
+
+/**
+ * Drop the scheduled resume of a failed run whose user lacks a required connection, so attention,
+ * which hides a failed run while it has a schedule, lists it as failed. A resume then says why it
+ * cannot continue. Only an older version schedules a failed run; a paused one records the refusal
+ * instead (`deferRefused`). False when the write failed, so the pass defers the run.
+ */
+async function dropRefusedSchedule(
+  store: Pick<ContinuationStore, 'updateWorkflowRun'>,
+  run: WorkflowRun
+): Promise<boolean> {
+  try {
+    await store.updateWorkflowRun(run.id, { metadata: { scheduled_resume: null } });
+    return true;
+  } catch (error) {
+    log.error({ err: error, runId: run.id }, 'workflow_continuation_schedule_drop_failed');
     return false;
   }
 }
