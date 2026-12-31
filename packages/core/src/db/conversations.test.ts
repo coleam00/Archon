@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import * as configLoader from '../config/config-loader';
 
 const mockQuery = createMockQuery();
@@ -10,7 +11,7 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
 }));
 
 import {

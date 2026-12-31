@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import type { TransactionQuery } from './resource-slots';
 
 // Statements land in the mock of the connection that ran them: the pool, where each one
@@ -16,7 +17,7 @@ mock.module('./connection', () => ({
   ...connection,
   pool: { query: poolQuery },
   getDatabase: () => ({ withTransaction }),
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql' as const,
 }));
 

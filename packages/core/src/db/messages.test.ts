@@ -1,12 +1,13 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import type { MessageRow } from './messages';
 import type { SqlDialect } from './adapters/types';
 import { sqliteDialect } from './adapters/sqlite';
 
 const mockQuery = createMockQuery();
-const mockGetDialect = mock<() => SqlDialect>(() => mockPostgresDialect);
+const mockGetDialect = mock<() => SqlDialect>(() => postgresDialect);
 
 // Mock the connection module before importing the module under test
 mock.module('./connection', () => ({
@@ -145,7 +146,7 @@ describe('messages', () => {
     });
 
     test('uses PostgreSQL JSON extraction syntax on PostgreSQL', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
+      mockGetDialect.mockReturnValueOnce(postgresDialect);
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       await getRecentWorkflowResultMessages('conv-1');
@@ -169,7 +170,7 @@ describe('messages', () => {
     });
 
     test('passes correct parameters: conversationId and limit', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
+      mockGetDialect.mockReturnValueOnce(postgresDialect);
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       await getRecentWorkflowResultMessages('conv-42', 5);
@@ -178,7 +179,7 @@ describe('messages', () => {
     });
 
     test('default limit is 3', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
+      mockGetDialect.mockReturnValueOnce(postgresDialect);
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       await getRecentWorkflowResultMessages('conv-1');
@@ -187,7 +188,7 @@ describe('messages', () => {
     });
 
     test('returns empty array on query error (non-throwing contract)', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
+      mockGetDialect.mockReturnValueOnce(postgresDialect);
       mockQuery.mockRejectedValueOnce(new Error('connection refused'));
 
       const result = await getRecentWorkflowResultMessages('conv-1');
@@ -205,7 +206,7 @@ describe('messages', () => {
         user_id: null,
         created_at: '2026-01-01T00:00:00Z',
       };
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
+      mockGetDialect.mockReturnValueOnce(postgresDialect);
       mockQuery.mockResolvedValueOnce(createQueryResult([row]));
 
       const result = await getRecentWorkflowResultMessages('conv-1');
