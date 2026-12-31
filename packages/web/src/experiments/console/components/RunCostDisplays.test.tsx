@@ -73,3 +73,56 @@ test('the result card of a run ended by its own cancel node says the workflow en
   expect(html).toContain('nothing to ship');
   expect(html).not.toContain('Workflow cancelled');
 });
+
+/** The displays that show a run's own ended state; the active card is only for a run that has not ended. */
+const endedDisplays = displays.filter(display => display.name !== 'active card');
+
+test.each(endedDisplays)(
+  'the $name of a run a signal stopped says Interrupted, never failed',
+  ({ render }) => {
+    const error = 'Process terminated (SIGINT)';
+    const run = toRun({
+      ...detailFixture.run,
+      status: 'failed',
+      outcome: null,
+      completed_outcome: null,
+      metadata: { stop_reason: { reason: 'process_terminated', signal: 'SIGINT' } },
+      terminal_record: {
+        ...detailFixture.run.terminal_record!,
+        status: 'failed',
+        outcome: null,
+        error,
+        first_failed_node: null,
+      },
+    });
+    set(K.run(run.id), { run, nodes: [] });
+    const html = renderToStaticMarkup(<MemoryRouter>{render(run)}</MemoryRouter>);
+    expect(html).toContain('Interrupted (SIGINT)');
+    expect(html).not.toMatch(/failed/i);
+    expect(html).not.toContain('exit 1');
+  }
+);
+
+test.each([
+  { status: 'completed', label: 'Workflow complete:', exitBadge: false },
+  { status: 'failed', label: 'Workflow failed:', exitBadge: true },
+  { status: 'cancelled', label: 'Workflow cancelled:', exitBadge: false },
+] as const)(
+  'the result card of an ordinary $status run says "$label"',
+  ({ status, label, exitBadge }) => {
+    const run = toRun({
+      ...detailFixture.run,
+      status,
+      outcome: null,
+      completed_outcome: null,
+    });
+    set(K.run(run.id), { run, nodes: [] });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ConsoleWorkflowResultCard runId={run.id} workflowName={run.workflow} summary="" />
+      </MemoryRouter>
+    );
+    expect(html).toContain(label);
+    expect(html.includes('exit 1')).toBe(exitBadge);
+  }
+);
