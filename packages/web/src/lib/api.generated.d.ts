@@ -4256,8 +4256,8 @@ export interface paths {
          *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
          *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
          *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
-         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.
-         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
+         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
@@ -4377,7 +4377,7 @@ export interface paths {
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
-         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.
+         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest).
          *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
          *     - `source_missing`: The path the run read its workflow from is no longer a directory.
          *     - `project_missing`: The run's project no longer exists.
@@ -13476,6 +13476,8 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+      /** @enum {string} */
+      restart: 'record' | 'binding' | 'operator';
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -13638,7 +13640,7 @@ export interface components {
         lastFailedAt: string;
       };
       /** @enum {string} */
-      restart: 'record' | 'binding';
+      restart: 'record' | 'binding' | 'operator';
     };
     /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
@@ -17118,7 +17120,7 @@ export interface components {
           /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
           final: boolean;
           gone: boolean;
-          restartCommand: string;
+          restartCommand?: string;
         }
       | {
           /** @enum {string} */
@@ -17130,7 +17132,7 @@ export interface components {
            */
           final: true;
           path: string;
-          restartCommand: string;
+          restartCommand?: string;
         }
       | {
           /** @enum {string} */
@@ -17378,7 +17380,7 @@ export interface components {
                   /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
                   final: boolean;
                   gone: boolean;
-                  restartCommand: string;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
@@ -17390,7 +17392,7 @@ export interface components {
                    */
                   final: true;
                   path: string;
-                  restartCommand: string;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
