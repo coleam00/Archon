@@ -31,32 +31,6 @@ export async function getActiveSession(conversationId: string): Promise<Session 
   return result.rows[0] || null;
 }
 
-export async function createSession(data: {
-  conversation_id: string;
-  codebase_id?: string;
-  assistant_session_id?: string;
-  ai_assistant_type: string;
-  // Audit trail fields
-  parent_session_id?: string;
-  transition_reason?: TransitionTrigger; // Type-safe: only valid triggers allowed
-}): Promise<Session> {
-  const result = await pool.query<Session>(
-    `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-    [
-      data.conversation_id,
-      data.codebase_id ?? null,
-      data.ai_assistant_type,
-      data.assistant_session_id ?? null,
-      data.parent_session_id ?? null,
-      data.transition_reason ?? null,
-    ]
-  );
-  return result.rows[0];
-}
-
 export async function updateSession(id: string, sessionId: string | null): Promise<void> {
   const result = await pool.query(
     'UPDATE remote_agent_sessions SET assistant_session_id = $1 WHERE id = $2',

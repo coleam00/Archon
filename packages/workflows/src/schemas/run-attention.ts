@@ -206,25 +206,6 @@ export function describeAttentionRecommendation(recommendation: AttentionRecomme
 }
 
 /**
- * What an attention wait offers, as text lines for a surface that lists runs: each option
- * with what it does, then the recommendation.
- */
-export function attentionChoiceSummary(
-  attention: Extract<RunAttention, { kind: 'attention' }>
-): string[] {
-  const { options, recommendation } = attention;
-  const listed = options.map(option =>
-    option.does === undefined ? option.id : `${option.id} (${option.does})`
-  );
-  return [
-    ...(listed.length > 0 ? [`options: ${listed.join(', ')}`] : []),
-    ...(recommendation === undefined
-      ? []
-      : [`recommended: ${describeAttentionRecommendation(recommendation)}`]),
-  ];
-}
-
-/**
  * The single derivation of "what does this run need from outside, if anything".
  *
  * No database or I/O. The clock computes display durations only. The run row is

@@ -13,14 +13,9 @@ process.env.ARCHON_HOME = archonHome;
 delete process.env.DATABASE_URL;
 
 const { GitHubAdapter } = await import('./adapter');
-const {
-  closeDatabase,
-  createWorkflowRun,
-  getDatabase,
-  getWorkflowRun,
-  pauseWorkflowRunForWait,
-  updateWorkflowRun,
-} = await import('@archon/core/db');
+const { closeDatabase, getDatabase } = await import('@archon/core/db/connection');
+const { createWorkflowRun, getWorkflowRun, pauseWorkflowRunForWait, updateWorkflowRun } =
+  await import('@archon/core/db/workflows');
 const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
 // Opening the database creates the schema, which takes seconds on a loaded CI
 // runner; do it here so the test's timeout covers only the signal path.

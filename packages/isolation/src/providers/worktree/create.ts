@@ -13,6 +13,7 @@ import {
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
   chooseRemote,
+  getCurrentBranchStrict,
   getGitCheckoutIdentity,
   mkdirAsync,
   recordUntrackedCopies,
@@ -581,19 +582,7 @@ async function resolveLocalBase(repoPath: RepoPath, preferred?: PreferredBase): 
     return preferred.branch;
   }
 
-  let current: string;
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'symbolic-ref', '--quiet', '--short', 'HEAD'],
-      { timeout: 10000 }
-    );
-    current = stdout.trim();
-  } catch (error) {
-    // Exit 1 is git's answer for a detached HEAD; anything else is a real failure.
-    if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
-    current = '';
-  }
+  const current = await getCurrentBranchStrict(repoPath);
   if (!current) {
     throw new IsolationFailure(
       'no_local_base',
