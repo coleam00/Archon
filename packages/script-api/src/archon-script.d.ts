@@ -3679,6 +3679,7 @@ declare module 'archon:script' {
       };
       readonly cancelled?: true;
       readonly restartable?: true;
+      readonly restart?: 'record' | 'binding';
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -5490,6 +5491,7 @@ declare module 'archon:script' {
         };
         readonly cancelled?: true;
         readonly restartable?: true;
+        readonly restart?: 'record' | 'binding';
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
