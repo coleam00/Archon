@@ -154,19 +154,23 @@ export async function checkoutRefusal(
   const { rows } = await query<{
     status: string;
     parent_run_id: string | null;
+    metadata: unknown;
     released: 'gone' | 'removing' | null;
   }>(
-    `SELECT status, parent_run_id, ${checkoutRelease()} AS released
+    `SELECT status, parent_run_id, metadata, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, fallbackPath]
   );
   const row = rows[0];
   if (!row?.released) return undefined;
   return new ResumeCheckoutReleasedError(
-    id,
-    readWorkflowRunStatus(id, row.status),
-    row.released === 'gone',
-    row.parent_run_id
+    {
+      id,
+      status: readWorkflowRunStatus(id, row.status),
+      parent_run_id: row.parent_run_id,
+      metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+    },
+    row.released === 'gone'
   );
 }
 
@@ -187,11 +191,6 @@ export function runEndedAt(alias?: string): string {
   const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);
   const [resumed, started] = [column('active_phase_started_at'), column('started_at')];
   return `COALESCE(${column('completed_at')}, CASE WHEN ${resumed} > ${started} THEN ${resumed} ELSE ${started} END)`;
-}
-
-/** SQL fragment reading an integer from a JSON column at a dotted key path. */
-export function jsonIntExtract(col: string, path: string): string {
-  return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;
 }
 
 /**

@@ -933,6 +933,54 @@ test('reports the outcomes after which a stage a fire-only file starts would sto
   ]);
 });
 
+describe('a rule on each event of a workflow with two outcomes', () => {
+  /** `check` with one rule per event given, each starting `stage` with the ended run's `input`. */
+  const checkRules = async (events: Record<string, Record<string, unknown>>, input: string) => {
+    const { root, archonHome, config, check } = await fixture();
+    await writeFile(
+      join(root, 'project', '.archon', 'workflows', 'plan.yaml'),
+      PLAN.replace('description: Plan\n', 'description: Plan\ninputs:\n  issue: {}\n').replace(
+        'enum: [planned]',
+        'enum: [planned, blocked]'
+      )
+    );
+    for (const [event, fields] of Object.entries(events))
+      await writeFile(
+        join(archonHome, 'triggers', `${event}.json`),
+        JSON.stringify({
+          ...config({}, false),
+          sourceInstanceId: event,
+          on: { [event]: { workflowName: 'plan', ...fields, inputs: { a: { input } } } },
+        })
+      );
+    return (await check()) as unknown as Record<string, { problems: string[] }[]> & {
+      stops: { workflow: string; outcome: string }[];
+      exitCode: number;
+    };
+  };
+
+  test('an input the workflow does not declare is one sentence for all three', async () => {
+    const checked = await checkRules(
+      { runEnded: { outcome: 'planned' }, runFailed: {}, asksSettled: { settled: 'answered' } },
+      'isue'
+    );
+    for (const event of ['runEnded', 'runFailed', 'asksSettled'])
+      expect(checked[event]?.map(entry => entry.problems)).toEqual([
+        ["input 'a' reads 'isue', which 'plan' does not declare"],
+      ]);
+    expect(checked.exitCode).toBe(1);
+  });
+
+  test('a runFailed rule alone lists the outcomes nothing follows, and fails nothing', async () => {
+    const { stops, exitCode } = await checkRules({ runFailed: {} }, 'issue');
+    expect(stops.map(({ workflow, outcome }) => [workflow, outcome])).toEqual([
+      ['plan', 'planned'],
+      ['plan', 'blocked'],
+    ]);
+    expect(exitCode).toBe(0);
+  });
+});
+
 /** A source plugin that observes, and describes each of its bindings. */
 const OBSERVER = `export default ({ bindings }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),

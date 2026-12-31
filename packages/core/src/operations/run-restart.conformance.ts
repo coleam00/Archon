@@ -10,8 +10,10 @@
  * against real git by the CLI's `workflow-restart.integration.spec.ts`.
  */
 import { describe, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -494,6 +496,17 @@ export function runRestartConformance(host: ConformanceHost): void {
     test("a record that cannot describe the run's start is refused with why", async () => {
       const prHead = await failedRun({ metadata: { pr_head: { pr: { number: 7 } } } });
       expect(await call('runRestart', { run: prHead.runId })).toEqual(refused('pr_head'));
+      // A run no binding started is never restarted on the base branch either, and is told what works.
+      const commented = await failedRun({
+        metadata: {
+          pr_head: { pr: { number: 7 } },
+          resource_start: { receiptId: randomUUID(), bindingId: OPERATOR_START_BINDING_ID },
+        },
+      });
+      const answer = await call('runRestart', { run: commented.runId });
+      expect(answer).toEqual(refused('pr_head'));
+      expect(JSON.stringify(answer)).toContain('with a new request on that pull request');
+      expect(JSON.stringify(answer)).not.toContain('binding');
       const unreadable = await failedRun({ metadata: { workflow_source: 'not a record' } });
       expect(await call('runRestart', { run: unreadable.runId })).toEqual(
         refused('source_unreadable')

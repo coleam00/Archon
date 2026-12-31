@@ -91,7 +91,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `docs.path`, `commands.folder`, `env`, `recommendedWorkflows` | repository | As in the example |
 | `defaults.loadDefaultWorkflows`, `defaults.loadDefaultCommands` | repository | `false` hides the workflows and commands that come with Archon |
 
-`assistants.pi.env` and `assistants.pi.maxConcurrent` act on the whole process. A repository file that sets one is refused.
+`assistants.pi.env` acts on the whole process. A repository file that sets it is refused.
 
 ## Where a run reads the repository's file
 

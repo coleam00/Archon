@@ -20,12 +20,17 @@ export const statusLabel: Record<RunStatus, string> = {
   cancelled: 'Cancelled',
 };
 
-/** The label of a run its own `cancel:` node ended: no operator stopped it, so not `Cancelled`. */
-export const ENDED_BY_WORKFLOW_LABEL = 'Ended by the workflow';
+export const statusGlyph: Record<RunStatus, string> = {
+  running: '•',
+  paused: '•',
+  completed: '✓',
+  failed: '✕',
+  cancelled: '◌',
+};
 
 /**
  * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
- * A surface that names such a run asks here instead of repeating the condition.
+ * For a surface that shows the node or the reason; the run's label is `runStatusLabel`'s.
  */
 export function workflowEnding(
   run: Pick<Run, 'status' | 'cancelledByNode'>
@@ -43,14 +48,16 @@ export function workflowEnding(
  * has room for a full line and attributes SIGINT to the operator there, while
  * `Interrupted` is equally true of a supervisor's SIGTERM.
  *
+ * A run its own `cancel:` node ended is not `Cancelled`: no operator stopped it.
+ *
  * Deliberately the second copy of the CLI's wording rather than a shared builder: the web
  * client depends on no `@archon/*` package, and these are display strings that do not have
  * to be byte-identical to be correct.
  *
- * Because this is the ONE label function, the reason reaches the detail header, the
- * active-run card and the dock with none of them opting in, and without the "System" event
- * toggle that used to be the console's only account of why a run stopped and is off by
- * default.
+ * Because this is the ONE label function, a new label is added here and nowhere else: a
+ * surface showing a run's state calls it and keeps no words of its own. One that needs to know
+ * whether the label is only the plain status compares it with `statusLabel[run.status]`
+ * and never names a particular label.
  */
 export function runStatusLabel(run: Run): string {
   if (run.status === 'running') return runningStatusLabel(run);
@@ -59,7 +66,7 @@ export function runStatusLabel(run: Run): string {
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
     return stopReason.signal === undefined ? 'Interrupted' : `Interrupted (${stopReason.signal})`;
   }
-  if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
+  if (workflowEnding(run) !== null) return 'Ended by the workflow';
   return run.status === 'paused' ? pausedStatusLabel(run) : statusLabel[run.status];
 }
 

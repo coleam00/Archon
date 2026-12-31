@@ -10,7 +10,6 @@ export const startContinuationSchema = z.object({
   runId: z.string().min(1),
   mode: z.enum(['adopt', 'supersede']),
 });
-export type StartContinuation = z.infer<typeof startContinuationSchema>;
 
 /**
  * A start's own choices, made by a fire, a restart or an operator's `runStart` rather than its

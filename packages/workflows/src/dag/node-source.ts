@@ -56,22 +56,13 @@ export async function assertNodeSourceReadable(
 }
 
 export async function loadNodeCommandPrompt(
-  ctx: Pick<RunLayersContext, 'cwd' | 'workflowSourceRoots' | 'configuredCommandFolder'> & {
-    deps: Pick<RunLayersContext['deps'], 'loadConfig'>;
-  },
+  ctx: Pick<RunLayersContext, 'workflowSourceRoots'>,
   command: string,
   stepName: string
 ): Promise<Awaited<ReturnType<typeof loadCommandPrompt>>> {
   const verifiedFiles = await assertNodeSourceReadable(ctx.workflowSourceRoots, stepName);
   try {
-    const result = await loadCommandPrompt(
-      ctx.deps,
-      ctx.cwd,
-      command,
-      ctx.configuredCommandFolder,
-      ctx.workflowSourceRoots,
-      verifiedFiles
-    );
+    const result = await loadCommandPrompt(ctx.workflowSourceRoots, command, verifiedFiles);
     if (!result.success && isSourceReadFailure(result.cause, verifiedFiles)) throw result.cause;
     return result;
   } catch (error) {

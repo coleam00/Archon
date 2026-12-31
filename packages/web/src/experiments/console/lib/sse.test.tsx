@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { NeedsYouLink } from '../components/ProjectRail';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
-import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE } from './sse';
+import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE, useRunStreamSSE } from './sse';
 
 class TestEventSource {
   static instances: TestEventSource[] = [];
@@ -99,6 +99,96 @@ test('unlock refetches the persisted reply and updates the subscribed chat view'
     invalidate(key);
   }
   expect(TestEventSource.instances.at(-1)?.close).toHaveBeenCalledTimes(1);
+});
+
+/** Mounts `subscribe` beside a reader of the conversation's messages, on fake timers. */
+async function countMessageReads(
+  conversationId: string,
+  subscribe: () => void,
+  play: (
+    stream: TestEventSource,
+    reads: () => number,
+    advance: (ms: number) => Promise<void>
+  ) => Promise<void>
+): Promise<void> {
+  const key = K.messages(conversationId);
+  const loadMessages = mock(async () => []);
+  function Page(): ReactElement {
+    subscribe();
+    useEntity(key, loadMessages);
+    return <div />;
+  }
+  const root = createRoot(document.createElement('div'));
+  jest.useFakeTimers();
+  try {
+    await act(async () => root.render(<Page />));
+    const stream = TestEventSource.instances.at(-1);
+    if (!stream) throw new Error('Conversation stream was not opened');
+    loadMessages.mockClear();
+    await play(
+      stream,
+      () => loadMessages.mock.calls.length,
+      ms => act(async () => void jest.advanceTimersByTime(ms))
+    );
+  } finally {
+    jest.useRealTimers();
+    await act(async () => root.unmount());
+    invalidate(key);
+  }
+}
+
+async function streamReply(
+  stream: TestEventSource,
+  advance: (ms: number) => Promise<void>
+): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    stream.send({ type: 'text', content: 'word ' });
+    if (i % 10 === 0) {
+      stream.send({ type: 'tool_call', toolCallId: `t${i}`, name: 'Bash' });
+      stream.send({ type: 'tool_result', toolCallId: `t${i}`, output: '' });
+    }
+    await advance(50);
+  }
+}
+
+test('a chat reads messages when the server stored some, not for each piece of streamed text', async () => {
+  await countMessageReads(
+    'chat-reads',
+    () => useConversationSSE('chat-reads'),
+    async (stream, reads, advance) => {
+      stream.lock(true);
+      await streamReply(stream, advance);
+      expect(reads()).toBe(0);
+
+      // A save outside the turn's end: a periodic one, a notice, a workflow result.
+      stream.send({ type: 'messages_stored' });
+      await advance(150);
+      expect(reads()).toBe(1);
+
+      // The turn's end: the last save and the unlock arrive together, for one read.
+      stream.send({ type: 'messages_stored' });
+      await act(async () => stream.lock(false));
+      expect(reads()).toBe(2);
+      await advance(150);
+      expect(reads()).toBe(2);
+    }
+  );
+});
+
+test("a run's page reads messages once the save that follows a node's end is done", async () => {
+  await countMessageReads(
+    'run-reads',
+    () => useRunStreamSSE('run-reads', 'run-1'),
+    async (stream, reads, advance) => {
+      await streamReply(stream, advance);
+      stream.send({ type: 'dag_node', runId: 'run-1', nodeId: 'build', status: 'completed' });
+      await advance(150);
+      expect(reads()).toBe(0);
+      stream.send({ type: 'messages_stored' });
+      await advance(150);
+      expect(reads()).toBe(1);
+    }
+  );
 });
 
 test('the attention stream refetches on changes after its replay, and reopens on a bad cursor', async () => {

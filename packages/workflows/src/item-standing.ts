@@ -50,7 +50,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * `run_failed` lists) does not fail the item.
  *
  * `state`, the first that holds:
- * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
+ * - `stopped`, when attention lists work on the item that nothing moves (`lost` in `SAYS_OF_ITEM`):
  *   its owner is provably gone, or the continuation host gave up on it; `runId` names that
  *   run, when the question names one of the item's own.
  * - `running`: a run of the item is running.
@@ -142,26 +142,11 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start, a start queued on a host nothing here drains, a condition that
-  // waits for good unless someone acts and work nothing moves take no answer: they need a decision, so they do not
-  // make the item wait. Every other question, but for the kinds below, is one the item waits on.
-  const needsDecision = (question: StandingQuestion): boolean =>
-    question.kind === 'stopped' ||
-    question.kind === 'refused_start' ||
-    question.kind === 'undrained_start' ||
-    question.kind === 'unmet_hold' ||
-    nothingMovesIt(question);
-  const stops = facts.questions.filter(needsDecision);
-  // A stalled run, one being stopped, or one whose process is on another host is still running,
-  // and a failed run no stop shows did not move the item: none says anything about where the item stands.
-  const asked = facts.questions.some(
-    question =>
-      question.kind !== 'stalled' &&
-      question.kind !== 'stopping' &&
-      question.kind !== 'owner_elsewhere' &&
-      question.kind !== 'run_failed' &&
-      !needsDecision(question)
+  const losses = facts.questions.filter(question => saysOfItem(question) === 'lost');
+  const stops = facts.questions.filter(
+    question => saysOfItem(question) === 'decision' || saysOfItem(question) === 'lost'
   );
+  const asked = facts.questions.some(question => saysOfItem(question) === 'waits');
   const at = live.at(-1) ?? steps.at(-1);
   // Several stops can be listed: the item stands at the one whose run started last, a failure first.
   const startOrder = new Map(runs.map((run, index) => [run.id, index]));
@@ -173,7 +158,6 @@ export function itemStanding(facts: {
   const failedStop = stopped.filter(stop => stop.failed !== undefined).at(-1);
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
-  const losses = facts.questions.filter(nothingMovesIt);
   const lost = losses.find(question => question.run !== undefined) ?? losses[0];
   const state = ((): ItemStanding['state'] => {
     if (lost !== undefined) return 'stopped';
@@ -232,27 +216,58 @@ export function itemInWork(
 }
 
 /**
- * What standing reads of a question the attention queue lists: its kind, and for a stop the
- * failure it carries and the run that stopped the item.
+ * What standing reads of a question the attention queue lists: its kind, for a stop the
+ * failure it carries and the run that stopped the item, for a loss the run it names, and why
+ * an unreadable run is unreadable.
  */
 type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
   Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>> &
   Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>> &
   Partial<Pick<Extract<AttentionQueueItem, { kind: 'unreadable' }>, 'reason'>>;
 
+type SaysOfItem = 'lost' | 'decision' | 'waits' | 'nothing';
+
 /**
- * A question attention lists for work nothing moves until an operator resumes, abandons,
- * executes or recovers it, though the store says it runs, prepares or waits: the process
- * that owned it is provably gone (a run or admitted start no process runs, `owner_lost`, or
- * a binding whose preparer died, `preparation_lost`), or the continuation host gave up on a
- * paused run (`continuation_given_up`).
+ * What each kind of question says about where its item stands:
+ * - `lost`: nothing moves the work until an operator resumes, abandons, executes or recovers it,
+ *   though the store says it runs, prepares or waits: the process that owned it is provably
+ *   gone, or the continuation host gave up on it. It stops the item even beside a running run.
+ * - `decision`: it takes no answer but needs someone to act, so it does not make the item wait.
+ * - `waits`: the item waits on it.
+ * - `nothing`: the run is still running (stalled, being stopped, or its process on another
+ *   host), or it failed with no stop listed, which did not move the item.
  */
-function nothingMovesIt(question: StandingQuestion): boolean {
-  return (
-    question.kind === 'owner_lost' ||
-    question.kind === 'preparation_lost' ||
-    (question.kind === 'unreadable' && question.reason === 'continuation_given_up')
-  );
+const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
+  owner_lost: 'lost',
+  preparation_lost: 'lost',
+  stopped: 'decision',
+  refused_start: 'decision',
+  undrained_start: 'decision',
+  unmet_hold: 'decision',
+  ask: 'waits',
+  usage_limit: 'waits',
+  // But `lost` when the continuation host gave up on the run: `saysOfItem` reads the reason.
+  unreadable: 'waits',
+  overdue_wait: 'waits',
+  unreadable_start: 'waits',
+  drain_failed: 'waits',
+  usage_limited_start: 'waits',
+  no_waker: 'waits',
+  unread_trigger_files: 'waits',
+  overdue_clock: 'waits',
+  event_sources: 'waits',
+  container_leaked: 'waits',
+  stalled: 'nothing',
+  stopping: 'nothing',
+  owner_elsewhere: 'nothing',
+  run_failed: 'nothing',
+};
+
+/** What `question` says about its item: its kind's placement, but for the one reason that decides. */
+function saysOfItem(question: StandingQuestion): SaysOfItem {
+  return question.kind === 'unreadable' && question.reason === 'continuation_given_up'
+    ? 'lost'
+    : SAYS_OF_ITEM[question.kind];
 }
 
 /**

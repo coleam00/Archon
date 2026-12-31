@@ -225,20 +225,21 @@ import { metadata } from './metadata';
 
 type Request<Op extends ForgeRequest['op']> = Extract<ForgeRequest, { op: Op }>;
 
-/** `git@host:owner/repo.git`, or an http(s) or ssh URL. Anything else is not ours. */
+/** `git@host:owner/repo.git`, or an http(s), ssh, git+ssh or ssh+git URL. Anything else is not ours. */
 function parseRemote(value: string | null): RepoRef | null {
   const remote = value?.trim();
   if (!remote) return null;
   let host: string;
   let path: string;
-  const scp = /^(?:[^@\s/]+@)?([^:/\s]+):(.+)$/.exec(remote);
+  const scp = /^(?:[^@\s/]+@)?(\[[^\]/\s]+\]|[^[:/\s]+):(.+)$/.exec(remote);
   if (scp && !remote.includes('://')) {
     host = scp[1].toLowerCase();
     path = scp[2];
   } else {
     try {
       const parsed = parseRemoteUrl(remote);
-      if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
+      const schemes = ['http:', 'https:', 'ssh:', 'git+ssh:', 'ssh+git:'];
+      if (!schemes.includes(parsed.url.protocol)) return null;
       host = parsed.host;
       // An encoded slash is part of a name, which this forge does not allow.
       if (/%2f/i.test(parsed.pathname)) return null;
@@ -408,7 +409,7 @@ export async function handle(
 
 ### Read a remote
 
-`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
+`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
 
 Return `none` for a remote that is not a repository on this forge.
 

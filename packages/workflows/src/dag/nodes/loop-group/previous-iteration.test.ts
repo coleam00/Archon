@@ -25,7 +25,7 @@ import {
 } from '../../../node-record-serialization';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-output';
 import { createRunToolCallAttention } from '../../../tool-call-attention';
-import { liveSourceRoots } from '../../../workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '../../../workflow-source';
 import { runWithNodeScratch } from '../../../workflow-variables';
 import type { LoopGroupRun } from './loop-group-state';
 import { completeEscalatedResume } from './resume';
@@ -311,7 +311,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         toolAttention: createRunToolCallAttention({ store, runId: 'run' }),
         ending: new RunEnding(options.deps, 'run'),
         workflowName: 'scope',
-        workflowSourceRoots: liveSourceRoots(root),
+        workflowSourceRoots: liveSourceRoots(root, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         execContext: { kind: 'host' },
         workflowLevelOptions: {},
         persistScope: undefined,

@@ -8,6 +8,7 @@ import {
   discoverPackageTestFiles,
   selectTestSetFiles,
   testSetFlag,
+  testSetRefusal,
   type TestSet,
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
@@ -54,7 +55,9 @@ import {
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
- * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`, one group at a time. A run
+ * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`, one group at a time, and
+ * `--postgres` for `POSTGRES_TEST_DIRECTIVE`, also one group at a time and only when
+ * `POSTGRES_TEST_URL_ENV` names a server. A run
  * without arguments, whole or one `ARCHON_TEST_PART`, leaves the scheduled-only files out and
  * prints how many; a requested run selects them like any other file.
  */
@@ -83,6 +86,11 @@ const run: GroupRunner = async (args, exited) => {
 
 const requested = Bun.argv.slice(2);
 const testSet = testSetFlag(requested);
+const refusal = testSet === undefined ? undefined : testSetRefusal(testSet);
+if (refusal !== undefined) {
+  console.error(refusal);
+  process.exit(1);
+}
 
 const part = requested.length === 0 ? parseTestPart(process.env.ARCHON_TEST_PART) : undefined;
 const packageName =
@@ -126,8 +134,10 @@ const groups =
     (part?.index ?? 1) - 1
   ];
 // A scheduled-only file is marked because it is heavy. Beside another, it starves that one past
-// its time limits, so the set runs one group at a time whatever the package allows.
-const concurrency = testSet === 'scheduled' ? 1 : resolvePackageTestConcurrency(manifest);
+// its time limits, so the set runs one group at a time whatever the package allows. The
+// PostgreSQL files share one server, and one of them measures how long a lock is held there.
+const concurrency =
+  testSet === 'scheduled' || testSet === 'postgres' ? 1 : resolvePackageTestConcurrency(manifest);
 if (testSet !== undefined && groups.length === 0) {
   console.log(`${packageName}: no file in the ${testSet} set`);
 }

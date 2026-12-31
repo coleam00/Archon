@@ -137,6 +137,8 @@ Replace `schedule` with `on` and the rule starts from a run on an item:
 | `asksSettled: { workflowName, settled: "answered" }` | The questions a run left are answered |
 | `runFailed: { workflowName }` | A run of that workflow fails after it began work. A pack cannot declare this one |
 
+With `inputs`, each of the three can pass on an input the run was given: `"inputs": { "issue": { "input": "issue" } }`. If the run's workflow does not declare the name you read, the start is refused and `archon workflow attention` lists it. Only that start: the run's end, its failure or your answer still goes through.
+
 A complete rule that reports a failed build:
 
 ```json
@@ -241,8 +243,8 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
 | Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
-| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart` |
-| Its run was cancelled | Fails, and names the run | `archon workflow restart` |
+| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. For a run on a pull request's head, the new event it names replaces the restart |
+| Its run was cancelled | Fails, and names the run | `archon workflow restart`, or for a run on a pull request's head the new event it names |
 | Was refused, and [later work replaced it](/guides/starts/#what-replaces-a-refused-start) | Fails, and names what replaced it | A fire with a new delivery id |
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
