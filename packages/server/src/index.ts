@@ -62,8 +62,6 @@ import {
 import { oldSourcesNotices, oldSourcesPath } from '@archon/core/workflows/old-event-sources';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { sourceBells } from '@archon/core/db/source-bells';
-import { setRemoteAliasSource } from '@archon/core/services/remote-aliases';
-import { pluginRemoteAliases } from '@archon/adapters/forge-host';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
@@ -125,7 +123,7 @@ import {
 } from '@archon/paths/server-discovery';
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
-import { serverForgeOptions } from './services/forge-options';
+import { setServerForgeSources } from './services/forge-sources';
 import { serverOperatorDeps } from './services/operator-deps';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { onStopSignal } from './stop-signals';
@@ -175,7 +173,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
   const knownChat = [...installedChat, ...configuredChat];
   setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
-  setRemoteAliasSource(pluginRemoteAliases(serverForgeOptions.plugins));
+  setServerForgeSources();
   // Cleanup needs the installed plugins' policies even when this server hosts no chat.
   const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');

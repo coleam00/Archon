@@ -1106,7 +1106,6 @@
     ],
     "packages/core/src/workflows/store-adapter.ts": [
       "completedRunWorktreeDeps",
-      "createWorkflowDeps",
       "createWorkflowStore",
       "initializeWorkflowGitHubAppAuth",
       "registerGitHubAppAuthProvider"
