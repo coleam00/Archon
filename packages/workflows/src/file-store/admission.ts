@@ -21,6 +21,7 @@ import {
   admittedStarts,
   drainableStarts,
   drainDecision,
+  runHeldStarts,
   usageLimitedStarts,
   type HostStartVerdict,
 } from '../host-start-decision';
@@ -289,6 +290,7 @@ export function createFileAdmissionStore(
       query(async tx =>
         usageLimitedStarts(await drainVerdicts(tx)).map(start => ({ ...start, queuedAt: null }))
       ),
+    listRunHeldStarts: () => query(async tx => runHeldStarts(await drainVerdicts(tx))),
     listDrainableStarts: () =>
       query(async tx => admittedStarts(await drainVerdicts(tx)).map(start => start.id)),
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),

@@ -18,7 +18,7 @@ import { listRunSnapshots } from './commit';
 
 /** What a claim's checkout decision gives the claimed run, or the run that refuses it. */
 export type CheckoutClaim =
-  | { heldBy: { runId: string; path: string; heldByCaller: boolean } }
+  | { heldBy: { runId: string; path: string } }
   | ({ heldBy?: undefined } & Pick<CheckoutClaimedRun, 'checkoutShared'>);
 
 /**
@@ -63,11 +63,10 @@ export async function claimCheckout(
         admitted: (await admittedLaunch(admission, run)).admitted,
         held: held.has(run.id),
       }),
-    ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path, heldByCaller: decision.heldByCaller } };
+    : { heldBy: { runId: decision.heldBy, path } };
 }
 
 /** Whether a pending run was admitted, and the launch that says where an unplaced one will work. */
