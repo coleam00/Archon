@@ -6,10 +6,12 @@
  * detached owner) carries its outcome across with {@link runContinuationSchema}.
  *
  * `final` ({@link FINAL}) is `false` when the refusal clears on its own, as a busy resource, a
- * held item, a full run limit, a lost claim or a live owner does once that work ends.
+ * held item, a full run limit, a lost claim or a live owner does once that work ends, or, as for a
+ * hold or a missing connection, once something outside the run changes.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
+import { workflowRequirementSchema } from '@archon/workflows/schemas/workflow';
 import { resumeRefusedStateSchema } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { DeclaredRefusal } from './operation';
@@ -53,6 +55,11 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     restartCommand: z.string().optional(),
   }),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
+  z.object({
+    ...refused('requirement_unmet', false),
+    requirement: workflowRequirementSchema,
+    runAsUserId: z.string(),
+  }),
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
 export type RunResumeStateRefusal = z.infer<typeof runResumeStateRefusalSchema>;
@@ -126,6 +133,11 @@ export const runResumeStateRefusals = {
     meaning:
       "The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.",
   },
+  requirement_unmet: {
+    kind: 'conflict',
+    meaning:
+      "The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.",
+  },
   not_continuable_here: {
     kind: 'conflict',
     meaning:
@@ -179,6 +191,14 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
       return { code: refusal.kind, message, final: false, holderRunId: refusal.holderRunId };
     case 'held':
       return { code: 'held', message, final: false, holds: [...refusal.holds] };
+    case 'requirement_unmet':
+      return {
+        code: 'requirement_unmet',
+        message,
+        final: false,
+        requirement: refusal.requirement,
+        runAsUserId: refusal.userId,
+      };
     case 'checkout_released':
       return {
         code: 'checkout_released',

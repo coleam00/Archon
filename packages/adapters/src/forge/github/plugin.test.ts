@@ -80,3 +80,15 @@ test('a second process revalidates the answer the first one kept in the host’s
     await server.stop(true);
   }
 });
+
+test('the plugin executable bundles nothing of core but the GitHub client', async () => {
+  const build = await Bun.build({
+    entrypoints: [join(import.meta.dir, 'plugin.ts')],
+    target: 'bun',
+    metafile: true,
+  });
+  const modules = Object.keys(build.metafile?.inputs ?? {}).map(path => path.replaceAll('\\', '/'));
+  expect(modules.filter(path => path.includes('packages/core/') || path.startsWith('../core/')))
+    // Relative to where the test runs, so only the end of the path is fixed.
+    .toEqual([expect.stringMatching(/core\/src\/github-auth\/github-client\.ts$/)]);
+});

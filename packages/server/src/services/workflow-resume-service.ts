@@ -86,7 +86,7 @@ async function startingWebChat(
  */
 export function serverContinueRun(
   platforms: RunDeliveryPlatforms,
-  webAdapter: WebAdapter
+  webAdapter: Pick<WebAdapter, 'sendNotice'>
 ): RunOperationDeps['continueRun'] {
   return async (run, actor) => {
     const host = createSqlWorkflowHost();

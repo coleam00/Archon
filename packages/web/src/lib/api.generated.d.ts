@@ -1405,7 +1405,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List codebases with the project that owns each resolved repository remote */
+    /** Every registered project, with the project that stands for a remote several share and what is wrong with a checkout */
     get: {
       parameters: {
         query?: never;
@@ -2723,7 +2723,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair */
+    /** Every registered project: its id, name and project key, any of which every operation that names a project takes, its kind, its checkout path and its base branch. The key is null for a project whose stored path gives it none. A row whose stored path is not absolute, or whose checkout no longer exists or cannot be read, is still listed and carries a problem: its kind (relative_path, missing_checkout or unreadable_checkout) and a message naming its repair. When several projects share a remote, the oldest stands for it and each other row names that project in duplicateOf */
     get: {
       parameters: {
         query?: never;
@@ -4259,6 +4259,7 @@ export interface paths {
          *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
+         *     - `requirement_unmet`: The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.
          *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
          */
@@ -6650,7 +6651,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue, and every provider attempt that holds capacity, with its id and owner */
     get: {
       parameters: {
         query?: {
@@ -9999,7 +10000,7 @@ export interface paths {
     };
     /**
      * List a run's artifact files
-     * @description Walks the run's artifact directory and returns relative file paths with size + mtime. Drives the console Artifacts tab. Leaves out only the engine's own `.archon` child at the root, the same rule `archon workflow get` applies; a workflow's own dotfiles are listed. Resolves for every project kind — `owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's persisted `output_root` and re-deriving from the codebase when it is absent or no longer inside ARCHON_HOME. Returns `{ files: [] }` only when the location resolved and the run genuinely wrote nothing; returns 404 when the output location cannot be resolved at all.
+     * @description Walks the run's artifact directory and returns relative file paths with size + mtime. Drives the console Artifacts tab. Leaves out the engine's own `.archon` child at the root, the same rule `archon workflow get` applies; a workflow's own dotfiles are listed. Resolves for every project kind — `owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's persisted `output_root` and re-deriving from the codebase when it is absent or no longer inside ARCHON_HOME. A link is listed when it names a file inside the directory; one that points out, at a directory or at nothing is left out. What could not be read is named in `unreadable` and the rest is still listed, so a run wrote nothing only when both lists are empty. Returns 404 when the output location cannot be resolved at all.
      */
     get: {
       parameters: {
@@ -10065,7 +10066,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Read a workflow artifact file */
+    /**
+     * Read a workflow artifact file
+     * @description Returns the file's exact bytes. The type is `text/markdown` for a `.md` file and `text/plain` for any other text, HTML and SVG included; a file that holds a NUL byte is binary and is `application/octet-stream`. A link that points out of the artifact directory is a 404.
+     */
     get: {
       parameters: {
         query?: never;
@@ -10087,6 +10091,7 @@ export interface paths {
           content: {
             'text/plain': string;
             'text/markdown': string;
+            'application/octet-stream': string;
           };
         };
         /** @description Invalid artifact path or filename */
@@ -11528,6 +11533,11 @@ export interface components {
             workflow: string;
           };
         };
+    MessagesStoredSseEvent: {
+      /** @enum {string} */
+      type: 'messages_stored';
+      timestamp: number;
+    };
     /** @enum {string} */
     WorkflowEventType:
       | 'run_attention_changed'
@@ -11699,7 +11709,8 @@ export interface components {
             | 'child_run_missing'
             | 'child_chain_too_deep'
             | 'source_release_not_continued'
-            | 'continuation_given_up';
+            | 'continuation_given_up'
+            | 'requirement_unmet';
           detail: string;
         }
       | {
@@ -12020,6 +12031,17 @@ export interface components {
     CodebaseListResponse: (components['schemas']['Codebase'] & {
       /** @description The keys of the workflow packs with a run on an item of this project, as GET /api/packs/{pack}/graph takes them. Empty when the project has no item on a pack stage; null when the item runs could not be scanned. */
       item_packs: string[] | null;
+      /** @description The project that stands for the remote of this one, by ID and name: the oldest that shares it. Absent when this project stands for its own remote, has none, or remotes could not be compared. A client that wants one row for each remote leaves out the rows that have it. */
+      duplicate_of?: {
+        id: string;
+        name: string;
+      };
+      /** @description What is wrong with the checkout of this project, with the operation that repairs it. Absent when the checkout can be used. */
+      problem?: {
+        /** @enum {string} */
+        kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
+        message: string;
+      };
     })[];
     Codebase: {
       id: string;
@@ -13103,7 +13125,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. */
+    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. With reason `requirement_unmet` the user the run runs as has to connect an account, which `detail` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13154,7 +13176,8 @@ export interface components {
         | 'child_run_missing'
         | 'child_chain_too_deep'
         | 'source_release_not_continued'
-        | 'continuation_given_up';
+        | 'continuation_given_up'
+        | 'requirement_unmet';
       detail: string;
     };
     /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
@@ -15000,6 +15023,13 @@ export interface components {
             runId: string;
             deferError?: string;
             /** @enum {string} */
+            kind: 'requirement_unmet';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
             kind: 'failed';
             error: string;
           }
@@ -15046,8 +15076,12 @@ export interface components {
         baseBranch: string | null;
         problem?: {
           /** @enum {string} */
-          kind: 'relative_path' | 'missing_checkout';
+          kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
           message: string;
+        };
+        duplicateOf?: {
+          id: string;
+          name: string;
         };
       }[];
     };
@@ -17147,6 +17181,19 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'requirement_unmet';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: false;
+          /** @enum {string} */
+          requirement: 'github';
+          runAsUserId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /**
@@ -17404,6 +17451,19 @@ export interface components {
                    */
                   final: true;
                   restartCommand?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'requirement_unmet';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: false;
+                  /** @enum {string} */
+                  requirement: 'github';
+                  runAsUserId: string;
                 }
               | {
                   /** @enum {string} */
@@ -20475,6 +20535,25 @@ export interface components {
           workflowName: string | null;
         }[];
       }[];
+      attempts: (
+        | {
+            provider: string;
+            attemptId: string;
+            acquiredAt: string;
+            owner: {
+              host: string;
+              pid: number;
+            };
+            ownerOnThisHost: boolean;
+          }
+        | {
+            provider: string;
+            attemptId: string;
+            acquiredAt: string;
+            owner: unknown;
+            invalidOwner: string;
+          }
+      )[];
     };
     CapacityRefusalError: {
       error: string;
@@ -20703,7 +20782,7 @@ export interface components {
         path: string;
         problem?: {
           /** @enum {string} */
-          kind: 'relative_path' | 'missing_checkout';
+          kind: 'relative_path' | 'missing_checkout' | 'unreadable_checkout';
           message: string;
         };
         environments: {
@@ -27915,6 +27994,8 @@ export interface components {
     };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
+      /** @description Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself. */
+      unreadable: string[];
     };
     ArtifactFile: {
       path: string;

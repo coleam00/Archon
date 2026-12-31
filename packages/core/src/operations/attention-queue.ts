@@ -3,7 +3,7 @@
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import {
@@ -509,11 +509,7 @@ export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const reference = resolveProjectReference(
-    await codebases.listCodebaseClaims(),
-    spec,
-    storageKeyToRecord
-  );
+  const reference = resolveProjectReference(await codebases.listCodebaseClaims(), spec);
   return reference.kind === 'found'
     ? { kind: 'found', project: projectRefForCodebase(reference.project) }
     : reference;

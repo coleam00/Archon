@@ -13,7 +13,7 @@ import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { triggerCommand } from './trigger';
 import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import type { z } from '@hono/zod-openapi';
+import type { z } from 'zod';
 
 // Poll-style `trigger fire` behavior, run in-process: an external poller re-runs `fire`, and
 // each admitted start runs as its detached `start execute` owner would.

@@ -137,6 +137,8 @@ Replace `schedule` with `on` and the rule starts from a run on an item:
 | `asksSettled: { workflowName, settled: "answered" }` | The questions a run left are answered |
 | `runFailed: { workflowName }` | A run of that workflow fails after it began work. A pack cannot declare this one |
 
+With `inputs`, each of the three can pass on an input the run was given: `"inputs": { "issue": { "input": "issue" } }`. If the run's workflow does not declare the name you read, the start is refused and `archon workflow attention` lists it. Only that start: the run's end, its failure or your answer still goes through.
+
 A complete rule that reports a failed build:
 
 ```json

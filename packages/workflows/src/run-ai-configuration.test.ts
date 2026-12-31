@@ -28,7 +28,6 @@ function config(): WorkflowConfig {
       pi: {
         model: 'openai/gpt',
         env: { API_KEY: 'secret' },
-        maxConcurrent: 3,
         enableExtensions: false,
       },
     },
@@ -83,14 +82,13 @@ test('absence is legacy; malformed and unsupported snapshots fail without disclo
       'Invalid recorded run AI configuration.'
     );
   }
-  // Settings Pi declares but refuses for a run stay refused; a key Pi does not declare is dropped.
-  for (const defaults of [{ env: { API_KEY: 'secret' } }, { maxConcurrent: 3 }]) {
-    expect(() =>
-      readRunAiConfigurationSnapshot(host, {
-        ai_configuration: { ...snapshot, assistants: { ...snapshot.assistants, pi: defaults } },
-      })
-    ).toThrow('invalid provider defaults');
-  }
+  // A setting Pi declares but refuses for a run stays refused; a key Pi does not declare is dropped.
+  const processScoped = { ...snapshot.assistants, pi: { env: { API_KEY: 'secret' } } };
+  expect(() =>
+    readRunAiConfigurationSnapshot(host, {
+      ai_configuration: { ...snapshot, assistants: processScoped },
+    })
+  ).toThrow('invalid provider defaults');
   const newer = {
     ai_configuration: {
       ...snapshot,
@@ -116,7 +114,7 @@ test('saved AI omissions remain omissions while native and process settings refr
   const current = config();
   restoreRunAiConfigurationDefaults(providerRegistry, current, snapshot);
   expect(current.assistants.claude).toEqual({ settingSources: ['user'] });
-  expect(current.assistants.pi).toEqual({ env: { API_KEY: 'secret' }, maxConcurrent: 3 });
+  expect(current.assistants.pi).toEqual({ env: { API_KEY: 'secret' } });
 });
 
 test('a snapshot tolerates removed provider entries while retaining defaults for registered providers', () => {
@@ -149,7 +147,6 @@ test('a snapshot tolerates removed provider entries while retaining defaults for
     model: 'openai/gpt',
     enableExtensions: false,
     env: { API_KEY: 'secret' },
-    maxConcurrent: 3,
   });
   expect(current.assistants).not.toHaveProperty('opencode');
   expect(current.assistants).not.toHaveProperty('copilot');

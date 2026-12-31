@@ -13,7 +13,11 @@ import { createProviderLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -614,7 +618,6 @@ async function createRunContext(
     baseBranch,
     docsDir,
     config,
-    configuredCommandFolder,
     issueContext,
     priorCompletedNodes,
     replayedFailures,
@@ -663,7 +666,8 @@ async function createRunContext(
       workflow.pack === undefined
         ? undefined
         : { source: workflow.pack.source, key: workflow.pack.key },
-    workflowSourceRoots: workflowSourceRoots ?? liveSourceRoots(cwd),
+    workflowSourceRoots:
+      workflowSourceRoots ?? liveSourceRoots(cwd, workflowSourceConfigFrom(config)),
     config,
     workflowProvider,
     workflowModel,
@@ -676,7 +680,6 @@ async function createRunContext(
     logDir,
     baseBranch,
     docsDir,
-    configuredCommandFolder,
     issueContext,
     persistScope,
     itemScope,

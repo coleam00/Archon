@@ -27,7 +27,7 @@ import { ParentStatusReadError } from './parent-status-read';
 import { NodeEventWriteError } from './node-event-write';
 import * as resume from './run-resume';
 import * as source from './run-source';
-import { liveSourceRoots } from './workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { hydrateResumableRun } from './run-resume';
 import { noExecutorCanWrite } from './run-scratch';
 import type { ReleaseVerificationImages } from './deps';
@@ -591,7 +591,7 @@ describe('finally backstop', () => {
     });
     const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
       workflow: makeWorkflow(),
-      roots: liveSourceRoots('/project'),
+      roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
       workflows: [],
       errors: [],
     });

@@ -329,8 +329,9 @@ export const operatorHelp: HelpGroup = {
       kind: 'command',
       command: 'project',
       subcommand: 'config',
-      spec: 'project config <id|name> [--json]',
-      description: "Show a project's merged config with secrets removed (env key names only)",
+      spec: 'project config <id|name|key> [--json]',
+      description:
+        "Show a project's merged config, by id, name or key, with secrets removed (env key names only)",
       prints: 'the config as YAML; with --json, the same as one JSON document',
     },
     operationEntry(
@@ -388,7 +389,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one)"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one), then each provider attempt holding\nconcurrency.providers capacity, with its id and owner"
     ),
     operationEntry(
       'capacitySet',
@@ -396,7 +397,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityRelease',
-      'Release a provider attempt that ai capacity lists, once you have verified its owner\nprocess is gone'
+      'Release a provider attempt that capacity list lists, once you have verified its owner\nprocess is gone'
     ),
     {
       kind: 'command',

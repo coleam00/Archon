@@ -42,6 +42,33 @@ describe('runAttention', () => {
       expect(runAttention(run)).toBeNull();
     });
 
+    test('a recorded refusal shows until a resume renews the claim it names', () => {
+      const refused = (claim: string | null, now: string | undefined) =>
+        runAttention({
+          id: 'run-1',
+          status: 'paused',
+          metadata: {
+            execution_claim: now,
+            continuation_refused: {
+              reason: 'requirement_unmet',
+              message: 'connect first',
+              executionClaim: claim,
+            },
+            wait: {
+              owner: 'node',
+              nodeId: 'hold',
+              kind: 'time',
+              waitingSince: '2026-08-28T10:00:00.000Z',
+              resumeAt: '2026-08-28T11:00:00.000Z',
+            },
+          },
+        });
+      const shown = { kind: 'unreadable', reason: 'requirement_unmet', detail: 'connect first' };
+      expect(refused('claim-1', 'claim-1')).toMatchObject(shown);
+      expect(refused(null, undefined)).toMatchObject(shown);
+      expect(refused('claim-1', 'claim-2')).toBeNull();
+    });
+
     test('reports an attention wait with its form, options and pause occurrence', () => {
       const wait = {
         owner: 'node' as const,

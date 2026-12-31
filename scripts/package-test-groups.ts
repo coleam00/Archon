@@ -18,17 +18,47 @@ export const WINDOWS_TEST_DIRECTIVE = '// @archon-test-windows';
  */
 export const SCHEDULED_TEST_DIRECTIVE = '// @archon-test-scheduled';
 
+/**
+ * Marks a test file that can run against a real PostgreSQL server: CI's `postgres-parity` job
+ * runs the set (`bun run test --postgres`). A normal run still includes the file, where its
+ * PostgreSQL cases skip or it uses SQLite. Placed like `WINDOWS_TEST_DIRECTIVE`.
+ */
+export const POSTGRES_TEST_DIRECTIVE = '// @archon-test-postgres';
+
+/**
+ * The variable a test file reads for the URL of its scratch PostgreSQL server.
+ * `test-inventory.test.ts` refuses a test file that names it without `POSTGRES_TEST_DIRECTIVE`.
+ */
+export const POSTGRES_TEST_URL_ENV = 'ARCHON_TEST_PG_URL';
+
 /** The sets a file-level marker puts a test file in; each runs with `bun run test --<set>`. */
 export const TEST_SET_DIRECTIVES = {
   windows: WINDOWS_TEST_DIRECTIVE,
   scheduled: SCHEDULED_TEST_DIRECTIVE,
+  postgres: POSTGRES_TEST_DIRECTIVE,
 } as const;
 export type TestSet = keyof typeof TEST_SET_DIRECTIVES;
 
-/** The set `--windows` or `--scheduled` names, when those are the whole argument list. */
+/** The set a `--<set>` argument names, when it is the whole argument list. */
 export function testSetFlag(args: readonly string[]): TestSet | undefined {
   if (args.length !== 1) return undefined;
   return (Object.keys(TEST_SET_DIRECTIVES) as TestSet[]).find(set => args[0] === `--${set}`);
+}
+
+/**
+ * Why the set cannot run in this environment, or `undefined` when it can. Without a server the
+ * PostgreSQL cases skip, so the set would pass having proved nothing.
+ */
+export function testSetRefusal(
+  set: TestSet,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  if (set !== 'postgres' || env[POSTGRES_TEST_URL_ENV]) return undefined;
+  return [
+    `The postgres set needs a server, and ${POSTGRES_TEST_URL_ENV} is not set.`,
+    'Name a scratch PostgreSQL server whose user may create databases, never a live one:',
+    `${POSTGRES_TEST_URL_ENV}=postgres://<user>@<scratch host>:<port>/postgres bun run test --postgres`,
+  ].join('\n');
 }
 
 /**
@@ -92,8 +122,8 @@ function readTestSource(packageDirectory: string, file: string): string {
 }
 
 /**
- * The Windows marker shares the leading comment lines with the isolation directive, which only
- * counts on line 1. A file with the marker above the directive would silently lose its own
+ * A set marker shares the leading comment lines with the isolation directive, which only
+ * counts on line 1. A file with a marker above the directive would silently lose its own
  * process, so the directive anywhere else in those lines is refused. Checked for every file
  * before grouping, so a file a manifest group names is held to it too.
  */

@@ -12,7 +12,12 @@ import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import {
   resolveRunStartInputs,
   type PackSettingsSource,
@@ -198,7 +203,12 @@ function createDryRunContext(
     userMessage: options.userMessage,
     cwd: options.cwd,
     execWorkspace: options.execWorkspace ?? options.cwd,
-    sourceRoots: options.sourceRoots ?? liveSourceRoots(options.cwd),
+    sourceRoots:
+      options.sourceRoots ??
+      liveSourceRoots(
+        options.cwd,
+        options.config ? workflowSourceConfigFrom(options.config) : DEFAULT_WORKFLOW_SOURCE_CONFIG
+      ),
     stubs: options.stubs ?? {},
     iterationStubs: options.iterationStubs ?? {},
     checkoutProducers: collectCheckoutProducers(options.workflow.nodes),

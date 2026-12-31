@@ -100,6 +100,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
+import { recordedRunInputs, workflowOfRun } from './rebuild-reads';
 import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
 import { heldStartProjectKey, heldStartReads } from './held-item-starts';
 import { startProject } from './start-project';
@@ -361,6 +362,20 @@ export function createWorkflowStore(): IWorkflowStore {
   const asksSettledStarts = createAsksSettledStarts({
     ...onBindingDeps(itemsDb.getItem),
     getItemAsk: itemAsksDb.getItemAsk,
+    runInputsOf: async runId => {
+      const run = await workflowDb.getWorkflowRun(runId);
+      if (!run) return { unreadable: `run '${runId}', which left the asks, no longer exists` };
+      return recordedRunInputs(run, {
+        endedWorkflow: ended =>
+          workflowOfRun(
+            {
+              deps: { loadConfig: loadMergedConfig, providers: providerRegistry },
+              records: { codebases: codebaseDb },
+            },
+            ended
+          ),
+      });
+    },
   });
   return {
     ...createSqlStateDocumentStore(() => connection.getDatabase()),

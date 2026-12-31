@@ -348,15 +348,45 @@ export async function findRemoteOwner<T extends RemoteOwnerCandidate>(
   return remoteIdentityOwner(registered, identity, remoteAliases, known);
 }
 
-/**
- * Orders projects that share a remote, its owner first: the oldest row. Everything that
- * picks one project for a remote compares with this.
- */
-export function compareRemoteClaims(
+/** Orders projects that share a remote, its owner first: the oldest row. */
+function compareRemoteClaims(
   a: Pick<Codebase, 'created_at'>,
   b: Pick<Codebase, 'created_at'>
 ): number {
   return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+}
+
+/**
+ * The registered projects of each remote identity, its owner first. Everything that picks one
+ * project for a remote reads this. A project without an identity owns no remote.
+ */
+function claimsByRemote<T extends RemoteOwnerCandidate>(
+  registered: readonly T[],
+  identities: RemoteIdentities
+): ReadonlyMap<string, readonly T[]> {
+  const claims = new Map<string, T[]>();
+  for (const project of [...registered].sort(compareRemoteClaims)) {
+    const identity = identities.get(identityKey(project));
+    if (!identity) continue;
+    const sharing = claims.get(identity);
+    if (sharing) sharing.push(project);
+    else claims.set(identity, [project]);
+  }
+  return claims;
+}
+
+/**
+ * The project that owns the remote of each registered project, by project ID, for the projects
+ * where that is another one. `identities` are theirs, from {@link readRemoteIdentities}.
+ */
+export function remoteOwners<T extends RemoteOwnerCandidate>(
+  registered: readonly T[],
+  identities: RemoteIdentities
+): ReadonlyMap<string, T> {
+  const owners = new Map<string, T>();
+  for (const [owner, ...others] of claimsByRemote(registered, identities).values())
+    for (const other of others) owners.set(other.id, owner);
+  return owners;
 }
 
 async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
@@ -367,8 +397,7 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
   read?: RemoteIdentityReader
 ): Promise<T | null> {
   const identities = await readRemoteIdentities(registered, remoteAliases, known, read);
-  const owners = registered.filter(project => identities.get(identityKey(project)) === identity);
-  owners.sort(compareRemoteClaims);
+  const owners = claimsByRemote(registered, identities).get(identity) ?? [];
   if (owners.length > 1) {
     createLogger('registration.remote').warn(
       { owners: owners.map(project => ({ name: project.name, path: project.default_cwd })) },

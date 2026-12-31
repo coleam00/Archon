@@ -1,26 +1,11 @@
-import type { AuthoredNode, WorkflowDefinition } from '../schemas';
+import type { AuthoredNode } from '../schemas';
 import type { NodeLoadProblem } from '../schemas/workflow';
 import { isValidCommandName } from '../command-validation';
 import { collectFileBackedCommandNames, commandFileUses } from '../command-file';
 import { parsePackagedResourceReference } from '../packaged-workflow';
 import type { IncludeCommandContent } from '../compiled-command';
 import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
-import {
-  assertCapturedFilesPresent,
-  workflowSourceConfigForRoots,
-  type WorkflowSourceRoots,
-} from '../workflow-source';
-
-/**
- * Command-resolution config that keeps the include safety scan at parity with the
- * runtime/validator command lookup: the configured extra `commandFolder` and the
- * `loadDefaultCommands` opt-out. Threaded from `discoverWorkflowsWithConfig` (which loads
- * `.archon/config.yaml`); direct `discoverWorkflows` callers get the defaults.
- */
-export interface CommandScanConfig {
-  commandFolder?: string;
-  loadDefaultCommands?: boolean;
-}
+import { assertCapturedFilesPresent, type WorkflowSourceRoots } from '../workflow-source';
 
 /**
  * Resolve a command name to its file CONTENT with the lookup the validator and the run
@@ -30,11 +15,10 @@ export interface CommandScanConfig {
  */
 export async function resolveCommandContentForScan(
   roots: WorkflowSourceRoots,
-  commandName: string,
-  config: CommandScanConfig
+  commandName: string
 ): Promise<IncludeCommandContent> {
   if (!isValidCommandName(commandName)) return null;
-  return includeCommandContent(commandName, await resolveCommand(roots, commandName, config));
+  return includeCommandContent(commandName, await resolveCommand(roots, commandName));
 }
 
 /** The include compiler's view of a resolved command. */
@@ -77,51 +61,24 @@ export function emptyCommandProblems(
 }
 
 /**
- * Pre-resolve command-file contents for every file-backed command node (including
- * `loop.command` and loop_group bodies) of every workflow in the catalog. The include
- * expander compiles an included block's command bodies from this map, and the flattened
- * graph check reads each remaining command node's body for its output references (#5706).
- */
-export async function resolveCatalogCommandContents(
-  roots: WorkflowSourceRoots,
-  byName: ReadonlyMap<string, WorkflowDefinition>,
-  config: CommandScanConfig
-): Promise<Map<string, IncludeCommandContent>> {
-  const contents = new Map<string, IncludeCommandContent>();
-  for (const workflow of byName.values()) {
-    for (const commandName of collectFileBackedCommandNames(workflow.nodes)) {
-      if (!contents.has(commandName)) {
-        contents.set(commandName, await resolveCommandContentForScan(roots, commandName, config));
-      }
-    }
-  }
-  return contents;
-}
-
-/**
- * Resolve file-backed command bodies for runtime composition from the same frozen
- * source roots discovery used. Static include expansion normally owns this step;
- * composed fan-out reuses it when materializing its load-resolved body per item.
+ * Resolve the file contents of every file-backed command node (including `loop.command` and
+ * loop_group bodies) of `workflows`, for each reader of included commands: discovery passes
+ * its whole catalog, whose include expander compiles an included block's bodies from this map
+ * and whose flattened graph check reads each remaining command's output references (#5706);
+ * composed fan-out passes the block it materializes per item. `verifiedFiles` are the run's
+ * verified capture, checked once every command is read.
  */
 export async function resolveWorkflowCommandContents(
   roots: WorkflowSourceRoots,
-  workflows: readonly {
-    readonly nodes: readonly AuthoredNode[];
-  }[],
-  verifiedFiles: ReadonlySet<string> | undefined
+  workflows: Iterable<{ readonly nodes: readonly AuthoredNode[] }>,
+  verifiedFiles?: ReadonlySet<string>
 ): Promise<Map<string, IncludeCommandContent>> {
-  const sourceConfig = workflowSourceConfigForRoots(roots);
   const contents = new Map<string, IncludeCommandContent>();
   for (const workflow of workflows) {
     for (const commandName of collectFileBackedCommandNames(workflow.nodes)) {
-      if (contents.has(commandName)) continue;
-      contents.set(
-        commandName,
-        await resolveCommandContentForScan(roots, commandName, {
-          commandFolder: sourceConfig.command_folder,
-          loadDefaultCommands: sourceConfig.load_default_commands,
-        })
-      );
+      if (!contents.has(commandName)) {
+        contents.set(commandName, await resolveCommandContentForScan(roots, commandName));
+      }
     }
   }
   await assertCapturedFilesPresent(verifiedFiles);

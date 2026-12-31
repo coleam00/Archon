@@ -1,38 +1,29 @@
 /**
  * GitHub App auth provider factory.
  *
- * Three caches — two visible, one hidden inside `@octokit/auth-app`:
+ * Two caches:
  *   1. lookupCache:  `owner/repo → installationId` (1h TTL; evicted on 401 via
- *      invalidateRepo so an App reinstall — which assigns a NEW installation
- *      id — doesn't lock us into the stale id for the full hour). An expired
- *      entry still serves as fallback when the re-lookup fails with a 5xx or
- *      network error.
+ *      evictRepo so an App reinstall, which assigns a NEW installation id,
+ *      doesn't lock us into the stale id for the full hour). An expired entry
+ *      still serves as fallback when the re-lookup fails with a 5xx or network
+ *      error.
  *   2. tokenCache:   `installationId → repository set → CachedInstallationToken`
  *      (1h GitHub TTL, we refresh 5min before expiry on access). Used for run
- *      tokens, clone credentials and the git credential source.
- *      Keyed by installation first so a 401 evicts every set at once.
- *   3. octokitCache: `installationId → Octokit` (memoisation, no TTL). Each
- *      Octokit holds its OWN private `createAppAuth` token state, opaque to
- *      us. THIS is the load-bearing reason invalidateToken / invalidateRepo
- *      must `octokitCache.delete(id)` — without it the "fresh" Octokit handed
- *      to the retry path keeps serving the dead token from the SDK's hidden
- *      cache, and our visible cache evictions are pointless. (See PR #1788
- *      CodeRabbit comment "401 recovery doesn't invalidate the cached
- *      installation Octokit.")
+ *      tokens, clone credentials, the git credential source and the adapter's
+ *      API calls. Keyed by installation first so a 401 evicts every set at once.
  *
- * No background timers — refresh-on-access only. The cache lookup itself
+ * No background timers: refresh-on-access only. The cache lookup itself
  * decides whether to issue a new token; no setInterval, no leaked handles,
  * survives process suspend/resume cleanly.
  *
- * 401 handling: `invalidateRepo(owner, repo)` evicts ALL THREE caches for
- * that repo. The adapter wraps its Octokit calls in a single-retry helper
- * that calls this and re-resolves, so the auth module stays purely
- * cache-aware rather than retry-aware.
+ * 401 handling is `withApiToken`'s: the one place a call runs on an installation
+ * token and its 401 is seen. Everyone else gets a token string and no retry.
  */
-import { Octokit } from '@octokit/rest';
-import { createAppAuth } from '@octokit/auth-app';
+import { githubRefusal, githubSend, GitHubError } from './github-client';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
+import { z } from 'zod';
+import { APP_JWT_BACKDATE_SECONDS, signAppJwt } from './app-jwt';
 import type {
   GitHubAppConfig,
   IGitHubAppAuthProvider,
@@ -57,6 +48,26 @@ const LOOKUP_CACHE_TTL_MS = 60 * 60 * 1000;
 const TRANSIENT_RETRY_DELAYS_MS = [200, 800];
 
 /**
+ * GitHub can answer 401 to a new installation token until it has spread to every server. A call on
+ * a token younger than this waits 1s, 2s, then 3s and tries again, before the 401 is believed.
+ */
+const TOKEN_SPREAD_MS = 5_000;
+const TOKEN_SPREAD_RETRIES = 3;
+
+const installationSchema = z.object({ id: z.number() });
+const accessTokenSchema = z.object({ token: z.string().min(1), expires_at: z.string() });
+
+function isUnauthorized(err: unknown): boolean {
+  return err instanceof GitHubError && err.status === 401;
+}
+
+/** How far this machine's clock is behind the server that answered; 0 when it does not say. */
+function clockSkewSeconds(response: Response): number {
+  const server = Date.parse(response.headers.get('date') ?? '');
+  return Number.isNaN(server) ? 0 : Math.round((server - Date.now()) / 1000);
+}
+
+/**
  * A GitHub 5xx or a failure with no HTTP status (network error) can clear on
  * its own. 4xx cannot: 404 means the App is not installed and 401 means the
  * credential is dead, so those must surface instead of being retried or
@@ -67,7 +78,7 @@ function isTransientGitHubError(err: unknown): boolean {
   return status === undefined || status >= 500;
 }
 
-async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
+async function withTransientRetry<T>(fn: () => Promise<T>, sleep: Sleep): Promise<T> {
   for (const delayMs of TRANSIENT_RETRY_DELAYS_MS) {
     try {
       return await fn();
@@ -77,11 +88,14 @@ async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
         { err, status: (err as { status?: number }).status, delayMs },
         'github_auth.request_retrying'
       );
-      await new Promise(resolve => setTimeout(resolve, delayMs));
+      await sleep(delayMs);
     }
   }
   return fn();
 }
+
+/** Waits before a retry; tests replace it so they do not wait. */
+type Sleep = (ms: number) => Promise<unknown>;
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -100,7 +114,8 @@ function lookupKey(owner: string, repo: string): string {
 
 export function createGitHubAppAuthProvider(
   config: GitHubAppConfig,
-  tokenReach: TokenReachResolver
+  tokenReach: TokenReachResolver,
+  sleep: Sleep = Bun.sleep
 ): IGitHubAppAuthProvider {
   if (!config.appId.trim()) {
     throw new AppPrivateKeyError(
@@ -113,17 +128,25 @@ export function createGitHubAppAuthProvider(
     );
   }
 
-  // App-level Octokit (uses JWT). Used for `/repos/{owner}/{repo}/installation`
-  // lookups and for issuing installation access tokens.
-  const appOctokit = new Octokit({
-    baseUrl: config.apiBaseUrl,
-    authStrategy: createAppAuth,
-    auth: { appId: config.appId, privateKey: config.privateKey },
-  });
+  /**
+   * One call as the App itself, for installation lookups and token requests. When GitHub refuses
+   * the assertion and its own clock says ours is wrong, the call is signed once more for its time.
+   */
+  async function appRequest(path: string, init?: RequestInit): Promise<unknown> {
+    const send = (skewSeconds?: number): Promise<Response> =>
+      githubSend(fetch, signAppJwt(config, skewSeconds), `${config.apiBaseUrl}${path}`, init);
+    let response = await send();
+    const skewSeconds = response.status === 401 ? clockSkewSeconds(response) : 0;
+    if (Math.abs(skewSeconds) > APP_JWT_BACKDATE_SECONDS) {
+      getLog().warn({ skewSeconds }, 'github_auth.clock_skew_corrected');
+      response = await send(skewSeconds);
+    }
+    if (!response.ok) throw await githubRefusal(response);
+    return response.json();
+  }
 
   const tokenCache = new Map<number, Map<string, CachedInstallationToken>>();
   const lookupCache = new Map<string, RepoLookup>();
-  const octokitCache = new Map<number, Octokit>();
 
   async function lookupInstallationId(owner: string, repo: string): Promise<number> {
     const key = lookupKey(owner, repo);
@@ -132,13 +155,13 @@ export function createGitHubAppAuthProvider(
       return cached.installationId;
     }
     getLog().debug({ owner, repo }, 'github_auth.install_lookup_started');
-    const lookup = (): Promise<{ data: { id: number } }> =>
-      appOctokit.request('GET /repos/{owner}/{repo}/installation', { owner, repo });
+    const lookup = (): Promise<unknown> =>
+      appRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/installation`);
     try {
       // With an expired entry in hand, a failed lookup falls back to it below,
       // so retrying would only delay every caller for the length of an outage.
-      const res = cached ? await lookup() : await withTransientRetry(lookup);
-      const installationId = res.data.id;
+      const answer = cached ? await lookup() : await withTransientRetry(lookup, sleep);
+      const installationId = installationSchema.parse(answer).id;
       lookupCache.set(key, { installationId, cachedAt: Date.now() });
       getLog().info({ owner, repo, installationId }, 'github_auth.install_lookup_completed');
       return installationId;
@@ -178,37 +201,40 @@ export function createGitHubAppAuthProvider(
   async function mintInstallationToken(
     installationId: number,
     repositories: readonly string[] | undefined
-  ): Promise<string> {
+  ): Promise<CachedInstallationToken> {
     const scopeKey = repositories ? repositories.join(',') : INSTALLATION_SCOPE;
     let byScope = tokenCache.get(installationId);
     const cached = byScope?.get(scopeKey);
     if (cached && Date.now() + REFRESH_BUFFER_MS < cached.expiresAtMs) {
-      return cached.token;
+      return cached;
     }
     getLog().debug({ installationId, repositories }, 'github_auth.token_resolve_started');
     try {
-      const res = await withTransientRetry(() =>
-        appOctokit.request('POST /app/installations/{installation_id}/access_tokens', {
-          installation_id: installationId,
-          ...(repositories ? { repositories: [...repositories] } : {}),
-        })
+      const answer = await withTransientRetry(
+        () =>
+          appRequest(`/app/installations/${String(installationId)}/access_tokens`, {
+            method: 'POST',
+            ...(repositories ? { body: JSON.stringify({ repositories }) } : {}),
+          }),
+        sleep
       );
-      const token = res.data.token;
+      const { token, expires_at: expiresAt } = accessTokenSchema.parse(answer);
       registerSecret(token);
-      const expiresAtMs = new Date(res.data.expires_at).getTime();
+      const expiresAtMs = new Date(expiresAt).getTime();
+      const minted = { token, mintedAtMs: Date.now(), expiresAtMs };
       if (!byScope) {
         byScope = new Map();
         tokenCache.set(installationId, byScope);
       }
-      byScope.set(scopeKey, { token, expiresAtMs });
+      byScope.set(scopeKey, minted);
       getLog().info(
         { installationId, repositories, expiresAtMs },
         'github_auth.token_resolve_completed'
       );
-      return token;
+      return minted;
     } catch (err) {
       // Surface the installationId in logs — without this the upstream
-      // handler only sees "401 from Octokit" with no link back to which
+      // handler only sees GitHub's 401 with no link back to which
       // installation died.
       getLog().error(
         { err, installationId, repositories, status: (err as { status?: number }).status },
@@ -233,7 +259,7 @@ export function createGitHubAppAuthProvider(
     // owner is that whole installation.
     const owner = requested.owner.toLowerCase();
     if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === owner))
-      return mintInstallationToken(installationId, undefined);
+      return (await mintInstallationToken(installationId, undefined)).token;
     // The token request names repositories without an owner, which the installation's
     // account supplies. A repository of the project in another installation has its own token.
     const names = new Map([[requested.repo.toLowerCase(), requested.repo]]);
@@ -250,36 +276,61 @@ export function createGitHubAppAuthProvider(
       if ((await lookupInstallationId(other.owner, other.repo)) === installationId)
         names.set(other.repo.toLowerCase(), other.repo);
     }
-    return mintInstallationToken(
+    const minted = await mintInstallationToken(
       installationId,
       [...names.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, name]) => name)
     );
+    return minted.token;
   }
 
   function getInstallationToken(owner: string, repo: string): Promise<string> {
     return getProjectToken({ kind: 'repository', owner, repo }, { owner, repo });
   }
 
-  async function getOctokitForInstallation(owner: string, repo: string): Promise<Octokit> {
-    const installationId = await resolveInstallationId(owner, repo);
-    let octokit = octokitCache.get(installationId);
-    if (!octokit) {
-      // Each per-installation Octokit drives `createAppAuth` internally so its
-      // requests carry installation-scoped tokens and auto-refresh on expiry
-      // within the SDK. We still cache tokens explicitly above for the clone
-      // path + credential-helper endpoint, which need the raw token string.
-      octokit = new Octokit({
-        baseUrl: config.apiBaseUrl,
-        authStrategy: createAppAuth,
-        auth: {
-          appId: config.appId,
-          privateKey: config.privateKey,
-          installationId,
-        },
-      });
-      octokitCache.set(installationId, octokit);
+  /** The token the adapter's API calls use: the whole installation's, whatever the repository. */
+  async function apiToken(owner: string, repo: string): Promise<CachedInstallationToken> {
+    return mintInstallationToken(await resolveInstallationId(owner, repo), undefined);
+  }
+
+  /** `call` on `minted`, again while a 401 can still mean the token is too new. */
+  async function onSpreadToken<T>(
+    minted: CachedInstallationToken,
+    call: (token: string) => Promise<T>
+  ): Promise<T> {
+    for (let retries = 0; ; retries++) {
+      const ageMs = Date.now() - minted.mintedAtMs;
+      try {
+        return await call(minted.token);
+      } catch (err) {
+        if (!isUnauthorized(err) || ageMs >= TOKEN_SPREAD_MS || retries >= TOKEN_SPREAD_RETRIES)
+          throw err;
+        const delayMs = (retries + 1) * 1000;
+        getLog().warn({ ageMs, delayMs }, 'github_auth.new_token_retrying');
+        await sleep(delayMs);
+      }
     }
-    return octokit;
+  }
+
+  async function withApiToken<T>(
+    owner: string,
+    repo: string,
+    call: (token: string) => Promise<T>
+  ): Promise<T> {
+    const minted = await apiToken(owner, repo);
+    try {
+      return await onSpreadToken(minted, call);
+    } catch (err) {
+      if (!isUnauthorized(err)) throw err;
+      evictRepo(owner, repo);
+    }
+    const fresh = await apiToken(owner, repo);
+    try {
+      return await onSpreadToken(fresh, call);
+    } catch (err) {
+      // No third attempt. A distinct event, so a dead App or token is found in the log.
+      getLog().error({ err, owner, repo }, 'github_auth.token_refresh_retry_failed');
+      throw err;
+    }
   }
 
   function primeInstallationLookup(owner: string, repo: string, installationId: number): void {
@@ -287,34 +338,15 @@ export function createGitHubAppAuthProvider(
     getLog().debug({ owner, repo, installationId }, 'github_auth.install_lookup_primed');
   }
 
-  function invalidateToken(installationId: number): void {
-    tokenCache.delete(installationId);
-    // Also drop the cached per-installation Octokit. createAppAuth maintains
-    // its OWN internal token state inside each Octokit; if we kept the same
-    // Octokit instance after a 401 it could keep serving the dead token from
-    // its private cache even though our tokenCache is empty. Forcing a
-    // fresh Octokit on the next call rebuilds the auth strategy from
-    // scratch and lets it issue a new installation access token.
-    octokitCache.delete(installationId);
-    // Cascade: drop any owner/repo lookups pointing at this dead id so the
-    // next call re-resolves via GET /repos/.../installation instead of
-    // serving the stale id from cache. Matters when an App is uninstalled +
-    // reinstalled — the reinstall gets a NEW id, but the old lookupCache
-    // entry would map to the old (now-dead) id until 1h TTL expiry.
-    for (const [key, entry] of lookupCache) {
-      if (entry.installationId === installationId) {
-        lookupCache.delete(key);
-      }
-    }
-    getLog().info({ installationId }, 'github_auth.token_cache_evicted_on_401');
-  }
-
-  function invalidateRepo(owner: string, repo: string): void {
+  /**
+   * Forget everything a 401 may have outdated for the repository: its installation id and every
+   * token of that installation, and the fixed installation's tokens when one is configured.
+   */
+  function evictRepo(owner: string, repo: string): void {
     const key = lookupKey(owner, repo);
     const lookup = lookupCache.get(key);
     if (lookup) {
       tokenCache.delete(lookup.installationId);
-      octokitCache.delete(lookup.installationId);
       lookupCache.delete(key);
       getLog().info(
         { owner, repo, installationId: lookup.installationId },
@@ -325,7 +357,6 @@ export function createGitHubAppAuthProvider(
     // resolve to a different installation.
     if (config.defaultInstallationId) {
       tokenCache.delete(config.defaultInstallationId);
-      octokitCache.delete(config.defaultInstallationId);
       getLog().info(
         { owner, repo, installationId: config.defaultInstallationId },
         'github_auth.default_install_token_evicted_on_401'
@@ -337,10 +368,7 @@ export function createGitHubAppAuthProvider(
     slug: config.slug,
     getInstallationToken,
     getProjectToken,
-    getOctokitForInstallation,
-    resolveInstallationId,
+    withApiToken,
     primeInstallationLookup,
-    invalidateToken,
-    invalidateRepo,
   };
 }

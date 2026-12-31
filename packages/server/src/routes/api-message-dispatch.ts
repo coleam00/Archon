@@ -200,19 +200,6 @@ export function createOrchestratorDispatch(
         });
       } catch (error) {
         getLog().error({ err: error, conversationId }, 'handle_message_failed');
-        try {
-          await webAdapter.emitSSE(
-            conversationId,
-            JSON.stringify({
-              type: 'error',
-              message: `Failed to process message: ${(error as Error).message ?? 'unknown error'}. Try /reset if the problem persists.`,
-              classification: 'transient',
-              timestamp: Date.now(),
-            })
-          );
-        } catch (sseError) {
-          getLog().error({ err: sseError, conversationId }, 'sse_error_emit_failed');
-        }
       } finally {
         await webAdapter.emitLockEvent(conversationId, false);
         // Clean up uploaded files AFTER handleMessage completes so the AI subprocess

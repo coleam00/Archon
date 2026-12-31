@@ -71,7 +71,7 @@ export {
 } from './providers/worktree/create';
 
 // --- PR state lookup ---
-export { getPrState, getPrsForCommit } from './pr-state';
+export { getPrState, getPrsForCommit, githubRemote } from './pr-state';
 export type { PrLookup } from './pr-state';
 
 // --- Worktree copy utility ---

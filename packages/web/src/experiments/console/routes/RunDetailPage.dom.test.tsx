@@ -38,7 +38,7 @@ function cacheRun(raw: Partial<RawRun>): void {
     ...raw,
   });
   set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
-  set(K.artifacts(run.id), []);
+  set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
 
 let navigate: NavigateFunction | undefined;
@@ -273,7 +273,7 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
     nodes: [],
     knownPaths: [],
   });
-  set(K.artifacts('child-one'), []);
+  set(K.artifacts('child-one'), { files: [], unreadable: [] });
   const root = await page(
     {
       status: 'paused',

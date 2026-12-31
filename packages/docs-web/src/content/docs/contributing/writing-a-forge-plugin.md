@@ -99,7 +99,7 @@ export const metadata = {
 - `name` must match the executable: `archon-forge-example` must report `example`. A name is lowercase letters and digits, in words joined by single hyphens (`gitlab`, `my-forge`). Discovery skips an `archon-forge-` executable whose name breaks this rule, such as `archon-forge-my_forge` or `archon-forge-gl-`, and says why on stderr. On Windows the executable also ends in `.exe`.
 - `forge` names the product. Two plugins for the same product can share it.
 - `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#github-enterprise-and-other-hosts). Two plugins that claim one host fail discovery.
-- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
+- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential. Worktree cleanup asks `pr.view` for a branch's open pull request (a `head` selector); without it, cleanup keeps every worktree on your hosts.
 - `token_env` names the variables that can hold the credential, in the order the host tries them.
 
 `pluginMetadataSchema` in the same file describes the optional fields.
@@ -225,20 +225,21 @@ import { metadata } from './metadata';
 
 type Request<Op extends ForgeRequest['op']> = Extract<ForgeRequest, { op: Op }>;
 
-/** `git@host:owner/repo.git`, or an http(s) or ssh URL. Anything else is not ours. */
+/** `git@host:owner/repo.git`, or an http(s), ssh, git+ssh or ssh+git URL. Anything else is not ours. */
 function parseRemote(value: string | null): RepoRef | null {
   const remote = value?.trim();
   if (!remote) return null;
   let host: string;
   let path: string;
-  const scp = /^(?:[^@\s/]+@)?([^:/\s]+):(.+)$/.exec(remote);
+  const scp = /^(?:[^@\s/]+@)?(\[[^\]/\s]+\]|[^[:/\s]+):(.+)$/.exec(remote);
   if (scp && !remote.includes('://')) {
     host = scp[1].toLowerCase();
     path = scp[2];
   } else {
     try {
       const parsed = parseRemoteUrl(remote);
-      if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
+      const schemes = ['http:', 'https:', 'ssh:', 'git+ssh:', 'ssh+git:'];
+      if (!schemes.includes(parsed.url.protocol)) return null;
       host = parsed.host;
       // An encoded slash is part of a name, which this forge does not allow.
       if (/%2f/i.test(parsed.pathname)) return null;
@@ -408,7 +409,7 @@ export async function handle(
 
 ### Read a remote
 
-`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
+`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
 
 Return `none` for a remote that is not a repository on this forge.
 

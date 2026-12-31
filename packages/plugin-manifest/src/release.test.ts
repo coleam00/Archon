@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { checksumFor } from './release';
+import { checksumFor, isOlderRelease } from './release';
 
 describe('checksumFor', () => {
   const hash = 'a'.repeat(64);
@@ -25,5 +25,19 @@ describe('checksumFor', () => {
     expect(() => checksumFor(checksums, 'archon-web.tar.gz')).toThrow(
       'checksums.txt has no entry for archon-web.tar.gz'
     );
+  });
+});
+
+describe('isOlderRelease', () => {
+  it.each([
+    ['v0.12.1', 'v0.21.2', true],
+    ['v0.21.0-rc.1', 'v0.21.0', true],
+    ['v0.21.2', 'v0.21.2', false],
+    ['v0.100.0', 'v0.21.2', false],
+    ['nightly', 'v0.21.2', false],
+    ['v0', 'v0.21.2', false],
+    ['v0.12.1', 'nightly', false],
+  ])('%s against %s: %p', (tag, than, older) => {
+    expect(isOlderRelease(tag, than)).toBe(older);
   });
 });

@@ -21,7 +21,6 @@ import {
   PluginDiscoveryError,
   repoClaim,
   remoteDispatchHosts,
-  remoteHost,
   unansweredClaim,
   unboundClaim,
   type DispatchHosts,
@@ -30,6 +29,7 @@ import {
   type SourcePlugin,
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
+import { remoteHost } from './remote-url';
 import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { neededCapabilities } from './needed-capabilities';

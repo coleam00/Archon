@@ -122,13 +122,6 @@ mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: async () => null,
@@ -302,6 +295,7 @@ mock.module('../db/operator-tokens', () => ({
   createOperatorToken: notUsedHere,
   listOperatorTokens: notUsedHere,
   revokeOperatorToken: notUsedHere,
+  operatorTokenHash: notUsedHere,
   operatorTokenName: notUsedHere,
   turnCredentialActor: notUsedHere,
   mintTurnCredential: mockMintTurnCredential,
@@ -400,6 +394,7 @@ mock.module('../db/messages', () => ({
 }));
 const {
   generatedTaskBranch,
+  githubRemote,
   IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
@@ -416,6 +411,7 @@ mock.module('@archon/isolation', () => ({
   resolveWorktreeBase: mock(async () => {
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
+  githubRemote,
   getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
     state: 'NONE',
   })),

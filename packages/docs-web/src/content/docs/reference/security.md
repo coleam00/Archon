@@ -33,6 +33,8 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
+
 ## Requests from other websites
 
 A website open in your browser can send requests to your machine. Archon answers these with 403:

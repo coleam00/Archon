@@ -57,7 +57,9 @@ export {
   liveSourceRoots,
   workflowSourceConfigForRoots,
   workflowSourceConfigFrom,
+  type ConfigWithSourceSettings,
   type InstalledPacksRoot,
+  type LiveWorkflowSourceRoots,
   type WorkflowSourceAnchor,
   type WorkflowSourceRoots,
 } from './workflow-source/roots';

@@ -235,7 +235,7 @@ const unreadableItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadableItem',
     description:
-      'A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed.',
+      'A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. With reason `requirement_unmet` the user the run runs as has to connect an account, which `detail` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume.',
   });
 
 const ownerLostItemSchema = z

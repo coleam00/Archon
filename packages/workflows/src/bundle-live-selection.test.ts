@@ -7,7 +7,6 @@ import { dirname, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { setLogSink } from '@archon/paths';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import type { WorkflowDeps } from './deps';
 import { makeTestComposedWorkflow } from './test-utils';
 
 const root = await mkdtemp(join(tmpdir(), 'archon-live-bundle-'));
@@ -56,18 +55,15 @@ const { discoverWorkflows } = await import('./workflow-discovery');
 const { discoverScriptsForCwd } = await import('./script-discovery');
 const { loadCommandPrompt } = await import('./load-command-prompt');
 const { validateWorkflowResources } = await import('./validator');
-const { captureWorkflowSource, capturedSourceRoots } = await import('./workflow-source');
+const {
+  captureWorkflowSource,
+  capturedSourceRoots,
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+} = await import('./workflow-source');
 const { formatPackagedResourceReference } = await import('./packaged-workflow');
 const { parseWorkflow } = await import('./loader');
 const { resolveRunStartInputs } = await import('./pack-settings');
-
-const deps: Pick<WorkflowDeps, 'loadConfig'> = {
-  loadConfig: async () => ({
-    assistant: 'claude',
-    assistants: { claude: {}, codex: {} },
-    commands: {},
-  }),
-};
 
 async function write(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -122,11 +118,21 @@ test('live script discovery uses the indexed bundle while retaining project and 
 });
 
 test('live bundled command execution rejects an unindexed owner', async () => {
-  expect(await loadCommandPrompt(deps, project, packagedCommand('shipped'))).toEqual({
+  expect(
+    await loadCommandPrompt(
+      liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      packagedCommand('shipped')
+    )
+  ).toEqual({
     success: true,
     content: 'shipped-flow command',
   });
-  expect(await loadCommandPrompt(deps, project, packagedCommand('excluded'))).toMatchObject({
+  expect(
+    await loadCommandPrompt(
+      liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      packagedCommand('excluded')
+    )
+  ).toMatchObject({
     success: false,
     reason: 'not_found',
   });
@@ -163,9 +169,7 @@ test('a captured bundle retains formerly indexed resources without reading the l
       '__archon_pack__bundled:excluded:flow::helper'
     )
   ).toBe(true);
-  expect(
-    await loadCommandPrompt(deps, project, packagedCommand('excluded'), undefined, roots)
-  ).toEqual({
+  expect(await loadCommandPrompt(roots, packagedCommand('excluded'))).toEqual({
     success: true,
     content: 'excluded-flow command',
   });
@@ -186,11 +190,16 @@ test('a capture an older binary took keeps resolving the flat commands it froze'
   } finally {
     Reflect.deleteProperty(defaults.BUNDLED_COMMANDS, 'flat-command');
   }
-  expect(await loadCommandPrompt(deps, project, 'flat-command', undefined, roots)).toEqual({
+  expect(await loadCommandPrompt(roots, 'flat-command')).toEqual({
     success: true,
     content: 'flat command',
   });
-  expect(await loadCommandPrompt(deps, project, 'flat-command')).toMatchObject({
+  expect(
+    await loadCommandPrompt(
+      liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'flat-command'
+    )
+  ).toMatchObject({
     success: false,
     reason: 'not_found',
   });

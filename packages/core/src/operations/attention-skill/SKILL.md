@@ -33,6 +33,11 @@ build one yourself.
    `cursor_invalid` was given one this install did not hand out: call `attention_list` again
    for the current items and a new cursor.
 
+If your client is subscribed to this server's `attention.changed` event, the event wakes you and
+you need not call `attention_wait`. Subscribe first, then call `attention_list` once, so nothing
+falls between the two. An event names an item and carries none of its text: for `opened` or
+`changed`, `attention_get` its `ref` and work it as in step 2; `closed` needs nothing from you.
+
 ## Who you are
 
 Every call acts as whoever your token names: the operator an operator token names, or, when
@@ -66,10 +71,11 @@ around.
 
 ## Naming a project
 
-An operation that names a project takes its id or name, and the hold, attention and state
-operations also take its project key. `projectList` (through `operate_read`) lists every
-registered project with all three. When a project you were given is not found, list the
-projects; never widen what you act on because a name did not match.
+An operation that names a project takes its id, its name or its project key. `projectList`
+(through `operate_read`) lists every registered project with all three. A text that matches
+several projects is refused with `project_ambiguous` and the `candidates`: name the one you
+mean by its id. When a project you were given is not found, list the projects; never widen
+what you act on because a name did not match.
 
 ## Holds
 

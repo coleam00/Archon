@@ -427,11 +427,11 @@ describe('AppServerConnection', () => {
     fake.reply({
       id: 'tool-request',
       method: 'item/tool/call',
-      params: { tool: 'invoke_workflow' },
+      params: { tool: 'runStart' },
     });
     fake.reply({ id: 999, method: 'item/commandExecution/requestApproval', params: {} });
     await tick();
-    expect(handler).toHaveBeenCalledWith({ tool: 'invoke_workflow' });
+    expect(handler).toHaveBeenCalledWith({ tool: 'runStart' });
     expect(fake.sent()).toEqual([
       {
         id: 999,

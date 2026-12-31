@@ -144,6 +144,7 @@ const TEST_WORKTREE = import.meta.dir;
 /** Another directory that exists, for a run row that moved since it was selected. */
 const REFRESHED_WORKTREE = dirname(import.meta.dir);
 
+const { InProcessWorkflowEngine } = await import('@archon/workflows/in-process-engine');
 const host = {
   deps: mockWorkflowDeps,
   records: {
@@ -151,9 +152,7 @@ const host = {
     conversations: { getConversationById: async (id: string) => mockGetConversationById(id) },
     messages: { addMessage: mockAddMessage },
   },
-  engine: new (await import('@archon/workflows/in-process-engine')).InProcessWorkflowEngine(
-    mockWorkflowDeps
-  ),
+  engine: new InProcessWorkflowEngine(mockWorkflowDeps),
 } as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 
 function run(
@@ -785,6 +784,31 @@ describe('workflow continuation scanner', () => {
       kind: 'refused',
       refusal: { kind: 'run_limit_full', message: full.message },
     });
+  });
+
+  test("a resume over HTTP or in chat is refused for the run's user, not for who asks", async () => {
+    const paused = { ...run('unconnected', 'paused', {}), user_id: 'user-a' };
+    mockResumeWorkflow.mockResolvedValueOnce(paused);
+    mockResolveRunWorkflow.mockResolvedValueOnce({
+      ok: true,
+      workflow: makeTestResolvedWorkflow({ name: 'deliver', requires: ['github'] }),
+    });
+    const deps = {
+      ...mockWorkflowDeps,
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: async (userId: string) => (userId === 'user-b' ? 'token' : undefined),
+    };
+    const connecting = {
+      ...host,
+      deps,
+      engine: new InProcessWorkflowEngine(deps),
+    } as unknown as typeof host;
+
+    await expect(resumeWorkflowRunFromServer(connecting, paused, 'user-b')).resolves.toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'requirement_unmet', requirement: 'github', userId: 'user-a' },
+    });
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
   });
 
   test('a released checkout reports checkout_released with its message', async () => {

@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { join } from 'path';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
@@ -40,7 +41,7 @@ describe('CommandHandler', () => {
           })
         );
 
-        const result = await handleCommand(conversation, '/init', operator);
+        const result = await handleCommand(conversation, '/init', operator, unusedOperatorDeps);
 
         expect(result.success).toBe(true);
         expect(spyFsMkdir.mock.calls).toEqual([
@@ -54,7 +55,7 @@ describe('CommandHandler', () => {
       });
 
       test('returns clear error when no cwd or codebase context exists', async () => {
-        const result = await handleCommand(baseConversation, '/init', operator);
+        const result = await handleCommand(baseConversation, '/init', operator, unusedOperatorDeps);
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('No project selected');
@@ -66,6 +67,7 @@ describe('CommandHandler', () => {
           baseConversation,
           '/init',
           operator,
+          unusedOperatorDeps,
           CLI_WORKFLOW_SURFACE
         );
 
@@ -91,7 +93,7 @@ describe('CommandHandler', () => {
           })
         );
 
-        const result = await handleCommand(conversation, '/init', operator);
+        const result = await handleCommand(conversation, '/init', operator, unusedOperatorDeps);
 
         expect(result.success).toBe(true);
         expect(spyFsMkdir.mock.calls).toEqual([

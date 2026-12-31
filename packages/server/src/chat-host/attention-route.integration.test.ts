@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'bun:test';

@@ -2027,6 +2027,25 @@ CREATE TABLE IF NOT EXISTS remote_agent_web_push_subscriptions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- MCP clients' webhook subscriptions to events (`events/subscribe` on /mcp), one row per live
+-- subscription; the server deletes it when the subscription ends. Both secrets are encrypted
+-- with the key stored credentials use. token_kind and token_hash find the token that made or last
+-- refreshed it, never the token itself: a subscription ends with its token.
+CREATE TABLE IF NOT EXISTS remote_agent_mcp_event_subscriptions (
+  id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL,
+  event_name TEXT NOT NULL,
+  arguments TEXT NOT NULL,
+  callback_url TEXT NOT NULL,
+  secret_encrypted TEXT NOT NULL,
+  previous_secret_encrypted TEXT,
+  previous_secret_expires_at TIMESTAMPTZ,
+  token_kind TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+
 -- The global feed pages by commit order independently of run membership.
 CREATE INDEX IF NOT EXISTS idx_workflow_events_order
   ON remote_agent_workflow_events(event_order);

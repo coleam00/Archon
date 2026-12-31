@@ -36,6 +36,7 @@ import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import { ATTENTION_EVENT } from './mcp-events';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -150,7 +151,7 @@ export const MCP_OPERATION_TOOLS = {
     schema: base => withoutKeys(base, ['after', 'timeout']),
     summary:
       'Return the open attention items at once, every open ref and the cursor attention_wait takes',
-    note: `Start here. Work each item it returns (attention_get its ref, then claim and answer or act on it) before you call attention_wait with the cursor. ${UNTRUSTED}`,
+    note: `Start here. Work each item it returns (attention_get its ref, then claim and answer or act on it). Then call attention_wait with the cursor, unless your client is subscribed to ${ATTENTION_EVENT}, which wakes you instead. ${UNTRUSTED}`,
     // The feed read without a cursor always answers "changed"; a list is not a wait, so it
     // carries no outcome. Core's feed keeps it, so the CLI and HTTP replies do not change.
     reply: reply => {
@@ -190,7 +191,7 @@ export const MCP_OPERATION_TOOLS = {
         return { ...reply, refusal: { ...reply.refusal, message: WAIT_CURSOR_INVALID } };
       return reply;
     },
-    note: `Call it once the items you hold are worked, with the cursor attention_list or the last wait returned. When something changed it returns outcome "changed" with the changed items, every open ref and a cursor; when the wait ends first it returns only outcome "timeout" and a cursor. Work the changed items (attention_get a ref), then wait again with the cursor it returns. ${UNTRUSTED}`,
+    note: `Not needed while your client is subscribed to ${ATTENTION_EVENT}. Otherwise call it once the items you hold are worked, with the cursor attention_list or the last wait returned. When something changed it returns outcome "changed" with the changed items, every open ref and a cursor; when the wait ends first it returns only outcome "timeout" and a cursor. Work the changed items (attention_get a ref), then wait again with the cursor it returns. ${UNTRUSTED}`,
   },
   attention_get: {
     operation: OWN_TOOL_OPERATIONS.attention_get,
