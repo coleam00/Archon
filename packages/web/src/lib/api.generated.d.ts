@@ -10067,7 +10067,7 @@ export interface paths {
     };
     /**
      * Read a workflow artifact file
-     * @description Returns the file's exact bytes. The type is `text/markdown` for a `.md` file and `text/plain` for any other text, HTML and SVG included; a file that is not valid UTF-8 is `application/octet-stream`. A link that points out of the artifact directory is a 404.
+     * @description Returns the file's exact bytes. The type is `text/markdown` for a `.md` file and `text/plain` for any other text, HTML and SVG included; a file that holds a NUL byte is binary and is `application/octet-stream`. A link that points out of the artifact directory is a 404.
      */
     get: {
       parameters: {

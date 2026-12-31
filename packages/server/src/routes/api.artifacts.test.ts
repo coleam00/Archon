@@ -375,6 +375,14 @@ describe('what both artifact routes answer over one run', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  test('serves a text file that ends in half a character as text, byte for byte', async () => {
+    const bytes = Buffer.from('step 1 ok\ncaf\u00e9').subarray(0, -1);
+    await writeFile(join(dir, 'build.log'), bytes);
+    const response = await get(`/api/artifacts/${runId}/build.log`);
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   test.each(['page.html', 'image.svg'])('a browser is not told to run %s', async name => {
     await writeFile(join(dir, name), '<svg onload="alert(1)"/>');
     const response = await get(`/api/artifacts/${runId}/${name}`);

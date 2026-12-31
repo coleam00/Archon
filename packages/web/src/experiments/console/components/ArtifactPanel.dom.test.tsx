@@ -60,6 +60,16 @@ test('says a run wrote nothing when there is nothing listed or unreadable', asyn
   expect(container.textContent).toContain('No artifacts written to disk');
 });
 
+test('shows a text file that ends in half a character', async () => {
+  const container = await panel(
+    { files: [file('build.log')], unreadable: [] },
+    new Response(new TextEncoder().encode('step 1 ok\ncaf\u00e9').slice(0, -1), {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  );
+  expect(container.querySelector('pre')?.textContent).toStartWith('step 1 ok\ncaf');
+});
+
 test('a file that is not text is offered raw instead of decoded', async () => {
   const container = await panel(
     { files: [file('report.png')], unreadable: [] },

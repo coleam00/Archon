@@ -1,4 +1,3 @@
-import { isUtf8 } from 'node:buffer';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { normalize, join } from 'path';
@@ -52,8 +51,8 @@ const getArtifactContentRoute = createRoute({
   summary: 'Read a workflow artifact file',
   description:
     "Returns the file's exact bytes. The type is `text/markdown` for a `.md` file and " +
-    '`text/plain` for any other text, HTML and SVG included; a file that is not valid UTF-8 ' +
-    'is `application/octet-stream`. A link that points out of the artifact directory is a 404.',
+    '`text/plain` for any other text, HTML and SVG included; a file that holds a NUL byte is ' +
+    'binary and is `application/octet-stream`. A link that points out of the artifact directory is a 404.',
   request: {
     params: z.object({
       runId: z.string(),
@@ -120,10 +119,11 @@ async function locateRunArtifacts(c: Context, runId: string): Promise<string | R
 
 /**
  * The type a browser is told. A workflow wrote the file, so nothing it can run is named as
- * such, and `nosniff` keeps it from deciding otherwise.
+ * such, and `nosniff` keeps it from deciding otherwise. Only a NUL byte makes a file binary:
+ * a log cut in the middle of a character is still text a person can read.
  */
 function artifactContentType(filename: string, bytes: Buffer): string {
-  if (!isUtf8(bytes)) return 'application/octet-stream';
+  if (bytes.includes(0)) return 'application/octet-stream';
   return filename.endsWith('.md') ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8';
 }
 
