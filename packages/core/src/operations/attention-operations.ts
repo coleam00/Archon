@@ -10,8 +10,6 @@
 import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
-  readAttentionList,
-  type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -26,7 +24,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
-import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
   claimText,
@@ -54,6 +51,7 @@ import {
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { stoppingRunRefusal } from './workflow/answer-admission';
+import { attentionFeedRead, feedSelectionSchema, type AttentionFeedDeps } from './attention-feed';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -63,9 +61,7 @@ import {
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusals,
-  resolveTargetProject,
   unknownProjectRefusalSchema,
-  type RunTargetDeps,
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
@@ -668,13 +664,9 @@ export const attentionFeedInputSchema = z
       .describe(
         `With after: how many seconds to wait for a change, at most ${FEED_MAX_WAIT_SECONDS} (the default)`
       ),
-    project: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('One project, by id, name or key; without it, the whole install'),
+    project: feedSelectionSchema.shape.project,
     all: z.literal(true).optional().describe('The whole install'),
-    label: attentionLabelsSchema.optional().describe('Exact label matches; every one must hold'),
+    label: feedSelectionSchema.shape.label,
   })
   .refine(input => !(input.project !== undefined && input.all === true), {
     message: 'Use project or all, not both',
@@ -698,23 +690,16 @@ export const attentionFeedResultSchema = z.discriminatedUnion('outcome', [
 ]);
 
 /** Wait until the attention items in a scope differ from a cursor, then return what changed. */
-const attentionFeed = operationOver<{
-  queue: AttentionQueueSource;
-  runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
-}>()(operatorDeclarations.attentionFeed, {
+const attentionFeed = operationOver<AttentionFeedDeps>()(operatorDeclarations.attentionFeed, {
   input: attentionFeedInputSchema,
   result: attentionFeedResultSchema,
   refusals: {
     set: attentionFeedRefusals,
     codes: ['cursor_invalid', 'unknown_project', 'project_ambiguous'],
   },
-  run: async (deps, { after, timeout = FEED_MAX_WAIT_SECONDS, project, label = {} }) => {
-    let scope: AttentionQueueScope = { kind: 'all' };
-    if (project !== undefined) {
-      const resolved = await resolveTargetProject(deps.runTargets.codebases, project);
-      if (!resolved.ok) return resolved;
-      scope = { kind: 'project', project: resolved.project };
-    }
+  run: async (deps, { after, timeout = FEED_MAX_WAIT_SECONDS, project, label }) => {
+    const feed = await attentionFeedRead(deps, { project, label });
+    if (!feed.ok) return feed;
     const key = feedCursorKey();
     const cursor = after === undefined ? undefined : decodeFeedCursor(after, key);
     if (after !== undefined && cursor === undefined)
@@ -723,17 +708,13 @@ const attentionFeed = operationOver<{
         message:
           'The cursor is not one this install handed out. Start again without after to get the current set and a new cursor.',
       });
-    const waited = await waitForAttentionChange(
-      () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),
-      cursor,
-      {
-        deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
-        wake:
-          deps.queue.store.subscribeAttention === undefined
-            ? { everyMs: DEFAULT_ATTENTION_POLL_INTERVAL_MS }
-            : { signal: deps.queue.store.subscribeAttention },
-      }
-    );
+    const waited = await waitForAttentionChange(feed.read, cursor, {
+      deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
+      wake:
+        deps.queue.store.subscribeAttention === undefined
+          ? { everyMs: DEFAULT_ATTENTION_POLL_INTERVAL_MS }
+          : { signal: deps.queue.store.subscribeAttention },
+    });
     const next = encodeFeedCursor(waited.batch.next, key);
     if (waited.kind === 'timeout')
       return { ok: true, result: { outcome: 'timeout' as const, cursor: next } };
@@ -743,7 +724,7 @@ const attentionFeed = operationOver<{
       result: {
         outcome: 'changed' as const,
         cursor: next,
-        items: batch.changed,
+        items: batch.changes.flatMap(change => (change.change === 'closed' ? [] : [change.item])),
         open: batch.open,
         ...(list.degraded.length === 0 ? {} : { degraded: list.degraded }),
       },

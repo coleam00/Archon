@@ -8,7 +8,8 @@
  * OAuth access token (`Bearer archon_at_…`), with that person's user id and role. The API gate
  * (`api-gate.ts`) answers every request without a live token, and a failed lookup, before this
  * route. Nothing is kept between requests: each one gets a fresh server, and the
- * attention cursor is the client's resume. `/mcp/skills/archon-attention.tar.gz` serves the same
+ * attention cursor is the client's resume. An open event stream (`./mcp-events`) is one long
+ * request, so what it holds ends with it. `/mcp/skills/archon-attention.tar.gz` serves the same
  * skill as files, for a client that loads skills from a folder, behind the same gate.
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -26,7 +27,12 @@ import type { OperationToolReply } from '@archon/core/orchestrator/operation-too
 import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
 import { appVersion } from '../app-version';
 import { getLog } from '../server-log';
-import { bearerOf, resolveRunActor } from '../routes/api-request-auth';
+import {
+  type BearerLookup,
+  bearerOf,
+  lookUpBearerNow,
+  resolveRunActor,
+} from '../routes/api-request-auth';
 import {
   MCP_OAUTH_SCOPES,
   type McpOAuthScope,
@@ -41,6 +47,7 @@ import {
   mcpToolDefinition,
   OPERATE_TOOLS,
 } from './mcp-tools';
+import { mcpEvents } from './mcp-events';
 import { mcpSkill } from './mcp-skill';
 
 type ToolInput = Record<string, unknown>;
@@ -124,16 +131,22 @@ function registerTool(
   );
 }
 
-/** The server one request gets: the tool set and the skill, acting as `actor`. */
+/** Who a request acts as, and what its token says when asked again later in the request. */
+interface McpCaller {
+  actor: RunActor;
+  bearerNow: () => Promise<BearerLookup>;
+}
+
+/** The server one request gets: the tool set, the skill and the events, acting for `caller`. */
 async function mcpServer(
   deps: OperatorDeps,
-  actor: RunActor,
+  { actor, bearerNow }: McpCaller,
   stepUps: StepUps
 ): Promise<McpServer> {
   const server = new McpServer(
     { name: 'archon', version: appVersion },
-    // Skill resources and tools/list are reads, which every honoured token covers.
-    { instructions: MCP_INSTRUCTIONS, extensions: [await mcpSkill()] }
+    // Skill resources, events and tools/list are reads, which every honoured token covers.
+    { instructions: MCP_INSTRUCTIONS, extensions: [await mcpSkill(), mcpEvents(deps, bearerNow)] }
   );
   for (const [name, tool] of Object.entries(MCP_OPERATION_TOOLS))
     registerTool(server, name, mcpToolDefinition(tool), stepUps, input =>
@@ -177,14 +190,14 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
   // Who each request acts as, and the call it was refused for scope, keyed by the auth info the
   // route hands the SDK, which passes it to the factory and the scope check untouched. Nothing
   // outlives the request.
-  const actors = new WeakMap<AuthInfo, RunActor>();
+  const callers = new WeakMap<AuthInfo, McpCaller>();
   const stepUps: StepUps = new WeakMap();
   const handler = createMcpHandler(
     ({ authInfo }) => {
-      const actor = authInfo === undefined ? undefined : actors.get(authInfo);
-      if (actor === undefined)
-        throw new Error('An MCP request reached its server without an actor.');
-      return mcpServer(deps, actor, stepUps);
+      const caller = authInfo === undefined ? undefined : callers.get(authInfo);
+      if (caller === undefined)
+        throw new Error('An MCP request reached its server without a caller.');
+      return mcpServer(deps, caller, stepUps);
     },
     {
       legacy: 'stateless',
@@ -222,7 +235,10 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
       default:
         throw new Error('/mcp was reached without a live bearer token; the API gate answers that.');
     }
-    actors.set(authInfo, await resolveRunActor(c));
+    callers.set(authInfo, {
+      actor: await resolveRunActor(c),
+      bearerNow: () => lookUpBearerNow(c),
+    });
     const response = await handler.fetch(c.req.raw, { authInfo });
     const stepUp = stepUps.get(authInfo);
     return stepUp === undefined ? response : stepUpResponse(response, stepUp);
