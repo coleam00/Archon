@@ -184,6 +184,9 @@ test('attention list keeps asks no run holds apart from run items, with refusals
 });
 
 test('attention list keeps a lost-owner item holder, which has no paused run row', async () => {
+  const moves: components['schemas']['RunMove'][] = [
+    { action: 'abandon', via: 'server', command: 'archon workflow abandon --run holder-1' },
+  ];
   const items: components['schemas']['RunsNeedingAttentionResponse']['items'] = [
     {
       kind: 'owner_lost',
@@ -202,6 +205,8 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
         context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
       },
       observedStatus: 'running',
+      cause: 'running but its owner is gone',
+      moves,
     },
   ];
   respond({ runs: [], items, answerRefusals: {}, lines: {} });
@@ -213,9 +218,8 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
       projectName: 'demo',
       itemKey: 'issue-1',
       label: 'Owner gone',
-      reason: expect.any(String),
-      command: null,
-      resumable: true,
+      reason: 'running but its owner is gone',
+      moves,
     },
   ]);
 });

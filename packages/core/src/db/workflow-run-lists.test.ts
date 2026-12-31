@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
+import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { createMockQuery, createQueryResult } from '../test/mocks/database';
 import { postgresDialect } from './adapters/postgres';
 import { WorkflowStatusReadError } from './workflow-run-status';
@@ -16,13 +16,7 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'postgresql' as const,
 }));
 
-import {
-  listDashboardRuns,
-  listWorkflowRuns,
-  findOpenWorkRuns,
-  findAdoptingRuns,
-} from './workflow-run-lists';
-import { getLog } from './workflow-run-shared';
+import { listDashboardRuns, listWorkflowRuns, findAdoptingRuns } from './workflow-run-lists';
 
 describe('workflow run lists', () => {
   beforeEach(() => {
@@ -306,76 +300,7 @@ describe('workflow run lists', () => {
     });
   });
 
-  describe('open-work inbox', () => {
-    test.each([new Date(NaN), 'not-a-date'])(
-      'excludes an unreadable required start time without hiding healthy runs',
-      async started_at => {
-        const healthy = { ...mockWorkflowRun, id: 'healthy', status: 'failed' as const };
-        mockQuery.mockResolvedValueOnce(
-          createQueryResult([{ ...healthy, id: 'bad-time', started_at }, healthy])
-        );
-        const log = spyOn(getLog(), 'error').mockImplementation(() => {});
-        try {
-          expect(await findOpenWorkRuns({ limit: null })).toEqual([healthy]);
-          expect(log.mock.calls).toEqual([
-            [{ workflowRunId: 'bad-time' }, 'open_work_run_normalization_failed'],
-          ]);
-        } finally {
-          log.mockRestore();
-        }
-      }
-    );
-
-    test.each([
-      '{"private-origin-sentinel":',
-      JSON.stringify({ conversationId: 7, private: 'private-origin-sentinel' }),
-    ])('excludes an unreadable candidate while preserving healthy runs', async origin => {
-      const healthyRoot = { ...mockWorkflowRun, id: 'healthy-root', status: 'failed' as const };
-      const healthyChild = {
-        ...healthyRoot,
-        id: 'healthy-child',
-        parent_run_id: healthyRoot.id,
-      };
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          healthyRoot,
-          { ...healthyRoot, id: 'unreadable-run', origin },
-          healthyChild,
-        ])
-      );
-      const log = spyOn(getLog(), 'error').mockImplementation(() => {});
-      try {
-        expect(await findOpenWorkRuns({ limit: null })).toEqual([healthyRoot, healthyChild]);
-        expect(log.mock.calls).toEqual([
-          [{ workflowRunId: 'unreadable-run' }, 'open_work_run_normalization_failed'],
-        ]);
-      } finally {
-        log.mockRestore();
-      }
-    });
-
-    test('findOpenWorkRuns still rejects a query failure', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('offline'));
-      await expect(findOpenWorkRuns({ limit: null })).rejects.toThrow('offline');
-    });
-
-    test('findOpenWorkRuns filters to failed runs with no adopter', async () => {
-      let capturedSql = '';
-      mockQuery.mockImplementationOnce((...args: unknown[]) => {
-        const sql = args[0];
-        if (typeof sql !== 'string') throw new Error('Expected a SQL string');
-        capturedSql = sql;
-        return Promise.resolve(createQueryResult([]));
-      });
-
-      await findOpenWorkRuns({ codebaseId: 'cb-1', limit: 10 });
-      expect(capturedSql).toContain("r.status = 'failed'");
-      expect(capturedSql).toContain('NOT EXISTS');
-      expect(capturedSql).toContain('a.adopted_from_run_id = r.id');
-      expect(capturedSql).toContain('codebase_id = $1');
-      expect(capturedSql).not.toContain("status IN ('paused')");
-    });
-
+  describe('findAdoptingRuns', () => {
     test('findAdoptingRuns reads the same column in reverse', async () => {
       let capturedSql = '';
       mockQuery.mockImplementationOnce((...args: unknown[]) => {

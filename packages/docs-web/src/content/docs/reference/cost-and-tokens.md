@@ -60,9 +60,9 @@ It prints `null` when no cost is known. A dry run cannot test this node, because
 - **By workflow:** no command adds it up. Do it yourself from the newest runs, without the child runs, which their parents already include:
 
 ```bash
-archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parent_run_id == null)]
-  | group_by(.workflow_name)[]
-  | {workflow: .[0].workflow_name, runs: length, usd: (map(.metadata.total_cost_usd // 0) | add)}'
+archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parentRunId == null)]
+  | group_by(.workflow)[]
+  | {workflow: .[0].workflow, runs: length, usd: (map(.spend.usd // 0) | add)}'
 ```
 
 A run without a cost counts as 0 here, so read the result as a floor. [`archon metrics`](/guides/metrics/) does not answer this: it covers only runs whose nodes return metric records.

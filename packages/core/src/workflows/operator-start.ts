@@ -4,7 +4,7 @@
  * resource start (`resource-start-host`): the drain is the only place a start is admitted.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { execFileAsync } from '@archon/git';
+import { commitOf, toRepoPath } from '@archon/git';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   OPERATOR_START_BINDING_ID,
@@ -117,20 +117,18 @@ export async function adoptionCheckout(
   if (lane.kind === 'fresh-worktree') return { isolation: { kind: 'default' } };
   const branch =
     lane.kind === 'reuse-worktree' ? lane.environment.branch_name : lane.taskBranch.branch;
-  let commit: string;
+  let commit: string | undefined;
   try {
-    commit = (
-      await execFileAsync(
-        'git',
-        ['-C', codebase.default_cwd, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`],
-        { timeout: 10000 }
-      )
-    ).stdout.trim();
+    commit = await commitOf(toRepoPath(codebase.default_cwd), `refs/heads/${branch}`);
   } catch (error) {
     return {
       refused: `Branch '${branch}' of run '${run.id}' could not be read: ${(error as Error).message}`,
     };
   }
+  if (commit === undefined)
+    return {
+      refused: `Branch '${branch}' of run '${run.id}' names no commit in ${codebase.default_cwd}.`,
+    };
   return {
     isolation: { kind: 'worktree', branch },
     checkoutFrom: { runId: run.id, branch, commit },

@@ -14,13 +14,10 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { ownerLostMovesText } from '@archon/workflows/owner-lost-text';
+import { moveLine } from '@archon/workflows/stuck-run';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
-import {
-  attentionItemWithoutRunLines,
-  stalledLines,
-  unreadableRunLines,
-} from '@archon/workflows/attention-text';
+import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { limitCredentialLines } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
@@ -86,7 +83,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
     case 'owner_elsewhere':
       return ownerElsewhereLines(item);
     case 'unreadable':
-      return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
+      return [heldItemLead(item), ...(item.moves ?? []).map(moveLine)];
     case 'stopping':
       return [heldItemLead(item)];
     case 'owner_lost':

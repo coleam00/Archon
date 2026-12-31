@@ -10,6 +10,7 @@ import { join } from 'path';
 
 import {
   CheckoutNotMovedError,
+  commitOf,
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
   fetchBaseBranch,
@@ -40,7 +41,6 @@ import type {
 import { isPRIsolationRequest } from '../../types';
 import { findExisting } from './adopt';
 import {
-  commitOf,
   createFromExistingBranch,
   createFromPR,
   createNewBranch,

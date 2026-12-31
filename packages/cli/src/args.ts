@@ -28,7 +28,6 @@ const commandArgOptions = {
   'base-branch': { type: 'string' },
   'workflow-source': { type: 'string' },
   folder: { type: 'boolean' },
-  open: { type: 'boolean' },
   spawn: { type: 'boolean' },
   providers: { type: 'string' },
   quiet: { type: 'boolean', short: 'q' },
@@ -83,7 +82,6 @@ const commandArgOptions = {
   all: { type: 'boolean' },
   // `workflow status --lost`: only the runs whose recorded owner does not answer.
   lost: { type: 'boolean' },
-  status: { type: 'string' },
   limit: { type: 'string' },
   'if-revision': { type: 'string' },
   prefix: { type: 'string' },

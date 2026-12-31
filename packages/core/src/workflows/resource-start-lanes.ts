@@ -5,7 +5,7 @@
  * admission keys it; this lays it out when the run starts.
  */
 import {
-  execFileAsync,
+  commitOf,
   getCurrentBranchStrict,
   toBranchName,
   toRepoPath,
@@ -377,27 +377,19 @@ async function worktreeLane(
 async function assertBranchAtHandoff(codebase: Codebase, handoff: CheckoutHandoff): Promise<void> {
   // Every worktree of a repository shares its branch refs, so the tip read in the
   // repository is the one a reused worktree has checked out.
-  let tip: string;
+  let tip: string | undefined;
   try {
-    tip = (
-      await execFileAsync(
-        'git',
-        [
-          '-C',
-          codebase.default_cwd,
-          'rev-parse',
-          '--verify',
-          `refs/heads/${handoff.branch}^{commit}`,
-        ],
-        { timeout: 10000 }
-      )
-    ).stdout.trim();
+    tip = await commitOf(toRepoPath(codebase.default_cwd), `refs/heads/${handoff.branch}`);
   } catch (error) {
     throw new Error(
       `Branch '${handoff.branch}' that run '${handoff.runId}' handed on could not be read: ${(error as Error).message}; its hand-off is refused.`,
       { cause: error }
     );
   }
+  if (tip === undefined)
+    throw new Error(
+      `Branch '${handoff.branch}' that run '${handoff.runId}' handed on names no commit; its hand-off is refused.`
+    );
   if (tip !== handoff.commit)
     throw new Error(
       `Branch '${handoff.branch}' is at ${tip.slice(0, 12)} but run '${handoff.runId}' ended at ${handoff.commit.slice(0, 12)}; its hand-off is refused.`

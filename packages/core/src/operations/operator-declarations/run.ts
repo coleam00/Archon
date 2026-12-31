@@ -1,5 +1,6 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { RUN_LIST_FLAGS, RUN_LIST_SCOPE } from './run-list';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -278,6 +279,45 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runList: {
+    resource: 'run',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'runs'],
+      input: {
+        ...RUN_LIST_FLAGS,
+        status: {
+          kind: 'strings',
+          value: '<status>',
+          description: 'Only runs in this status (running, completed, failed, ...); repeatable',
+        },
+        open: {
+          kind: 'boolean',
+          description:
+            'Only failed runs nobody took over: no run adopted or superseded them, and their\nitem was not ended; not with --status',
+        },
+        after: {
+          kind: 'string',
+          value: '<next>',
+          description: 'The following page: next of the page before, from --json',
+        },
+      },
+      switches: {
+        throughput:
+          'Also print the effective output throughput of the listed runs; not with --json',
+      },
+      noProjectScope: RUN_LIST_SCOPE,
+    },
+    // A read despite the POST: a query string carries no number, list or boolean.
+    http: {
+      method: 'post',
+      summary:
+        'List runs, newest start first, a page at a time: every run, those in some statuses, or the failed ones nobody took over',
+      failure: 'Failed to list the runs',
+    },
+  },
   runListEnded: {
     resource: 'run',
     action: 'listEnded',
@@ -286,8 +326,6 @@ export const runDeclarations = declareOperations({
     cli: {
       command: ['workflow', 'runs'],
       selectedBy: 'since',
-      // Help shows one row per flag for the whole command, so `--all` and `--limit` describe
-      // the list without `--since` too.
       input: {
         since: {
           kind: 'string',
@@ -307,20 +345,9 @@ export const runDeclarations = declareOperations({
           description:
             'With --since: the runs that completed with this named outcome, one their workflow\ndeclares; never the boolean succeeded or failed',
         },
-        project: {
-          kind: 'string',
-          value: '<id|name|key>',
-          description: "With --since: another project than the working directory's",
-        },
-        all: { kind: 'boolean', description: 'All projects, not only the current one' },
-        limit: {
-          kind: 'integer',
-          value: '<n>',
-          description: 'Max rows (default 20); with --since it says how many more match',
-        },
+        ...RUN_LIST_FLAGS,
       },
-      noProjectScope:
-        "this command: its scope is --project, --all, or the working directory's project.",
+      noProjectScope: RUN_LIST_SCOPE,
     },
     // A read despite the POST: a query string carries no number or boolean.
     http: {

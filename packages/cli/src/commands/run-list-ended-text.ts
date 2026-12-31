@@ -11,7 +11,7 @@ function endedRunLines(run: EndedRun): string[] {
   return [
     `${run.id}  ${run.workflow}  ${run.status}${outcome}`,
     `  ${run.completedAt === null ? `end time not recorded, started ${minute(run.startedAt)}` : `ended ${minute(run.completedAt)}`}`,
-    ...(run.project === null ? [] : [`  project ${run.project}`]),
+    ...(run.project === null ? [] : [`  project ${run.project.name}`]),
     ...(run.item === null ? [] : [`  item ${run.item.key}${title}`]),
     ...(run.parentRunId === null ? [] : [`  sub-run of ${run.parentRunId}`]),
     ...(run.reason === undefined

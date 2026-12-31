@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
+import { RunListCursorError, type RunPosition } from '@archon/workflows/run-list';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import {
   describeWorkflowStoreConformance,
@@ -57,6 +58,7 @@ import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.con
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
+import { describeSqlRunWriteFailureConformance } from './run-write-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
@@ -98,7 +100,7 @@ import {
   readReceipt,
   wakeReceipt,
 } from './item-waits.conformance';
-import { endedRunsSql } from './workflow-run-lists';
+import { endedRunsSql, listRunsSql } from './workflow-run-lists';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
@@ -298,6 +300,61 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           });
           expect(plan).toMatch(new RegExp(`${by}[\\s\\S]*Index Cond: \\(+COALESCE\\(`));
         }
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+  test('the run list pages by the microsecond through its own indexes, and refuses a foreign place', async () => {
+    const harness = await makeOwnHarness();
+    try {
+      const { db, store } = harness;
+      const ids: string[] = [];
+      for (const start of [
+        '10:00:00.000001',
+        '10:00:00.000002',
+        '10:00:00.000002',
+        '10:00:00.0009',
+      ]) {
+        const { id } = await store.createWorkflowRun({ workflow_name: 'build', user_message: '' });
+        await db.query('UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2', [
+          `2026-12-01T${start}Z`,
+          id,
+        ]);
+        ids.push(id);
+      }
+      const [first = '', a = '', b = '', newest = ''] = ids;
+      const walked: string[] = [];
+      let after: RunPosition | undefined;
+      for (;;) {
+        const [run] = await store.listRuns({ after, limit: 1 });
+        if (run === undefined) break;
+        walked.push(run.position.id);
+        after = run.position;
+      }
+      expect(walked).toEqual([newest, ...[a, b].sort().reverse(), first]);
+
+      for (const foreign of [
+        { startedAt: 'some time', id: first },
+        { startedAt: '2026-12-01T10:00:00Z', id: 'not-a-uuid' },
+      ])
+        await expect(store.listRuns({ after: foreign, limit: 1 })).rejects.toBeInstanceOf(
+          RunListCursorError
+        );
+
+      for (const [query, index] of [
+        [{}, 'idx_workflow_runs_started'],
+        [{ statuses: ['failed'] }, 'idx_workflow_runs_status_started'],
+      ] as const) {
+        const { sql, params } = listRunsSql({ ...query, after, limit: 20 });
+        const plan = await db.withTransaction(async query => {
+          // An empty table is cheapest to scan; the index is used only if it can serve the read.
+          await query('SET LOCAL enable_seqscan = off');
+          await query('SET LOCAL enable_bitmapscan = off');
+          const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
+          return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+        });
+        expect(plan).toMatch(new RegExp(`Index Only Scan Backward using ${index} on`));
       }
     } finally {
       await harness.close();
@@ -587,6 +644,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
+  describeSqlRunWriteFailureConformance(makeOwnHarness);
   describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);

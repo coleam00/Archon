@@ -92,6 +92,7 @@ export const readWorktreeLockSpy = spyOn(git, 'readWorktreeLock');
 export const readWorktreeRegistrationSpy = spyOn(git, 'readWorktreeRegistration');
 export const getDefaultBranchSpy = spyOn(git, 'getDefaultBranch');
 export const inspectRemoteBranchSpy = spyOn(git, 'inspectRemoteBranch');
+export const localBranchExistsSpy = spyOn(git, 'localBranchExists');
 export const chooseRemoteSpy = spyOn(git, 'chooseRemote');
 export const fetchBaseBranchSpy = spyOn(git, 'fetchBaseBranch');
 export const syncWorkspaceSpy = spyOn(git, 'syncWorkspace');
@@ -192,6 +193,7 @@ export function resetWorktreeMocks(): void {
     readWorktreeRegistrationSpy,
     getDefaultBranchSpy,
     inspectRemoteBranchSpy,
+    localBranchExistsSpy,
     chooseRemoteSpy,
     fetchBaseBranchSpy,
     syncWorkspaceSpy,
@@ -228,8 +230,9 @@ export function resetWorktreeMocks(): void {
   // Git lists no worktree at the target path unless a test says otherwise.
   readWorktreeRegistrationSpy.mockResolvedValue(null);
   getDefaultBranchSpy.mockResolvedValue(git.toBranchName('main'));
-  // The remote has none of a test's branches unless the test says otherwise.
+  // Neither the remote nor the repository has any of a test's branches unless the test says otherwise.
   inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: false });
+  localBranchExistsSpy.mockResolvedValue(false);
   chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'origin' });
   fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('main'));
   syncWorkspaceSpy.mockResolvedValue({

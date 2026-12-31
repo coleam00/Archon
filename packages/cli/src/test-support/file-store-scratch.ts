@@ -27,6 +27,7 @@ import {
   type WorkflowRoute,
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
+import { modeOf } from '../accepted-flags';
 import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
 import { captureWorkflowCommand } from './command';
@@ -150,7 +151,18 @@ export const routes = {
           route.cwd
         )
       : runResumeOwner(route),
-  runs: (route: HostRoute) => runWorkflowRuns(asQuery(route)),
+  // The `runList` operation on this host, or, given `--item` or `--item-of`, the item read.
+  runs: (route: HostRoute) =>
+    modeOf(route.positionals, route.values)?.kind === 'operation'
+      ? operatorOperationCommand(
+          route.host,
+          'runList',
+          route.values,
+          route.json,
+          route.forgeTrustedEnv,
+          route.cwd
+        )
+      : runWorkflowRuns(asQuery(route)),
   get: (route: HostRoute) => runWorkflowGet(asQuery(route)),
   abandon: (route: WorkflowCommandRoute) =>
     runOperation(route, operatorCliOperations, 'runAbandon'),

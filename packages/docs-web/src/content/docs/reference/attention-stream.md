@@ -47,7 +47,7 @@ This also lists `no_waker` and the other entries that no run event announces, wh
 | `unmatched` | A label changed, and the entry no longer fits your `--label` |
 | `terminal` | A run ended, with `status`, `outcome` and `cause` |
 | `resumed` | A failed or paused run goes on |
-| `owner_lost` | The process of a run is gone. `stopRequested` is there when the run was asked to stop: then only an abandon ends it |
+| `owner_lost` | The process of a run is gone. `cause` says why the run is stuck and `moves` what can be done now. `stopRequested` is there when the run was asked to stop |
 | `notice` | A workflow reported something it did |
 | `ready` | The entries that were open at the start are complete |
 | `bookmark` | 30 seconds passed without another line, and everything up to `cursor` was read |

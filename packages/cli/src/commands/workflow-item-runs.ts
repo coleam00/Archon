@@ -31,20 +31,19 @@ import { readRunTarget } from './run-target';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
-export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath>> | undefined;
+type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath>> | undefined;
 
 /**
- * The project `workflow runs` lists: the chat-selected project, none with `--all`, else
- * the registered project of `cwd` (null when `cwd` is in none).
+ * The project whose items `--item` names: the chat-selected project, else the registered project
+ * of `cwd` (null when `cwd` is in none).
  */
 export async function findRunsCodebase(
   host: CliReaders,
-  cwd: string,
-  opts: { all?: boolean }
+  cwd: string
 ): Promise<RunsCodebase | Error> {
   try {
-    const inherited = await inheritedWorkflowCodebase(host, opts.all);
-    if (inherited !== undefined || opts.all) return inherited;
+    const inherited = await inheritedWorkflowCodebase(host);
+    if (inherited !== undefined) return inherited;
     // `resolveRunIdArg` uses this same lookup on the same cwd, so a listed prefix resolves.
     return await findCodebaseForCheckoutPath(cwd, host.records.codebases);
   } catch (error) {
@@ -86,7 +85,7 @@ async function resolveItemWork(
   cwd: string,
   key: string
 ): Promise<() => Promise<ItemWork>> {
-  const codebase = await findRunsCodebase(host, cwd, {});
+  const codebase = await findRunsCodebase(host, cwd);
   if (codebase instanceof Error) throw codebase;
   if (!codebase) {
     throw refuseItemWait(key, {

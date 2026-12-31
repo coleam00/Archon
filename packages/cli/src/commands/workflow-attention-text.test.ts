@@ -1,5 +1,10 @@
 import { expect, setSystemTime, test } from 'bun:test';
-import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import {
+  attentionQueueItemsForRun,
+  type AttentionQueueItem,
+  type AttentionQueueSource,
+} from '@archon/workflows/attention-queue';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
 import { shellWord } from '@archon/paths/shell-word';
@@ -182,15 +187,57 @@ test("a limit on the provider's own login says to store a credential before swit
   }
 });
 
+test('a sub-run whose worktree was removed offers no resume, and says how to start its parent again', async () => {
+  const resumeAt = '2026-11-25T09:00:00.000Z';
+  const removed = {
+    id: 'run-1',
+    workflow_name: 'deliver',
+    status: 'paused',
+    codebase_id: null,
+    parent_run_id: 'parent-1',
+    item_id: null,
+    output_root: null,
+    working_path: '/worktrees/gone',
+    metadata: {
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: '2026-11-25T09:03:00.000Z',
+        attempts: 1,
+        path: '/worktrees/gone',
+        cursor: { kind: 'wait', nodeId: 'delay', resumeAt },
+      },
+    },
+  } as unknown as WorkflowRun;
+  const source = {
+    store: { getWorkflowRunForAttention: async () => null },
+    branchOf: async () => null,
+  } as unknown as AttentionQueueSource;
+  const [item] = await attentionQueueItemsForRun(source, removed);
+  if (item === undefined) throw new Error('the run gave no item');
+  for (const block of [opened(item), attentionItemLines(item, 'full').join('\n')]) {
+    expect(block).toContain('archon workflow restart --run parent-1');
+    expect(block).toContain('Abandon: `archon workflow abandon --run run-1`');
+    expect(block).not.toContain('archon workflow resume');
+  }
+});
+
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
-  const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
-    opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
-  expect(unreadable('paused_without_wait')).toContain('archon workflow resume --run run-1');
-  expect(unreadable('paused_without_wait')).toContain('archon workflow abandon --run run-1');
-  // A run an older version paused at a removed pause is offered only abandon.
-  expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon --run run-1');
-  expect(unreadable('removed_approval_gate')).not.toContain('resume');
+  const unreadable = opened({
+    ...base,
+    kind: 'unreadable',
+    ref: 'run-1',
+    run: held,
+    reason: 'paused_without_wait',
+    detail: 'detail',
+    moves: (['resume', 'abandon'] as const).map(action => ({
+      action,
+      via: 'server',
+      command: `archon workflow ${action} --run run-1`,
+    })),
+  });
+  expect(unreadable).toContain('Resume: `archon workflow resume --run run-1`');
+  expect(unreadable).toContain('Abandon: `archon workflow abandon --run run-1`');
   const failed = text({
     type: 'terminal',
     ...run,

@@ -28,7 +28,7 @@ import {
   type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
-import { StoppedRunActions, StuckRunActions } from './StuckRunActions';
+import { RunButtons, StoppedRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
@@ -104,9 +104,13 @@ function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
-        <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable }}
-          restartable={entry.restart === 'record'}
+        <RunButtons
+          run={{ runId, workflow }}
+          actions={[
+            ...(entry.resumable ? (['resume'] as const) : []),
+            ...(entry.restart === 'record' ? (['restart'] as const) : []),
+            'abandon',
+          ]}
         />
       </div>
     </>

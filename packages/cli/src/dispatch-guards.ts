@@ -48,7 +48,8 @@ export function rejectUndeclaredFlag(
     const usage = operationUsage(mode.cli);
     if (stray === CHAT_PROJECT_ID_ARG)
       return `--${stray} does not apply to ${noProjectScope ?? "this command: an operation's scope is its input."}\n${usage}`;
-    return `--${stray} does not apply to this command.\n${usage}`;
+    const goesWith = selectingFlagHint(stray, mode.path, declarations);
+    return `--${stray} does not apply to this command.${goesWith === '' ? `\n${usage}` : goesWith}`;
   }
   const refusal = `Error: --${stray} does not apply to archon ${mode.path}.`;
   if (stray === 'json')
@@ -60,7 +61,7 @@ export function rejectUndeclaredFlag(
 }
 
 /**
- * Where an operation beside command mode `path` reads `stray`, the flag that selects it and its
+ * Where an operation beside the mode argv selected on `path` reads `stray`, the flag that selects it and its
  * usage: `workflow runs --failed` without the `--since` it goes with.
  */
 function selectingFlagHint(

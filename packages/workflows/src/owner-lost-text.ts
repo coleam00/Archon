@@ -1,7 +1,7 @@
 /**
- * What moves a run on whose owner is gone: the one rule, and the sentence that names its
- * commands. Whoever finds a run's owner gone and says what to do asks here, so none offers a
- * resume that undoes a requested cancel. Archon ends no such run by itself.
+ * What moves a run on whose owner is gone: the one rule, why it is stuck, and the sentence that
+ * names its commands. Whoever finds a run's owner gone and says what to do asks here, so none
+ * offers a resume that undoes a requested cancel. Archon ends no such run by itself.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
 import { runStopRequest, type RunStopRequest } from './schemas/run-stop-request';
@@ -45,6 +45,20 @@ export function ownerLostMoves(
   return [{ move: 'resume' }, { move: 'abandon' }];
 }
 
+/** When a run that was asked to stop can be ended: what its gone executor started may still run. */
+export const OWNER_LOST_ABANDON_WHEN = 'once its processes are gone';
+
+/** Why the run is stuck, as a clause without commands. */
+export function ownerLostReason(run: Omit<OwnerLostRun, 'id'>): string {
+  if (run.start !== undefined) return 'admitted but not started, and no process runs it';
+  // The executor that would record the cancel is gone: only abandon ends the run.
+  if (run.stopRequested !== undefined)
+    return `stop requested at ${run.stopRequested.at}, but no live owner carries it out`;
+  return run.status === 'pending'
+    ? 'never started, and the process that made it is gone'
+    : `${run.status} but its owner is gone`;
+}
+
 /** The moves of `run` with their commands, as a clause that starts in lower case. */
 export function ownerLostMovesText(run: OwnerLostRun): string {
   return ownerLostMoves(run)
@@ -64,8 +78,7 @@ function moveText(run: OwnerLostRun, move: OwnerLostMove): string {
     case 'resume':
       return `continue it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}`;
     case 'abandon': {
-      // The executor that would have stopped them is gone, so what it started may still run.
-      const when = run.stopRequested === undefined ? '' : ' once its processes are gone';
+      const when = run.stopRequested === undefined ? '' : ` ${OWNER_LOST_ABANDON_WHEN}`;
       return `end it${when}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`;
     }
   }

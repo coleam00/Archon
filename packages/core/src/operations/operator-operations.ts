@@ -40,6 +40,7 @@ import { startOperationEntries } from './start-operations';
 import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
+import { runListOperationEntries } from './run-list-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
@@ -65,6 +66,7 @@ export const operatorOperations = operatorTable({
   ...triggerOperationEntries,
   ...eventOperationEntries,
   ...runOperationEntries,
+  ...runListOperationEntries,
   ...runListEndedOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,

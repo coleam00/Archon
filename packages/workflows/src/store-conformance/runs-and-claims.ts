@@ -446,20 +446,26 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
         })
       ).toEqual(baseline);
       await store.updateWorkflowRun(run.id, {
-        output_root: '/first',
-        working_path: '/first',
+        status: 'running',
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true },
       });
       await store.updateWorkflowRun(run.id, {
-        output_root: '/second',
-        working_path: '/second',
+        output_root: '/second/output',
+        working_path: '/second/checkout',
         metadata: { extra: true },
       });
-      expect(await store.getWorkflowRun(run.id)).toMatchObject({
-        output_root: '/first',
-        working_path: '/first',
+      const updated = await store.getWorkflowRun(run.id);
+      expect(updated).toMatchObject({
+        status: 'running',
+        completed_at: null,
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true, extra: true },
       });
+      await store.updateWorkflowRun(run.id, {});
+      expect(await store.getWorkflowRun(run.id)).toEqual(updated);
       // Exercise the runtime boundary used by untyped SDK consumers.
       for (const status of TERMINAL_WORKFLOW_STATUSES) {
         const terminalUpdate = JSON.parse(JSON.stringify({ status })) as Parameters<
@@ -469,7 +475,16 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
           message: expect.stringContaining('lifecycle writer'),
         });
       }
-      expect(await store.getWorkflowRunStatus(run.id)).toBe('pending');
+      expect(await store.getWorkflowRunStatus(run.id)).toBe('running');
+    });
+    test("an activity stamp moves the run's last activity to now", async () => {
+      const run = await running(store);
+      await harness.backdate(run.id, { last_activity_at: new Date(Date.now() - 2 * 86_400_000) });
+      const before = Date.now();
+      await store.updateWorkflowActivity(run.id);
+      const stamped = (await store.getWorkflowRun(run.id))?.last_activity_at;
+      // SQLite stores whole seconds.
+      expect(stamped?.getTime()).toBeGreaterThanOrEqual(before - 1000);
     });
     test('write-back has one winner and release permits another claim', async () => {
       const run = await running(store);

@@ -24,9 +24,8 @@ import {
   type WorkflowEventType,
 } from '@archon/workflows/store';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { skipCauseSchema, runAttention } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/schemas/workflow-run';
-import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
+import { skipCauseSchema } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun, SkipCause } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { buildLoopRounds, buildRunNodeStates } from '@archon/workflows/terminal-record';
 import { shortError } from '@archon/workflows/short-error';
@@ -332,51 +331,6 @@ export function listRunEvents(
     : host.deps.store.listWorkflowEvents(runId, {
         excludeEventTypes: PROVIDER_EVENT_ROW_TYPES,
       });
-}
-
-/**
- * Per-node state for `workflow runs --json --verbose`: every node the run declared in
- * its `terminal_graph`, in declared order and `pending` until an event reaches it,
- * folded with `buildNodeSummaries`. A node that ran but is not declared (a loop body
- * such as `candidates.step`) follows the declared ones in first-event order — the same
- * ordering `buildTerminalRecord` gives finished runs. A run without a recorded graph
- * reports only the nodes its events reached.
- */
-export function buildRunNodes(
-  run: Pick<WorkflowRun, 'metadata'>,
-  events: WorkflowEventRow[]
-): NodeSummary[] {
-  const nodes = new Map<string, NodeSummary>();
-  const graph = runGraphSchema.safeParse(run.metadata[RUN_GRAPH_METADATA_KEY]);
-  if (graph.success)
-    for (const nodeId of graph.data.node_ids) nodes.set(nodeId, { nodeId, state: 'pending' });
-  for (const summary of buildNodeSummaries(events)) nodes.set(summary.nodeId, summary);
-  return [...nodes.values()];
-}
-
-/**
- * `workflow runs --json --verbose` adds `nodes` and `attention` to each run. Node
- * events for every listed run come from one query, filtered to the types
- * `buildNodeSummaries` reads.
- */
-export async function withRunDetail<
-  Run extends Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'completed_at'>,
->(
-  host: CliReaders,
-  runs: Run[],
-  suppliedEvents?: Map<string, WorkflowEventRow[]>
-): Promise<(Run & { nodes: NodeSummary[]; attention: RunAttention | null })[]> {
-  const eventsByRun =
-    suppliedEvents ??
-    (await host.deps.store.listEventsForRuns(
-      runs.map(run => run.id),
-      NODE_SUMMARY_EVENT_TYPES
-    ));
-  return runs.map(run => ({
-    ...run,
-    nodes: buildRunNodes(run, eventsByRun.get(run.id) ?? []),
-    attention: runAttention(run),
-  }));
 }
 
 /**

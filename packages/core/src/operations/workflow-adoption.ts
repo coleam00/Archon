@@ -26,6 +26,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { readOffBranch } from '../workflows/ended-checkout';
+import { operatorDeclarations } from './operator-declarations';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
 export class WorkflowAdoptionError extends Error {
@@ -166,7 +167,9 @@ async function loadAdoptableRun(
   const adoptedRun = await args.deps.getRun(args.adoptedRunId);
   if (!adoptedRun) {
     throw new WorkflowAdoptionError(
-      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. Check the id with \`workflow runs\`.`
+      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. ` +
+        `${operatorDeclarations.runList.name} lists each run with its id ` +
+        '(on the CLI: `archon workflow runs --json`).'
     );
   }
   if (!TERMINAL_WORKFLOW_STATUSES.includes(adoptedRun.status)) {

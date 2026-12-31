@@ -1,3 +1,4 @@
+import { commitOf, isAncestor } from './commits';
 import {
   CheckoutNotMovedError,
   exitedUnclassified,
@@ -208,6 +209,8 @@ export async function syncWorkspace(
 ): Promise<WorkspaceSyncResult> {
   const branch = await fetchBaseBranch(workspacePath, baseBranch, { remote, env });
   const checkout = await fastForwardCheckout(workspacePath, branch, remote);
+  if (checkout === undefined)
+    throw new Error(`'${remote}/${branch}' names no commit in ${workspacePath}`);
   const { previousHead, newHead } = checkout;
 
   return {
@@ -225,14 +228,15 @@ type CheckoutPosition = Pick<WorkspaceSyncResult, 'state' | 'previousHead' | 'ne
  * Bring a checkout up to the fetched `<remote>/<branch>`, the one way a sync moves it: only
  * when `branch` is checked out, no tracked file is modified and it has no commit of its own.
  * Otherwise the checkout stays as it is. A move git refuses throws `CheckoutNotMovedError`.
+ * Undefined when `<remote>/<branch>` names no commit.
  */
 async function fastForwardCheckout(
   workspacePath: RepoPath,
   branch: BranchName,
   remote: string
-): Promise<CheckoutPosition> {
+): Promise<CheckoutPosition | undefined> {
   const position = await classifyCheckout(workspacePath, branch, remote);
-  if (position.state !== 'behind') return position;
+  if (position?.state !== 'behind') return position;
   if ((await getCurrentBranchStrict(workspacePath)) !== branch) return position;
 
   const target = `${remote}/${branch}`;
@@ -294,13 +298,6 @@ async function readShortSha(workspacePath: RepoPath, ref: string): Promise<strin
   }
 }
 
-async function readSha(workspacePath: RepoPath, ref: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', workspacePath, 'rev-parse', ref], {
-    timeout: 10000,
-  });
-  return stdout.trim();
-}
-
 /** How long after the index lock is gone git may still be moving HEAD to match the files. */
 const HEAD_MOVE_MS = 200;
 
@@ -356,34 +353,6 @@ export async function readLocalWork(workspacePath: RepoPath): Promise<LocalWork>
   };
 }
 
-async function isAncestor(
-  workspacePath: RepoPath,
-  ancestor: string,
-  descendant: string
-): Promise<boolean> {
-  try {
-    await execFileAsync(
-      'git',
-      ['-C', workspacePath, 'merge-base', '--is-ancestor', ancestor, descendant],
-      { timeout: 10000 }
-    );
-    return true;
-  } catch (error) {
-    const err = error as Error & { code?: number | string; exitCode?: number; stderr?: string };
-    const exitCode = err.exitCode ?? err.code;
-    if (exitCode === 1 || exitCode === '1') {
-      return false;
-    }
-    getLog().error(
-      { err, workspacePath, ancestor, descendant, stderr: err.stderr },
-      'workspace.merge_base_check_failed'
-    );
-    throw new Error(`Failed to compare git ancestry in ${workspacePath}: ${err.message}`, {
-      cause: error,
-    });
-  }
-}
-
 /**
  * The commit where `a` and `b` meet in the repository at `cwd`, or null when they share no
  * history, which git says by exit 1. Any other failure throws: git did not answer.
@@ -405,26 +374,28 @@ export async function mergeBase(
 /**
  * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
  * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
- * The remote branch is read before HEAD: one that is missing throws whatever the checkout's
- * state.
+ * The remote branch is read before HEAD: undefined when it names no commit, whatever the
+ * checkout's state.
  */
 async function classifyCheckout(
   workspacePath: RepoPath,
   branch: BranchName,
   remote: string
-): Promise<CheckoutPosition> {
+): Promise<CheckoutPosition | undefined> {
   const at = (state: WorkspaceSyncState, head: string): CheckoutPosition => ({
     state,
     previousHead: head,
     newHead: head,
   });
   const modified = await hasTrackedModifications(workspacePath);
-  const remoteSha = await readSha(workspacePath, `${remote}/${branch}`);
+  const remoteSha = await commitOf(workspacePath, `${remote}/${branch}`);
+  if (remoteSha === undefined) return undefined;
   if (modified) {
     return at('dirty', await readShortSha(workspacePath, 'HEAD'));
   }
 
-  const localSha = await readSha(workspacePath, 'HEAD');
+  const localSha = await commitOf(workspacePath, 'HEAD');
+  if (localSha === undefined) throw new Error(`HEAD names no commit in ${workspacePath}`);
   const head = localSha.slice(0, 8);
   if (localSha === remoteSha) return at('in_sync', head);
   if (await isAncestor(workspacePath, localSha, remoteSha)) return at('behind', head);
@@ -620,17 +591,13 @@ export async function syncRepository(
   }
 
   try {
-    await fastForwardCheckout(repoPath, branch, remote);
+    if ((await fastForwardCheckout(repoPath, branch, remote)) === undefined)
+      return { ok: false, error: { code: 'branch_not_found', branch } };
   } catch (error) {
     const err = error as Error;
     if (error instanceof CheckoutNotMovedError) {
       getLog().warn({ err, repoPath, branch, remote }, 'sync_repository_checkout_not_moved');
       return { ok: true, value: undefined };
-    }
-    if (
-      stderrOf(err).startsWith(`fatal: ambiguous argument '${remote}/${branch}': unknown revision`)
-    ) {
-      return { ok: false, error: { code: 'branch_not_found', branch } };
     }
     getLog().error({ err, repoPath, branch, remote }, 'sync_repository_checkout_failed');
     return {

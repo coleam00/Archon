@@ -115,9 +115,9 @@ type ListWorkflowRunsOptions = Parameters<
 export const mockListWorkflowRuns = mock<
   (_options?: ListWorkflowRunsOptions) => Promise<MockWorkflowRun[]>
 >(async () => []);
-export const mockFindOpenWorkRuns = mock<
-  typeof import('@archon/core/db/workflows')['findOpenWorkRuns']
->(async () => []);
+export const mockListOpenRunCandidates = mock<IWorkflowStore['listOpenRunCandidates']>(
+  async () => []
+);
 export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
 );
@@ -304,6 +304,8 @@ mock.module('@archon/git', () => ({
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -389,7 +391,6 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   listWorkflowRuns: mockListWorkflowRuns,
-  findOpenWorkRuns: mockFindOpenWorkRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
@@ -403,6 +404,11 @@ mock.module('@archon/core/db/workflows', () => ({
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
   labelAttentionWait: mock(async () => ({ labeled: false })),
+}));
+
+mock.module('@archon/core/db/workflow-run-lists', async () => ({
+  ...(await import('@archon/core/db/workflow-run-lists')),
+  listOpenRunCandidates: mockListOpenRunCandidates,
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});

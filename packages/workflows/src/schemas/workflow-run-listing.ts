@@ -111,15 +111,30 @@ export type ListDashboardRunsOptions = z.infer<typeof listDashboardRunsOptionsSc
 // DashboardRunsResult
 // ---------------------------------------------------------------------------
 
+/** How many runs a list's scope has in each status, and in all. */
+export const runCountsSchema = z.object({
+  all: z.number(),
+  ...(Object.fromEntries(
+    workflowRunStatusSchema.options.map(status => [status, z.number()])
+  ) as Record<WorkflowRunStatus, z.ZodNumber>),
+});
+export type RunCounts = z.infer<typeof runCountsSchema>;
+
+/** The counts of no runs, for a store to add to. */
+export function noRunCounts(): RunCounts {
+  return {
+    all: 0,
+    ...(Object.fromEntries(workflowRunStatusSchema.options.map(status => [status, 0])) as Record<
+      WorkflowRunStatus,
+      number
+    >),
+  };
+}
+
 export const dashboardRunsResultSchema = z.object({
   runs: z.array(listedWorkflowRunSchema),
   total: z.number(),
-  counts: z.object({
-    all: z.number(),
-    ...(Object.fromEntries(
-      workflowRunStatusSchema.options.map(status => [status, z.number()])
-    ) as Record<WorkflowRunStatus, z.ZodNumber>),
-  }),
+  counts: runCountsSchema,
 });
 
 export type DashboardRunsResult = z.infer<typeof dashboardRunsResultSchema>;

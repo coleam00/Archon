@@ -929,7 +929,7 @@ test.each([
 test.each(['beta', 'scratch'])(
   'selected chat scope governs every run query from %s',
   async cwdName => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const root = track(mkdtempSync(join(tmpdir(), 'chat-query-scope-')));
     process.env.ARCHON_HOME = join(root, 'home');
     const host = await createHost();
@@ -980,12 +980,6 @@ test.each(['beta', 'scratch'])(
       return 0;
     });
     expect(status.json).toMatchObject({ runs: [{ id: alpha.run.id }], scopeFallback: false });
-    for (const open of [false, true]) {
-      const result = await captured(() => workflowRunsCommand(host, cwd, { json: true, open }));
-      expect(result.code).toBe(0);
-      const runs = (result.json as { runs: { id: string }[] }).runs.map(run => run.id).sort();
-      expect(runs).toEqual((open ? [alpha.failed.id] : [alpha.run.id, alpha.failed.id]).sort());
-    }
     for (const project of [
       undefined,
       alpha.project.id,
@@ -1028,16 +1022,6 @@ test.each(['beta', 'scratch'])(
       { item: { run: { id: alpha.run.id } } },
     ]);
     await expect(workflowStatusCommand(host, cwd, { all: true })).rejects.toThrow('--all');
-    for (const open of [false, true]) {
-      const refused = await captured(() =>
-        workflowRunsCommand(host, cwd, {
-          json: true,
-          all: true,
-          open,
-        })
-      );
-      expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-    }
     for (const mode of [{}, { countBy: 'project' }, { watch: true }]) {
       for (const selection of [
         { all: true },
@@ -1062,13 +1046,11 @@ test.each(['beta', 'scratch'])(
 test.each(['', 'missing-project'])(
   'invalid selected chat scope %j refuses every run query',
   async scope => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const host = await createHost();
     scopeSpy.mockReturnValue(scope);
     await expect(workflowStatusCommand(host, process.cwd())).rejects.toThrow('registered project');
     const queries = [
-      () => workflowRunsCommand(host, process.cwd(), { json: true }),
-      () => workflowRunsCommand(host, process.cwd(), { json: true, open: true }),
       ...[{}, { countBy: 'project' }, { watch: true }].map(
         mode => () =>
           workflowAttentionCommand(host, process.cwd(), undefined, {
