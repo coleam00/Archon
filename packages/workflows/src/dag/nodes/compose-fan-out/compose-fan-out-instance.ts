@@ -18,7 +18,7 @@ import {
   serializeNodeStateRecord,
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
-import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import type { FanOutFrame, NodeExecutionRecord } from '../../../schemas/node-execution';
 import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
@@ -114,6 +114,14 @@ function threadCompletedInnerNodes(
   return { priorNodes, nodeOutputs };
 }
 
+/** The composed fan-outs around an instance, its own included. */
+function instanceFanOutPath(
+  { ctx, fanOutScopeName }: ComposeInstanceScope,
+  { identity }: FanOutInstanceSnapshot
+): FanOutFrame[] {
+  return [...ctx.fanOutPath, { scope: fanOutScopeName, identity }];
+}
+
 function startInstanceExecution(
   scope: ComposeInstanceScope,
   scopeName: string,
@@ -125,9 +133,12 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation:
-        resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopGroupPath))
-          ?.invocation ?? newNodeInvocation(ctx.loopGroupPath),
+      invocation: resumeSnapshot.unfinishedInvocations?.get(
+        nodeInvocationKey(scopeName, ctx.loopGroupPath)
+      )?.invocation ?? {
+        ...newNodeInvocation(ctx.loopGroupPath),
+        fanOutPath: instanceFanOutPath(scope, snapshot),
+      },
     }),
     diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
   };
@@ -234,10 +245,7 @@ function instanceRunContext(
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
     loopGroupPath: ctx.loopGroupPath,
-    fanOutPath: [
-      ...ctx.fanOutPath,
-      { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
-    ],
+    fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
     loopBodyScopes: [],
