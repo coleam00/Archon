@@ -63,14 +63,8 @@ export interface WorkflowRunOptions {
   defaultStubs?: boolean;
   /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
   execCode?: boolean;
-  /**
-   * A dry run's raw `--input name=value` assignments, one per occurrence of the flag, parsed
-   * and validated against the workflow's declared `inputs:` as a start's are
-   * (`parseInputAssignments` in `@archon/workflows`).
-   */
-  inputs?: string[];
-  /** A dry run's `--input-file name=path`, each path resolved from `--cwd`; the value is the file's exact contents. */
-  inputFiles?: Readonly<Record<string, string>>;
+  /** A dry run's inputs by name, read from `--input` and `--input-file` as a start's are. */
+  inputs?: Readonly<Record<string, string>>;
   /** A dry run's raw repeatable `--model name=spec` mappings. */
   modelAssignments?: string[];
   /** A dry run's local YAML file supplying a sparse configuration layer. */

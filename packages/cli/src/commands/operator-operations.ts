@@ -60,6 +60,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
+import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
@@ -203,39 +204,14 @@ const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 
 /**
- * A `pairs` flag's values as the map it fills: each `key=value` split at its first `=`. A
- * value without `=`, or a key given twice, is a usage error; whether a key or value is valid
- * is the operation's input schema's to say.
- */
-function pairsOf(flag: string, values: unknown): Record<string, string> {
-  // A Map, so a `__proto__` key stays a key for the input schema to refuse.
-  const pairs = new Map<string, string>();
-  for (const value of Array.isArray(values) ? values : [values]) {
-    const pair = String(value);
-    const at = pair.indexOf('=');
-    if (at === -1) throw new UsageError(`--${flag} takes key=value, not '${pair}'.`);
-    const key = pair.slice(0, at);
-    if (pairs.has(key)) throw new UsageError(`--${flag} names '${key}' twice.`);
-    pairs.set(key, pair.slice(at + 1));
-  }
-  return Object.fromEntries(pairs);
-}
-
-/**
  * A flag's value as its input key takes it: a path flag's relative path resolved against
  * `cwd` (one starting with `~` is left for the operation to expand), and an integer flag's
- * text, an optional sign and decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
- * naming the flag and its unit; whether the number is in range is the operation's input
- * schema's to say.
+ * text as a whole number, whose range is the operation's input schema's to say.
  */
 function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string): unknown {
   if (typeof value !== 'string') return value;
   if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
-  if (input.kind !== 'integer') return value;
-  const number = Number(value);
-  if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
-    throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
-  return number;
+  return input.kind === 'integer' ? wholeNumber(inputFlagSpec(key, input), value) : value;
 }
 
 /** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
@@ -246,29 +222,6 @@ async function documentValue(flag: string, path: string, cwd: string): Promise<u
   } catch (error) {
     throw new UsageError(`--${flag} is not YAML or JSON: ${(error as Error).message}`);
   }
-}
-
-/**
- * A pairs flag's map: its `key=value` pairs, and the `key=path` pairs of its `files` flag
- * with each file's exact content as the value. A key given by both is a usage error.
- */
-async function pairsValue(
-  input: CliInputFlag,
-  flag: string,
-  values: unknown,
-  files: unknown,
-  cwd: string
-): Promise<Record<string, string>> {
-  const pairs = values === undefined ? {} : pairsOf(flag, values);
-  if (files === undefined || input.files === undefined) return pairs;
-  const filesFlag = input.files.flag;
-  const entries = Object.entries(pairs);
-  for (const [key, path] of Object.entries(pairsOf(filesFlag, files))) {
-    if (Object.hasOwn(pairs, key))
-      throw new UsageError(`'${key}' is given by both --${flag} and --${filesFlag}: give it once.`);
-    entries.push([key, await fileText(path, cwd, `--${filesFlag} ${key}`)]);
-  }
-  return Object.fromEntries(entries);
 }
 
 /** The value of input `key` from its flags, or undefined when none of them is given. */

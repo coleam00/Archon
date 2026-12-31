@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { loadWorkflowRunConfigFile } from '@archon/core/config';
 import type { CliReaders } from '../utils/command-host';
@@ -17,11 +16,7 @@ import type {
   WorkflowRunConfigLayer,
 } from '@archon/workflows/schemas/run-config';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import type { JsonValue } from '@archon/workflows/output-ref';
-import {
-  parseInputAssignments,
-  WorkflowInputContractError,
-} from '@archon/workflows/workflow-inputs';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import { resolveTopLevelInputs } from '@archon/workflows/utils/workflow-requirements';
 import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
 import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
@@ -73,39 +68,6 @@ async function buildDryRunAiProfile(
   return resolveDryRunAiProfile(host.deps.providers, workflow, config, base, modelOverrides);
 }
 
-/**
- * The inputs a dry run supplies: `--input name=value` as typed, and `--input-file
- * name=path` as the file's exact contents (no trimming, unlike `$(cat file)`). Only the
- * explicit flag reads a file; a `--input` value that looks like a path stays a string.
- * The CLI route has already resolved each path from `--cwd`.
- *
- * @throws WorkflowInputContractError on a grammar error, a name given by both flags, or a
- *   file that cannot be read. Messages name the input and path, never the contents.
- */
-export async function readSuppliedInputs(
-  options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles'>
-): Promise<Record<string, JsonValue> | undefined> {
-  const supplied: Record<string, JsonValue> = options.inputs
-    ? parseInputAssignments(options.inputs)
-    : {};
-  for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
-    if (Object.hasOwn(supplied, name)) {
-      throw new WorkflowInputContractError(
-        `Input '${name}' is given by both --input and --input-file: supply it once.`
-      );
-    }
-    try {
-      supplied[name] = await readFile(path, 'utf8');
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      throw new WorkflowInputContractError(
-        `Cannot read --input-file for input '${name}' at '${path}': ${err.code ?? err.message}`
-      );
-    }
-  }
-  return Object.keys(supplied).length > 0 ? supplied : undefined;
-}
-
 /** Where a dry run reads its definitions, and its pack settings when they are a copy. */
 interface DryRunDefinitions {
   root: string;
@@ -136,16 +98,13 @@ export async function runDryRun(
     ? await loadWorkflowRunConfigFile(options.configPath)
     : undefined;
 
-  // The IDENTICAL invocation gate a real run passes through (#2610): parse
-  // `--input name=value`, validate against the declared `inputs:` contract, and fail
+  // The IDENTICAL invocation gate a real run passes through (#2610): refuse a name no
+  // workflow can declare, validate against the declared `inputs:` contract, and fail
   // with the same errors (undeclared key, missing required) before any trace output.
   // Only the supplied entries travel; the simulator layers pack settings and declared
   // defaults under them through `resolveRunStartInputs`, the merge a real run starts with.
-  const dryRunInputs = resolveTopLevelInputs(
-    workflow,
-    await readSuppliedInputs(options),
-    userMessage
-  );
+  assertInputNames(Object.keys(options.inputs ?? {}));
+  const dryRunInputs = resolveTopLevelInputs(workflow, options.inputs, userMessage);
 
   // Relative stub paths resolve from the checkout root, unlike every other path flag: the
   // project gate has moved `cwd` there.

@@ -19,8 +19,10 @@ import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import { fireConfig } from '@archon/core/workflows/fire-binding';
-import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import type { RuleName } from '../triggers/registered-rule';
+import { pairsOf } from '../utils/command-flags';
 
 /** The flags a fire reads, as the command's option bag carries them. Its paths are absolute. */
 export interface FireFlagOptions {
@@ -148,13 +150,14 @@ function assertItemOptions(options: FireFlagOptions): void {
 }
 
 /**
- * A fire's event inputs: the `--inputs` JSON file and each `--input name=value`, in the
- * grammar `workflow run --input` speaks, so their values are text. A name given by both is
+ * A fire's event inputs: the `--inputs` JSON file and each `--input name=value`, read
+ * as `workflow run --input` is, so their values are text. A name no workflow can declare is
+ * refused here as a start's is, whichever flag gives it. A name given by both is
  * refused rather than merged, as `workflow run` refuses one given by `--input` and
  * `--input-file`. Neither flag reads as undefined, not `{}`, so a fire without inputs
  * records the intent it always has and a redelivery of it still replays.
  *
- * @throws on an unreadable or invalid file, a malformed assignment, or a name given twice.
+ * @throws on an unreadable or invalid file, a malformed assignment or name, or a name given twice.
  */
 async function readEventInputs(
   options: Pick<FireFlagOptions, 'inputs' | 'input'>
@@ -163,17 +166,19 @@ async function readEventInputs(
   if (options.inputs !== undefined) {
     try {
       fromFile = z
-        .record(z.string().min(1), jsonValueSchema)
+        .record(z.string(), jsonValueSchema)
         .parse(JSON.parse(await readFile(options.inputs, 'utf8')) as unknown);
     } catch (error) {
       throw new Error(
-        `--inputs must name a readable file containing a JSON object with non-empty input names, not '${options.inputs}'.`,
+        `--inputs must name a readable file containing a JSON object, not '${options.inputs}'.`,
         { cause: error }
       );
     }
+    assertInputNames(Object.keys(fromFile));
   }
   if (!options.input?.length) return fromFile;
-  const assigned = parseInputAssignments(options.input);
+  const assigned = pairsOf(operatorDeclarations.runStart.cli.input.inputs, options.input);
+  assertInputNames(Object.keys(assigned));
   for (const name of Object.keys(assigned))
     if (fromFile && Object.hasOwn(fromFile, name))
       throw new Error(`Input '${name}' is given by both --inputs and --input: supply it once.`);

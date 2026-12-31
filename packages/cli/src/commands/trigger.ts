@@ -56,6 +56,7 @@ import {
   receiptHolds,
 } from './trigger-receipt';
 
+import { wholeNumber } from '../utils/command-flags';
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
@@ -118,7 +119,7 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
-    options.limit === undefined ? undefined : Number(options.limit)
+    options.limit === undefined ? undefined : wholeNumber('--limit <n>', options.limit)
   );
   const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();

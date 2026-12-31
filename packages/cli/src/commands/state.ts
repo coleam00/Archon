@@ -35,6 +35,7 @@ import {
 import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
 import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
+import { wholeNumber } from '../utils/command-flags';
 import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
@@ -114,10 +115,11 @@ function parseArgument<T>(what: string, schema: z.ZodType<T>, value: unknown): T
   throw new Error(`Invalid ${what}: ${parsed.error.issues[0]?.message ?? 'not accepted'}`);
 }
 
-function parseIntegerFlag(flag: string, text: string, schema: z.ZodType<number>): number {
-  const what = `${flag} '${text}'`;
+/** `--if-revision` as `archon state` printed it: a token to match, so not every spelling of its number. */
+function parseRevision(text: string): number {
+  const what = `--if-revision '${text}'`;
   if (!/^(0|[1-9][0-9]*)$/u.test(text)) throw new Error(`Invalid ${what}: expected a whole number`);
-  return parseArgument(what, schema, Number(text));
+  return parseArgument(what, stateRevisionNumberSchema, Number(text));
 }
 
 function parseStateArguments(
@@ -141,18 +143,16 @@ function parseStateArguments(
       ? undefined
       : parseArgument(`--prefix '${options.prefix}'`, stateNamePrefixSchema, options.prefix);
   const ifRevision =
-    options.ifRevision === undefined
-      ? undefined
-      : parseIntegerFlag('--if-revision', options.ifRevision, stateRevisionNumberSchema);
+    options.ifRevision === undefined ? undefined : parseRevision(options.ifRevision);
   const lease = parseLeaseChange(command, options);
 
   const limit =
     options.limit === undefined
       ? undefined
-      : parseIntegerFlag(
-          '--limit',
-          options.limit,
-          z.number().int().positive('expected at least 1')
+      : parseArgument(
+          `--limit '${options.limit}'`,
+          z.number().positive('expected at least 1'),
+          wholeNumber('--limit <n>', options.limit)
         );
   return { command, name, prefix, ifRevision, limit, lease };
 }

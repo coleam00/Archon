@@ -2,6 +2,7 @@
  * Routes for `archon workflow <subcommand>`: one function per subcommand, each
  * mapping parsed argv onto the workflow command module.
  */
+import { wholeNumber } from '../utils/command-flags';
 import type { CliCommandHost } from '../utils/command-host';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
@@ -252,7 +253,7 @@ export async function runWorkflowItems(route: WorkflowRoute): Promise<PlainExit>
   const { positionals, values, json, commands, effectiveCwd } = route;
   if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);
   const rawLimit = values.limit as string | undefined;
-  const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+  const limit = rawLimit === undefined ? undefined : wholeNumber('--limit <n>', rawLimit);
   const since = values.since as string | undefined;
   const until = values.until as string | undefined;
   const after = values.after as string | undefined;
