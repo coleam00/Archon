@@ -63,7 +63,7 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@hono/zod-openapi": "^1.7.3",
+    "@hono/zod-openapi": "^1.8.0",
     "pg": "^8.23.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7",
