@@ -297,7 +297,7 @@ export type WakeAdmission =
     }
   /** The install's run limit is full; the run keeps its state and a later wake retries it. */
   | { kind: 'run_limit_full'; message: string }
-  /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries it. */
+  /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries a paused one. */
   | { kind: 'requirement_unmet'; message: string }
   | { kind: 'failed'; error: unknown };
 

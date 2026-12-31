@@ -1,8 +1,9 @@
 /**
  * Why the last automatic continuation of a paused run was refused, when only an operator can
  * clear the cause. Recorded on the run, so attention shows it although nobody typed a command
- * that could print it. Unlike a give-up (`./continuation-give-up`) the run stays eligible: a later
- * wake pass or resume continues it once the cause is gone.
+ * that could print it. Unlike a give-up (`./continuation-give-up`) it does not stop wake passes: a
+ * later one, or a resume, continues the run once the cause is gone. A parent that waited on its
+ * sub-runs needs the resume, because no wake pass takes one.
  *
  * It names the execution claim the run had. Every resume renews that claim, in binaries that do
  * not know this key too, so a record that outlived a resume is ignored, not shown.
