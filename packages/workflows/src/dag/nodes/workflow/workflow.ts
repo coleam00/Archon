@@ -29,7 +29,6 @@ import {
   terminalWorkflowRunStatusSchema,
 } from '../../../schemas/run-status';
 import { readSubrunMetadata } from '../../../schemas';
-import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { executeFanOutWorkflowNode } from './fan-out';
@@ -42,7 +41,7 @@ import {
 import { type JsonValue } from '../../../output-ref';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { resolveRunInputs, nodeTemplateReferences, type ShellInputContext } from '../../references';
+import { resolveRunInputs, resolveValueTemplate } from '../../references';
 import { resolveChildRunInputs } from '../fan-out-shared';
 
 const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchema.exclude(
@@ -346,39 +345,14 @@ function resolveChildArguments(
   const parentRun = ctx.workflowRun;
   const parentInputs = resolveRunInputs(parentRun);
 
-  const rawInput = node.input ?? '';
-  const { prompt: input } = substituteWorkflowVariables(
-    rawInput,
-    parentRun.id,
-    parentRun.user_message ?? '',
-    ctx.artifactsDir,
-    ctx.baseBranch,
-    ctx.docsDir,
-    ctx.issueContext,
-    undefined, // loopPrevOutput
-    {
-      stateDir: ctx.stateDir,
-      inputs: parentInputs,
-      references: nodeTemplateReferences(rawInput, ctx),
-    }
-  );
+  const input = resolveValueTemplate(node.input ?? '', ctx, parentInputs);
 
   // `with:` delivers logical JSON data to the child, never shell source.
-  const withResolutionCtx: ShellInputContext = {
-    workflowRun: parentRun,
-    artifactsDir: ctx.artifactsDir,
-    stateDir: ctx.stateDir,
-    baseBranch: ctx.baseBranch,
-    docsDir: ctx.docsDir,
-    issueContext: ctx.issueContext,
-    nodeOutputs: ctx.nodeOutputs,
-    loopBodyScopes: ctx.loopBodyScopes,
-  };
   let resolvedInputs: Record<string, JsonValue> | undefined;
   try {
     resolvedInputs =
       node.with !== undefined
-        ? resolveChildRunInputs(node.id, node.with, withResolutionCtx, parentInputs)
+        ? resolveChildRunInputs(node.id, node.with, ctx, parentInputs)
         : undefined;
   } catch (err) {
     return { error: `'with:' on '${node.id}' could not be resolved: ${(err as Error).message}` };
