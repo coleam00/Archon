@@ -6,5 +6,6 @@ unless someone raised `scram_iterations`, so few installs are affected.
 
 **What to do.** Before you update, lower `scram_iterations` on the PostgreSQL server to
 100,000 or fewer. Then set the role's password again, to the same password, because
-Archon keeps using the one in `DATABASE_URL`:
-`ALTER ROLE <role> PASSWORD '<the password in DATABASE_URL>';`.
+Archon keeps using the one in `DATABASE_URL`: `ALTER ROLE <role> PASSWORD '<password>';`.
+In a URL, special characters in a password are written as codes, such as `%40` for `@`.
+Give `ALTER ROLE` the password itself, with each code turned back into its character.

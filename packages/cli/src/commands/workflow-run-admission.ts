@@ -80,7 +80,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
   const workflowEntry = workflowEntries.find(ws => ws.workflow === workflow);
 
   // Keys this workflow's YAML declares that the engine drops (#2213). Written to
-  // stderr, never stdout: in --json mode Pino is silenced and stdout must stay
+  // stderr, never stdout: in --json mode the logger is silenced and stdout must stay
   // exactly the machine-readable payload, so this is the ONLY channel that
   // reaches an agent driving runs through `--json`. Not gated on --quiet — a
   // dropped key can be a gate the author believes is protecting the run.
