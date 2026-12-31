@@ -48,7 +48,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
  * start was promised it, a binding that cannot start with its file, why and the fix
  * (`binding`), or `rejected_by_source` when the event was rejected before a start was
  * recorded, by the source plugin while mapping it or while its wake was resolved (its reason
- * is recorded as `problem` too and stays whole in `preparation_error`, and `route` names how
+ * is recorded as `problem` too, and uncut in `preparation_error`, and `route` names how
  * the event reaches the binding again; `fault` names the part of the rule the event did not
  * fit, when its source rejected it). A preparation refused at a bare stage
  * (`launch_preparation_failed` and the like) records what failed as `problem` too. Either is
@@ -88,6 +88,34 @@ export function storedProblem(text: string): string {
   if (masked.length <= PROBLEM_MAX_LENGTH) return masked;
   return `${masked.slice(0, PROBLEM_MAX_LENGTH)} … (cut to the first ${String(PROBLEM_MAX_LENGTH)} of ${String(masked.length)} characters)`;
 }
+
+/**
+ * `acceptance` with every text that says why its bindings started nothing masked
+ * (`redactCredentialText`) and not cut. Both stores write a receipt through it, so no reader has
+ * to mask, and `refusedAcceptance` returns through it, since the run's stop and closing message
+ * carry its text too. Masking twice changes nothing.
+ */
+export function maskedAcceptance(acceptance: SourceReceiptAcceptance): SourceReceiptAcceptance {
+  const { reason, evaluatedBindings } = acceptance;
+  return {
+    ...acceptance,
+    ...(reason === undefined ? {} : { reason: redactCredentialText(reason) }),
+    ...(evaluatedBindings === undefined
+      ? {}
+      : { evaluatedBindings: evaluatedBindings.map(maskedEvaluated) }),
+  };
+}
+
+type EvaluatedBinding = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
+
+function maskedEvaluated(evaluated: EvaluatedBinding): EvaluatedBinding {
+  const { refused } = evaluated;
+  const masked = { ...evaluated, reason: redactCredentialText(evaluated.reason) };
+  if (refused?.binding === undefined) return masked;
+  const binding = { ...refused.binding, reason: redactCredentialText(refused.binding.reason) };
+  return { ...masked, refused: { ...refused, binding } };
+}
+
 /**
  * A refusal as a binding row holds it, which a newer binary may have written: a `waitingFor`
  * or a route this one does not know reads as absent, and the reason and the run still read. A
@@ -446,11 +474,11 @@ export function rejectedPreparationRefusal(input: {
  * wake's resolution (`rejected_by_source`): only the event coming back starts it, so it records
  * the route its source named for that (`refusalRedelivers`), the `fault` its source named, which
  * lists it in attention when it is on no item (`messageEntryKey`), and the reason as `problem`,
- * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error keeps the
- * reason whole for `start inspect` and older binaries.
+ * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error is
+ * the same reason masked but not cut (`maskedAcceptance`), for `start inspect` and older binaries.
  */
 export function evaluatedBindingRefusal(
-  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  evaluated: EvaluatedBinding,
   route: SourceReceiptAcceptance['route']
 ): BindingRefusal | undefined {
   if (evaluated.status !== 'rejected') return undefined;

@@ -2,7 +2,8 @@
  * Conformance for the project a start records (`startProject`), run by the SQLite and PostgreSQL
  * integration tests: reading a start never needs its folder, so one that stops an item stays on it
  * while the folder is gone, and leaves only with its project. In attention, that start and one
- * still being prepared carry their item with its title.
+ * still being prepared carry their item with its title. A wake whose folder is in no project is
+ * refused, with its reason masked.
  */
 import { expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { attentionQueueSource } from '../operations/attention-queue';
 import { withdrawStart } from '../workflows/withdraw-start';
 import { deleteCodebase } from './codebases';
 import type { Harness } from './item-asks.conformance';
+import { accept, HEAD, readReceipt, wakeReceipt } from './item-waits.conformance';
 import { starts } from './start-limits.conformance';
 
 const ACT = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
@@ -63,6 +65,18 @@ export function describeSqlStartProjectConformance(makeHarness: () => Promise<Ha
       await harness.close();
     }
   };
+
+  test('a wake whose folder is in no project is refused, with a login in the reason masked', () =>
+    withHarness(async harness => {
+      const wake = wakeReceipt(HEAD, { cwd: 'https://user:hunter2@example.com/x' });
+      const reason = expect.stringContaining(
+        "launch.cwd 'https://***@example.com/x' is in no registered project"
+      );
+      expect(await readReceipt(harness, await accept(wake, null))).toMatchObject({
+        reason,
+        bindings: [{ status: 'rejected', error: reason }],
+      });
+    }));
 
   test('a refused start stays on its item and is not withdrawn while the folder of its project is gone', () =>
     withHarness(async harness => {

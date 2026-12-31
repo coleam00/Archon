@@ -290,6 +290,28 @@ test('a pending start whose trigger file now reads an input the ended workflow d
   });
 });
 
+test('a start its changed trigger file refuses is stored with a login in the reason masked', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+
+  await trigger(afterA({ issue: { input: 'https://user:hunter2@example.com/x' } }));
+  await setupped.pass();
+
+  const receipt = await setupped.store.getStartReceipt(receiptId);
+  const reason = expect.stringContaining("reads 'https://***@example.com/x'");
+  expect(receipt?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: reason,
+    refusal: { problem: reason, binding: { reason } },
+  });
+  const stopped = await setupped.store.listStoppedItemRuns();
+  const stop = stopped.find(run => 'id' in run)?.metadata.item_stopped;
+  expect(stop).toMatchObject({ refused: [{ binding: { reason } }] });
+  expect(JSON.stringify([receipt, stop])).not.toContain('hunter2');
+});
+
 test('an unchanged trigger file starts the start as its receipt froze it', async () => {
   const setupped = await setup();
   await stage(['issue']);

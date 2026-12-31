@@ -752,21 +752,19 @@ export interface IResourceStartStore
     receiptId: string;
     bindingId: string;
     ownerId: string;
+    /** The stage preparation failed at, or why its trigger file refused it, masked by the caller. */
     error: string;
     /** The project preparation resolved, when it got that far; recorded with the start. */
     codebaseId?: string;
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
-    /**
-     * Why a rejected start was refused. The SQL store records it in the same write on the stop
-     * of the run that caused it, when that stop shows refusals (`refusalStopRun`).
-     */
+    /** Why it was refused. The SQL store also writes it on its causing run's stop (`refusalStopRun`). */
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */
     fileSetting?: FileSettingRefusal;
     /** Who held the checkout of a `checkout_refused` start, recorded with it on the binding. */
     checkoutHeld?: CheckoutHeld;
-    /** The binding's file, why it cannot start and the fix, recorded on the binding and the stop. */
+    /** The binding's file, why it cannot start (masked) and the fix, recorded on the binding and the stop. */
     binding?: TriggerFileReport;
     /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
     problem?: string;

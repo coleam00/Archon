@@ -39,6 +39,7 @@ import {
 import { outcomeValues } from '@archon/workflows/completed-outcome';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { maskedAcceptance } from '@archon/workflows/schemas/binding-refusal';
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import {
   type StartRefusalReason,
@@ -731,7 +732,8 @@ function startRefusal(
  * retry (`retry-start.ts`) can rebuild it from that file while its revision is unchanged.
  * `mapped` is given when the inputs mapped before the refusal (a checkout that could not be
  * handed on): they are recorded as its event inputs, frozen as a start's are, and a retry
- * starts with them rather than mapping again.
+ * starts with them rather than mapping again. Its text is masked here and not only by the store:
+ * the run's stop and closing message, and a refusal by its trigger file, take it from here.
  */
 export function refusedAcceptance(
   candidate: OnBinding,
@@ -740,27 +742,29 @@ export function refusedAcceptance(
   mapped?: Record<string, JsonValue>
 ): SourceReceiptAcceptance {
   const bindingRevision = startRevision(candidate);
-  return sourceReceiptAcceptanceSchema.parse({
-    receipt,
-    outcome: 'unmatched',
-    // On the receipt as well as its binding, so `trigger list` shows why nothing started.
-    reason: `${candidate.file}: ${refusal.detail}; '${candidate.binding.launch.workflowName}' was not started`,
-    bindings: [],
-    evaluatedBindings: [
-      {
-        bindingId: candidate.binding.bindingId,
-        bindingRevision,
-        status: 'rejected',
-        reason: refusal.detail,
-        refused: handoffRefusal(candidate, refusal.reason, refusal.detail),
-        intent: {
-          ...candidate.binding,
+  return maskedAcceptance(
+    sourceReceiptAcceptanceSchema.parse({
+      receipt,
+      outcome: 'unmatched',
+      // On the receipt as well as its binding, so `trigger list` shows why nothing started.
+      reason: `${candidate.file}: ${refusal.detail}; '${candidate.binding.launch.workflowName}' was not started`,
+      bindings: [],
+      evaluatedBindings: [
+        {
+          bindingId: candidate.binding.bindingId,
           bindingRevision,
-          ...(mapped === undefined ? {} : { eventInputs: mapped }),
+          status: 'rejected',
+          reason: refusal.detail,
+          refused: handoffRefusal(candidate, refusal.reason, refusal.detail),
+          intent: {
+            ...candidate.binding,
+            bindingRevision,
+            ...(mapped === undefined ? {} : { eventInputs: mapped }),
+          },
         },
-      },
-    ],
-  });
+      ],
+    })
+  );
 }
 
 /**

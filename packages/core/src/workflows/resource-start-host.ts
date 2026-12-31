@@ -34,6 +34,7 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
@@ -345,17 +346,15 @@ async function prepareClaimedBinding(
     // error's text only with them masked (`preparationRefusal`). The original cause reaches
     // the caller.
     try {
-      const binding =
-        error instanceof BindingStartsNothingError && source !== undefined
-          ? { ...source, reason: error.problem }
-          : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
         error: preparationStageFailure(stage),
         ...(codebase === undefined ? {} : { codebaseId: codebase.id }),
         ...preparationRefusal(error, stage),
         ...forgeRefusalOf(error, intent),
-        ...(binding === undefined ? {} : { binding }),
+        ...(error instanceof BindingStartsNothingError && source !== undefined
+          ? { binding: { ...source, reason: redactCredentialText(error.problem) } }
+          : {}),
       });
     } catch (statusError) {
       throw new UnrecordedFaultError(
@@ -552,7 +551,7 @@ async function refuseByFile(
   );
   await host.deps.store.failStartBindingPreparation({
     ...identity,
-    error: refused.detail,
+    error: redactCredentialText(refused.detail),
     problem: storedProblem(refused.detail),
     refusal: refused.reason,
     ...(refused.binding === undefined ? {} : { binding: refused.binding }),
