@@ -472,6 +472,19 @@ test('schedule installation failure is reported with a nonzero exit', () =>
     expect(output[0]).toMatchObject({ ok: false, error: 'service not registered' });
   }));
 
+test('schedule installation beside a job that differs is refused', () =>
+  onPlatform('darwin', async () => {
+    install.mockRejectedValueOnce(
+      new realNativeSchedule.ScheduleDiffersError('another job is installed')
+    );
+    await expect(
+      workflowWakeScheduleCommand(['schedule', 'install'], { json: true })
+    ).rejects.toMatchObject({
+      refusal: { code: 'schedule_differs', message: 'another job is installed' },
+      print: { beside: { action: 'wake' } },
+    });
+  }));
+
 test('schedule installs on Windows with a one-minute default and status reports the job', () =>
   onPlatform('win32', async () => {
     expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);

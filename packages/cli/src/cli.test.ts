@@ -1788,8 +1788,8 @@ describe('workflow list arguments', () => {
       listRepo,
     ]);
 
-    expect(status).toBe(1);
-    expect(envelope()).toMatchObject({ ok: false });
+    expect(status).toBe(2);
+    expect(envelope()).toMatchObject({ ok: false, refusal: { code: 'unknown_workflow' } });
   });
 
   it('preserves discovery errors in a missing-workflow JSON error envelope', async () => {
@@ -1810,10 +1810,13 @@ describe('workflow list arguments', () => {
         scratchRepo,
       ]);
 
-      expect(status).toBe(1);
+      expect(status).toBe(2);
       expect(envelope()).toMatchObject({
         ok: false,
-        error: expect.stringContaining("Workflow 'definitely-not-a-workflow' not found"),
+        refusal: {
+          code: 'unknown_workflow',
+          message: expect.stringContaining("Workflow 'definitely-not-a-workflow' not found"),
+        },
         errors: [
           {
             filename: 'broken.yaml',
@@ -2099,21 +2102,17 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   it('lets the --item-of read past the git gate: it acts on the run, not the directory', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-item-of-outside-'));
     try {
-      const forms: [string[], string][] = [[['runs'], 'not_found']];
-      for (const [[subcommand, ...rest], error] of forms) {
-        const { envelope } = await jsonError([
-          'workflow',
-          subcommand ?? '',
-          '--item-of',
-          'no-such-run',
-          ...rest,
-          '--json',
-          '--cwd',
-          outside,
-        ]);
-        // The command answered for the run; the gate would have refused the directory.
-        expect(envelope()).toMatchObject({ ok: false, error });
-      }
+      const args = ['workflow', 'runs', '--item-of', 'no-such-run', '--json', '--cwd', outside];
+      const { status, envelope } = await jsonError(args);
+      // The command answered for the run; the gate would have refused the directory.
+      expect([status, envelope()]).toEqual([
+        2,
+        {
+          ok: false,
+          run: 'no-such-run',
+          refusal: { code: 'no_item', message: expect.stringContaining('is not on an item') },
+        },
+      ]);
     } finally {
       await removeTempTree(outside);
     }
@@ -2330,12 +2329,10 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       });
     });
 
-    it('still answers not_found for a full id that names no run', async () => {
-      const get = await read(dirs.plain, ['get', missing]);
-      expect(get).toMatchObject({ status: 1, answer: { ok: false, error: 'not_found' } });
-      expect((await read(dirs.plain, ['wait', missing])).answer).toMatchObject({
-        error: 'not_found',
-      });
+    it('refuses a full id that names no run', async () => {
+      const refused = { status: 2, answer: { ok: false, refusal: { code: 'unknown_run' } } };
+      for (const command of ['get', 'wait', 'artifacts'])
+        expect(await read(dirs.plain, [command, missing]), command).toMatchObject(refused);
     });
 
     it('keeps the project gate for wait --item', async () => {
@@ -3225,7 +3222,7 @@ it('validate workflows --workflow-source reports the source and only its workflo
     expect(report.results.find(r => r.workflowName === 'scripted')?.valid).toBe(true);
 
     const named = await cli(['validate', 'workflows', 'home-only']);
-    expect(named.status, named.stdout + named.stderr).toBe(1);
+    expect(named.status, named.stdout + named.stderr).toBe(2);
 
     const refused = await cli(['validate', 'commands']);
     expect(refused.status, refused.stdout + refused.stderr).toBe(1);

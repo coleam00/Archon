@@ -9,6 +9,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { answered } from '../test-support/answered';
 import { queuedStartJson, queuedStartLines } from './queued-start-text';
 import { workflowWaitCommand } from './workflow-query';
 
@@ -448,16 +449,17 @@ describe('workflowWaitCommand', () => {
     ).rejects.toThrow('Failed to wait for workflow run: database unreachable');
   });
 
-  it('exits 1 without waiting for an id that names neither a run nor a start', async () => {
+  it('refuses an id that names neither a run nor a start without waiting', async () => {
     mockLookupWorkflowRun.mockResolvedValue(null);
 
-    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(1);
+    const refused = workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');
+    expect(await answered(refused)).toBe(2);
 
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       action: 'wait',
       runId: FULL_ID,
-      error: 'not_found',
+      refusal: { code: 'unknown_run', message: `Workflow run not found: ${FULL_ID}` },
     });
     expect(mockWaitForRunAttention).not.toHaveBeenCalled();
   });
@@ -490,21 +492,23 @@ describe('workflowWaitCommand', () => {
       expect(deadlineMs).toBeLessThan(60_000);
     });
 
-    it('exits 1 and says how the start ended when it is withdrawn meanwhile', async () => {
+    it('is refused and says how the start ended when it is withdrawn meanwhile', async () => {
       const { host, getResourceStartRequest } = queueStart(createTestWorkflowHost(), {
         status: 'withdrawn',
       });
       getResourceStartRequest.mockResolvedValueOnce(QUEUED_START.request);
 
-      expect(await workflowWaitCommand(host, id, true, '/repo')).toBe(1);
+      expect(await answered(workflowWaitCommand(host, id, true, '/repo'))).toBe(2);
 
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
         action: 'wait',
         runId: id,
-        error: 'not_found',
-        message: 'The start was withdrawn before it ran.',
         start: { status: 'withdrawn', receiptId: null },
+        refusal: {
+          code: 'unknown_run',
+          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+        },
       });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
     });

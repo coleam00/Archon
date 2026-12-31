@@ -192,6 +192,7 @@
       "src/utils/stdout.test.ts",
       "src/utils/cli-user.test.ts",
       "src/utils/exit-codes.test.ts",
+      "src/utils/print-refusal.test.ts",
       "src/utils/safe-console.test.ts",
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",

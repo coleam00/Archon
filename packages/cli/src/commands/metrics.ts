@@ -1,7 +1,6 @@
 import type { CliReaders } from '../utils/command-host';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { resolveTargetProject } from '@archon/core/operations/run-target';
-import { unknownProjectMessage } from '@archon/core/services/project-reference';
+import { resolveTargetProject, unknownProjectRefusal } from '@archon/core/operations/run-target';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { reportItemMetrics } from '@archon/workflows/item-metrics';
 import type { ItemMetricFigures, ItemMetricsReport } from '@archon/workflows/schemas/item-metric';
@@ -31,6 +30,7 @@ import type {
 } from '@archon/workflows/schemas/metric';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
 
 export interface MetricsCommandOptions {
   since?: string;
@@ -49,8 +49,6 @@ export interface MetricsCommandOptions {
 
 type MetricsHost = Pick<CliReaders, 'deps' | 'records'>;
 
-class MetricsUsageError extends Error {}
-
 interface MetricsProject {
   key: string;
   name: string;
@@ -61,11 +59,11 @@ interface MetricsProject {
 
 async function resolveProject(host: MetricsHost, spec: string): Promise<MetricsProject> {
   const resolved = await resolveTargetProject(host.records.codebases, spec);
-  if (!resolved.ok) throw new MetricsUsageError(resolved.refusal.message);
+  if (!resolved.ok) throw refused('metrics', resolved.refusal);
   const { project } = resolved;
   const codebase = await host.records.codebases.getCodebase(project.codebaseId);
   // Removed between the two reads: the project names nothing now.
-  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec));
+  if (codebase === null) throw refused('metrics', unknownProjectRefusal(spec));
   return {
     key: project.key,
     name: project.name,
@@ -275,8 +273,8 @@ function reportText(report: MetricsReport): string {
 /**
  * `archon metrics [name]`: aggregate stored metric records over a window. Exits 4 when
  * any record was refused, so a script can tell a clean report from one with conflicts,
- * and 2 when no producing run ran the `--by-model` node or no record carries the
- * `--by-dimension` key.
+ * and is refused when `--project` names no one project, no producing run ran the `--by-model`
+ * node or no record carries the `--by-dimension` key.
  */
 export async function metricsCommand(
   host: MetricsHost,
@@ -296,13 +294,15 @@ export async function metricsCommand(
   try {
     queried = await queryReport(host, name, options, io.now);
   } catch (error) {
-    if (!(error instanceof MetricsQueryError || error instanceof MetricsUsageError)) throw error;
+    if (!(error instanceof MetricsQueryError)) throw error;
+    if (error instanceof MetricsByModelNodeError)
+      throw refused('metrics', { code: 'unknown_node', message: error.message });
+    if (error instanceof MetricsDimensionKeyError)
+      throw refused('metrics', { code: 'unknown_dimension', message: error.message });
     const message = `Error: ${error.message}`;
     if (options.json) await writeJsonLine({ ok: false, error: message }, stdout);
     else await stderr(`${message}\n`);
-    return error instanceof MetricsByModelNodeError || error instanceof MetricsDimensionKeyError
-      ? COMMAND_EXITS.metrics.unknownSplit.code
-      : 1;
+    return 1;
   }
   const { report, project } = queried;
   // Item metrics are per project and have no subject or split, so those filters leave them out.
@@ -330,7 +330,7 @@ async function writeReport(
   for (const refusal of report.refused) await stderr(`${refusalLine(refusal)}\n`);
   for (const failure of items?.report.errors ?? [])
     await stderr(`error: item metrics of ${failure.pack} (${failure.source}): ${failure.error}\n`);
-  return report.refused.length > 0 ? COMMAND_EXITS.metrics.refused.code : 0;
+  return report.refused.length > 0 ? COMMAND_EXITS.metrics.recordsRefused.code : 0;
 }
 
 async function queryReport(

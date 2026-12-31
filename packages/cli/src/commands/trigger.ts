@@ -1,6 +1,10 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { resolve } from 'node:path';
-import { assertKnownRunAsUser, fireBinding } from '@archon/core/workflows/fire-binding';
+import {
+  assertKnownRunAsUser,
+  fireBinding,
+  FireRefusedError,
+} from '@archon/core/workflows/fire-binding';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { clockTimes } from '@archon/core/workflows/clock-times';
 import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
@@ -56,6 +60,7 @@ import {
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
 
 /** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's faults. */
 export function drainHost(
@@ -223,6 +228,12 @@ async function firingNode(
   return { node, run, pack: readCallingPack(env.WORKFLOW_ID, env) };
 }
 
+/** Rethrows what stopped a fire, a refusal of `fireBinding`'s as the command's. */
+function rethrowFireRefusal(error: unknown): never {
+  if (!(error instanceof FireRefusedError) || error.code === 'priority_without_item') throw error;
+  throw refused('trigger fire', { code: error.code, message: error.message });
+}
+
 async function triggerFire(
   host: WorkflowHost,
   options: TriggerOptions,
@@ -370,7 +381,7 @@ export async function cliTriggerCommand(
   const simulation = action === 'fire' ? readCallingSimulation(process.env) : undefined;
   if (simulation !== undefined) {
     const { simulateFire } = await import('./trigger-fire-simulated');
-    return simulateFire(simulation.storeRoot, options, process.env);
+    return simulateFire(simulation.storeRoot, options, process.env).catch(rethrowFireRefusal);
   }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost({ forgeTrustedEnv: context.forgeTrustedEnv });
@@ -418,7 +429,7 @@ export async function triggerCommand(
         dependencies.env ?? process.env,
         dependencies.preparationWait ?? PREPARATION_WAIT,
         dependencies.schedules ?? {}
-      );
+      ).catch(rethrowFireRefusal);
     case 'drain':
       return triggerDrain(host, options, dispatch);
     case 'schedule':

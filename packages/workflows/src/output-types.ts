@@ -87,6 +87,17 @@ interface Selection {
   readonly notice?: string;
 }
 
+/** `target` names no pack, workflow, file or folder, or several workflows. */
+export class OutputTypesTargetError extends Error {
+  constructor(
+    readonly names: 'none' | 'several',
+    message: string
+  ) {
+    super(message);
+    this.name = 'OutputTypesTargetError';
+  }
+}
+
 /** One node's type, or the error naming the workflow, the node and the keyword that stops it. */
 function nodeTypes(workflowName: string, id: string, schema: unknown): NodeTypes {
   try {
@@ -386,7 +397,8 @@ async function selectWorkflow(
   }
   const [match] = matches;
   if (matches.length > 1)
-    throw new Error(
+    throw new OutputTypesTargetError(
+      'several',
       `'${target}' names ${String(matches.length)} workflows in ${scope.root}; name one file.${brokenFiles(errors)}`
     );
   return match === undefined ? { errors } : { workflow: match.workflow };
@@ -446,7 +458,8 @@ async function resolveTargetPath(
   const targetPath =
     (await existingRealPath(resolve(options.targetCwd ?? cwd, target))) ??
     (await existingRealPath(resolve(cwd, target)));
-  if (targetPath === undefined) throw new Error(`No file or directory at '${target}'.`);
+  if (targetPath === undefined)
+    throw new OutputTypesTargetError('none', `No file or directory at '${target}'.`);
   return targetPath;
 }
 
@@ -547,7 +560,8 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
     const notice = `Read '${target}' from ${scope.root}, not from ${projectRoot}.${brokenFiles(errors)}`;
     return { ...found, notice };
   }
-  throw new Error(
+  throw new OutputTypesTargetError(
+    'none',
     `No pack or workflow '${target}' in ${scopes.map(scope => scope.root).join(' or ')}.${brokenFiles(errors)}`
   );
 }

@@ -109,7 +109,8 @@ test('code in a dry run or a fixture cannot change the install, and can read it'
   expect(answers).toHaveLength(WRITES.length + READS.length);
   for (const [index, command] of WRITES.entries()) {
     const [name] = command.split(/ (?:--|rules)/);
-    expect(answers[index]).toStartWith('1 ');
+    expect(answers[index]).toStartWith('2 ');
+    expect(answers[index]).toContain('"code": "dry_run"');
     expect(answers[index]).toContain(`archon ${name} does not work in a dry run`);
     expect(answers[index]).not.toContain('WORKFLOW_ID');
   }

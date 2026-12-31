@@ -65,6 +65,7 @@ import {
   type PackCopy,
   packCopies,
   type PackGraph,
+  PackNotFoundError,
   bindingWorkflowNames,
   packWorkflowName,
   packWorkflows,
@@ -101,6 +102,7 @@ import {
   planLines,
 } from './pack-apply';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { refused } from '../utils/print-refusal';
 import {
   defaultedLines,
   type PackBindingsOptions,
@@ -491,9 +493,10 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
   const ids = only.split(',').map(id => id.trim());
   const unknown = ids.filter(id => !Object.hasOwn(pack.bindings, id));
   if (unknown.length > 0)
-    throw new Error(
-      `--only names ${unknown.map(id => `'${id}'`).join(', ')}, which pack '${pack.key}' does not declare. It declares: ${declared.join(', ')}.`
-    );
+    throw refused('pack bindings', {
+      code: 'unknown_binding',
+      message: `--only names ${unknown.map(id => `'${id}'`).join(', ')}, which pack '${pack.key}' does not declare. It declares: ${declared.join(', ')}.`,
+    });
   return [...new Set(ids)];
 }
 
@@ -632,12 +635,13 @@ async function packBindings(
   const pack = await findPack(source, packKey, explicitSource);
   // Writing nothing is a mistake, but applying nothing retires every binding the pack dropped.
   if (Object.keys(pack.bindings).length === 0 && !options.apply)
-    throw new Error(
-      [
+    throw refused('pack bindings', {
+      code: 'no_bindings',
+      message: [
         `Pack '${packKey}' declares no bindings in its .pack/pack.yaml.`,
         ...copyLines(packKey, pack.copies, source, explicitSource),
-      ].join('\n')
-    );
+      ].join('\n'),
+    });
   const dryRun = options.dryRun === true;
   const { generated, runChecksSkipped } = await generateChecked(
     pack,
@@ -780,11 +784,15 @@ export async function packCommand(
   schedules: NativeScheduleOptions = {}
 ): Promise<void> {
   const [packKey] = args;
-  if (subcommand === 'graph') {
-    if (!packKey || args.length !== 1) throw new Error(GRAPH_USAGE);
-    await packGraph(packKey, options);
-    return;
+  const graph = subcommand === 'graph';
+  if ((!graph && subcommand !== 'bindings') || !packKey || args.length !== 1)
+    throw new Error(graph ? GRAPH_USAGE : USAGE);
+  try {
+    if (graph) await packGraph(packKey, options);
+    else await packBindings(packKey, options, schedules);
+  } catch (error) {
+    if (!(error instanceof PackNotFoundError)) throw error;
+    const refusal = { code: 'unknown_pack', message: error.message } as const;
+    throw refused(graph ? 'pack graph' : 'pack bindings', refusal);
   }
-  if (subcommand !== 'bindings' || !packKey || args.length !== 1) throw new Error(USAGE);
-  await packBindings(packKey, options, schedules);
 }

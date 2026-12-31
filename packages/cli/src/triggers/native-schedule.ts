@@ -377,13 +377,22 @@ function differingParts(
   return parts;
 }
 
+/** Install found another job under this one's id, and changed nothing. */
+export class ScheduleDiffersError extends Error {
+  override name = 'ScheduleDiffersError';
+}
+
 /**
  * The refusal of a job that differs from the installed one. It names the parts that differ,
  * and explains how PATH and ARCHON_HOME are recorded only when one of them is among them.
  * When no compared part differs (the files could not be read back, or differ elsewhere, such
  * as in a template an upgrade renders differently), it says it cannot tell rather than guess.
  */
-function differentConfiguration(path: string, job: ScheduledJob, parts: DifferingPart[]): Error {
+function differentConfiguration(
+  path: string,
+  job: ScheduledJob,
+  parts: DifferingPart[]
+): ScheduleDiffersError {
   const environment = parts.some(({ part }) => part === 'PATH' || part === 'ARCHON_HOME');
   const cause =
     parts.length === 0
@@ -392,7 +401,7 @@ function differentConfiguration(path: string, job: ScheduledJob, parts: Differin
   const explanation = environment
     ? "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH or an ARCHON_HOME that resolves to another path (a symlink rather than its target) changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. "
     : '';
-  return new Error(
+  return new ScheduleDiffersError(
     `Refusing to replace an existing native schedule with different configuration: ${path}. ${cause}${explanation}` +
       `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`)${environment ? ' from the shell whose PATH and ARCHON_HOME the job should use' : ''}.`
   );

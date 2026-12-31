@@ -3,9 +3,14 @@
  * words, the output envelope and exit codes, and the text for a job the scheduler cannot run.
  * The trigger timers and the wake job keep envelopes of their own.
  */
-import type { NativeScheduleStatus, ScheduledExecutable } from '../triggers/native-schedule';
+import {
+  type NativeScheduleStatus,
+  type ScheduledExecutable,
+  ScheduleDiffersError,
+} from '../triggers/native-schedule';
+import type { PlainExit } from '../utils/exit-codes';
+import { CommandRefused, refused } from '../utils/print-refusal';
 import { writeStdout } from '../utils/stdout';
-import { REFUSAL_EXIT, type PlainExit } from '../utils/exit-codes';
 
 export type ScheduleOperation = 'install' | 'remove' | 'status';
 
@@ -20,40 +25,54 @@ export function parseScheduleOperation(args: readonly string[], usage: string): 
   return operation;
 }
 
-/**
- * What one schedule operation did: its result and text, or a typed refusal, decided before
- * anything changed, such as a store a scheduled job could never back up.
- */
-export type ScheduleOutcome =
-  | { ok: true; result: Record<string, unknown>; text: string }
-  | { ok: false; refusal: { code: string; message: string } };
+/** What one schedule operation did: its result and text. */
+export interface ScheduleOutcome {
+  result: Record<string, unknown>;
+  text: string;
+}
 
-function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 /**
- * Print `outcome`'s result as `{ ok, action, ...result }` with `--json`, else its text: 0 when
- * it did what was asked, 2 for a refusal, 1 when it threw.
+ * What stopped operation `action` of the schedule command `path`: a refusal it threw, or the
+ * refusal of a job that differs from the installed one, whose text is its message alone.
+ * Undefined for any other failure.
+ */
+export function scheduleRefusal(
+  path: 'home backup-schedule' | 'isolation cleanup schedule' | 'workflow wake',
+  action: string,
+  error: unknown
+): CommandRefused | undefined {
+  if (error instanceof CommandRefused) return error;
+  if (!(error instanceof ScheduleDiffersError)) return undefined;
+  const { message } = error;
+  return refused(
+    path,
+    { code: 'schedule_differs', message },
+    { beside: { action }, text: message }
+  );
+}
+
+/**
+ * Run `operation` of the schedule command `path` and print its result as
+ * `{ ok, action, ...result }` with `--json`, else its text. Its refusal is thrown.
  */
 export async function runScheduleCommand(
-  action: string,
+  path: 'home backup-schedule' | 'isolation cleanup schedule',
+  operation: string | undefined,
   json: boolean,
   outcome: () => Promise<ScheduleOutcome>
-): Promise<PlainExit | typeof REFUSAL_EXIT.code> {
+): Promise<PlainExit> {
+  const action = `${path} ${operation ?? ''}`.trim();
   try {
-    const done = await outcome();
-    if (!done.ok) {
-      if (json)
-        await writeStdout(`${JSON.stringify({ ok: false, action, refusal: done.refusal })}\n`);
-      else console.error(`Error: ${done.refusal.message}`);
-      return REFUSAL_EXIT.code;
-    }
-    await writeStdout(
-      `${json ? JSON.stringify({ ok: true, action, ...done.result }) : done.text}\n`
-    );
+    const { result, text } = await outcome();
+    await writeStdout(`${json ? JSON.stringify({ ok: true, action, ...result }) : text}\n`);
     return 0;
   } catch (error) {
+    const refusal = scheduleRefusal(path, action, error);
+    if (refusal !== undefined) throw refusal;
     if (json)
       await writeStdout(`${JSON.stringify({ ok: false, action, error: errorMessage(error) })}\n`);
     else console.error(errorMessage(error));

@@ -410,7 +410,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
     const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
-    return printRefusal(refusal, json, text?.refusal);
+    return printRefusal(refusal, json, { text: text?.refusal?.(refusal) });
   }
   return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
 }

@@ -7,12 +7,8 @@
 import type { CliReaders } from '../utils/command-host';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import {
-  readTargetItem,
-  targetRun,
-  type RunTargetRefusal,
-  type TargetRun,
-} from '@archon/core/operations/run-target';
+import { readTargetItem, targetRun, type TargetRun } from '@archon/core/operations/run-target';
+import type { Refusal } from '@archon/core/operations/operation';
 import {
   waitForItemAttention,
   type ItemStartWait,
@@ -21,7 +17,8 @@ import {
 } from '@archon/core/services/item-attention-watch';
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
+import { CommandRefused, type RefusalCode, refused } from '../utils/print-refusal';
 import {
   announceWaitAttached,
   announceWaitStart,
@@ -57,30 +54,25 @@ export async function findRunsCodebase(
   }
 }
 
-export type ItemRunsRefusalReason = 'no_project' | 'not_found' | 'unreadable' | 'no_run';
+/** A refusal of `workflow wait --item <key>`. */
+const refuseItemWait = <R extends Refusal & { code: RefusalCode<'workflow wait'> }>(
+  key: string,
+  refusal: R,
+  text?: string
+): CommandRefused =>
+  refused('workflow wait', refusal, {
+    beside: { action: 'wait', item: key },
+    ...(text === undefined ? {} : { text }),
+  });
 
-/** Why `--item` names no run to wait on. `runs` lists the item's runs. */
-export class ItemRunsRefusal extends Error {
-  constructor(
-    readonly reason: ItemRunsRefusalReason,
-    message: string,
-    readonly runs: readonly TargetRun[] = []
-  ) {
-    super(message);
-    this.name = 'ItemRunsRefusal';
-  }
-}
-
-/** The run target's refusal, in the item form's own output. */
-const ITEM_REFUSAL_REASON = {
-  unknown_item: 'not_found',
-  item_unreadable: 'unreadable',
-} as const satisfies Partial<Record<RunTargetRefusal['code'], ItemRunsRefusalReason>>;
-
-function itemRefusal(
-  refusal: Extract<RunTargetRefusal, { code: keyof typeof ITEM_REFUSAL_REASON }>
-): ItemRunsRefusal {
-  return new ItemRunsRefusal(ITEM_REFUSAL_REASON[refusal.code], refusal.message);
+/** The refusal of an item with nothing to wait for, whose text lists the item's `runs`. */
+function noRunToWaitFor(key: string, runs: readonly TargetRun[]): CommandRefused {
+  const message = `No live run on item '${key}', and no start waiting.`;
+  return refuseItemWait(
+    key,
+    { code: 'no_run', message, runs },
+    [`Error: ${message}`, ...runs.map(itemRunLine)].join('\n')
+  );
 }
 
 /**
@@ -97,16 +89,17 @@ async function resolveItemWork(
   const codebase = await findRunsCodebase(host, cwd, {});
   if (codebase instanceof Error) throw codebase;
   if (!codebase) {
-    throw new ItemRunsRefusal(
-      'no_project',
-      "--item names an item in one registered project; run it from that project's checkout."
-    );
+    throw refuseItemWait(key, {
+      code: 'no_project',
+      message:
+        "--item names an item in one registered project; run it from that project's checkout.",
+    });
   }
   const { store } = host.deps;
   const project = projectRefForCodebase(codebase);
   const readItem = async () => {
     const found = await readTargetItem(store, project, key);
-    if (!found.ok) throw itemRefusal(found.refusal);
+    if (!found.ok) throw refuseItemWait(key, found.refusal);
     return found;
   };
   const { item } = await readItem();
@@ -114,30 +107,6 @@ async function resolveItemWork(
     const starts = await store.listItemStarts(item.id);
     return { starts, runs: (await readItem()).runs };
   };
-}
-
-/** Report a refusal (or a failed item read) and return the exit status. */
-export async function writeItemRefusal(
-  error: unknown,
-  key: string,
-  json: boolean | undefined
-): Promise<PlainExit> {
-  const refusal = error instanceof ItemRunsRefusal ? error : undefined;
-  const message = workflowOperationErrorMessage(error);
-  if (json) {
-    await writeJsonLine({
-      ok: false,
-      action: 'wait',
-      item: key,
-      ...(refusal ? { reason: refusal.reason } : {}),
-      error: message,
-      ...(refusal && refusal.runs.length > 0 ? { runs: refusal.runs } : {}),
-    });
-    return 1;
-  }
-  const lines = [`Error: ${message}`, ...(refusal?.runs ?? []).map(itemRunLine)];
-  await writeStderr(`${lines.join('\n')}\n`);
-  return 1;
 }
 
 /** Say on stderr that the wait follows a start, unless it stopped waiting meanwhile. */
@@ -201,32 +170,41 @@ export async function workflowWaitItemCommand(
   { json, timeoutSeconds }: { json?: boolean; timeoutSeconds?: number } = {}
 ): Promise<CommandExit<'workflow wait'>> {
   let waits: ItemWait[];
+  let initial: ItemWork;
   try {
     const read = await resolveItemWork(host, cwd, key);
-    const initial = await read();
+    initial = await read();
     waits = await waitForItemAttention(host.deps.store, initial, read, {
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
       onAttached: (runId, observedStatus, ownerLiveness) =>
         announceWaitAttached(runId, observedStatus, json, ownerLiveness),
       onStartWaiting: start => announceItemStart(host, start, json),
     });
-    if (waits.length === 0)
-      throw new ItemRunsRefusal(
-        'no_run',
-        `No live run on item '${key}', and no start waiting.`,
-        initial.runs.map(targetRun)
-      );
   } catch (error) {
-    if (!(error instanceof ItemRunsRefusal))
-      getLog().error({ err: error, item: key }, 'cli.workflow_wait_item_failed');
-    return writeItemRefusal(error, key, json);
+    if (error instanceof CommandRefused) throw error;
+    getLog().error({ err: error, item: key }, 'cli.workflow_wait_item_failed');
+    const message = workflowOperationErrorMessage(error);
+    if (json) await writeJsonLine({ ok: false, action: 'wait', item: key, error: message });
+    else await writeStderr(`Error: ${message}\n`);
+    return 1;
   }
+  const runs = initial.runs.map(targetRun);
+  if (waits.length === 0) throw noRunToWaitFor(key, runs);
 
   const results = waits.map(itemWaitResult);
-  const exitCode = waitItemExitCode(results.map(({ outcome }) => outcome.kind));
+  if (results.every(({ outcome }) => outcome.kind === 'not_found'))
+    throw refused(
+      'workflow wait',
+      { code: 'no_run', message: `No run came of a start on item '${key}'.`, runs },
+      {
+        beside: { action: 'wait', item: key, results: results.map(({ payload }) => payload) },
+        text: results.map(({ text }) => text).join('\n'),
+        to: 'stdout',
+      }
+    );
   if (json) {
     await writeJsonLine({
-      ok: exitCode !== 1,
+      ok: true,
       action: 'wait',
       item: key,
       results: results.map(({ payload }) => payload),
@@ -234,12 +212,9 @@ export async function workflowWaitItemCommand(
   } else {
     for (const { text } of results) console.log(text);
   }
-  return exitCode;
-}
-
-/** 0 when a run needs attention, lost its owner or waits for one gone quiet elsewhere, 3 when the deadline came first, else 1. */
-function waitItemExitCode(outcomes: readonly WaitOutcome['kind'][]): CommandExit<'workflow wait'> {
+  // 0 when a run needs attention, lost its owner or waits for one gone quiet elsewhere.
   const answers: readonly WaitOutcome['kind'][] = ['attention', 'owner_lost', 'owner_elsewhere'];
-  if (outcomes.some(outcome => answers.includes(outcome))) return 0;
-  return outcomes.includes('deadline') ? COMMAND_EXITS['workflow wait'].deadline.code : 1;
+  return results.some(({ outcome }) => answers.includes(outcome.kind))
+    ? 0
+    : COMMAND_EXITS['workflow wait'].deadline.code;
 }

@@ -2,7 +2,11 @@
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
  * run destination and run-id resolution.
  */
-import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
+import {
+  isFullRunId,
+  type ProjectRunResolution,
+  resolveProjectRun,
+} from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
 import type { Conversation } from '@archon/core/schemas/conversation';
@@ -230,6 +234,28 @@ export function chatProjectScope(): string | undefined {
   return scope;
 }
 
+/** Why a run id does not name one run of its project. `candidates` holds every match. */
+export type RunIdRefusal =
+  | { code: 'unknown_run'; message: string }
+  | { code: 'run_ambiguous'; message: string; candidates: string[] };
+
+/**
+ * A run id that does not name one run. The by-id reads answer with `refusal`; to any other
+ * command it is an error like the rest.
+ */
+export class RunIdRefusedError extends Error {
+  readonly refusal: RunIdRefusal;
+  constructor(resolution: Exclude<ProjectRunResolution, { kind: 'found' }>) {
+    const { message } = resolution;
+    super(message);
+    this.name = 'RunIdRefusedError';
+    this.refusal =
+      resolution.kind === 'none'
+        ? { code: 'unknown_run', message }
+        : { code: 'run_ambiguous', message, candidates: resolution.runIds };
+  }
+}
+
 /** The refusal for a short run id prefix that has no project to resolve in. */
 export function shortRunIdNeedsProject(runId: string): string {
   return (
@@ -296,7 +322,7 @@ export async function resolveRunIdArg(
   const resolution = await resolveProjectRun(host.deps.store, runId, resolvedCodebaseId);
   if (resolution.kind === 'found') return resolution.run.id;
   if (resolution.kind === 'none' && !requirePrefixMatch) return runId;
-  throw new Error(resolution.message);
+  throw new RunIdRefusedError(resolution);
 }
 
 async function resolveProjectScopedRunId(
@@ -305,7 +331,7 @@ async function resolveProjectScopedRunId(
   codebaseId: string
 ): Promise<string> {
   const resolution = await resolveProjectRun(host.deps.store, runId, codebaseId);
-  if (resolution.kind !== 'found') throw new Error(resolution.message);
+  if (resolution.kind !== 'found') throw new RunIdRefusedError(resolution);
   return resolution.run.id;
 }
 

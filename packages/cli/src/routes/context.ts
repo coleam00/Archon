@@ -1,5 +1,6 @@
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
+import type { HelpFacts } from '../help';
 import type { CliCaller } from '../utils/cli-caller';
 
 /** One parsed CLI invocation, as every route function receives it. */
@@ -48,19 +49,21 @@ export function unservedCommand({ positionals }: Pick<CliRouteContext, 'position
 }
 
 /**
- * Print help somebody asked for (`--help`, `archon help`): `printUsageFor`'s text and, for a
- * command that runs operator operations, what the operator table says of each. The table loads
- * every operation's implementation, so nothing else that prints help loads it.
+ * Print help somebody asked for (`--help`, `archon help`): `printUsageFor`'s text and, for one
+ * command, how it refuses and what the operator table says of each operation it runs. The first
+ * comes from a module that loads core, the second from one that loads every operation's
+ * implementation, so nothing else that prints help loads them.
  */
 export async function printHelpFor(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>> = {}
 ): Promise<void> {
-  const { helpOperations, renderHelpFor } = await import('../help');
-  const facts =
-    helpOperations(positionals, values).length === 0
-      ? undefined
-      : (await import('../help-table/operation-facts')).operationFacts;
+  const { helpCommand, helpOperations, renderHelpFor } = await import('../help');
+  const facts: HelpFacts = {};
+  if (helpCommand(positionals, values) !== undefined)
+    facts.command = (await import('../help-table/command-refusals')).commandFacts;
+  if (helpOperations(positionals, values).length > 0)
+    facts.operation = (await import('../help-table/operation-facts')).operationFacts;
   console.log(renderHelpFor(positionals, values, facts));
 }
 

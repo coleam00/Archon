@@ -47,6 +47,7 @@ mock.module('@archon/core', () => ({
 }));
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { answered } from '../test-support/answered';
 import { validateCommandsCommand, validateWorkflowsCommand } from './validate';
 import * as validator from '@archon/workflows/validator';
 import * as stdout from '../utils/stdout';
@@ -1375,10 +1376,16 @@ describe('validateWorkflowsCommand', () => {
     });
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
-      expect(await validateWorkflowsCommand(validationCwd, 'ARCHON-REVIEW', true)).toBe(1);
-      expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toMatchObject({
-        error: "Workflow 'ARCHON-REVIEW' not found",
-        suggestions: ['archon-review'],
+      const refused = validateWorkflowsCommand(validationCwd, 'ARCHON-REVIEW', true);
+      expect(await answered(refused)).toBe(2);
+      expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toEqual({
+        ok: false,
+        refusal: {
+          code: 'unknown_workflow',
+          message: "Workflow 'ARCHON-REVIEW' not found.",
+          suggestions: ['archon-review'],
+          available: ['archon-review'],
+        },
       });
     } finally {
       write.mockRestore();
@@ -1408,14 +1415,17 @@ describe('validateWorkflowsCommand', () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [], errors: [] });
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
-      expect(await validateWorkflowsCommand(validationCwd, 'missing', json)).toBe(1);
+      const refused = validateWorkflowsCommand(validationCwd, 'missing', json);
+      expect(await answered(refused, json)).toBe(2);
       if (json) {
-        expect(write.mock.calls).toEqual([
-          ['{"error":"Workflow \'missing\' not found","suggestions":[],"available":[]}\n'],
-        ]);
+        expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toMatchObject({
+          refusal: { code: 'unknown_workflow', suggestions: [], available: [] },
+        });
         expect(mockConsoleError.mock.calls).toEqual([]);
       } else {
-        expect(mockConsoleError.mock.calls.length).toBeGreaterThan(0);
+        expect(mockConsoleError.mock.calls).toEqual([
+          ["Workflow 'missing' not found.\nAvailable workflows: "],
+        ]);
         expect(write.mock.calls).toEqual([]);
       }
     } finally {
@@ -1489,14 +1499,22 @@ describe('validateWorkflowsCommand', () => {
       });
 
       mockLoadConfig.mockClear();
-      await validateWorkflowsCommand(
-        validationCwd,
-        undefined,
-        false,
-        process.env,
-        validationCwd,
-        source
-      );
+      await expect(
+        validateWorkflowsCommand(
+          validationCwd,
+          undefined,
+          false,
+          process.env,
+          validationCwd,
+          source
+        )
+      ).rejects.toMatchObject({
+        refusal: {
+          code: 'no_workflows',
+          message: `no workflows found in --workflow-source ${source}`,
+        },
+        print: { beside: { source } },
+      });
       expect(mockLoadConfig.mock.calls).toEqual([[validationCwd], [source]]);
     } finally {
       await removeTempTree(source);
@@ -1528,7 +1546,9 @@ describe('validateWorkflowsCommand', () => {
       expect(output).not.toContain('home-only');
 
       mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [global], errors: [] });
-      expect(await validateWorkflowsCommand(validationCwd, ...args)).toBe(1);
+      await expect(validateWorkflowsCommand(validationCwd, ...args)).rejects.toMatchObject({
+        refusal: { code: 'no_workflows' },
+      });
     } finally {
       await removeTempTree(source);
     }

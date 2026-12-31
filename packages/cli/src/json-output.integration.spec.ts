@@ -293,17 +293,33 @@ it('has a case, or the test that proves it, for every command that accepts --jso
   );
 });
 
-for (const [argv, reason] of [
-  [['plugin', 'check', 'nonsense'], 'Invalid plugin "nonsense"'],
-  [['metrics', '--project', 'no-such-project'], 'No project matches'],
-  [['workflow', 'test', 'nope'], "No fixtures found for 'nope'"],
-  [['workflow', 'types', 'nope'], "No pack or workflow 'nope'"],
+it('a failure is reported on stdout with --json', async () => {
+  const argv = ['plugin', 'check', 'nonsense', '--json', '--cwd', project];
+  const { status, stdout, stderr } = await captureCli(argv);
+  expect([status, stderr]).toEqual([1, '']);
+  const error = expect.stringContaining('Invalid plugin "nonsense"');
+  expect(JSON.parse(stdout)).toEqual({ ok: false, error });
+});
+
+for (const [argv, code, reason] of [
+  [['metrics', '--project', 'nope'], 'unknown_project', 'No project matches'],
+  [['workflow', 'test', 'nope'], 'no_fixtures', "No fixtures found for 'nope'"],
+  [['workflow', 'types', 'nope'], 'unknown_workflow', "No pack or workflow 'nope'"],
+  [['workflow', 'types', './nope'], 'unknown_workflow', "No file or directory at './nope'"],
+  [['workflow', 'dry-run', 'nope'], 'unknown_workflow', "Workflow 'nope' not found"],
+  [['start', 'inspect', 'nope'], 'unknown_start', 'No start and no start receipt'],
+  [['trigger', 'remove', 'nope'], 'unknown_binding', 'No trigger file in'],
+  [['pack', 'graph', 'nope'], 'unknown_pack', "No workflow pack 'nope'"],
 ] as const) {
-  it(`${argv.join(' ')} reports the failure on stdout with --json`, async () => {
-    const { status, stdout, stderr } = await captureCli([...argv, '--json', '--cwd', project]);
-    expect(status).toBe(1);
-    expect(stderr).toBe('');
-    expect(JSON.parse(stdout)).toEqual({ ok: false, error: expect.stringContaining(reason) });
+  it(`${argv.join(' ')} is refused with exit 2, with and without --json`, async () => {
+    const asJson = await captureCli([...argv, '--json', '--cwd', project]);
+    expect([asJson.status, asJson.stderr]).toEqual([2, '']);
+    const refusal = { code, message: expect.stringMatching(new RegExp(`^${reason}`)) };
+    expect(JSON.parse(asJson.stdout)).toEqual({ ok: false, refusal });
+
+    const asText = await captureCli([...argv, '--cwd', project]);
+    expect(asText.status).toBe(2);
+    expect(asText.stderr).toStartWith(`Error: ${reason}`);
   });
 }
 

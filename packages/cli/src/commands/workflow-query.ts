@@ -39,9 +39,17 @@ import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
-import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import { CommandRefused, refused } from '../utils/print-refusal';
+import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
-import { awaitAdmission, missingRunLines, readRunTarget, waitingId } from './run-target';
+import {
+  awaitAdmission,
+  missingRunLines,
+  missingRunRefusal,
+  missingStartField,
+  readRunTarget,
+  waitingId,
+} from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -131,10 +139,10 @@ export async function workflowStatusCommand(
  *
  * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the
- * run — 0 the run said something, 3 the deadline passed with the run still live, 1 the
- * wait itself failed. A `failed` or `cancelled` run is still exit 0 with its status on
- * stdout; mapping run state onto the process exit code would make a legitimately
- * cancelled run look like a broken command.
+ * run — 0 the run said something, 3 the deadline passed with the run still live, 2 the wait
+ * was refused, such as for an id no run has, 1 the wait itself failed. A `failed` or
+ * `cancelled` run is still exit 0 with its status on stdout; mapping run state onto the process
+ * exit code would make a legitimately cancelled run look like a broken command.
  *
  * A start that is queued, or was sent back to be prepared again, is waited for too: first until a
  * drain admits it, then on its run, the two under one deadline.
@@ -153,6 +161,11 @@ export async function workflowWaitCommand(
     waited = await waitForTarget(host, runId, json, cwd, timeoutSeconds);
   } catch (error) {
     const err = error as Error;
+    if (err instanceof RunIdRefusedError)
+      throw refused('workflow wait', err.refusal, {
+        beside: { runId, action: 'wait' },
+        text: `Error: Failed to wait for workflow run: ${err.message}`,
+      });
     getLog().error({ err, runId }, 'cli.workflow_wait_failed');
     // In --json mode never throw — emit one parseable {ok:false} line (same contract
     // as `get` and the write commands) so a parsing agent always gets JSON.
@@ -164,8 +177,15 @@ export async function workflowWaitCommand(
   }
 
   const { resolvedId, result } = waited;
+  if (result.kind === 'not_found') {
+    const refusal = missingRunRefusal(resolvedId, result);
+    throw refused('workflow wait', refusal, {
+      beside: { runId, action: 'wait', ...missingStartField(result) },
+      text: refusal.message,
+      to: 'stdout',
+    });
+  }
   await writeWaitOutcome(runId, resolvedId, result, json);
-  if (result.kind === 'not_found') return 1;
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
@@ -364,7 +384,7 @@ export async function workflowRunsCommand(
     if (opts.open) return await listOpenWorkRuns(host, opts, codebase);
     return await listRecentRuns(host, cwd, opts, codebase, statusFilter);
   } catch (error) {
-    if (!opts.throughput) throw error;
+    if (!opts.throughput || error instanceof CommandRefused) throw error;
     return refuseRuns(
       opts,
       new Error(
@@ -427,21 +447,20 @@ async function readItemCommand(
   );
   if (read === null) {
     // Nothing has written the item; a start refused before it was accepted may have been for it.
-    const refused = (await refusedStartItems(host.deps.store)).filter(
+    const refusedStarts = (await refusedStartItems(host.deps.store)).filter(
       start => start.project?.codebaseId === codebase.id && start.start.itemKey === item
     );
-    if (opts.json) {
-      await writeJsonLine({ ok: false, error: 'not_found', item, refused });
-      return 1;
-    }
-    await writeStderr(
-      refused.length === 0
-        ? `No item '${item}' in project ${project.name}.\n`
-        : `No item '${item}' in project ${project.name}: no accepted start has named it. Refused starts for it:\n${refused
+    const message =
+      refusedStarts.length === 0
+        ? `No item '${item}' in project ${project.name}.`
+        : `No item '${item}' in project ${project.name}: no accepted start has named it. Refused starts for it:\n${refusedStarts
             .map(start => attentionItemLines(start, 'brief').join('\n'))
-            .join('\n')}\n`
+            .join('\n')}`;
+    throw refused(
+      'workflow runs',
+      { code: 'unknown_item', message },
+      { beside: { item, refused: refusedStarts }, text: message }
     );
-    return 1;
   }
   if (opts.json) {
     await writeJsonLine(read);
@@ -454,7 +473,8 @@ async function readItemCommand(
 
 /**
  * Read the item a run belongs to (`readItemOfRun`): the host command behind the
- * `archon:script` `item()` export. A run with no item is `not_found`, like an unknown run.
+ * `archon:script` `item()` export. A run with no item is refused as `no_item`, like an unknown
+ * run.
  */
 async function readItemOfRunCommand(
   host: CliReaders,
@@ -466,12 +486,12 @@ async function readItemOfRunCommand(
     runId
   );
   if (read === null) {
-    if (opts.json) {
-      await writeJsonLine({ ok: false, error: 'not_found', run: runId });
-      return 1;
-    }
-    await writeStderr(`Run ${runId} is not on an item, or this store does not know it.\n`);
-    return 1;
+    const message = `Run ${runId} is not on an item, or this store does not know it.`;
+    throw refused(
+      'workflow runs',
+      { code: 'no_item', message },
+      { beside: { run: runId }, text: message }
+    );
   }
   if (opts.json) {
     await writeJsonLine(read);

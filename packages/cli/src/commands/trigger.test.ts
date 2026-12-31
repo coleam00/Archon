@@ -5,6 +5,8 @@ import {
   resourceStartBindingIntentSchema,
   triggerConfigSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { CommandRefused } from '../utils/print-refusal';
+import { answerFire } from './trigger-receipt';
 import { refusedBindingsOf } from './trigger';
 
 const binding = {
@@ -44,6 +46,54 @@ describe('the item a fire starts on', () => {
     await expect(
       fireItemKey({ ...fire, inherited, config: mapped, eventInputs: { other: 1 } })
     ).rejects.toThrow();
+  });
+});
+
+describe('a fire whose recorded start will not run', () => {
+  const store = (binding: object, run: object | null = null) =>
+    ({
+      deps: {
+        store: {
+          getStartReceipt: async () => ({
+            id: 'receipt-1',
+            deliveryId: 'order-1',
+            reason: null,
+            damagedBindings: [],
+            bindings: [{ bindingId: 'proof', startId: 'start-1', error: null, ...binding }],
+          }),
+          listHeldStarts: async () => [],
+          getWorkflowRun: async () => run,
+          openRestarts: async () => new Map(),
+          findAdoptingRuns: async () => [],
+          listEventsForRuns: async () => new Map(),
+        },
+      },
+    }) as unknown as Parameters<typeof answerFire>[0];
+
+  test.each([
+    ['withdrawn', { status: 'complete', withdrawn: true }, 'was withdrawn, so nothing runs'],
+    ['replaced', { status: 'complete', replaced: { by: 'run-9' } }, 'archon workflow get run-9'],
+    ['unmatched', { status: 'unmatched', error: 'no label' }, 'The cause: no label'],
+  ])('is refused as %s, naming the start and its receipt', async (code, binding, message) => {
+    await expect(answerFire(store(binding), 'receipt-1')).rejects.toMatchObject({
+      refusal: {
+        code,
+        message: expect.stringContaining(message),
+        startId: 'start-1',
+        receiptId: 'receipt-1',
+      },
+    });
+  });
+
+  test('is a failure and no refusal when its run was cancelled', async () => {
+    const admitted = { status: 'complete', disposition: { status: 'admitted', runId: 'run-1' } };
+    const run = { id: 'run-1', status: 'cancelled', metadata: {} };
+    const failure = await answerFire(store(admitted, run), 'receipt-1').catch(
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(CommandRefused);
+    expect((failure as Error).message).toContain('Run run-1 was cancelled');
   });
 });
 
