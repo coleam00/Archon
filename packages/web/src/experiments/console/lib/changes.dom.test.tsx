@@ -12,6 +12,7 @@ import { NeedsYouLink } from '../components/ProjectRail';
 import { RunActionBar } from '../components/RunActionBar';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { toRun, type ItemAsk, type Run } from '../primitives/run';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -49,6 +50,7 @@ const row = {
 } as const;
 const paused = toRun({ ...row, status: 'paused', attention: question });
 const running = toRun({ ...row, status: 'running' });
+const failed = toRun({ ...row, status: 'failed' });
 const stalled = toRun({
   ...row,
   status: 'running',
@@ -71,21 +73,27 @@ const stalled = toRun({
 });
 
 const originalFetch = globalThis.fetch;
+const originalConfirm = globalThis.confirm;
 let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
   globalThis.fetch = originalFetch;
+  globalThis.confirm = originalConfirm;
   invalidate(K.attention);
 });
 
-/** Serves one waiting ask until an action is posted, which gets `answer`; none after it. */
+/**
+ * Serves one waiting ask until an action is posted, which gets `answer`; none after it. The read
+ * of the run that a resume makes first is not the action, so the ask still waits after it.
+ */
 function serve(answer: () => Response): void {
   let items: ItemAsk[] = [ask];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> => {
       if (String(input) === '/api/runs/attention')
         return Response.json({ runs: [], items, answerRefusals: {}, lines: {} });
+      if (String(input).startsWith('/api/workflows/runs/')) return Response.json(detailFixture);
       items = [];
       return answer();
     },
@@ -114,13 +122,25 @@ const cases: [string, ReactElement, string[], () => Response][] = [
       Response.json({ runs: [{ runId: 'run-1', workflowName: 'build', nodes: ['implement'] }] }),
   ],
   [
-    'a run action',
+    'a pause',
     <RunActionBar run={running} />,
     ['Pause'],
     () => Response.json({ runs: [{ alreadyRequested: false }] }),
   ],
   [
-    'a run action the server refused',
+    'a confirmed cancel',
+    <RunActionBar run={running} />,
+    ['Cancel'],
+    () => Response.json({ runs: [{ stop: 'stopping', cleanupWarnings: [] }] }),
+  ],
+  [
+    'a resume',
+    <RunActionBar run={failed} />,
+    ['Resume'],
+    () => Response.json({ runs: [{ runId: 'run-1', workflowName: 'build', from: 'failed' }] }),
+  ],
+  [
+    'a pause the server refused',
     <RunActionBar run={running} />,
     ['Pause'],
     () => Response.json({ error: 'The run has ended.' }, { status: 409 }),
@@ -131,6 +151,7 @@ test.each(cases)(
   "the rail's count is read again after %s",
   async (_case, surface, labels, answer) => {
     serve(answer);
+    globalThis.confirm = () => true;
     const mounted = await mount(
       <MemoryRouter>
         <nav>
