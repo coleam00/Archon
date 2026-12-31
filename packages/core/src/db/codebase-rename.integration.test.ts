@@ -45,3 +45,39 @@ test('SQLite refuses a name another project uses in a different case', async () 
 
   expect((await codebases.renameCodebase(taken.id, 'Acme API')).project.name).toBe('Acme API');
 });
+
+test('the first rename records the identity a row has none of, and later ones keep it', async () => {
+  const codebases = await import('./codebases');
+  const { id } = await codebases.createCodebase({ name: 'keyless', default_cwd: '/code/keyless' });
+  await db.query('UPDATE remote_agent_codebases SET storage_key = NULL WHERE id = $1', [id]);
+
+  expect((await codebases.renameCodebase(id, 'acme/first')).project).toMatchObject({
+    name: 'acme/first',
+    storage_key: '_local/keyless',
+  });
+  expect((await codebases.renameCodebase(id, 'acme/second')).project).toMatchObject({
+    name: 'acme/second',
+    storage_key: '_local/keyless',
+  });
+});
+
+test('a rename to the same name writes nothing', async () => {
+  const codebases = await import('./codebases');
+  const { id } = await codebases.createCodebase({ name: 'same', default_cwd: '/code/same' });
+  // A write would record the identity and move the time.
+  await db.query(
+    "UPDATE remote_agent_codebases SET storage_key = NULL, updated_at = '2000-01-01 00:00:00' WHERE id = $1",
+    [id]
+  );
+  const before = await codebases.getCodebase(id);
+
+  expect((await codebases.renameCodebase(id, 'same')).project).toEqual(before!);
+  expect(await codebases.getCodebase(id)).toEqual(before);
+});
+
+test('a rename of an unknown project names it', async () => {
+  const codebases = await import('./codebases');
+  const error = await codebases.renameCodebase('missing', 'qes').catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(codebases.CodebaseNotFoundError);
+  expect(error).toMatchObject({ codebaseId: 'missing' });
+});

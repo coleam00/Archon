@@ -14,11 +14,13 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   const codebases = await import('../db/codebases');
   const environments = await import('../db/isolation-environments');
   const absolutePath = resolve('project-path-contract');
-  for (const default_cwd of ['projects/repo', '', './repo', '~/repo']) {
+  const relativePaths = ['projects/repo', '', './repo', '~/repo'];
+  for (const default_cwd of relativePaths) {
     await expect(codebases.createCodebase({ name: 'invalid', default_cwd })).rejects.toBeInstanceOf(
       codebases.InvalidCodebaseDefaultCwdError
     );
   }
+  expect(await codebases.listCodebaseRegistrations()).toEqual([]);
   const project = await codebases.createCodebase({
     name: 'Client "Ops"',
     default_cwd: absolutePath,
@@ -40,9 +42,11 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     '2000-01-01 00:00:00',
     env.id,
   ]);
-  await expect(codebases.updateCodebase(project, { default_cwd: './repo' })).rejects.toThrow(
-    moveProjectRemedy(project.name)
-  );
+  for (const default_cwd of relativePaths) {
+    const refused = codebases.updateCodebase(project, { default_cwd });
+    await expect(refused).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
+    await expect(refused).rejects.toThrow(moveProjectRemedy(project.name));
+  }
   expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(absolutePath);
   await db.query(
     'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
