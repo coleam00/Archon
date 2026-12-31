@@ -9,7 +9,7 @@ import type { NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
+import { aggregateProviderFailure, forwardedFailure, rootFailures } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
@@ -303,21 +303,13 @@ async function failedBody(
   });
   if (failedBodyOutputs.length === 0) return undefined;
   const failedBodyNodes = failedBodyOutputs.map(({ id, output }) => `'${id}': ${output.error}`);
-  const roots = rootFailures(run.bodyNodes, body.scopedNodeOutputs);
-  const providerFailure = aggregateProviderFailure(
-    roots.map(({ output }) => output.providerFailure),
+  const forwarded = aggregateProviderFailure(
+    rootFailures(run.bodyNodes, body.scopedNodeOutputs).map(({ output }) =>
+      forwardedFailure(output)
+    ),
     Date.now(),
     ctx.providerLimitDeadline
   );
-  // The provider and credential of the failure the group forwards: a body node's binding, or what a nested
-  // group recorded. The aggregate is one of the roots' own failures, so it is found by identity.
-  const execution = roots.find(
-    ({ output }) => providerFailure !== undefined && output.providerFailure === providerFailure
-  )?.output.execution;
-  const lifecycle = execution?.lifecycle;
-  const forwarded = lifecycle?.status === 'failed' ? lifecycle : undefined;
-  const failureProvider = forwarded?.failureProvider ?? execution?.binding.provider;
-  const failureCredential = forwarded?.failureCredential ?? execution?.binding.credential;
   const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
@@ -329,9 +321,7 @@ async function failedBody(
     output: state.lastOutput,
     error: errorMsg,
     failureKind: 'child_failed',
-    ...(providerFailure !== undefined ? { providerFailure } : {}),
-    ...(failureProvider !== undefined ? { failureProvider } : {}),
-    ...(failureCredential !== undefined ? { failureCredential } : {}),
+    ...forwarded,
     ...run.progress.usage,
     loopIterations: i,
   };

@@ -207,9 +207,9 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
     /**
-     * The provider that reported `providerFailure`, recorded by a loop group, which forwards a
-     * body node's failure and is bound to no provider itself. A node bound to a provider names
-     * it in its binding instead.
+     * The provider that reported `providerFailure`, recorded by a loop group, a composed fan-out
+     * and each of its items, which forward another node's failure and are bound to no provider
+     * themselves. A node bound to a provider names it in its binding instead.
      */
     failureProvider: z.string().optional(),
     /** The credential that provider spent, forwarded beside `failureProvider`. */

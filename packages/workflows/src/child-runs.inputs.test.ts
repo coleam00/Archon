@@ -773,6 +773,92 @@ nodes:
     expect(prompts.some(p => p.includes('$INPUTS.diff'))).toBe(false);
   });
 
+  // Including writes the caller's value, or its own reference, into `items` at load; a direct
+  // run resolves the reference from the run's inputs. One file must mean the same either way.
+  it.each(['include', 'workflow'])(
+    'fans out a %s: node over an input, alone and included',
+    async kind => {
+      await writeWorkflow(
+        'blk',
+        `
+name: blk
+description: echoes its item
+mutates_checkout: false
+inputs:
+  item: { required: true }
+returns: say
+nodes:
+  - id: say
+    bash: printf '%s' "did:$INPUTS_ITEM"
+`
+      );
+      await writeWorkflow(
+        'spread',
+        `
+name: spread
+description: one item for each area
+inputs:
+  areas: { required: true }
+returns: fan
+nodes:
+  - id: fan
+    ${kind}: blk
+    fan_out: { items: $INPUTS.areas, as: item }
+`
+      );
+      await writeWorkflow(
+        'outer-literal',
+        `
+name: outer-literal
+description: includes it with a literal list
+nodes:
+  - id: inner
+    include: spread
+    with: { areas: ["a", "b"] }
+`
+      );
+      await writeWorkflow(
+        'outer-forward',
+        `
+name: outer-forward
+description: includes it with its own input
+inputs:
+  xs: { required: true }
+nodes:
+  - id: inner
+    include: spread
+    with: { areas: $INPUTS.xs }
+`
+      );
+
+      const fanOutput = async (name: string, inputs?: Record<string, string[]>) => {
+        const store = new InMemoryStore();
+        const result = await executeWorkflow(
+          makeDeps(store),
+          makePlatform(),
+          'conv-plat',
+          cwd,
+          await discover(name),
+          'goal',
+          { conversationId: 'conv-db' },
+          { baseBranch: 'main', ...(inputs ? { inputs } : {}) }
+        );
+        expect(result.success).toBe(true);
+        return store.events.find(
+          e =>
+            e.workflow_run_id === result.workflowRunId &&
+            e.event_type === 'node_completed' &&
+            (e.step_name === 'fan' || e.step_name === 'inner__fan')
+        )?.data?.node_output;
+      };
+
+      const expected = '["did:a","did:b"]';
+      expect(await fanOutput('spread', { areas: ['a', 'b'] })).toBe(expected);
+      expect(await fanOutput('outer-literal')).toBe(expected);
+      expect(await fanOutput('outer-forward', { xs: ['a', 'b'] })).toBe(expected);
+    }
+  );
+
   it('fixes the supplied values and the declared defaults on the row when a top-level run starts', async () => {
     await writeWorkflow(
       'direct-persist',

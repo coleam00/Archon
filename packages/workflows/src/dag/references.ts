@@ -242,9 +242,10 @@ export function resolveWorkflowValue(
 }
 
 /**
- * Resolve a value template (a `with:` value that is not one whole reference) to text:
- * workflow variables — never shell-safe, a value is delivered as data, not shell source —
- * and `$node.output` references, in one pass.
+ * Resolve a value template to text: a `with:` value that is not one whole reference,
+ * `fan_out.items`, or a `workflow:` node's `input:`. It replaces workflow variables — never
+ * shell-safe, a value is delivered as data, not shell source — and `$node.output`
+ * references, in one pass.
  */
 export function resolveValueTemplate(
   template: string,

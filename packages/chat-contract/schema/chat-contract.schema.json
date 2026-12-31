@@ -227,18 +227,6 @@
             }
           }
         },
-        "workflowCommand": {
-          "type": "object",
-          "properties": {
-            "prefix": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "prefix"
-          ]
-        },
         "policy": {
           "type": "object",
           "properties": {

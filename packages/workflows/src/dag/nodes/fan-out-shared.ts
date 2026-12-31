@@ -2,13 +2,12 @@ import type { FanOutConfig, WorkflowNode } from '../../schemas';
 import { finishNodeExecution, type ExecutionObservations } from '../../node-execution';
 import type { NodeExecutionRecord, NodeFailureKind } from '../../schemas/node-execution';
 import type { JsonValue } from '../../output-ref';
-import { substituteWorkflowVariables } from '../../workflow-variables';
 import { nodeInvocationKey } from '../../node-record-reader';
 import type { ChildWorkflowOutcome } from '../child-run';
 import type { RunLayersContext } from '../run-context';
 import {
   resolveRunInputs,
-  nodeTemplateReferences,
+  resolveValueTemplate,
   type ShellInputContext,
   resolveWorkflowValue,
 } from '../references';
@@ -81,28 +80,18 @@ export function suspendedFanOut(
 export function resolveFanOutItems(
   node: Pick<WorkflowNode, 'id'>,
   ctx: ShellInputContext,
-  fanOut: Pick<FanOutConfig, 'items'>
+  fanOut: Pick<FanOutConfig, 'items'>,
+  runInputs: Record<string, JsonValue> | undefined = resolveRunInputs(ctx.workflowRun)
 ): { items: JsonValue[] } | { error: string } {
-  const parentRun = ctx.workflowRun;
   let itemsText: string;
   try {
-    const itemsResolved = substituteWorkflowVariables(
-      fanOut.items,
-      parentRun.id,
-      parentRun.user_message ?? '',
-      ctx.artifactsDir,
-      ctx.baseBranch,
-      ctx.docsDir,
-      undefined,
-      { references: nodeTemplateReferences(fanOut.items, ctx) }
-    );
-    itemsText = itemsResolved;
+    itemsText = resolveValueTemplate(fanOut.items, ctx, runInputs);
   } catch (err) {
     return {
       error: `fan_out.items on '${node.id}' could not be resolved to a JSON array: ${(err as Error).message}`,
     };
   }
-  const needed = `'${fanOut.items}' must reference a node output that produces a JSON array.`;
+  const needed = `'${fanOut.items}' must give a JSON array.`;
   let parsedItems: unknown;
   try {
     parsedItems = JSON.parse(itemsText);

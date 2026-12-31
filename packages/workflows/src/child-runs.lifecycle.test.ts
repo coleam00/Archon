@@ -1259,8 +1259,8 @@ nodes:
     const store = new InMemoryStore();
     const platform = {
       ...makePlatform(),
-      // Mirrors the Slack adapter: its registered slash command is `/archon-workflow`.
-      formatWorkflowCommand: (command: string) => `/archon-workflow ${command}`,
+      // A surface with a spelling of its own.
+      formatWorkflowCommand: (command: string) => `/runs ${command}`,
     };
     await executeWorkflow(
       makeDeps(store),
@@ -1280,7 +1280,7 @@ nodes:
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
     // Spelled for the run's own surface; the child's attention read names its ref.
-    expect(notice).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
+    expect(notice).toContain(`See how to answer it: \`/runs attention ${child!.id}\``);
     expect(notice).not.toMatch(/approve|reject|respond/);
     expect(parentRun?.metadata.approval).toBeUndefined();
     expect(parentRun?.metadata.pause_cause).toBe('child');

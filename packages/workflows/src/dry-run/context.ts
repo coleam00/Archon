@@ -31,6 +31,7 @@ import {
 import type { DryRunResolution, DryRunTraceEntry } from './schemas';
 import type { DryRunStore } from './store';
 import { nodeTypeName } from '../node-type-name';
+import { maskFailureText } from '../failure-text';
 import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
@@ -281,7 +282,7 @@ export function recordSkipped(
     state: 'skipped',
     reason,
     cause,
-    ...(diagnostic !== undefined ? { diagnostic } : {}),
+    ...(diagnostic !== undefined ? { diagnostic: maskFailureText(diagnostic) } : {}),
     ...(iteration ? { iteration } : {}),
   });
 }
@@ -295,12 +296,14 @@ export function recordFailed(
   iteration?: number,
   kind?: 'operational'
 ): void {
-  outputs.set(node.id, { state: 'failed', output: '', error: reason });
+  // Masked before a later node can quote it, as a real run records it.
+  const error = maskFailureText(reason);
+  outputs.set(node.id, { state: 'failed', output: '', error });
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),
     state: 'failed',
-    reason,
+    reason: error,
     ...(kind !== undefined ? { kind } : {}),
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),

@@ -21,7 +21,6 @@ import {
   mockCreateWorkflowEvent,
   mockDeactivateSession,
   mockDeleteCodebase,
-  mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
@@ -48,10 +47,9 @@ import {
   mockCancelWorkflowRun,
   mockCancelResumableRunsForConversation,
 } from './orchestrator-agent-db-mocks';
-import { makeConfig, makeConversation, makeRun } from './orchestrator-agent-fixtures';
+import { makeConfig, makeConversation } from './orchestrator-agent-fixtures';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { toBranchName } from '@archon/git';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
 import type * as Git from '@archon/git';
@@ -344,7 +342,6 @@ mock.module('../db/workflows', () => ({
   getPausedWorkflowRun: mockGetPausedWorkflowRun,
   getWorkflowRun: mockGetWorkflowRunDb,
   getWorkflowRunForAttention: mockGetWorkflowRunDb,
-  listResumableRunsByParentConversation: mockListResumableRunsByParentConversation,
   updateWorkflowRun: mockUpdateWorkflowRun,
   cancelWorkflowRun: mockCancelWorkflowRun,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
@@ -522,28 +519,10 @@ export function chatDispatchLogs(): Record<string, unknown>[] {
     .map(c => c[0] as Record<string, unknown>);
 }
 
-const resumableRuns = new Map<string, WorkflowRun>();
-
-export function makeResumableRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
-  const run = makeRun({
-    id: 'resumable-run-1',
-    origin: { conversationId: 'conv-1', parentConversationId: 'conv-1' },
-    parent_conversation_id: 'conv-1',
-    status: 'failed',
-    user_message: 'old failed prompt',
-    working_path: '/repos/test-repo/worktrees/feature',
-    ...overrides,
-  });
-  resumableRuns.set(run.id, run);
-  return run;
-}
-
-/** Mock resets shared by the dispatch-routing and typed-chat-tool suites. */
+/** Mock resets shared by the suites that send whole messages. */
 export function resetDispatchMocks(): void {
-  resumableRuns.clear();
   mockGetWorkflowRunDb.mockReset();
-  mockGetWorkflowRunDb.mockImplementation(async id => resumableRuns.get(id) ?? null);
-  mockListResumableRunsByParentConversation.mockClear();
+  mockGetWorkflowRunDb.mockImplementation(async () => null);
   mockUpdateWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
   mockCancelWorkflowRun.mockClear();

@@ -51,8 +51,9 @@ installations operate without an identity.
 | `archon.console.lastWorkflow`    | unset   | Last selected workflow                 |
 | `archon.console.attentionAlerts` | `0`     | Alert when a run needs you or finishes |
 
-Local storage reads are guarded and fall back to these defaults. The node selection
-uses an empty value for all nodes.
+`lib/browser-preference.ts` is the only code that touches local storage. Where the browser
+blocks it, a choice starts from these defaults and lasts until the page closes. The node
+selection uses an empty value for all nodes.
 
 ### Closed-console notifications
 
