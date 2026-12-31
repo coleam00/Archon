@@ -88,6 +88,14 @@ for (const node of [workflowNode, composeNode]) {
       });
     });
 
+    it('names the reference of text that is not JSON, and quotes none of it', () => {
+      const ctx = context();
+      ctx.nodeOutputs.set('text', { state: 'completed', output: 'private value' });
+      const resolved = resolveFanOutItems(node, ctx, { items: '$text.output' });
+      expect(resolved).toEqual({ error: expect.stringContaining("'$text.output'") });
+      expect(JSON.stringify(resolved)).not.toContain('private');
+    });
+
     it('keeps the non-array error including the source expression', () => {
       expect(resolveFanOutItems(node, context(), { items: '$data.output' })).toEqual({
         error:

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { registerSecret } from './credential-redaction';
+import { spawn } from 'node:child_process';
+import { registerSecret, runWithSecrets } from './credential-redaction';
 import { createLogger, setLogDestination, setLogLevel, getLogLevel, setLogSink } from './logger';
 import { formatLogLine } from './log-terminal-format';
 
@@ -229,6 +230,51 @@ describe('logger', () => {
       const line = written.join('');
       expect(line.includes(token)).toBe(false);
       expect((JSON.parse(line) as { msg: string }).msg).toBe('minted [REDACTED]');
+    });
+  });
+
+  describe('the secrets of a run', () => {
+    afterEach(() => {
+      setLogSink(undefined);
+    });
+
+    it('are masked in every line its work logs, and in no line of another run', async () => {
+      const lines: Record<string, unknown>[] = [];
+      setLogSink(line => lines.push(JSON.parse(line) as Record<string, unknown>));
+      const log = createLogger('test');
+      const text = 'first-run-secret second-run-secret';
+      const work = (run: string, secret: string) =>
+        runWithSecrets([secret, '1'], async () => {
+          await Bun.sleep(1);
+          log.error(
+            { run, err: new Error('failed', { cause: new Error(text) }) },
+            `${text} [exit 1]`
+          );
+          await new Promise(resolve => {
+            const child = spawn(process.execPath, ['--version'], { stdio: 'ignore' });
+            child.once('exit', () => {
+              log.warn({ run, evidence: { nested: [text] } }, 'child ended');
+              resolve(undefined);
+            });
+          });
+        });
+      await Promise.all([work('first', 'first-run-secret'), work('second', 'second-run-secret')]);
+      log.info({ run: 'none' }, text);
+
+      const shown = (run: string) =>
+        lines.filter(line => line.run === run).map(line => JSON.stringify(line));
+      expect(shown('first')).toHaveLength(2);
+      expect(shown('second')).toHaveLength(2);
+      for (const line of shown('first')) {
+        expect(line).not.toContain('first-run-secret');
+        expect(line).toContain('second-run-secret');
+      }
+      for (const line of shown('second')) {
+        expect(line).not.toContain('second-run-secret');
+        expect(line).toContain('first-run-secret');
+      }
+      expect(shown('first')[0]).toContain('[exit 1]');
+      expect(shown('none')[0]).toContain(text);
     });
   });
 });

@@ -741,6 +741,18 @@ test.each<[string, RunHeldStart['holds'], string[], string]>([
     ['outer'],
     'run outer, which holds the item it is on. It was withdrawn. Instead, start it with `archon workflow run --no-follow`, so that it runs afterwards.',
   ],
+  [
+    'the run limit its caller fills',
+    'run-limit',
+    ['outer'],
+    'run outer, which holds the only place in the run limit (`concurrency.runs`). It was withdrawn. Use a `workflow:` node, or start it with `archon workflow run --no-follow`, so that it runs afterwards.',
+  ],
+  [
+    'the run limit the tree of its caller fills',
+    'run-limit',
+    ['top'],
+    'run top, which holds the only place in the run limit (`concurrency.runs`).',
+  ],
 ])(
   'a start from a node that waits for %s is withdrawn and refused at once',
   async (_what, holds, runs, text) => {
@@ -766,11 +778,13 @@ test('a start from a node that first waits for another run is refused once it wa
   expect(listRunHeldStarts).toHaveBeenCalledTimes(2);
 });
 
-test.each([
-  ['another run', ['other']],
-  ['its caller or another run, whichever ends first', ['outer', 'other']],
-])('a start from a node that waits for %s keeps waiting', async (_what, runs) => {
+test.each<[string, RunHeldStart['holds'], string[]]>([
+  ['another run', 'checkout', ['other']],
+  ['its caller or another run, whichever ends first', 'checkout', ['outer', 'other']],
+  ['a place its caller or another run holds', 'run-limit', ['outer', 'other']],
+])('a start from a node that waits for %s keeps waiting', async (_what, holds, runs) => {
   const { lines, listRunHeldStarts, withdrawQueuedResourceStart } = await followFromNode([runs], {
+    holds,
     receipts: QUEUED_FOR_A_WHILE,
   });
   expect(lines).toEqual([ENDED_ELSEWHERE]);

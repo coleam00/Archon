@@ -108,6 +108,6 @@ A refusal says why. With `--json`, branch on `refusal.code`, not on the message.
 
 ## Start a workflow from a workflow
 
-Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource or the item its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start and fails with the reason. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
+Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource, the item or the only place in the run limit (`concurrency.runs`) that its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start and fails with the reason. It checks the calling run and the runs that one is a sub-run of, not a run whose node only follows the calling run: such a chain can still wait forever. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
 
 Next: [watch runs and answer their questions](/getting-started/operate/).

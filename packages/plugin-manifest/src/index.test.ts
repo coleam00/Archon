@@ -415,7 +415,6 @@ describe('chat manifests and receipts', () => {
     capabilities: { resultFooter: true, runEvents: true },
     policy: { workspaceRetention: 'retain', streaming: { defaultMode: 'batch', envVar: 'STREAM' } },
     allowlist: { envVar: 'ALLOWED' },
-    workflowCommand: { prefix: '/workflow ' },
   };
   const receipt: ChatReceipt = {
     schemaVersion: 1,
@@ -447,6 +446,14 @@ describe('chat manifests and receipts', () => {
     expect(isChatReceipt(parsed)).toBe(true);
     expect(isBinaryReceipt(parsed)).toBe(true);
     expect(isProviderReceipt(parsed)).toBe(false);
+  });
+
+  test('reads a receipt an older Archon wrote with the removed workflowCommand', () => {
+    const older = {
+      ...receipt,
+      descriptor: { ...descriptor, workflowCommand: { prefix: '/workflow ' } },
+    };
+    expect(pluginReceiptSchema.parse(older)).toEqual(receipt);
   });
 
   test('rejects missing or invalid owned descriptors', () => {

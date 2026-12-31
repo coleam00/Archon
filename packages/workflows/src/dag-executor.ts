@@ -63,6 +63,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
+import { configCredentialValues } from './config-credentials';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -126,11 +128,14 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Execute a complete DAG workflow.
  * Called from executeWorkflow() in executor.ts.
  */
-export async function executeDagWorkflow(
-  options: ExecuteDagWorkflowOptions
-): Promise<
-  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean }
-> {
+export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
+}
+
+type DagPassResult =
+  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean };
+
+async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
   const {
     deps,
     platform,

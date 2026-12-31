@@ -92,10 +92,10 @@ export function certifyExecOutput(
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
-  } catch (parseErr) {
-    const diagnostic = redactCredentialValues((parseErr as Error).message, credentialValues);
+  } catch {
+    // The parser's message quotes a part of the value, which no mask of whole values catches.
     throw new ExecOutputContractError(
-      `${label} declares an output_format, so its stdout must be a single JSON document, but it did not parse: ${diagnostic}. stdout began: ${execStdoutPreview(stdout, credentialValues)}`
+      `${label} declares an output_format, so its stdout must be a single JSON document, but its ${String(stdout.length)} characters are not JSON. stdout began: ${execStdoutPreview(stdout, credentialValues)}`
     );
   }
   // `JSON.parse` can only yield a JsonValue — no undefined, no non-finite number, no
