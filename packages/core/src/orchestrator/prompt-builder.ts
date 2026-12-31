@@ -5,11 +5,11 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { roleAdmits } from '../operations/operation';
 import { ADMIN_GRANT } from '../operations/run-authorization';
 import type { addLocalProjectInputSchema } from '../operations/project-operations';
+import type { RunStartInput } from '../operations/run-start-operation';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
@@ -302,7 +302,7 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
       : ''
   }${
     taught.projectMove
-      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its id, name or key, and \`path\`, the new directory's absolute path.
 
 `
       : ''
@@ -427,40 +427,52 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const projectSelection = projectSelectionSection(channel, projectChoice, projectName);
 
   if (channel === 'tools') {
-    const invokeExample = {
+    const start = operatorDeclarations.runStart.name;
+    const resume = operatorDeclarations.runResume.name;
+    const startExample = {
       workflow: '{workflow-name}',
       project: 'my-project',
-      prompt: exampleTask,
-      inputs: '{"base_branch":"dev"}',
-    } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
+      message: exampleTask,
+    } satisfies Partial<RunStartInput>;
     return `${routingRules}
 
 ${projectSelection}
 
-## Invoking a Workflow
+## Starting a Workflow
 
-To invoke a workflow, call the \`invoke_workflow\` tool with:
-${Object.entries(INVOKE_WORKFLOW_SCHEMA.properties)
-  .map(([name, property]) => `- \`${name}\`: ${property.description}`)
-  .join('\n')}
+To start a workflow, call the \`${start}\` tool with:
+- \`workflow\`: the exact workflow name from Available Workflows
+- \`project\`: the registered project, by name, id or key. Not a path
+- \`message\`: the task
+- \`inputs\`: an object with a value for each declared input the user gave one for, such as {"base_branch": "dev"}. Leave it out when there is none
 
 Rules:
-${promptRules('`prompt`')}
-- If the chosen workflow lists inputs, pass the values the user gave in \`inputs\`. If a required input is missing, ask the user for it before calling \`invoke_workflow\`.
-- Call \`invoke_workflow\` at most once per reply. The run starts after your reply ends: say what you launched, and never claim the run finished.
+${promptRules('`message`')}
+- If a required input is missing, ask the user for it before calling \`${start}\`. Never guess it.
+- Leave out \`conversation\` and \`pullRequest\`: they are filled in, so the run streams into this conversation, and in a pull request's thread it works on that pull request's head. Name another checkout only when the user asks for one.
+- Start one run unless the user asked for more.
+- \`${start}\` always starts a new run. Continue an earlier run only when the user asks to continue that run: call \`${resume}\` with its id as \`run\`. A paused or failed run of the same workflow is by itself no reason to resume, adopt or supersede it. When you do not have the run's id, look it up (\`archon workflow runs --json\` in the project's directory lists the project's runs), and ask the user when several match.
+
+The call answers once the run is admitted, queued or refused, so tell the user what it says in this same reply:
+- \`admitted\`: the run started. Never claim it finished.
+- \`queued\`: it waits behind the run or start its \`disposition.blocker\` names. Say which. When that is a paused run, the new one waits until the paused run is resumed and ends, or is abandoned.
+- \`pending\`: it is recorded and starts once a host prepares it.
+- A refusal: say it did not start, and why. After \`start_not_prepared\` or \`start_unreadable\` the start is recorded: say so, and do not start it again.
 
 Routing behavior:
-- If the user clearly wants work done (e.g., "create a plan for X", "implement Y", "fix Z") → briefly explain what you're doing and call \`invoke_workflow\`.
-- If the user is asking a question or it's unclear whether they want a workflow → answer their question directly. You may offer to run a suitable workflow from Available Workflows if one fits, but do NOT call \`invoke_workflow\`.
+- If the user clearly wants work done (e.g., "create a plan for X", "implement Y", "fix Z") → briefly explain what you're doing and call \`${start}\`.
+- If the user is asking a question or it's unclear whether they want a workflow → answer their question directly. You may offer to run a suitable workflow from Available Workflows if one fits, but do NOT call \`${start}\`.
 
 Example (clear intent):
 User: "Fix issue #42, the login form rejects valid emails"
 Response: I'll take issue #42 through to a reviewed pull request.
-invoke_workflow(${INVOKE_WORKFLOW_SCHEMA.required.map(name => `${name}: "${invokeExample[name]}"`).join(', ')})
+${start}(${Object.entries(startExample)
+      .map(([name, value]) => `${name}: "${value}"`)
+      .join(', ')})
 
 Example (ambiguous — answer directly):
 User: "What do you think about adding dark mode?"
-Response: "Adding dark mode would involve... [answer the question]. If you'd like me to create a plan for this, I can run one if a suitable workflow is available." Do NOT call \`invoke_workflow\`.
+Response: "Adding dark mode would involve... [answer the question]. If you'd like me to create a plan for this, I can run one if a suitable workflow is available." Do NOT call \`${start}\`.
 
 ## Project Setup
 

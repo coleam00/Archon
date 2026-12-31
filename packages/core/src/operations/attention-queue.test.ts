@@ -42,7 +42,7 @@ async function resolve(rows: Codebase[], spec: string): Promise<RegisteredProjec
   return resolved.project;
 }
 
-describe('what a project spec names (projectRefOf, through resolveTargetProject)', () => {
+describe('what a project spec names (resolveTargetProject)', () => {
   const acmeWeb = codebase('acme-web-id', 'acme/web');
   const webTools = codebase('web-tools-id', 'web-tools');
 
@@ -108,16 +108,14 @@ describe('what a project spec names (projectRefOf, through resolveTargetProject)
     test("this process's directory is no project's key, and a project without one refuses with its repair", async () => {
       const here = projectKeyForCodebase(dot, dot.default_cwd);
       expect(here).toStartWith('@cwd/');
-      await expect(resolve([dot, webTools], here)).rejects.toThrow(
-        unknownProjectMessage(here, { byKey: true })
-      );
+      await expect(resolve([dot, webTools], here)).rejects.toThrow(unknownProjectMessage(here));
       await expect(resolve([dot, webTools], dot.id)).rejects.toThrow('archon project move');
     });
   });
 
   test('a project key no codebase has is refused, as a name nothing has is', async () => {
     await expect(resolve([acmeWeb, webTools], 'acem/web')).rejects.toThrow(
-      unknownProjectMessage('acem/web', { byKey: true })
+      unknownProjectMessage('acem/web')
     );
   });
 });

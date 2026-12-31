@@ -9,6 +9,7 @@ import type { ChangeSize } from '../schemas/change-size';
 import type { SourceReceiptAcceptance } from '../schemas/resource-start';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
+import { declaredInputNames } from '../workflow-inputs';
 import { resolveRunInputs } from './references';
 import { getLog } from './log';
 
@@ -89,10 +90,7 @@ async function failureStarts(
     ).length;
     const startReceipts = await deps.runFailedStarts({
       run,
-      declaredInputs: [
-        ...Object.keys(workflow.inputs ?? {}),
-        ...Object.keys(workflow.pack?.settings ?? {}),
-      ],
+      declaredInputs: declaredInputNames(workflow),
       inputs: resolveRunInputs(run) ?? {},
       failure: failures + 1,
     });

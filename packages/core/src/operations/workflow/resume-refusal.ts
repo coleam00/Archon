@@ -1,4 +1,6 @@
 import { withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import type { WorkflowRequirement } from '@archon/workflows/schemas/workflow';
+import { ResumeRequirementUnmetError } from '@archon/workflows/utils/workflow-requirements';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   StartHeldError,
@@ -51,6 +53,8 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
  *   resume (`failOnGoneSource`). `restartCommand` as for `not_resumable`.
+ * `requirement_unmet`: the run's workflow requires a connection (`requirement`) that `userId`,
+ *   the user the run runs as, does not have. It clears once that user connects.
  */
 export type ResumeRefusal =
   | {
@@ -78,7 +82,13 @@ export type ResumeRefusal =
   | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand?: string }
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand?: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
-  | { kind: 'source_unavailable'; message: string; restartCommand?: string };
+  | { kind: 'source_unavailable'; message: string; restartCommand?: string }
+  | {
+      kind: 'requirement_unmet';
+      message: string;
+      requirement: WorkflowRequirement;
+      userId: string;
+    };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -159,6 +169,13 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       path: error.path,
       message: error.message,
       restartCommand: error.restartCommand,
+    };
+  if (error instanceof ResumeRequirementUnmetError)
+    return {
+      kind: 'requirement_unmet',
+      message: error.message,
+      requirement: error.requirement,
+      userId: error.userId,
     };
   if (error instanceof ResumeOutcomeUnknownError)
     return { kind: 'outcome_unknown', outcomes: error.outcomes, message: error.message };

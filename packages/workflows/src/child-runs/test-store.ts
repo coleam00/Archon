@@ -12,6 +12,7 @@ import {
   FAN_OUT_CANCEL_REASONS,
   runEndUsageWrite,
   runStopRequestWrite,
+  sitsAtConsumableWait,
   waitCompletionEvents,
   WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
@@ -284,15 +285,7 @@ export class InMemoryStore {
     completion
   ) => {
     const r = this.runs.get(id);
-    const wait = r?.metadata.wait as WorkflowWaitContext | undefined;
-    const cursorMatches =
-      wait?.kind === 'attention' && waitContext.kind === 'attention'
-        ? wait.waitingSince === waitContext.waitingSince
-        : wait !== undefined &&
-          'resumeAt' in wait &&
-          'resumeAt' in waitContext &&
-          wait.resumeAt === waitContext.resumeAt;
-    if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
+    if (r && sitsAtConsumableWait(r, waitContext)) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;
       // Mirror the real store: both rows land in the same transaction as the cursor

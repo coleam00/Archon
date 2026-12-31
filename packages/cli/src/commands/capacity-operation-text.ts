@@ -3,6 +3,7 @@
  * command itself is the operator table's (`./operator-operations`).
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
+import type { ResultOf } from '@archon/core/operations/operation';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
@@ -32,16 +33,31 @@ function slotLines({ resource, limit, source, ...slot }: ResourceSlotInspection)
 }
 
 type CapacityEntries = typeof capacityOperationEntries;
+type ProviderAttempt = ResultOf<CapacityEntries['capacityList']>['attempts'][number];
+
+function attemptLine(attempt: ProviderAttempt): string {
+  const { provider, attemptId, acquiredAt } = attempt;
+  const owner = attempt.owner
+    ? `${attempt.owner.host} pid ${String(attempt.owner.pid)} (${attempt.ownerOnThisHost ? 'this host' : 'another host'})`
+    : attempt.invalidOwner;
+  return `  ${provider.padEnd(10)} ${attemptId}  ${owner} since ${acquiredAt}`;
+}
 
 /** What each capacity operation prints. */
 export const CAPACITY_OPERATION_TEXT: {
   [Name in keyof CapacityEntries]: OperationText<CapacityEntries[Name]>;
 } = {
   capacityList: {
-    text: async ({ resources }) =>
-      resources.length === 0
-        ? 'No resource has a slot or a number in the install config yet.'
-        : resources.flatMap(slotLines).join('\n'),
+    text: async ({ resources, attempts }) => {
+      const lines =
+        resources.length === 0
+          ? ['No resource has a slot or a number in the install config yet.']
+          : resources.flatMap(slotLines);
+      // No attempts prints nothing: a list of one resource leaves them out, which reads the same.
+      if (attempts.length > 0)
+        lines.push('Provider attempts holding capacity:', ...attempts.map(attemptLine));
+      return lines.join('\n');
+    },
   },
   capacitySet: {
     text: async result => {

@@ -25,12 +25,24 @@ test('a run that failed at launch shows the reason; a failed node leaves it to t
         first_failed_node,
       },
     });
-  expect(renderToStaticMarkup(<RunFinishedLine run={failed(null)} />)).toContain(
-    'Cannot determine git remote'
-  );
+  const atLaunch = renderToStaticMarkup(<RunFinishedLine run={failed(null)} />);
+  expect(atLaunch).toContain('>Failed<');
+  expect(atLaunch).toContain('Why it failed');
+  expect(atLaunch).toContain('Cannot determine git remote');
   expect(renderToStaticMarkup(<RunFinishedLine run={failed('boom')} />)).not.toContain(
     'Cannot determine git remote'
   );
+});
+
+test('a run an operator cancelled says Cancelled', () => {
+  const run = toRun({
+    ...detailFixture.run,
+    status: 'cancelled',
+    outcome: null,
+    completed_outcome: null,
+    terminal_record: null,
+  });
+  expect(renderToStaticMarkup(<RunFinishedLine run={run} />)).toContain('>Cancelled<');
 });
 
 test('a run ended by its own cancel node says so and shows its whole reason, not as a failure', () => {

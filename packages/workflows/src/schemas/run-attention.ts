@@ -7,6 +7,7 @@ import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
 import { isContainerRun, readSourceRelease, type SourceRelease } from './run-metadata';
 import { runStopRequest } from './run-stop-request';
 import { readContinuationGiveUp } from './continuation-give-up';
+import { readContinuationRefusal } from './continuation-refusal';
 import { runItemRef } from './run-item-ref';
 import {
   isTerminalRunStatus,
@@ -77,7 +78,8 @@ export function replaceStreamToolCallAttention(
  *
  * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
- * from `runAttention` itself; `continuation_given_up` from the host that gave up on a run.
+ * from `runAttention` itself, and so does `requirement_unmet`, from the refusal recorded on the
+ * run (`readContinuationRefusal`); `continuation_given_up` from the host that gave up on a run.
  * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
  * follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the
  * projection is pure and never does.
@@ -91,6 +93,7 @@ export const runAttentionUnreadableReasonSchema = z.enum([
   'child_chain_too_deep',
   'source_release_not_continued',
   'continuation_given_up',
+  'requirement_unmet',
 ]);
 export type RunAttentionUnreadableReason = z.infer<typeof runAttentionUnreadableReasonSchema>;
 
@@ -255,11 +258,14 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
 }
 
 /**
- * A paused run is released, paused by an operator, blocked on sub-runs, or at a wait,
- * checked in that order. A run an older version paused at a shape this build no longer
- * interprets is reported, never read: see `removedPauseAttention`.
+ * A paused run was refused its continuation, is released, paused by an operator, blocked on
+ * sub-runs, or at a wait, checked in that order. A run an older version paused at a shape this
+ * build no longer interprets is reported, never read: see `removedPauseAttention`.
  */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
+  // Whatever it waited for is over: only its user can clear why it did not continue.
+  const refused = readContinuationRefusal(run);
+  if (refused) return unreadableAttention(run.id, refused.reason, refused.message);
   // A release is written only by the running -> paused transition and cleared on resume,
   // so while it is present it is why the run is paused; any wait beside it is history.
   // The host continues a released run, except a container run.

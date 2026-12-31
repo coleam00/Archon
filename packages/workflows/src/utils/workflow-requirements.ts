@@ -1,15 +1,14 @@
 /**
- * Workflow capability requirements gate.
+ * What a workflow needs before it may run: its capability requirements and its declared inputs.
  *
- * A workflow may declare `requires: [github]` in its YAML. When it does, the
- * run must be hard-blocked at invocation — before any worktree, clone, or AI
- * cost — if the originating user hasn't connected the required capability.
- *
- * This module is pure: callers resolve the runtime connection status (a DB
- * check) and pass it in. The orchestrator/CLI/web entrypoints own the I/O; this
- * just encodes the policy so all three behave identically.
+ * A workflow may declare `requires: [github]`. A start and a resume are both refused, before
+ * any worktree, claim or AI cost, when the user the run runs as has not connected that
+ * capability. `unmetRequirement` is the one rule; it also owns how the connection is read, so
+ * no caller can judge another user than the one whose account the run spends.
  */
 import type { WorkflowRequirement, WorkflowInputSpec } from '../schemas/workflow';
+import type { WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowDeps } from '../deps';
 import type { WorkflowPack } from '../schemas/pack-settings';
 import type { JsonValue } from '../output-ref';
 import { packSettingValue } from '../pack-settings';
@@ -25,12 +24,6 @@ import {
 /** Minimal shape needed to evaluate requirements — avoids a full WorkflowDefinition dep. */
 export interface RequirementBearingWorkflow {
   requires?: readonly WorkflowRequirement[];
-}
-
-/** Resolved connection status for the originating user. */
-export interface RequirementContext {
-  /** True when the originating user has a usable GitHub connection. */
-  githubConnected: boolean;
 }
 
 /** The step that connects a user's GitHub identity, as a clause every message can embed. */
@@ -52,18 +45,67 @@ export class WorkflowRequirementError extends Error {
   }
 }
 
+/** What the requirement check reads of a host. */
+type RequirementDeps = Pick<WorkflowDeps, 'isPerUserGitHubEnabled' | 'getUserGithubToken'>;
+
 /**
- * Throw WorkflowRequirementError if any declared requirement is unmet. A
- * workflow with no `requires` (or an empty array) always passes.
+ * The requirement of `workflow` that `userId`, the user its run runs as, does not meet; undefined
+ * when all are met. Checked only where users connect their own account. `getUserGithubToken`
+ * answers undefined for a connection it cannot read, which therefore counts as missing.
+ *
+ * A run with no user meets every requirement: it uses the server's credentials
+ * (`resolveGithubTokenOverrides`), and there is nobody whose connecting could clear a refusal.
  */
-export function assertWorkflowRequirementsMet(
+export async function unmetRequirement(
+  deps: RequirementDeps,
   workflow: RequirementBearingWorkflow,
-  ctx: RequirementContext
-): void {
-  const requires = workflow.requires ?? [];
-  if (requires.includes('github') && !ctx.githubConnected) {
-    throw new WorkflowRequirementError('github');
+  userId: string | null
+): Promise<WorkflowRequirement | undefined> {
+  if (!workflow.requires?.includes('github') || !deps.isPerUserGitHubEnabled?.()) return undefined;
+  if (userId === null) return undefined;
+  return (await deps.getUserGithubToken?.(userId)) ? undefined : 'github';
+}
+
+/** Refuse to start `workflow` for `userId`, the user the run would run as, when an `unmetRequirement` stands. */
+export async function assertStartRequirements(
+  deps: RequirementDeps,
+  workflow: RequirementBearingWorkflow,
+  userId: string
+): Promise<void> {
+  const unmet = await unmetRequirement(deps, workflow, userId);
+  if (unmet !== undefined) throw new WorkflowRequirementError(unmet);
+}
+
+/**
+ * A resume was refused because the user the run runs as does not meet a requirement of its
+ * workflow. Nothing changed the run, so it can be resumed once that user connects.
+ */
+export class ResumeRequirementUnmetError extends Error {
+  constructor(
+    run: Pick<WorkflowRun, 'id' | 'status'>,
+    readonly requirement: WorkflowRequirement,
+    readonly userId: string
+  ) {
+    super(
+      `Run ${run.id} cannot continue: its workflow requires a GitHub connection, and the user it runs as ('${userId}') has no usable one. ` +
+        `It stays ${run.status}. That user must ${CONNECT_GITHUB_STEP}; then the run can be resumed.`
+    );
+    this.name = 'ResumeRequirementUnmetError';
   }
+}
+
+/**
+ * Refuse to continue `run` when the user its row records, whom it runs as whoever continues it,
+ * does not meet a requirement of `workflow`. Call it before anything claims the run.
+ */
+export async function assertResumeRequirements(
+  deps: RequirementDeps,
+  workflow: RequirementBearingWorkflow,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'user_id'>
+): Promise<void> {
+  const unmet = await unmetRequirement(deps, workflow, run.user_id);
+  if (unmet !== undefined && run.user_id !== null)
+    throw new ResumeRequirementUnmetError(run, unmet, run.user_id);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,8 +146,8 @@ function topLevelInputsText(missing: readonly string[]): string {
     `${missing.length === 1 ? 'it' : 'them'} with \`--input ${missing[0]}=<value>\` on the ` +
     'CLI (repeat the flag per input), or fill the run form in the web console. When ' +
     'composing this workflow from another, pass the same values via `with:` on the ' +
-    '`include:`/`workflow:` node. In chat, an assistant with the `invoke_workflow` tool ' +
-    'supplies them when it starts the workflow. ' +
+    '`include:`/`workflow:` node. In chat, the assistant supplies them when it starts the ' +
+    'workflow. ' +
     'No worktree was created and no AI cost was incurred.'
   );
 }

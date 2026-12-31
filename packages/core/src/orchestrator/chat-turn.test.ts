@@ -1017,7 +1017,7 @@ describe('TokenUsage axis seam guard', () => {
   beforeEach(() => mockCaptureChatTurn.mockClear());
 
   function report(result: ChatTurn['result'], outcome: 'completed' | 'failed' = 'completed') {
-    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, stopped: false, result };
+    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, result };
     reportChatTurn(turn, { outcome, platform: 'web', provider: 'claude', durationMs: 123 });
     expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
     expect(turn.reported).toBe(true);

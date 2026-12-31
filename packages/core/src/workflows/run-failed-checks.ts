@@ -3,10 +3,11 @@
  * project it launches in, as `runEndedTriggerCheck` reads a run-ended binding.
  */
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
+import { declaredInputNames } from '@archon/workflows/workflow-inputs';
 import { type BindingCheck, missingCheckout } from './binding-acceptance';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
-import { declaredInputNames } from './declared-inputs';
+import { undeclaredInputReads } from './declared-inputs';
 import { bindingProjectKey, type RunEndedStartsDependencies } from './run-ended';
 import type { RunFailedBinding } from './trigger-files';
 
@@ -90,11 +91,10 @@ function failedWorkflowProblems(
     worktree?: { enabled?: boolean };
   }
 ): string[] {
-  const declared = declaredInputNames(failed);
-  const problems = Object.entries(runFailed.inputs ?? {}).flatMap(([target, source]) =>
-    'input' in source && !declared.includes(source.input)
-      ? [`Input '${target}': workflow '${failed.name}' declares no input '${source.input}'`]
-      : []
+  const problems = undeclaredInputReads(
+    runFailed.inputs,
+    runFailed.workflowName,
+    declaredInputNames(failed)
   );
   if (runFailed.checkout !== undefined && failed.worktree?.enabled === false)
     problems.push(

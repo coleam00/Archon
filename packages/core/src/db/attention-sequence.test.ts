@@ -97,21 +97,25 @@ test('a write re-reads the deadline and moves the wake to it', async () => {
   unsubscribe();
 });
 
-test('a failed deadline read wakes nothing, and the next write arms the wake', async () => {
+test('a failed deadline read is made up for with no write: every subscriber wakes and the next deadline is armed', async () => {
   const watcher = harness([
+    async () => 1000,
     () => Promise.reject(new Error('read failed')),
-    async () => 2000,
-    async () => undefined,
+    async () => 60_000,
   ]);
   let wakes = 0;
   const unsubscribe = await watcher.signal(() => {
     wakes += 1;
   });
-  expect(watcher.armed()).toEqual([]);
-  await watcher.notify();
+  await watcher.advance(1000);
   expect(wakes).toBe(1);
-  await watcher.advance(2000);
+  const [retryAt, ...others] = watcher.armed();
+  if (retryAt === undefined) throw new Error('nothing is armed after the failed read');
+  expect(others).toEqual([]);
+  // A deadline that passed meanwhile is no longer the next one, so the retry wakes by itself.
+  await watcher.advance(retryAt);
   expect(wakes).toBe(2);
+  expect(watcher.armed()).toEqual([60_000]);
   unsubscribe();
 });
 

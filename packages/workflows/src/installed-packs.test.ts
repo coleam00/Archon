@@ -28,6 +28,7 @@ import { packSettingsKey } from './pack-key';
 import {
   captureWorkflowSource,
   capturedSourceRoots,
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
   liveSourceRoots,
   packDirectory,
   resolveChildInstalledPacks,
@@ -359,7 +360,10 @@ nodes:
     if (!scope || !isAgentNode(scope) || scope.source.kind !== 'command') {
       throw new Error('scope is a command node');
     }
-    const live = await loadCommandPrompt(deps, project, scope.source.name);
+    const live = await loadCommandPrompt(
+      liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      scope.source.name
+    );
     expect(live).toEqual({ success: true, content: 'Scope the change (v1).\n' });
     const scripts = await discoverScriptsForCwd(project);
     expect(
@@ -375,9 +379,10 @@ nodes:
     expect(names((await discover()).workflows)).not.toContain(REVIEW);
     const resumed = await resolveContinuationWorkflow(deps, runWith(capture, REVIEW), project);
     expect(resumed?.workflow.name).toBe(REVIEW);
-    expect(
-      await loadCommandPrompt(deps, project, scope.source.name, undefined, resumed?.roots)
-    ).toEqual({ success: true, content: 'Scope the change (v1).\n' });
+    expect(await loadCommandPrompt(resumed!.roots, scope.source.name)).toEqual({
+      success: true,
+      content: 'Scope the change (v1).\n',
+    });
   });
 
   test('a capture holds no .env file from any scope, and its source still resolves', async () => {
@@ -612,7 +617,14 @@ describe('installed pack boundaries', () => {
 
   test('a composed fan-out body may be a support workflow', async () => {
     await install(reviewKit());
-    await expect(resolveFanOutChildDefinition(deps, project, HELPER)).resolves.toMatchObject({
+    await expect(
+      resolveFanOutChildDefinition(
+        deps,
+        project,
+        HELPER,
+        liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG)
+      )
+    ).resolves.toMatchObject({
       definition: { name: HELPER },
     });
   });
@@ -794,13 +806,21 @@ describe('a pack folder given as the source', () => {
 
     // Commands and scripts of the local pack resolve from the folder.
     expect(
-      await packDirectory(liveSourceRoots(folder), { source: 'project', key: 'review-kit' })
+      await packDirectory(liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG), {
+        source: 'project',
+        key: 'review-kit',
+      })
     ).toBe(folder);
     const scope = local?.workflow.nodes.find(node => node.id === 'scope');
     if (!scope || !isAgentNode(scope) || scope.source.kind !== 'command') {
       throw new Error('scope is a command node');
     }
-    expect(await loadCommandPrompt(deps, folder, scope.source.name)).toEqual({
+    expect(
+      await loadCommandPrompt(
+        liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+        scope.source.name
+      )
+    ).toEqual({
       success: true,
       content: 'Scope the change (local).\n',
     });
@@ -828,9 +848,10 @@ describe('a pack folder given as the source', () => {
       folder
     );
     expect(resumed?.workflow.pack).toMatchObject({ key: 'review-kit', source: 'project' });
-    expect(
-      await loadCommandPrompt(deps, folder, scope.source.name, undefined, resumed?.roots)
-    ).toEqual({ success: true, content: 'Scope the change (local).\n' });
+    expect(await loadCommandPrompt(resumed!.roots, scope.source.name)).toEqual({
+      success: true,
+      content: 'Scope the change (local).\n',
+    });
   });
 
   test('loads when its manifest carries keys this Archon does not know', async () => {
@@ -846,7 +867,7 @@ describe('a pack folder given as the source', () => {
     await install(reviewKit());
     const folder = await packFolder('local');
     const discovered = await discoverFrom(folder);
-    const roots = liveSourceRoots(folder);
+    const roots = liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG);
     const installedDir = packTreePath(join(home, 'plugins'), ID, COMMIT_A);
 
     expect(await packCopies(discovered, roots, 'review-kit')).toEqual({
@@ -971,7 +992,7 @@ describe('a pack folder given as the source', () => {
         result.workflows.find(entry => entry.workflow.name === 'one')?.workflow.pack;
       const live = await discoverFrom(folder);
       expect(ownWorkflow(live)).toMatchObject({ key: name, source: 'project' });
-      const roots = liveSourceRoots(folder);
+      const roots = liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG);
       expect((await packCopies(live, roots, name)).loaded).toEqual([
         { source: 'project', key: name, dir: folder },
       ]);
@@ -1032,9 +1053,12 @@ describe('a pack folder given as the source', () => {
         script => script.path === checkScript
       )
     ).toBe(true);
-    expect(await packDirectory(liveSourceRoots(folder), { source: 'project', key: 'team' })).toBe(
-      team
-    );
+    expect(
+      await packDirectory(liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG), {
+        source: 'project',
+        key: 'team',
+      })
+    ).toBe(team);
   });
 
   test('a capture from a git checkout of a pack holds what an install would, and no .env', async () => {

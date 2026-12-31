@@ -127,7 +127,10 @@ test('artifact bytes use a generated route with the complete encoded filename', 
     expect(input).toBe('/api/artifacts/run%2F1/nested%2Fa%20b%25.md');
     return Promise.resolve(new Response('# artifact\n'));
   }) as typeof fetch;
-  expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
+  expect(await fetchArtifact('run/1', 'nested/a b%.md')).toEqual({
+    kind: 'text',
+    text: '# artifact\n',
+  });
 });
 
 test('a failed artifact read keeps its status and the server message with its whole detail', async () => {

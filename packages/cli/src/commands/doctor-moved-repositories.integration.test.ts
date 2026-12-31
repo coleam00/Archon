@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import {
   githubPluginMetadata,
   handleGithubOperation,
@@ -118,9 +118,10 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
   const dispatch = async (
     request: ForgeRequest,
     { credentialEnv }: { credentialEnv?: NodeJS.ProcessEnv }
-  ): Promise<{ response: ForgeResponse }> => {
+  ): Promise<{ response: ForgeResponse; plugin: null }> => {
     if (request.op === 'repo.identity' && request.repo.host === 'forge.example')
       return {
+        plugin: null,
         response: {
           operationId: request.operationId,
           ok: false,
@@ -128,6 +129,7 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
         },
       };
     return {
+      plugin: null,
       response: await handleGithubOperation(request, {
         token: credentialEnv?.GH_TOKEN,
         fetch: github,

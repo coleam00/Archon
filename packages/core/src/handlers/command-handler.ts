@@ -6,7 +6,7 @@
  */
 import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
-import type { WorkflowOperations } from '../operations/workflow-operations';
+import type { OperatorDeps } from '../operations/operator-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
 import {
@@ -14,7 +14,6 @@ import {
   handleRemoveProject,
   handleSetProject,
 } from '../orchestrator/project-commands';
-import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
@@ -32,8 +31,8 @@ interface ChatCommandInput {
   /** The words after the command. */
   args: string[];
   actor: RunActor;
+  operatorDeps: OperatorDeps;
   surface: WorkflowCommandSurface;
-  operations: WorkflowOperations;
 }
 
 /** One chat command sent before its conversation row is created or inherits context. */
@@ -88,16 +87,17 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'remove-project',
-    args: '<id|name>',
-    summary: 'Remove a registered project',
+    args: '<id|name|key>',
+    summary: 'Remove a registered project, by id, name or key',
     group: 'projects',
     phase: 'conversation',
-    handler: ({ message, actor }) => projectReply(handleRemoveProject(message, actor)),
+    handler: ({ message, conversation, actor, operatorDeps }) =>
+      projectReply(handleRemoveProject(message, conversation, actor, operatorDeps)),
   },
   {
     name: 'setproject',
-    args: '<id|name>',
-    summary: 'Bind this conversation to a registered project',
+    args: '<id|name|key>',
+    summary: 'Bind this conversation to a registered project, by id, name or key',
     group: 'projects',
     choosesProject: true,
     phase: 'conversation',
@@ -109,9 +109,9 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'detach-project',
-    args: '"<current-project-name>"',
+    args: '<id|name|key>',
     summary:
-      'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
+      'Make this conversation neutral, naming its project by id, name or key, after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
     phase: 'before-conversation',
     handler: async ({ platform, conversationId, args, parentConversationId }) => ({
@@ -145,8 +145,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Clear conversation and start fresh',
     group: 'session',
     phase: 'conversation',
-    handler: ({ conversation, actor, operations }) =>
-      handleResetCommand(conversation, actor, operations),
+    handler: ({ conversation, actor, operatorDeps }) =>
+      handleResetCommand(conversation, actor, operatorDeps.operations),
   },
   {
     name: 'help',
@@ -185,8 +185,8 @@ export async function handleCommand(
   conversation: Conversation,
   message: string,
   actor: RunActor,
-  surface: WorkflowCommandSurface = {},
-  operations: WorkflowOperations = createSqlWorkflowOperations()
+  operatorDeps: OperatorDeps,
+  surface: WorkflowCommandSurface = {}
 ): Promise<CommandResult> {
   const { command, args } = parseSlashCommand(message);
   const entry = findChatCommand(command);
@@ -196,5 +196,5 @@ export async function handleCommand(
       message: `Unknown command: /${command}\n\nType /help to see available commands.`,
     };
   }
-  return entry.handler({ conversation, message, args, actor, surface, operations });
+  return entry.handler({ conversation, message, args, actor, operatorDeps, surface });
 }

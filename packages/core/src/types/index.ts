@@ -74,19 +74,19 @@ export interface HandleMessageContext {
   readonly operatorDeps: OperatorDeps;
   /**
    * The operator's stop for this turn (`ConversationLockManager.cancel`). Only the direct
-   * chat turn's provider call reads it; a workflow the turn dispatches is not stopped by it.
+   * chat turn's provider call reads it; a run the turn started is not stopped by it.
    */
   readonly abortSignal?: AbortSignal;
   /**
    * Handed each start this message wrote through `runStart` and the host admitted or queued,
-   * however it was asked for (a typed command or the assistant). `handleMessage` returns before
-   * the run settles; a caller that must outlive the run, such as `archon chat`, follows it. A
+   * however it was asked for (a typed command, or the assistant while it is still replying).
+   * `handleMessage` returns after every such call and before the run settles; a caller that must outlive the run, such as `archon chat`, follows it. A
    * paused run the message continues is not handed here: the host's `continueRun` owns it.
    */
   readonly onRunStarted?: (started: RunStarted) => void;
 }
 
-/** A workflow start a chat command or chat tool asks the dispatch for. */
+/** A workflow start a chat command asks the dispatch for. */
 export interface WorkflowRequest {
   kind: 'start';
   definition: ResolvedWorkflow;

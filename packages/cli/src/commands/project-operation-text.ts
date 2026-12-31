@@ -18,6 +18,14 @@ export const PROJECT_OPERATION_TEXT: {
         : [
             'ID\tKIND\tNAME\tKEY\tPATH',
             ...projects.map(p => `${p.id}\t${p.kind}\t${p.name}\t${p.key ?? '-'}\t${p.path}`),
+            ...projects.flatMap(p =>
+              p.duplicateOf
+                ? [
+                    '',
+                    `${p.name} is a second checkout of the repository ${p.duplicateOf.name} stands for.`,
+                  ]
+                : []
+            ),
             // A row that cannot be used as stored is still listed; its repair follows the table.
             ...projects.flatMap(p => (p.problem ? ['', p.problem.message] : [])),
           ].join('\n'),

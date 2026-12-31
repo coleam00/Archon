@@ -47,7 +47,6 @@ import { discoverScriptsForCwd } from './script-discovery';
 import { loadCommandPrompt } from './load-command-prompt';
 import { withCapturedSource } from './run-source';
 import { discoverWorkflows } from './workflow-discovery';
-import type { WorkflowDeps } from './deps';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 
 /** One test's paths. Created by the test, never shared with another. */
@@ -120,12 +119,6 @@ async function countScopeFiles(captureRoot: string, scope: string): Promise<numb
   };
   return walk(join(captureRoot, scope));
 }
-
-// Only `loadConfig` is read by loadCommandPrompt; the cast keeps the fixture minimal.
-const deps = {
-  loadConfig: () =>
-    Promise.resolve({} as unknown as Awaited<ReturnType<WorkflowDeps['loadConfig']>>),
-} satisfies Pick<WorkflowDeps, 'loadConfig'>;
 
 describe('captureWorkflowSource', () => {
   test('freezes commands and scripts so the target never needs them', async () => {
@@ -477,7 +470,7 @@ describe('the bundled scope is hoisted out of the per-capture path', () => {
 
 describe('resolving against a capture instead of the target', () => {
   test('a packaged command resolves from the source under its owner identity', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
+    const { source, runArtifacts } = await createSandbox();
     await writeFile(
       join(source, '.archon', 'workflows', 'pack', 'flow', 'commands', 'step.md'),
       'packaged body'
@@ -488,11 +481,8 @@ describe('resolving against a capture instead of the target', () => {
     });
 
     const result = await loadCommandPrompt(
-      deps,
-      target,
-      '__archon_pack__project:pack:flow::step',
-      undefined,
-      capturedSourceRoots(capture!.anchor)
+      capturedSourceRoots(capture!.anchor),
+      '__archon_pack__project:pack:flow::step'
     );
     expect(result).toEqual({ success: true, content: 'packaged body' });
   });
@@ -529,13 +519,7 @@ describe('resolving against a capture instead of the target', () => {
       sourceRoot: source,
       captureRoot: captureRootIn(runArtifacts),
     });
-    const result = await loadCommandPrompt(
-      deps,
-      target,
-      'review',
-      undefined,
-      capturedSourceRoots(capture!.anchor)
-    );
+    const result = await loadCommandPrompt(capturedSourceRoots(capture!.anchor), 'review');
     expect(result).toEqual({ success: true, content: 'authoring version' });
   });
 });
@@ -591,7 +575,7 @@ describe("a run's own source versus a child's discovery root", () => {
   });
 
   test('CHECK-26 INTEG-7 a captured own command that fails to read never falls back to the shared one', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
+    const { source, runArtifacts } = await createSandbox();
     const pack = join(source, '.archon', 'workflows', 'pack');
     await mkdir(join(pack, '.shared', 'commands'), { recursive: true });
     await writeFile(join(pack, '.shared', 'commands', 'local.md'), 'must not fall back');
@@ -633,15 +617,9 @@ describe("a run's own source versus a child's discovery root", () => {
       return realRead(path, options);
     }) as typeof fs.readFile);
     try {
-      const runLayers = {
-        cwd: target,
-        deps,
-        workflowSourceRoots: roots,
-        configuredCommandFolder: undefined,
-      };
-      await expect(loadNodeCommandPrompt(runLayers, command, 'local')).rejects.toBeInstanceOf(
-        RunSourceUnreadableError
-      );
+      await expect(
+        loadNodeCommandPrompt({ workflowSourceRoots: roots }, command, 'local')
+      ).rejects.toBeInstanceOf(RunSourceUnreadableError);
       expect(
         lost.mock.calls.some(([file, options]) => file === capturedOwn && options === 'utf-8')
       ).toBe(true);
@@ -926,7 +904,7 @@ describe('the capture is authoritative, not advisory', () => {
 
 describe("the source's own settings travel with its bytes", () => {
   test('a custom commands.folder is captured and resolves from the capture', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
+    const { source, runArtifacts } = await createSandbox();
     // Discovery honors `commands.folder`, so a capture taken without it finds the command
     // at selection time and loses it at execution time.
     await mkdir(join(source, 'team-commands'), { recursive: true });
@@ -935,7 +913,6 @@ describe("the source's own settings travel with its bytes", () => {
     const capture = await captureWorkflowSource({
       sourceRoot: source,
       captureRoot: captureRootIn(runArtifacts),
-      commandFolder: 'team-commands',
       sourceConfig: {
         load_default_workflows: true,
         load_default_commands: true,
@@ -945,35 +922,25 @@ describe("the source's own settings travel with its bytes", () => {
 
     expect(capture.manifest.source_config.command_folder).toBe('team-commands');
 
-    // Resolved with the TARGET's cwd and no target-side folder setting: the only way this
-    // finds the command is by using the folder the capture recorded.
-    const result = await loadCommandPrompt(
-      deps,
-      target,
-      'shipit',
-      undefined,
-      capturedSourceRoots(capture.anchor)
-    );
+    // The only way this finds the command is by using the folder the capture recorded.
+    const result = await loadCommandPrompt(capturedSourceRoots(capture.anchor), 'shipit');
     expect(result).toEqual({ success: true, content: 'ship it' });
   });
 
   test('without the recorded folder the same command is not found', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
+    const { source, runArtifacts } = await createSandbox();
     await mkdir(join(source, 'team-commands'), { recursive: true });
     await writeFile(join(source, 'team-commands', 'shipit.md'), 'ship it');
     const capture = await captureWorkflowSource({
       sourceRoot: source,
       captureRoot: captureRootIn(runArtifacts),
-      commandFolder: 'team-commands',
+      sourceConfig: { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, command_folder: 'team-commands' },
     });
 
     // Default config — the folder was captured but the settings were not recorded.
     const result = await loadCommandPrompt(
-      deps,
-      target,
-      'shipit',
-      undefined,
-      capturedSourceRoots({ ...capture.anchor, config: DEFAULT_WORKFLOW_SOURCE_CONFIG })
+      capturedSourceRoots({ ...capture.anchor, config: DEFAULT_WORKFLOW_SOURCE_CONFIG }),
+      'shipit'
     );
     expect(result.success).toBe(false);
   });
@@ -981,7 +948,7 @@ describe("the source's own settings travel with its bytes", () => {
 
 describe('continuing a run resolves with the settings it froze', () => {
   test('the manifest supplies the config, so a custom command folder survives resume', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
+    const { source, runArtifacts } = await createSandbox();
     // The regression: continuation built roots with DEFAULT_WORKFLOW_SOURCE_CONFIG, which
     // is worse than degraded — a defined-but-default config also suppresses discovery's
     // live-config fallback, so the result is confidently wrong.
@@ -990,7 +957,6 @@ describe('continuing a run resolves with the settings it froze', () => {
     const capture = await captureWorkflowSource({
       sourceRoot: source,
       captureRoot: captureRootIn(runArtifacts),
-      commandFolder: 'team-commands',
       sourceConfig: {
         load_default_workflows: true,
         load_default_commands: true,
@@ -1004,7 +970,7 @@ describe('continuing a run resolves with the settings it froze', () => {
     const roots = capturedSourceRoots(reloaded.anchor);
     expect(roots.anchor.config.command_folder).toBe('team-commands');
 
-    const result = await loadCommandPrompt(deps, target, 'shipit', undefined, roots);
+    const result = await loadCommandPrompt(roots, 'shipit');
     expect(result).toEqual({ success: true, content: 'ship it' });
   });
 });

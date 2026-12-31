@@ -27,6 +27,7 @@ const {
   listCodebaseClaims,
   withRegistrationLock,
 } = await import('./codebases');
+const { listProjects } = await import('../services/project-list');
 const { clearRemoteAliasSource, setRemoteAliasSource } = await import('../services/remote-aliases');
 const { removeCheckoutUnlessRegistered } = await import(
   '../services/project-registration-identity'
@@ -99,7 +100,7 @@ test('a remote and its alias are one repository, owned by the oldest of the rows
     default_cwd: '/older',
     repository_url: alternate,
   });
-  await createCodebase({
+  const newer = await createCodebase({
     name: 'acme/widgets-2',
     default_cwd: '/newer',
     repository_url: canonical,
@@ -111,7 +112,14 @@ test('a remote and its alias are one repository, owned by the oldest of the rows
   setRemoteAliasSource(async () => ({ 'ssh.github.com:443': 'github.com' }));
 
   expect((await findCodebaseByRepoUrl(canonical))?.id).toBe(older.id);
-  expect(await listCodebaseClaims()).toHaveLength(2);
+  // The list names the project a mention goes to.
+  const listed = await listProjects({ listCodebaseClaims });
+  expect(new Map(listed.map(row => [row.codebase.id, row.duplicateOf?.id]))).toEqual(
+    new Map([
+      [older.id, undefined],
+      [newer.id, older.id],
+    ])
+  );
 
   await databases[0].query("DELETE FROM remote_agent_codebases WHERE name = 'acme/widgets-2'");
   await expect(

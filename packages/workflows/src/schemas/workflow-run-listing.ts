@@ -86,9 +86,15 @@ export const listDashboardRunsOptionsSchema = z.object({
   codebaseId: z.string().optional(),
   parentRunIds: z.array(z.string()).optional(),
   excludeLeafStatuses: z.array(workflowRunStatusSchema).optional(),
+  /**
+   * Text the workflow name or message contains. Every character is literal, and the case of
+   * ASCII letters is ignored: SQLite folds no others, so no store does.
+   */
   search: z.string().optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
+  /** Runs whose `started_at` is at or after this time. SQLite records it to the second. */
+  after: z.date().optional(),
+  /** Runs whose `started_at` is before this time. */
+  before: z.date().optional(),
   limit: z.number().optional(),
   offset: z.number().optional(),
 });

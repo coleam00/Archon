@@ -11,7 +11,7 @@ import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import { z } from 'zod';
 import { replaceFileAsync } from '@archon/paths/replace-file';
-import type { Fetch } from './api';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 
 /**
  * Entries unused for this long are removed. Commits stop being polled and GitHub App tokens

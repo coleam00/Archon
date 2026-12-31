@@ -10,7 +10,6 @@ import { findWorkflowLoadError, type WorkflowLoadError } from '../../../schemas/
 import {
   assertWorkflowSourceIntegrity,
   isSourceReadFailure,
-  liveSourceRoots,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   type WorkflowSourceRoots,
@@ -78,8 +77,8 @@ export async function resolveFanOutChildDefinition(
   deps: WorkflowDeps,
   cwd: string,
   targetName: string,
-  /** Frozen source roots owned by composed execution. */
-  source?: WorkflowSourceRoots
+  /** The roots the run reads its source from. */
+  sourceRoots: WorkflowSourceRoots
 ): Promise<
   | {
       definition: ResolvedWorkflow;
@@ -88,7 +87,6 @@ export async function resolveFanOutChildDefinition(
     }
   | { unresolved: string }
 > {
-  const sourceRoots = source ?? liveSourceRoots(cwd);
   let verifiedFiles: ReadonlySet<string> | undefined;
   try {
     // Verified first, so a capture this host cannot read throws a typed error rather

@@ -9,7 +9,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
   resourceStartBindingIntentSchema,

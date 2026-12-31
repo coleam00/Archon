@@ -15,9 +15,9 @@ On Slack and GitHub, put the command after the mention, in the thread it is for:
 
 | Command | What it does |
 |---|---|
-| `/setproject <id\|name>` | Makes this conversation work on a registered project, with a fresh agent session |
-| `/detach-project "<current-project-name>"` | Undoes that. The project stays registered. Refused while a run or worktree of the conversation is left |
-| `/remove-project <id\|name>` | **Removes the project from Archon for everyone**, with its worktrees, and the whole clone if Archon made it. For the operator and admins. Refused while work uses it |
+| `/setproject <id\|name\|key>` | Makes this conversation work on a registered project, with a fresh agent session |
+| `/detach-project <id\|name\|key>` | Undoes that, for the project the conversation is on. The project stays registered. Refused while a run or worktree of the conversation is left |
+| `/remove-project <id\|name\|key>` | **Removes the project from Archon for everyone**, with its worktrees, and the whole clone if Archon made it. For the operator and admins. Refused while work uses it |
 | `/commands` | Lists the project's command files and your shared ones |
 | `/init` | Creates an `.archon` folder in the project |
 | `/workflow <subcommand>` | One of the next three |

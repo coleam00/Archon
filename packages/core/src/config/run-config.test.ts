@@ -5,7 +5,7 @@ import {
   registerCommunityProviders,
   registerProvider,
 } from '@archon/providers/in-process';
-import { getRegistration } from '@archon/providers';
+import { clearRegistry, getRegisteredProviders, getRegistration } from '@archon/providers';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -263,16 +263,41 @@ describe('workflow run config', () => {
   });
 
   it('rejects Pi defaults whose consumers own process-lifetime state', () => {
-    for (const [key, value] of [
-      ['env', { TOKEN: 'secret' }],
-      ['maxConcurrent', 1],
-    ] as const) {
-      expect(() =>
-        parseWorkflowRunConfig(
-          { assistants: { pi: { [key]: value } } },
-          { kind: 'http', label: 'inline' }
-        )
-      ).toThrow(`Invalid run config at 'assistants.pi.${key}': Pi `);
+    expect(() =>
+      parseWorkflowRunConfig(
+        { assistants: { pi: { env: { TOKEN: 'secret' } } } },
+        { kind: 'http', label: 'inline' }
+      )
+    ).toThrow("Invalid run config at 'assistants.pi.env': Pi ");
+  });
+
+  it('refuses the removed Pi cap by source, old key and new key, also beside concurrency', () => {
+    const token = 'synthetic-secret-token-7f3a';
+    const assistants = { pi: { maxConcurrent: token } };
+    const refusals = () =>
+      [{ assistants }, { assistants, concurrency: { providers: { pi: 1 } } }].map(value => {
+        try {
+          return parseWorkflowRunConfig(value, { kind: 'cli', label: 'bench.yaml' });
+        } catch (error) {
+          return (error as Error).message;
+        }
+      });
+    const refusal =
+      "Invalid run config 'bench.yaml' at 'assistants.pi.maxConcurrent': " +
+      'assistants.pi.maxConcurrent has been removed. ' +
+      'Set concurrency.providers.pi in ~/.archon/config.yaml instead, and delete this line.';
+    expect(refusals()).toEqual([refusal, refusal]);
+    // An inline layer is no file, so none is named.
+    expect(() => parseWorkflowRunConfig({ assistants }, { kind: 'http', label: 'inline' })).toThrow(
+      "Invalid run config at 'assistants.pi.maxConcurrent': "
+    );
+
+    const registered = getRegisteredProviders();
+    clearRegistry();
+    try {
+      expect(refusals()).toEqual([refusal, refusal]);
+    } finally {
+      registered.forEach(registerProvider);
     }
   });
 

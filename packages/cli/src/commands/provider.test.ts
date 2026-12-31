@@ -13,7 +13,6 @@ mock.module('./plugin-install', () => ({
   replacePlugin,
   addFolderPack: mock(),
   installPlugin: mock(),
-  installPinnedPlugin: mock(),
 }));
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const capturePluginInstalled = mock((_props: PluginInstalledProperties) => undefined);

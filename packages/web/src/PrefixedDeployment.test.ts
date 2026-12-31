@@ -153,7 +153,7 @@ describe('the app under a base path', () => {
         if (path.endsWith('/api/config')) return Response.json(CONFIG);
         if (path.endsWith(`/api/workflows/runs/${RUN.run.id}`)) return Response.json(RUN);
         if (path.endsWith('/provider-events')) return Response.json({ events: [] });
-        if (path.endsWith('/artifacts')) return Response.json({ files: [] });
+        if (path.endsWith('/artifacts')) return Response.json({ files: [], unreadable: [] });
         if (path.endsWith('/messages')) return Response.json([]);
         return Response.json({});
       },
