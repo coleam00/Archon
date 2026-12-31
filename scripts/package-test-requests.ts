@@ -62,6 +62,19 @@ export function junitDestination(
     : undefined;
 }
 
+/**
+ * Whether the arguments name a console reporter (`--reporter=dots`). Bun keeps only the last
+ * `--reporter`, so the runner's own JUnit pair would replace it.
+ */
+export function namesConsoleReporter(
+  optionTokens: ReturnType<typeof parseTestArguments>['optionTokens']
+): boolean {
+  return (
+    optionTokens.some(token => token.name === 'reporter') &&
+    junitDestination(optionTokens) === undefined
+  );
+}
+
 export function normalizeTestSelector(packageDirectory: string, value: string): string {
   const selector = (isAbsolute(value) ? relative(packageDirectory, value) : value).replaceAll(
     '\\',
@@ -98,12 +111,5 @@ export function resolveRequestedTestGroups(
         ? optionTokens.filter(token => token.name === 'test-name-pattern').at(-1)?.value
         : undefined,
     reporterOutfile: junitDestination(optionTokens),
-    /**
-     * The request names a console reporter (`--reporter=dots`). Bun keeps only the last
-     * `--reporter`, so the runner's own JUnit pair would replace it.
-     */
-    consoleReporter:
-      optionTokens.some(token => token.name === 'reporter') &&
-      junitDestination(optionTokens) === undefined,
   };
 }

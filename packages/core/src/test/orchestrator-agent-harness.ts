@@ -295,6 +295,7 @@ mock.module('../db/operator-tokens', () => ({
   createOperatorToken: notUsedHere,
   listOperatorTokens: notUsedHere,
   revokeOperatorToken: notUsedHere,
+  operatorTokenHash: notUsedHere,
   operatorTokenName: notUsedHere,
   turnCredentialActor: notUsedHere,
   mintTurnCredential: mockMintTurnCredential,

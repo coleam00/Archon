@@ -19,6 +19,10 @@ import {
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  type ContinuationRefusal,
+} from '@archon/workflows/schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '@archon/workflows/schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
@@ -372,7 +376,8 @@ export type WorkflowContinuationCursor = WorkflowResumeCursor;
 export async function deferWorkflowContinuation(
   id: string,
   retryAt: string,
-  cursor: WorkflowContinuationCursor
+  cursor: WorkflowContinuationCursor,
+  refused?: ContinuationRefusal
 ): Promise<void> {
   try {
     await getDatabase().withTransaction(async query => {
@@ -383,7 +388,13 @@ export async function deferWorkflowContinuation(
         `UPDATE remote_agent_workflow_runs
          SET metadata = ${getDialect().jsonMerge('metadata', 2)}
          WHERE id = $1`,
-        [id, JSON.stringify({ [CONTINUATION_RETRY_METADATA_KEY]: retryAt })],
+        [
+          id,
+          JSON.stringify({
+            [CONTINUATION_RETRY_METADATA_KEY]: retryAt,
+            [CONTINUATION_REFUSED_METADATA_KEY]: refused ?? null,
+          }),
+        ],
         { query }
       );
     });

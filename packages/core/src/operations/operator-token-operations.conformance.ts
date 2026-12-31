@@ -25,8 +25,8 @@ export function operatorTokenConformance(host: ConformanceHost): void {
           createdAt: expect.any(String),
           token: expect.stringMatching(/^archon_op_[\w-]{43}$/),
         });
-        const { operatorTokenName } = await import('../db/operator-tokens');
-        expect(await operatorTokenName(token.token)).toBe('factory agent');
+        const { operatorTokenHash, operatorTokenName } = await import('../db/operator-tokens');
+        expect(await operatorTokenName(operatorTokenHash(token.token))).toBe('factory agent');
       });
 
       test('a name is held to the declared-name rule: 1 to 64 characters on one line', async () => {

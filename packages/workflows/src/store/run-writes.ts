@@ -11,6 +11,7 @@ import {
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
+import { EXECUTION_CLAIM_METADATA_KEY, executionClaim } from '../schemas/execution-claim';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -140,13 +141,7 @@ export function waitContinuedEvent(
 }
 
 export const DETACHED_LAUNCH_METADATA_KEY = 'cli_detached_launch_token';
-export const EXECUTION_CLAIM_METADATA_KEY = 'execution_claim';
-
-/** The initial execution has no token; resumes mint one so old executors cannot release a later claim. */
-export function executionClaim(metadata: Record<string, unknown>): string | null {
-  const claim = metadata[EXECUTION_CLAIM_METADATA_KEY];
-  return typeof claim === 'string' ? claim : null;
-}
+export { EXECUTION_CLAIM_METADATA_KEY, executionClaim };
 
 /** The statuses a failure under `expectedExecutionClaim` ends: `paused` only with `pausedUnderClaim`. */
 export function claimedFailureStatuses(

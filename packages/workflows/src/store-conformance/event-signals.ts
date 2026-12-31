@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { waitResult } from '../dag/timed-wait';
+import { continuationRefusal } from '../schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import { workflowWaitContextSchema, type WorkflowEventWaitContext } from '../schemas/workflow-run';
 import { deadlineWaitCursor, executionClaim, type IWorkflowStore } from '../store';
@@ -34,7 +35,12 @@ export function describeEventSignalConformance(getStore: () => IWorkflowStore): 
       expect(await store.signalWorkflowWait(run.id, event, { ok: true })).toEqual({
         signaled: false,
       });
-      await store.deferWorkflowContinuation(run.id, schedule.deadlineAt, deadlineWaitCursor(event));
+      await store.deferWorkflowContinuation(
+        run.id,
+        schedule.deadlineAt,
+        deadlineWaitCursor(event),
+        continuationRefusal(before?.metadata ?? {}, { message: 'not connected' })
+      );
 
       expect(await store.getWorkflowRun(run.id)).toEqual(before);
       expect(await types(store, run.id)).toEqual(['wait_started']);

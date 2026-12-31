@@ -23,6 +23,7 @@ import {
 } from './attention-watch';
 import type { WorkflowDeps } from './deps';
 import type { WorkflowExecutionResult } from './schemas';
+import { assertResumeRequirements } from './utils/workflow-requirements';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
 import {
@@ -89,6 +90,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
       workflow = input.legacyWorkflow;
     }
+    await assertResumeRequirements(this.deps, workflow, input.run);
     const at = await resolveCheckoutPath(this.deps.store, input.cwd, input.run.working_path);
     const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor, {
       ...checkoutUse(workflow),
