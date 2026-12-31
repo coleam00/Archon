@@ -263,7 +263,6 @@ async function executeProbe(
       !failure.treeSurvived
     )
       return { kind: 'incomplete' };
-    const { userMessage } = formatSubprocessFailure(failure, label, command);
-    throw new Error(failure.signal ? `${userMessage} [signal ${failure.signal}]` : userMessage);
+    throw new Error(formatSubprocessFailure(failure, label, command).userMessage);
   }
 }
