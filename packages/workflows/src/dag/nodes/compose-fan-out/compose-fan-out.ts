@@ -16,7 +16,7 @@ import {
 import { resolveWorkflowName } from '../../../router';
 import type { WorkflowDeps } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
-import { type ProviderFailure } from '@archon/provider-contract';
+import type { ForwardedFailure } from '../../../executor-shared';
 import type { ComposeFanOutNode, ResolvedWorkflow } from '../../../schemas';
 import type { DagResumeSnapshot } from '../../../store';
 import { type IncludeCommandContent, isIncludeCommandReadError } from '../../../compiled-command';
@@ -243,7 +243,7 @@ export async function executeComposeFanOutNode(
     failureKind: NodeFailureKind,
     costUsd?: number,
     tokens?: TokenUsage,
-    providerFailure?: ProviderFailure
+    forwarded: ForwardedFailure = {}
   ): Promise<NodeExecutionResult> => {
     return recordNodeState(
       { store: deps.store, logDir: ctx.logDir },
@@ -253,7 +253,7 @@ export async function executeComposeFanOutNode(
           status: 'failed',
           error,
           failureKind,
-          ...(providerFailure !== undefined ? { providerFailure } : {}),
+          ...forwarded,
         },
         {
           output: { text: '' },
@@ -426,7 +426,7 @@ export async function executeComposeFanOutNode(
       joined.failureKind,
       totalCostUsd,
       totalTokens,
-      joined.providerFailure
+      joined.forwarded
     );
   }
   const completed = await writeCompleted(
