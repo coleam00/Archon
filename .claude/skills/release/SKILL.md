@@ -319,6 +319,25 @@ file's own section order is what makes breaking changes appear first on the rele
 
 Leave the `[Unreleased]` header with nothing under it.
 
+5. **Upgrade notes** (`packages/docs-web/upgrade-notes/`), put on the page of the release they
+   ship in: `<major>-<minor>.md`, or `<major>-<minor>-<patch>.md` for a patch release, because
+   `archon update` shows a page by the version in its name. A patch release with no notes needs
+   no page. When the page does not exist, create it first from the newest page: its frontmatter
+   and opening, with the new versions in the title, the `description` and the opening, and a
+   `sidebar.order` that sorts it above that page:
+
+   ```bash
+   PAGE=packages/docs-web/src/content/docs/upgrading/<page>.md
+   test -f "$PAGE" && for note in $(ls packages/docs-web/upgrade-notes | grep -v '^README.md$' | sort -n); do
+     { printf '\n'; cat "packages/docs-web/upgrade-notes/$note"; } >> "$PAGE" &&
+       git rm -q "packages/docs-web/upgrade-notes/$note" || break
+   done
+   bun run check:ratchet   # checks every internal link on the page
+   ```
+
+   Read the page once as an operator would: put notes about the same command or client
+   together, and correct a note that a later change made untrue.
+
 ### Step 7: Present for Review
 
 Show the user:
@@ -336,7 +355,7 @@ Only after user approval:
 
 ```bash
 # Stage version file, workspace packages, lockfile, and changelog
-git add <version-file> packages/*/package.json <lockfile> CHANGELOG.md
+git add <version-file> packages/*/package.json <lockfile> CHANGELOG.md packages/docs-web
 git commit -m "Release x.y.z"
 
 # Push dev
