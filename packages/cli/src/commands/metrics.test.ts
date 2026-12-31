@@ -142,6 +142,21 @@ test('a malformed window is a usage error', async () => {
   expect(stderr.join('')).toContain('since must be a duration');
 });
 
+for (const [options, reason] of [
+  [{ byModel: 'missing' }, 'no producing run ran an AI node "missing"'],
+  [{ byDimension: 'size' }, 'no record carries a dimension "size"'],
+] as const) {
+  test(`--json keeps exit 2 when ${reason}`, async () => {
+    const { invoke, stdout, stderr } = await fixture([{ dimensions: { route: 'plan' } }]);
+    expect(await invoke({ ...options, json: true })).toBe(2);
+    expect(stderr).toEqual([]);
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: false,
+      error: expect.stringContaining(reason),
+    });
+  });
+}
+
 test('a duration reaching past the earliest date is a usage error, not a crash', async () => {
   const { invoke, stderr } = await fixture([]);
   expect(await invoke({ since: '99999999w' })).toBe(1);
