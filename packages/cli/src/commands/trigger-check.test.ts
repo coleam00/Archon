@@ -152,10 +152,10 @@ async function fixture() {
     ...(schedule ? { schedule: { intervalSeconds: 1800, runAtLoad: false } } : {}),
   });
   /** A timer whose config file is outside the triggers directory, as `schedule install` leaves it. */
-  const installTimer = async (path: string, flag = '--binding'): Promise<void> => {
+  const installTimer = async (path: string, flag = '--binding', id = 'timer'): Promise<void> => {
     await installNativeSchedule(
       {
-        id: 'timer',
+        id,
         programArguments: ['/opt/archon/bin/archon', 'trigger', 'fire', flag, path],
         workingDirectory: project,
         archonHome,
@@ -554,7 +554,10 @@ describe('a base whose remote cannot be read', () => {
     await register('settled', { on: { asksSettled: { workflowName: 'stage', settled: 'any' } } });
     await register('fire-only');
     const timer = join(root, 'timer.json');
-    await writeFile(timer, file('timer'));
+    await writeFile(
+      timer,
+      file('timer', { schedule: { intervalSeconds: 1800, runAtLoad: false } })
+    );
     await installTimer(timer);
 
     const checked = await check();
@@ -782,6 +785,63 @@ test('reports an invalid timer config inside the triggers directory with how to 
   expect(broken).toMatchObject({ file: path, timer: expect.any(String) });
   expect(broken?.problems[0]).toContain('is invalid: Invalid trigger configuration fields');
   expect(broken?.problems[0]).toContain(removeByHand);
+});
+
+describe('an installed timer whose file has no `schedule`', () => {
+  const CLOCK = { clock: { at: '08:00', days: 'daily', timeZone: 'UTC' } };
+  test.each([
+    ['clock', 'triggers', CLOCK, ' besides its `clock`,'],
+    ['on', 'triggers', { on: { runFailed: { workflowName: 'plan' } } }, ' besides its `on`,'],
+    ['no start form', 'triggers', {}, ','],
+    ['clock, outside the triggers directory', 'elsewhere', CLOCK, ' besides its `clock`,'],
+  ])('is a problem until it is removed: %s', async (_, directory, form, besides) => {
+    const { root, archonHome, config, installTimer, check, schedules, removeByHand, timerPrefix } =
+      await fixture();
+    await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await mkdir(join(archonHome, directory), { recursive: true });
+    const path = join(archonHome, directory, 'rule.json');
+    await writeFile(path, JSON.stringify(config({ a: 1 })));
+    await installTimer(path);
+    expect((await check()).exitCode).toBe(0);
+
+    await writeFile(path, JSON.stringify({ ...config({ a: 1 }, false), ...form }));
+    const moved = await check();
+
+    expect(moved.exitCode).toBe(1);
+    const [leftover, ...others] = moved.bindings.filter(({ problems }) => problems.length > 0);
+    expect(others).toEqual([]);
+    expect(leftover).toMatchObject({ file: path, bindingId: 'timer' });
+    expect(leftover?.timer).toStartWith(timerPrefix);
+    expect(leftover?.problems).toEqual([
+      `timer ${leftover?.timer} still fires ${path}${besides} but the file has no \`schedule\``,
+    ]);
+    expect(leftover?.fix).toContain(removeByHand);
+    expect(leftover?.fix).not.toContain('trigger remove');
+
+    await removeNativeSchedule({ id: 'timer', archonHome }, schedules);
+    expect((await check()).exitCode).toBe(0);
+  });
+
+  test("is listed once per job, apart from the file's own problem and fix", async () => {
+    const { archonHome, config, installTimer, check } = await fixture();
+    const path = join(archonHome, 'triggers', 'fire-only.json');
+    await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
+    await installTimer(path, '--config', 'first');
+    await installTimer(path, '--config', 'second');
+
+    const [own, ...leftover] = (await check()).bindings;
+
+    expect(own).toMatchObject({
+      timer: null,
+      problems: [expect.stringContaining("does not declare input 'b'")],
+      fix: 'archon trigger remove timer',
+    });
+    expect(leftover).toHaveLength(2);
+    expect(new Set(leftover.map(({ timer }) => timer)).size).toBe(2);
+    // Each fix removes the job its own entry names.
+    for (const { timer, fix } of leftover)
+      expect(fix).toContain(basename(timer ?? '').replace(/\.[^.]+$/, ''));
+  });
 });
 
 test('a fire-only file may leave a required input to --inputs, but not pass an undeclared one', async () => {
