@@ -2,7 +2,7 @@
  * What `archon trigger check` reads for the bindings without `on`: each such file in the
  * triggers directory, and the config file of each installed `trigger fire` timer of this
  * ARCHON_HOME, wherever it lives. It reads only, and checks each binding by the validation
- * a start of it runs.
+ * a start of it runs. A timer whose file has no `schedule` is a problem of its own.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -33,22 +33,29 @@ export interface CheckedFireBinding {
   cwd: string | null;
   schedule: TriggerConfig['schedule'] | null;
   clock: TriggerConfig['clock'] | null;
-  /** The installed job that fires this file: its definition file, or null when none does. */
+  /**
+   * The definition file of the installed job that fires this file, or null when none does. A job
+   * that fires a file without `schedule` is named in an entry of its own, not in the file's.
+   */
   timer: string | null;
   problems: string[];
   /**
    * With problems, what fixes this file: for a file in the triggers directory the command a
    * binding with `on` gets, for a readable timer config elsewhere fixing it or removing its
    * timer, and for a problem with a remedy of its own (an unreadable remote, an unknown run-as
-   * user) that remedy. A config that is gone or does not read names its fix in its problem.
+   * user, a timer whose file has no `schedule`) that remedy. A config that is gone or does not
+   * read names its fix in its problem.
    */
   fix?: string;
 }
 
-/** A file in the triggers directory or a timer's config: its binding or why it has none, and its fix. */
+/**
+ * A file in the triggers directory or a timer's config: its binding, or what is wrong with it or
+ * its timer, and its fix. A problem has `config` when the file reads and only its timer is wrong.
+ */
 type FireBindingFile = { file: string; timer: string | null; fix?: string } & (
   | { config: TriggerConfig }
-  | { problem: string }
+  | { problem: string; config?: TriggerConfig }
 );
 
 function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: string } {
@@ -110,12 +117,33 @@ async function readTimerConfig(
       };
 }
 
-/** The directory's bindings, then each installed timer's config not already among them. */
+/** An installed timer whose file has no `schedule`: it fires the file until it is removed. */
+function leftoverTimer(
+  job: InstalledSchedule,
+  file: string,
+  config: TriggerConfig
+): FireBindingFile {
+  const form = config.clock ? 'clock' : config.on ? 'on' : undefined;
+  return {
+    file,
+    timer: job.definition,
+    config,
+    problem: `timer ${job.definition} still fires ${file}${form ? ` besides its \`${form}\`` : ''}, but the file has no \`schedule\``,
+    fix: `remove the timer by hand: ${job.removeByHand}`,
+  };
+}
+
+/**
+ * The directory's bindings, then each installed timer's config not already among them, then each
+ * timer whose file has no `schedule`, apart from that file's own entry.
+ */
 async function readFireBindingFiles(
   schedules: NativeScheduleOptions,
   unread: ReadonlySet<string>
 ): Promise<FireBindingFile[]> {
   const files = await readDirectoryBindings(unread);
+  // Kept apart, so that a second job on the same file does not find the first one's entry.
+  const leftover: FireBindingFile[] = [];
   for (const { job, configPath } of await installedTimers(schedules)) {
     if (configPath === null) {
       files.push({
@@ -126,14 +154,17 @@ async function readFireBindingFiles(
       continue;
     }
     const listed = files.find(entry => entry.file === configPath);
-    if (!listed) files.push(await readTimerConfig(job, configPath));
+    const fired = listed ?? (await readTimerConfig(job, configPath));
+    if (!('problem' in fired) && fired.config.schedule === undefined)
+      leftover.push(leftoverTimer(job, configPath, fired.config));
+    else if (!listed) files.push(fired);
     else {
       listed.timer = job.definition;
       if ('problem' in listed)
         listed.problem = brokenTimer(job, configPath, `is invalid: ${listed.problem}`);
     }
   }
-  return files;
+  return [...files, ...leftover];
 }
 
 async function fireBindingCheck(
@@ -156,17 +187,17 @@ async function fireBindingCheck(
   };
 }
 
-/** What a start of `config` brings beside its own inputs, when `installed` says a timer fires it. */
-function suppliedAtStart({ clock, schedule }: TriggerConfig, installed: boolean): SuppliedAtStart {
+/** What a start of `config` brings beside its own inputs. */
+function suppliedAtStart({ clock, schedule }: TriggerConfig): SuppliedAtStart {
   if (clock !== undefined) return { mapped: clock.input === undefined ? [] : [clock.input] };
-  return schedule !== undefined || installed ? { mapped: [] } : 'at-fire';
+  return schedule !== undefined ? { mapped: [] } : 'at-fire';
 }
 
 /**
  * Every binding without `on`, checked as a start of it would be. A timer's job runs
- * `trigger fire` alone, with no `--inputs`, so a timer, or a file with `schedule`,
- * must supply every required input itself, and so must one with `clock`, but for the input that
- * receives the scheduled time; a fire-only file may leave one to `--inputs`.
+ * `trigger fire` alone, with no `--inputs`, so a file with `schedule` must supply every
+ * required input itself, and so must one with `clock`, but for the input that receives the
+ * scheduled time; a fire-only file may leave one to `--inputs`.
  * `readable` is each binding that could be read, for the reports that read what it starts.
  */
 export async function checkFireBindings(
@@ -177,39 +208,30 @@ export async function checkFireBindings(
   const checked: CheckedFireBinding[] = [];
   const readable: OnBindingFile[] = [];
   for (const entry of await readFireBindingFiles(schedules, unread)) {
-    const base = { file: entry.file, timer: entry.timer };
+    const { config } = entry;
+    const listed = {
+      file: entry.file,
+      sourceInstanceId: config?.sourceInstanceId ?? null,
+      bindingId: config?.binding.bindingId ?? null,
+      hostId: config?.binding.hostId ?? null,
+      workflowName: config?.binding.launch.workflowName ?? null,
+      cwd: config?.binding.launch.cwd ?? null,
+      schedule: config?.schedule ?? null,
+      clock: config?.clock ?? null,
+      timer: entry.timer,
+    };
     const fixed = ({ problems, fix = entry.fix }: BindingCheck): BindingCheck =>
       problems.length > 0 && fix !== undefined ? { problems, fix } : { problems };
     if ('problem' in entry) {
-      checked.push({
-        ...base,
-        sourceInstanceId: null,
-        bindingId: null,
-        hostId: null,
-        workflowName: null,
-        cwd: null,
-        schedule: null,
-        clock: null,
-        ...fixed({ problems: [entry.problem] }),
-      });
+      checked.push({ ...listed, ...fixed({ problems: [entry.problem] }) });
       continue;
     }
-    const { config } = entry;
-    const { launch } = config.binding;
-    const { sourceInstanceId, binding, pack } = config;
+    const { sourceInstanceId, binding, pack } = entry.config;
     const file = { file: entry.file, sourceInstanceId, binding, ...(pack && { pack }) };
     readable.push(file);
-    const supplied = suppliedAtStart(config, entry.timer !== null);
     checked.push({
-      ...base,
-      sourceInstanceId: config.sourceInstanceId,
-      bindingId: config.binding.bindingId,
-      hostId: config.binding.hostId,
-      workflowName: launch.workflowName,
-      cwd: launch.cwd,
-      schedule: config.schedule ?? null,
-      clock: config.clock ?? null,
-      ...fixed(await fireBindingCheck(deps, file, supplied)),
+      ...listed,
+      ...fixed(await fireBindingCheck(deps, file, suppliedAtStart(entry.config))),
     });
   }
   return { checked, readable };
