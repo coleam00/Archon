@@ -4,16 +4,10 @@
  * here, once, in the finished result.
  */
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import type { WorkflowConfig } from '../deps';
 import type { JsonValue } from '../output-ref';
-import { configCredentialValues } from '../config-credentials';
+import type { RunModelOverrides } from '../schemas/model-binding';
 import type { DryRunFire } from './fires';
 import type { DryRunResult, DryRunTraceEntry } from './schemas';
-
-type DryRunCredentials = Pick<
-  WorkflowConfig,
-  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'
->;
 
 type Mask = (text: string) => string;
 
@@ -76,7 +70,19 @@ function shownEntry(entry: DryRunTraceEntry, mask: Mask): DryRunTraceEntry {
   };
 }
 
-/** The texts the code that fired gave; model names, and what the engine wrote, stay. */
+/** The tiers are the engine's own names; an alias and every model are text the code gave. */
+function shownModels(models: RunModelOverrides, mask: Mask): RunModelOverrides {
+  const { tiers, aliases } = models;
+  return {
+    ...models,
+    ...(tiers && {
+      tiers: Object.fromEntries(Object.entries(tiers).map(([tier, spec]) => [tier, mask(spec)])),
+    }),
+    ...(aliases && { aliases: maskLabels(aliases, mask) }),
+  };
+}
+
+/** The texts the code that fired gave; what the engine wrote stays. */
 function shownFire(fire: DryRunFire, mask: Mask): DryRunFire {
   const { target, item, startOverrides } = fire;
   return {
@@ -93,27 +99,26 @@ function shownFire(fire: DryRunFire, mask: Mask): DryRunFire {
     inputs: maskRecord(fire.inputs, mask),
     item: item.kind === 'key' ? { ...item, key: mask(item.key) } : item,
     deliveryId: fire.deliveryId === null ? null : mask(fire.deliveryId),
-    ...(startOverrides?.config && {
+    ...(startOverrides && {
       startOverrides: {
         ...startOverrides,
-        config: { ...startOverrides.config, path: mask(startOverrides.config.path) },
+        ...(startOverrides.config && {
+          config: { ...startOverrides.config, path: mask(startOverrides.config.path) },
+        }),
+        ...(startOverrides.models && { models: shownModels(startOverrides.models, mask) }),
       },
     }),
   };
 }
 
 /**
- * `result` with the secrets Archon knows masked in every text a node or its code can write.
- * Names, states and causes come from the workflow file and stay. A reason was masked when it
- * was recorded, by the rule for failure text (`failure-text.ts`), which keeps an exit code
+ * `result` with `secrets`, and those Archon knows itself, masked in every text a node or its
+ * code can write. Names, states and causes come from the workflow file and stay. A reason was
+ * masked when it was recorded, by the rule for failure text (`failure-text.ts`), which keeps an exit code
  * readable; masking it again here, by every value, would not.
  */
-export function shownDryRunResult(
-  result: DryRunResult,
-  config: DryRunCredentials = {}
-): DryRunResult {
-  const values = configCredentialValues(config);
-  const mask: Mask = text => redactCredentialValues(text, values);
+export function shownDryRunResult(result: DryRunResult, secrets: readonly string[]): DryRunResult {
+  const mask: Mask = text => redactCredentialValues(text, secrets);
   return {
     ...result,
     trace: result.trace.map(entry => shownEntry(entry, mask)),

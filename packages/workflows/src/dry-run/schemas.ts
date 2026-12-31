@@ -7,15 +7,15 @@ import {
   attentionOptionSchema,
   attentionRecommendationSchema,
 } from '../schemas/wait-node';
+import { workflowNoticeDataSchema } from '../workflow-notice';
 import { dryRunFireSchema } from './fires';
 
 // The result is what a dry run shows, its secrets masked, so a text here can be longer than
 // the wait or notice it came from allows, and an option id can hold `[REDACTED]`. The limits
 // on both were checked where the wait was resolved and the notice emitted.
-const shownNoticeSchema = z.object({
+const shownNoticeSchema = workflowNoticeDataSchema.extend({
   text: z.string(),
   labels: z.record(z.string(), z.string()),
-  node: z.string().nullable(),
 });
 
 /**

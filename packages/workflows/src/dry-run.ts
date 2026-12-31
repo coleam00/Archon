@@ -281,7 +281,9 @@ export interface DryRunSimulation {
  */
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
   const { result } = await simulateWorkflow(options);
-  return options.execCode ? shownDryRunResult(result, options.config) : result;
+  return options.execCode
+    ? shownDryRunResult(result, configCredentialValues(options.config ?? {}))
+    : result;
 }
 
 /**
