@@ -49,12 +49,6 @@ export default defineConfig(({ mode }): UserConfig => {
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),
       },
-      dedupe: [
-        'mdast-util-find-and-replace',
-        'mdast-util-gfm-autolink-literal',
-        'mdast-util-gfm',
-        'remark-gfm',
-      ],
     },
     server: {
       port: 5173,
