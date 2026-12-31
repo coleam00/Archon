@@ -24,7 +24,7 @@
  *   from `@anthropic-ai/claude-agent-sdk-<platform>` optional dep). See
  *   `shouldPassNoEnvFile` for the `--no-env-file` flag.
  */
-import { buildProviderSubprocessEnv } from '@archon/provider-contract';
+import { buildProviderSubprocessEnv, createTurnMessageQueue } from '@archon/provider-contract';
 import type {
   CredentialStatus,
   ProviderCredentialInput,
@@ -36,6 +36,7 @@ import {
   query,
   type Options,
   type HookCallback,
+  type HookCallbackMatcher,
   type PostToolUseFailureHookInput,
   type PostToolUseHookInput,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -70,10 +71,10 @@ import {
 } from './plugins';
 import type { SETTING_SOURCES } from '@archon/paths/skills';
 import { ClaudeFirstEventTimeoutError, thrownErrorChunks } from './failure';
-import { applyNodeConfig } from './node-config';
+import { applyNodeConfig, isWorkflowNode } from './node-config';
 import { requireMcpConnections } from '../mcp/readiness';
 import { streamClaudeMessages, type ToolResultEntry } from './stream';
-import { holdTurnEndWhileSubtasksRun, OpenSubtasks } from './structured-output-hold';
+import { holdTurnEnd, OpenSubtasks } from './turn-end-hold';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -303,10 +304,7 @@ function buildBaseClaudeOptions(
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
   assistantDefaults: ReturnType<typeof parseClaudeConfig>,
-  controller: AbortController,
-  stderrLines: string[],
-  toolResultQueue: ToolResultEntry[],
-  openSubtasks: OpenSubtasks,
+  run: QueryRun,
   env: NodeJS.ProcessEnv,
   cliPath: string | undefined,
   settingSources: (typeof SETTING_SOURCES)[number][]
@@ -326,6 +324,13 @@ function buildBaseClaudeOptions(
       }
     : {};
 
+  const captureHooks = buildToolCaptureHooks(run.toolResultQueue);
+  const structuredOutput = requestOptions?.outputFormat !== undefined;
+  const hold =
+    structuredOutput || isWorkflowNode(requestOptions?.nodeConfig)
+      ? holdTurnEnd({ subtasks: run.openSubtasks, structuredOutput, send: run.sendToAgent })
+      : undefined;
+
   return {
     cwd,
     // In compiled binaries, the resolver supplies an absolute executable path;
@@ -339,7 +344,7 @@ function buildBaseClaudeOptions(
     ...spawnOverride,
     env,
     model: requestOptions?.model ?? assistantDefaults.model,
-    abortController: controller,
+    abortController: run.controller,
     ...(requestOptions?.outputFormat !== undefined
       ? { outputFormat: requestOptions.outputFormat }
       : {}),
@@ -370,15 +375,15 @@ function buildBaseClaudeOptions(
     // async hooks, which Archon does not register today.
     includeHookEvents: true,
     hooks: {
-      ...buildToolCaptureHooks(toolResultQueue),
-      ...(requestOptions?.outputFormat !== undefined
-        ? { Stop: [holdTurnEndWhileSubtasksRun(openSubtasks)] }
+      ...captureHooks,
+      ...(hold
+        ? { PostToolUse: [...captureHooks.PostToolUse, ...hold.PostToolUse], Stop: hold.Stop }
         : {}),
     },
     stderr: (data: string): void => {
       const output = data.trim();
       if (!output) return;
-      stderrLines.push(output);
+      run.stderrLines.push(output);
       // One fixed level: stderr is prose, and a failed turn already carries it as evidence.
       getLog().debug({ stderr: output }, 'subprocess_stderr');
     },
@@ -391,7 +396,9 @@ function buildBaseClaudeOptions(
  * Build SDK hooks that capture tool use results into a shared queue.
  * The queue is drained during stream normalization.
  */
-function buildToolCaptureHooks(toolResultQueue: ToolResultEntry[]): Options['hooks'] {
+function buildToolCaptureHooks(
+  toolResultQueue: ToolResultEntry[]
+): Record<'PostToolUse' | 'PostToolUseFailure', HookCallbackMatcher[]> {
   return {
     PostToolUse: [
       {
@@ -444,6 +451,8 @@ interface QueryRun {
   stderrLines: string[];
   toolResultQueue: ToolResultEntry[];
   openSubtasks: OpenSubtasks;
+  /** Writes a user message to the live session's input. */
+  sendToAgent: (text: string) => void;
 }
 
 /**
@@ -491,10 +500,7 @@ async function* buildQueryOptions(
     cwd,
     requestOptions,
     assistantDefaults,
-    run.controller,
-    run.stderrLines,
-    run.toolResultQueue,
-    run.openSubtasks,
+    run,
     env,
     resolvedCliPath,
     [...settingSources]
@@ -693,6 +699,7 @@ export class ClaudeProvider implements IAgentProvider {
     let closeInput: (() => void) | undefined;
     let preparedQuery: ReturnType<typeof query> | undefined;
     const openSubtasks = new OpenSubtasks();
+    const providerMessages = createTurnMessageQueue();
 
     try {
       if (requestOptions?.abortSignal?.aborted) {
@@ -710,15 +717,14 @@ export class ClaudeProvider implements IAgentProvider {
           stderrLines,
           toolResultQueue,
           openSubtasks,
+          sendToAgent: text => void providerMessages.push(text),
         }
       );
 
-      const input = createQueryInput(
-        prompt,
-        resumeSessionId,
-        controller.signal,
-        requestOptions?.turnMessages
-      );
+      const input = createQueryInput(prompt, resumeSessionId, controller.signal, [
+        providerMessages,
+        ...(requestOptions?.turnMessages ? [requestOptions.turnMessages] : []),
+      ]);
       closeInput = input.close;
       controller.signal.addEventListener('abort', closeInput, { once: true });
       const spendBaseline = await readSessionSpendBaseline(resumeSessionId, {

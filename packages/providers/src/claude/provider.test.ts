@@ -964,6 +964,71 @@ describe('subtasks and settling', () => {
     ]);
   });
 
+  test('a question about an open shell command and an engine message both reach the session', async () => {
+    const turnMessages = createTurnMessageQueue();
+    const received: unknown[] = [];
+    // Only the five-minute wait is shortened; every other timer keeps its delay.
+    const realSetTimeout = globalThis.setTimeout;
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number
+    ) =>
+      ms === 5 * 60_000
+        ? realSetTimeout(() => {
+            now += ms;
+            run();
+          }, 0)
+        : realSetTimeout(run, ms)) as typeof setTimeout);
+    mockQuery.mockImplementation(async function* ({ prompt, options }) {
+      if (typeof prompt === 'string') throw new Error('Expected streaming input');
+      const input = prompt[Symbol.asyncIterator]();
+      const read = async (): Promise<void> => {
+        received.push((await input.next()).value?.message.content);
+      };
+      await read();
+      yield { type: 'system', subtype: 'task_started', task_id: 'sh1', task_type: 'local_bash' };
+      const signal = new AbortController().signal;
+      const run = (event: 'PostToolUse' | 'Stop') =>
+        options?.hooks?.[event]
+          ?.at(-1)
+          ?.hooks[0]?.({ hook_event_name: event } as never, undefined, { signal });
+      turnMessages.push('engine check-in');
+      await read();
+      await run('PostToolUse');
+      expect(await run('Stop')).toEqual({ continue: true });
+      await read();
+      turnMessages.push('second check-in');
+      await read();
+    });
+    try {
+      await chunksOf('test', '/workspace', undefined, {
+        turnMessages,
+        outputFormat: { type: 'json_schema', schema: { type: 'object' } },
+      });
+    } finally {
+      timer.mockRestore();
+      clock.mockRestore();
+    }
+    expect(received).toEqual([
+      'test',
+      'engine check-in',
+      expect.stringContaining('sh1'),
+      'second check-in',
+    ]);
+  });
+
+  test('the turn end is held for a workflow node without structured output, not for a plain call', async () => {
+    const stopHooks: unknown[] = [];
+    mockQuery.mockImplementation(async function* ({ options }) {
+      stopHooks.push(options?.hooks?.Stop?.length);
+    });
+    await chunksOf('test', '/workspace', undefined, { nodeConfig: { nodeId: 'review' } });
+    await chunksOf('test', '/workspace');
+    expect(stopHooks).toEqual([1, undefined]);
+  });
+
   test('an aborted hold releases the turn end without sending the agent back', async () => {
     let decision: unknown;
     mockQuery.mockImplementation(async function* ({ options }) {

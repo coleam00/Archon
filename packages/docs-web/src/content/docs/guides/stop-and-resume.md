@@ -54,6 +54,8 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 2. If one process hangs, stop that process. The tool returns an error and the agent continues with everything it has done.
 3. If that is not possible, use `archon workflow end-turn --run <run-id>`. The command only records the request. The run acts on it at its next check, if the stall is still there.
 
+A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
+
 A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`.
 
 ## The process of a run is gone
