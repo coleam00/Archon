@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { NeedsYouLink } from '../components/ProjectRail';
+import { attentionRun } from '../primitives/run.test-fixtures';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE, useRunStreamSSE } from './sse';
@@ -362,13 +363,12 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     run: { id: 'lost-1', workflow: 'build' },
     observedStatus: 'running',
   };
-  const paused = {
+  const paused = attentionRun({
     id: 'paused-1',
     workflow_name: 'plan',
-    codebase_id: null,
     status: 'paused',
     started_at: '2026-12-01T00:00:00.000Z',
-  };
+  });
   const stopped = { ...entry('stopped:1'), stoppedIn: { runId: 'r-1', workflow: 'build' } };
   let items: object[] = [ask, lost, stopped];
   let reads = 0;

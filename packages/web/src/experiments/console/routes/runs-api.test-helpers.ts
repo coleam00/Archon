@@ -1,7 +1,4 @@
-import type { toRun } from '../primitives/run';
-
-/** A run as the server lists it. */
-export type ListedRun = Parameters<typeof toRun>[0];
+import { listedRun, type ListedRun } from '../primitives/run.test-fixtures';
 
 const NO_RUNS = {
   running: 0,
@@ -79,25 +76,28 @@ export const endedRuns = (
   count: number,
   status: 'completed' | 'failed' = 'completed'
 ): ListedRun[] =>
-  Array.from({ length: count }, (_, n) => ({
-    id: `${status}-${String(n)}`,
-    workflow_name: 'build',
-    codebase_id: 'p1',
-    status,
-    started_at: minutesBefore(n),
-    completed_at: minutesBefore(n),
-  }));
+  Array.from({ length: count }, (_, n) =>
+    listedRun({
+      id: `${status}-${String(n)}`,
+      workflow_name: 'build',
+      codebase_id: 'p1',
+      status,
+      started_at: minutesBefore(n),
+      completed_at: minutesBefore(n),
+    })
+  );
 
 /** A run that started before every one of `endedRuns`. */
 export const olderRun = (
   id: string,
   status: ListedRun['status'],
   fields: Partial<ListedRun> = {}
-): ListedRun => ({
-  id,
-  workflow_name: 'build',
-  codebase_id: 'p1',
-  status,
-  started_at: minutesBefore(100_000),
-  ...fields,
-});
+): ListedRun =>
+  listedRun({
+    id,
+    workflow_name: 'build',
+    codebase_id: 'p1',
+    status,
+    started_at: minutesBefore(100_000),
+    ...fields,
+  });

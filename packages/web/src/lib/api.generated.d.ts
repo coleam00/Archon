@@ -12463,6 +12463,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -25826,6 +25828,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -25977,6 +25981,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
@@ -26955,6 +26961,8 @@ export interface components {
        * @enum {string|null}
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
+      displayed_outcome: string | null;
     };
     WorkflowEvent: {
       id: string;

@@ -2,7 +2,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import { endedRuns, olderRun, serveRuns, type ListedRun } from '../routes/runs-api.test-helpers';
+import type { ListedRun } from '../primitives/run.test-fixtures';
+import { endedRuns, olderRun, serveRuns } from '../routes/runs-api.test-helpers';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 

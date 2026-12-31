@@ -2,14 +2,15 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
-import { toRun } from '../primitives/run';
+import { toDetailRun } from '../primitives/run';
 import { RunDetailHeader } from './RunDetailHeader';
 
 test('the shared detail header shows succeeded terminal output', () => {
-  const run = toRun({
+  const run = toDetailRun({
     ...detailFixture.run,
     outcome: 'succeeded',
     completed_outcome: 'succeeded',
+    displayed_outcome: 'succeeded',
     terminal_record: terminalRecord(
       {
         availability: 'available',
@@ -52,7 +53,7 @@ test('the detail header explains live tool attention and offers the end-turn act
       ],
     },
   };
-  const run = toRun(raw);
+  const run = toDetailRun(raw);
   const html = renderToStaticMarkup(
     <MemoryRouter>
       <RunDetailHeader run={run} projectName="Archon" projectId={undefined} />
@@ -66,7 +67,7 @@ test('the detail header explains live tool attention and offers the end-turn act
 });
 
 test('the detail header names an unreachable owner and stops the live dot', () => {
-  const run = toRun({
+  const run = toDetailRun({
     ...detailFixture.run,
     status: 'running',
     terminal_record: null,
