@@ -120,7 +120,7 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
-    options.limit === undefined ? undefined : wholeNumber('--limit <1-1000>', options.limit)
+    options.limit === undefined ? undefined : wholeNumber('--limit <n>', options.limit)
   );
   const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();

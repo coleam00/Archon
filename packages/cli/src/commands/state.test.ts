@@ -368,7 +368,7 @@ test('a refused flag value is answered with the flag and what it accepts', async
     "Invalid --prefix 'Bad X': expected at most 200 characters of [a-z0-9._-] and slashes"
   );
   expect(await refusal('log', { limit: '0' })).toBe("Invalid --limit '0': expected at least 1");
-  for (const limit of ['ten', '0x10'])
+  for (const limit of ['ten', '0x10', '1e1', ' 5'])
     expect(await refusal('log', { limit })).toBe(
       `--limit <n> takes a whole number, not '${limit}'.`
     );
