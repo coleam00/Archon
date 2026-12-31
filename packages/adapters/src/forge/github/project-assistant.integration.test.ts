@@ -47,13 +47,16 @@ const github = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request) {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/graphql') {
+      const issueOrPullRequest = { comments: { nodes: [] } };
+      return Response.json({ data: { repository: { issueOrPullRequest } } });
+    }
     if (request.method === 'POST') {
       posted.push(((await request.json()) as { body: string }).body);
       return Response.json({}, { status: 201 });
     }
-    return Response.json(
-      new URL(request.url).pathname.endsWith('/comments') ? [] : { default_branch: 'main' }
-    );
+    return Response.json({ default_branch: 'main' });
   },
 });
 const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
@@ -108,9 +111,10 @@ const turnAdapter = new GitHubAdapter(
   },
   unusedOperatorDeps
 );
+const { origin } = github.url;
 for (const each of [adapter, turnAdapter]) {
   // @ts-expect-error - the private API client keeps its real transport, to the server above
-  each.apiFor = token => githubApi(github.url.origin, token);
+  each.apiFor = token => githubApi({ apiBaseUrl: origin, graphqlUrl: `${origin}/graphql` }, token);
 }
 
 afterAll(async () => {
