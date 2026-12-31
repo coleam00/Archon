@@ -163,7 +163,9 @@ test('a retry of a start its source refused says why, with a login masked', asyn
     ],
   });
 
-  expect(await retry(id)).toMatchObject({
+  const outcome = await retry(id);
+  expect(JSON.stringify(outcome)).not.toContain('hunter2');
+  expect(outcome).toMatchObject({
     ok: false,
     refusal: {
       code: 'not_retryable',
