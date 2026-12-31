@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { toRun } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { toListedRun } from '../primitives/run';
+import { listedRun, type ListedRun } from '../primitives/run.test-fixtures';
 import { RecentRunRow } from './RecentRunRow';
 
 /**
@@ -11,7 +11,7 @@ import { RecentRunRow } from './RecentRunRow';
  * key; null when there is no such element.
  */
 function beforeWorkflowName(itemKey: string | null): string | null {
-  const run = toRun({ ...detailFixture.run, item_key: itemKey });
+  const run = toListedRun(listedRun({ item_key: itemKey }));
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
@@ -19,7 +19,7 @@ function beforeWorkflowName(itemKey: string | null): string | null {
     </MemoryRouter>
   );
   const name = [...document.body.querySelectorAll('span')].find(
-    span => span.childElementCount === 0 && span.textContent === detailFixture.run.workflow_name
+    span => span.childElementCount === 0 && span.textContent === run.workflow
   );
   if (name === undefined) throw new Error('row rendered no workflow name');
   const before = name.previousElementSibling;
@@ -36,15 +36,14 @@ test('a run on no item shows nothing in its place', () => {
 });
 
 test('a run ended by its own cancel node says so and shows the first line of its reason', () => {
-  const run = toRun({
-    ...detailFixture.run,
-    status: 'cancelled',
-    outcome: null,
-    completed_outcome: null,
-    metadata: {
-      cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship\nthe plan is empty' },
-    },
-  });
+  const run = toListedRun(
+    listedRun({
+      status: 'cancelled',
+      metadata: {
+        cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship\nthe plan is empty' },
+      },
+    })
+  );
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
@@ -66,7 +65,7 @@ test.each([
   { status: 'failed', label: 'Failed' },
   { status: 'cancelled', label: 'Cancelled' },
 ] as const)('the row of an ordinary $status run says $label', ({ status, label }) => {
-  const run = toRun({ ...detailFixture.run, status, outcome: null, completed_outcome: null });
+  const run = toListedRun(listedRun({ status }));
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
@@ -80,15 +79,16 @@ test.each([
 /** The row for a run with `message` and `start_origin`, on item `itemKey`. */
 function rowOf(
   message: string,
-  startOrigin: Parameters<typeof toRun>[0]['start_origin'],
+  startOrigin: ListedRun['start_origin'],
   itemKey: string | null = null
 ): Window['document'] {
-  const run = toRun({
-    ...detailFixture.run,
-    user_message: message,
-    start_origin: startOrigin,
-    item_key: itemKey,
-  });
+  const run = toListedRun(
+    listedRun({
+      user_message: message,
+      start_origin: startOrigin,
+      item_key: itemKey,
+    })
+  );
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>

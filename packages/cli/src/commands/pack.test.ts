@@ -30,7 +30,9 @@ import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/
 
 /** The run-ended bindings that read in `directory`. */
 const runEndedIn = async (directory: string) =>
-  (await readOnBindings(directory)).bindings.flatMap(entry => ('runEnded' in entry ? [entry] : []));
+  (await readOnBindings(directory)).bindings.flatMap(entry =>
+    entry.kind === 'runEnded' ? [entry] : []
+  );
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
@@ -828,7 +830,7 @@ describe('archon pack bindings: run-ended', () => {
 
     expect(existsSync(join(root, 'home', 'triggers'))).toBe(false);
     const bindings = await runEndedIn(out);
-    expect(bindings.map(entry => entry.runEnded.outcome).sort()).toEqual(['blocked', 'planned']);
+    expect(bindings.map(entry => entry.trigger.outcome).sort()).toEqual(['blocked', 'planned']);
     const printed = logSpy.mock.calls.flat().join('\n');
     for (const entry of bindings)
       expect(printed).toContain(`archon trigger add ${shellWord(entry.file)}`);
@@ -852,9 +854,9 @@ describe('archon pack bindings: run-ended', () => {
           isolation: { kind: 'in-place' },
         },
       });
-      expect(entry.runEnded).toEqual({
+      expect(entry.trigger).toEqual({
         workflowName: 'fixture-plan',
-        outcome: entry.runEnded.outcome,
+        outcome: entry.trigger.outcome,
         inputs: { plan: { result: '/plan' }, issue: { input: 'issue' } },
       });
     }
@@ -871,7 +873,7 @@ describe('archon pack bindings: run-ended', () => {
 
     const [entry, ...rest] = await runEndedIn(out);
     expect(rest).toEqual([]);
-    expect(entry?.runEnded).toEqual({
+    expect(entry?.trigger).toEqual({
       workflowName: 'fixture-plan',
       outcome: 'planned',
       linked: { kind: 'part_of', holder: 'from', items: '/start' },
@@ -894,11 +896,11 @@ describe('archon pack bindings: run-ended', () => {
 
     const [entry, ...rest] = await runEndedIn(out);
     expect(rest).toEqual([]);
-    expect([entry?.binding.launch.workflowName, entry?.runEnded.workflowName]).toEqual([
+    expect([entry?.binding.launch.workflowName, entry?.trigger.workflowName]).toEqual([
       'fixture-plan',
       'fixture-plan',
     ]);
-    expect(entry?.runEnded.linked).toEqual({ kind: 'part_of', holder: 'from' });
+    expect(entry?.trigger.linked).toEqual({ kind: 'part_of', holder: 'from' });
   });
 
   it.each([
@@ -979,7 +981,7 @@ describe('archon pack bindings --apply', () => {
     await packCommand('bindings', ['fixture'], options({ apply: true }));
 
     const first = await runEndedIn(triggers());
-    expect(first.map(entry => entry.runEnded.outcome).sort()).toEqual(['blocked', 'planned']);
+    expect(first.map(entry => entry.trigger.outcome).sort()).toEqual(['blocked', 'planned']);
     for (const entry of first) {
       const raw = JSON.parse(await readFile(entry.file, 'utf8')) as { pack: unknown };
       expect(raw.pack).toEqual({
@@ -989,13 +991,13 @@ describe('archon pack bindings --apply', () => {
         digest: expect.any(String),
       });
     }
-    const blocked = first.find(entry => entry.runEnded.outcome === 'blocked');
+    const blocked = first.find(entry => entry.trigger.outcome === 'blocked');
 
     // The pack update drops the `blocked` outcome; one command brings the directory in step.
     await writePack(RUN_ENDED_DECLARATION.replace('[planned, blocked]', '[planned]'));
     await packCommand('bindings', ['fixture'], options({ apply: true }));
     const after = await runEndedIn(triggers());
-    expect(after.map(entry => entry.runEnded.outcome)).toEqual(['planned']);
+    expect(after.map(entry => entry.trigger.outcome)).toEqual(['planned']);
     expect(await registered()).toEqual(
       ['mine.json', basename(after[0]?.file ?? '')].sort((a, b) => a.localeCompare(b))
     );
@@ -2141,7 +2143,7 @@ describe('archon pack bindings: asks-settled', () => {
     expect(existsSync(join(root, 'home', 'triggers'))).toBe(false);
     const [binding, ...others] = (await readAsksSettledBindings(out)).bindings;
     expect(others).toEqual([]);
-    expect(binding?.asksSettled).toEqual({
+    expect(binding?.trigger).toEqual({
       workflowName: 'fixture-ask',
       settled: 'answered',
       checkout: 'asking-run',
@@ -2164,7 +2166,7 @@ describe('archon pack bindings: asks-settled', () => {
     await packCommand('bindings', ['fixture'], options());
 
     const bindings = (await readAsksSettledBindings(out)).bindings;
-    expect(bindings.map(entry => entry.asksSettled.option).sort()).toEqual(['drop', 'keep']);
+    expect(bindings.map(entry => entry.trigger.option).sort()).toEqual(['drop', 'keep']);
     expect(logSpy.mock.calls.flat().join('\n')).toContain("# option 'keep'");
   });
 

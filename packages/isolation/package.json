@@ -41,9 +41,6 @@
       "src/worktree-copy.test.ts"
     ],
     [
-      "src/pr-state.test.ts"
-    ],
-    [
       "src/backend-router.test.ts",
       "src/backends/in-place.test.ts",
       "src/backends/container.test.ts",

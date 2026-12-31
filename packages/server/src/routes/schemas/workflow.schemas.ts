@@ -173,6 +173,11 @@ const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi(
     "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
 });
 
+const displayedOutcomeFieldSchema = z.string().nullable().openapi({
+  description:
+    'The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row.',
+});
+
 /** A workflow run record (wire shape with ISO string dates). */
 export const workflowRunSchema = engineWorkflowRunSchema
   .extend({
@@ -184,6 +189,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
+    displayed_outcome: displayedOutcomeFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -373,6 +379,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
+    displayed_outcome: displayedOutcomeFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run

@@ -227,7 +227,6 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    issueContext: ctx.issueContext,
     // Body nodes inherit the group's execution context so bash/script/AI inside
     // a loop_group body exec in the same place (host, or the container in Phase B)
     // — without this a loop_group body would be a host-escape hole.

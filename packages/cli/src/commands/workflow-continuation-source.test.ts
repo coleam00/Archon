@@ -20,7 +20,11 @@ mock.module('@archon/paths', () => ({
 }));
 const stdout = mock(async (_text: string) => undefined);
 const realStdout = { ...(await import('../utils/stdout')) };
-mock.module('../utils/stdout', () => ({ ...realStdout, writeStdout: stdout }));
+mock.module('../utils/stdout', () => ({
+  ...realStdout,
+  writeStdout: stdout,
+  writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, stdout),
+}));
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { workflowWakeScheduleConfig } = await import('./wake-schedule');
 const { recordLoadedPlugins } = await import('../utils/loaded-plugins');

@@ -8,25 +8,31 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
-import { toRun } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import { toAttentionRun } from '../primitives/run';
+import {
+  abandonAnswer,
+  attentionRun,
+  detailFixture,
+  listedRun,
+  type ListedRun,
+} from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
-import { endedRuns, olderRun, serveRuns, type ListedRun } from './runs-api.test-helpers';
+import { endedRuns, olderRun, serveRuns } from './runs-api.test-helpers';
 
 const { titledRun } = activeRuns();
-const listedRun: ListedRun = {
+const titledRow = listedRun({
   id: titledRun.id,
   workflow_name: titledRun.workflow,
   codebase_id: titledRun.projectId,
   status: 'running',
   started_at: titledRun.startedAt,
   user_message: titledRun.userMessage,
-  item_key: titledRun.itemKey,
-  item_title: titledRun.itemTitle,
+  item_key: titledRun.itemKey ?? null,
+  item_title: titledRun.itemTitle ?? null,
   active_nodes: titledRun.activeNodes,
-  progress: titledRun.progress,
-};
+  progress: titledRun.progress ?? null,
+});
 const NOTHING_WAITS = { runs: [], stuck: [], entries: [], asks: [], degraded: [] };
 
 const { dom, mount: mountTree, settle } = await installDom();
@@ -51,7 +57,7 @@ afterEach(async () => {
   served?.restore();
   served = undefined;
   dom.localStorage.clear();
-  invalidate('runs');
+  for (const prefix of ['runs', 'attention']) invalidate(prefix);
 });
 
 /** Mounts the page over a server that holds `rows`, read anew for each request. */
@@ -59,7 +65,7 @@ async function mountOver(rows: () => readonly ListedRun[], url = '/console'): Pr
   await unmount?.();
   served?.restore();
   served = serveRuns(rows);
-  set(K.railAttention, NOTHING_WAITS);
+  set(K.attention, NOTHING_WAITS);
   set(K.projectAttention('p1'), NOTHING_WAITS);
   set(K.projects, []);
   const mounted = await mountTree(
@@ -75,7 +81,7 @@ async function mountOver(rows: () => readonly ListedRun[], url = '/console'): Pr
   return mounted.container;
 }
 
-const mount = (url?: string): Promise<HTMLElement> => mountOver(() => [listedRun], url);
+const mount = (url?: string): Promise<HTMLElement> => mountOver(() => [titledRow], url);
 
 async function press(element: Element | null | undefined): Promise<void> {
   expect(element).toBeTruthy();
@@ -168,7 +174,7 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
 
 /** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
 async function mountBeforeFeed(): Promise<HTMLElement> {
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter>
       <RunsPage />
@@ -193,13 +199,13 @@ test('the filter tabs show no count until the runs feed answers, then show its c
 
     const response = Response.json({
       runs: [
-        {
+        listedRun({
           id: 'live-run',
           workflow_name: 'implement',
           codebase_id: null,
           status: 'running',
           started_at: '2026-10-12T00:00:00.000Z',
-        },
+        }),
       ],
       total: 1,
       counts: {
@@ -245,13 +251,13 @@ test('Retry reads a failed runs feed again, and the error stays until a read suc
     healthy
       ? Response.json({
           runs: [
-            {
+            listedRun({
               id: 'recovered-run',
               workflow_name: 'implement',
               codebase_id: null,
               status: 'running',
               started_at: '2026-10-12T00:00:00.000Z',
-            },
+            }),
           ],
           total: 1,
           counts: {
@@ -294,7 +300,7 @@ test('Retry reads a failed runs feed again, and the error stays until a read suc
 test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
   const root = await mountOver(() => []);
   await act(async () =>
-    set(K.railAttention, {
+    set(K.attention, {
       ...NOTHING_WAITS,
       degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'bad' }],
     })
@@ -305,14 +311,14 @@ test('an incomplete attention read with nothing in it does not read as nothing n
 test('an empty list kept after a failed refresh does not read as nothing needing you', async () => {
   const mounted = await mount();
   expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Nothing needs you');
-  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  await act(() => reload(K.attention, () => Promise.reject(new Error('offline'))));
   expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
 });
 
 test.each(['all', 'web'])(
   'in the %s runs view, a paused question and approval are answered on their own cards, and no banner is drawn',
   async scope => {
-    const question: ListedRun = {
+    const question = listedRun({
       id: 'question',
       workflow_name: 'rotate-key',
       codebase_id: 'web',
@@ -339,8 +345,8 @@ test.each(['all', 'web'])(
         form: 'select',
         options: [{ id: 'rotate', does: 'Rotates it.' }],
       },
-    };
-    const gate: ListedRun = {
+    });
+    const gate = listedRun({
       id: 'gate',
       workflow_name: 'release',
       codebase_id: 'web',
@@ -367,21 +373,21 @@ test.each(['all', 'web'])(
         form: 'approval',
         options: [{ id: 'approve' }, { id: 'reject' }],
       },
-    };
+    });
     const project = await mountOver(
       () => [question, gate],
       scope === 'all' ? '/console' : '/console/p/web'
     );
     // A stuck run besides the two: the count says what Needs you lists, not only the paused runs.
     const attention = {
-      runs: [toRun(question), toRun(gate)],
+      runs: [question, gate].map(row => toAttentionRun(attentionRun(row))),
       stuck: [{ runId: 'lost' }],
       asks: [],
       entries: [],
       degraded: [],
     };
     await act(async () => {
-      set(K.railAttention, attention);
+      set(K.attention, attention);
       set(K.projectAttention('web'), attention);
     });
     await press(
@@ -407,7 +413,7 @@ test.each(['all', 'web'])(
   }
 );
 
-const waitingRun: Parameters<typeof toRun>[0] = {
+const waitingRun = listedRun({
   id: 'run-1',
   workflow_name: 'stage-build',
   codebase_id: null,
@@ -423,7 +429,7 @@ const waitingRun: Parameters<typeof toRun>[0] = {
     form: 'approval',
     options: [{ id: 'approve' }, { id: 'reject' }],
   },
-};
+});
 const ownerGone = {
   runId: 'run-1',
   workflow: 'stage-build',
@@ -443,7 +449,7 @@ test.each([
     const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
     let row: ListedRun = { ...waitingRun, status };
     const root = await mountOver(() => [row]);
-    await act(async () => set(K.railAttention, { ...NOTHING_WAITS, stuck }));
+    await act(async () => set(K.attention, { ...NOTHING_WAITS, stuck }));
     const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
     globalThis.confirm = () => true;
     globalThis.fetch = Object.assign(
@@ -621,7 +627,7 @@ test('the Running tab keeps every run that finished while the page was open, and
 });
 
 test('the result of an action on a run that stays active is not shown as a closed card', async () => {
-  const root = await mountOver(() => [listedRun]);
+  const root = await mountOver(() => [titledRow]);
   await press(detailsSwitch(root));
   const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
   globalThis.confirm = () => true;

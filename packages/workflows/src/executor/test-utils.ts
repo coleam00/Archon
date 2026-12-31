@@ -399,7 +399,7 @@ export function captureAdoptedRunDir(): () => string {
       '/artifacts',
       'main',
       'docs'
-    ).prompt;
+    );
     return undefined;
   });
   return () => substituted;

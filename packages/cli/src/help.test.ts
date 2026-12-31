@@ -997,7 +997,6 @@ describe('CLI help output', () => {
     const workflowHelp = renderHelp('workflow');
     for (const verb of ['approve', 'reject', 'respond'])
       expect(workflowHelp).not.toContain(`workflow ${verb}`);
-    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
     expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
@@ -1279,7 +1278,7 @@ describe('CLI help output', () => {
     const expected: Record<string, unknown[]> = {
       'pr.view': [
         { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
-        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+        { selector: { kind: 'head', repo, head: '<head>' } },
       ],
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },

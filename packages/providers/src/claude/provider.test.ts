@@ -964,6 +964,95 @@ describe('subtasks and settling', () => {
     ]);
   });
 
+  /** Ends a five-minute wait at once, on the clock too; every other timer keeps its delay. */
+  function shortenFiveMinutes(): { restore: () => void } {
+    const realSetTimeout = globalThis.setTimeout;
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number
+    ) =>
+      ms === 5 * 60_000
+        ? realSetTimeout(() => {
+            now += ms;
+            run();
+          }, 0)
+        : realSetTimeout(run, ms)) as typeof setTimeout);
+    return {
+      restore: () => {
+        timer.mockRestore();
+        clock.mockRestore();
+      },
+    };
+  }
+
+  test('a question about an open shell command and an engine message both reach the session', async () => {
+    const turnMessages = createTurnMessageQueue();
+    const received: unknown[] = [];
+    const fiveMinutes = shortenFiveMinutes();
+    mockQuery.mockImplementation(async function* ({ prompt, options }) {
+      if (typeof prompt === 'string') throw new Error('Expected streaming input');
+      const input = prompt[Symbol.asyncIterator]();
+      const read = async (): Promise<void> => {
+        received.push((await input.next()).value?.message.content);
+      };
+      await read();
+      yield { type: 'system', subtype: 'task_started', task_id: 'sh1', task_type: 'local_bash' };
+      const signal = new AbortController().signal;
+      const run = (event: 'PostToolUse' | 'Stop') =>
+        options?.hooks?.[event]
+          ?.at(-1)
+          ?.hooks[0]?.({ hook_event_name: event } as never, undefined, { signal });
+      turnMessages.push('engine check-in');
+      await read();
+      await run('PostToolUse');
+      expect(await run('Stop')).toEqual({ continue: true });
+      await read();
+      turnMessages.push('second check-in');
+      await read();
+    });
+    try {
+      await chunksOf('test', '/workspace', undefined, {
+        turnMessages,
+        outputFormat: { type: 'json_schema', schema: { type: 'object' } },
+      });
+    } finally {
+      fiveMinutes.restore();
+    }
+    expect(received).toEqual([
+      'test',
+      'engine check-in',
+      expect.stringContaining('sh1'),
+      'second check-in',
+    ]);
+  });
+
+  test('a workflow node without structured output is asked while idle and its turn end is not held; a plain call is not asked', async () => {
+    const fiveMinutes = shortenFiveMinutes();
+    const texts: unknown[] = [];
+    mockQuery.mockImplementation(async function* ({ prompt, options }) {
+      if (typeof prompt === 'string') throw new Error('Expected streaming input');
+      const input = prompt[Symbol.asyncIterator]();
+      await input.next();
+      // A held turn end keeps the session from idling, so nothing could wake the agent.
+      expect(options?.hooks?.Stop).toBeUndefined();
+      yield { type: 'system', subtype: 'init', session_id: 's', plugins: [] };
+      yield { type: 'system', subtype: 'task_started', task_id: 'sh1', task_type: 'local_bash' };
+      yield { type: 'result', subtype: 'success', session_id: 's', result: 'waiting' };
+      yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+      const asked = input.next().then(({ value }) => value?.message.content);
+      texts.push(await Promise.race([asked, Bun.sleep(50)]));
+    });
+    try {
+      await chunksOf('test', '/workspace', undefined, { nodeConfig: { nodeId: 'review' } });
+      await chunksOf('test', '/workspace');
+    } finally {
+      fiveMinutes.restore();
+    }
+    expect(texts).toEqual([expect.stringContaining('sh1'), undefined]);
+  });
+
   test('an aborted hold releases the turn end without sending the agent back', async () => {
     let decision: unknown;
     mockQuery.mockImplementation(async function* ({ options }) {

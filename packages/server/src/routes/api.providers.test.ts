@@ -5,6 +5,7 @@ import { clearRegistry, getRegistration, registerProvider } from '@archon/provid
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
+import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
 import {
   EFFORT_LADDER,
@@ -210,7 +211,7 @@ import { providerListResponseSchema } from './schemas/provider.schemas';
 type Hono = InstanceType<typeof OpenAPIHono>;
 
 function makeApp(): Hono {
-  const app = new OpenAPIHono();
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const mockWebAdapter = {
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
@@ -513,6 +514,9 @@ describe('GET /api/providers/{id}/models', () => {
   });
 });
 
+/** The effort schema's sentence, which `archon ai tier|alias set` refuses a wrong effort with too. */
+const WRONG_EFFORT = `effort: Invalid option: expected one of "minimal"|"low"|`;
+
 // ---------------------------------------------------------------------------
 // Tests: PATCH /api/config/tiers
 // ---------------------------------------------------------------------------
@@ -554,6 +558,7 @@ describe('PATCH /api/config/tiers', () => {
   test('invalid effort for the provider → 400, no write (not silently dropped)', async () => {
     const res = await patch({ large: { provider: 'claude', model: 'opus', effort: 'extreme' } });
     expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(WRONG_EFFORT);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
@@ -678,7 +683,30 @@ describe('PATCH /api/config/aliases', () => {
   test('invalid effort for the provider → 400, no write', async () => {
     const res = await patch({ '@fast': { provider: 'claude', model: 'haiku', effort: 'extreme' } });
     expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(WRONG_EFFORT);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  test('effort for a provider without reasoning control → 400, no write', async () => {
+    const claude = getRegistration('claude');
+    registerProvider({
+      ...claude,
+      id: 'no-effort',
+      capabilities: { ...claude.capabilities, effortControl: false },
+    });
+    try {
+      const res = await patch({
+        '@fast': { provider: 'no-effort', model: 'some-model', effort: 'high' },
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(
+        "Provider 'no-effort' does not support effort (alias '@fast')."
+      );
+      expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+    } finally {
+      clearRegistry();
+      registerBuiltinProviders();
+    }
   });
 
   test('null alias value unsets (passes null through)', async () => {

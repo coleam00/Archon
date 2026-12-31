@@ -166,7 +166,7 @@ function useRunDetailData(runId: string | undefined) {
     if (!live) return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
-      invalidate(K.railAttention);
+      invalidate(K.attention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }

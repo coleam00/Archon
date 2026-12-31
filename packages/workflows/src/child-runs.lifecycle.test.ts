@@ -1689,6 +1689,44 @@ nodes:
     expect([...store.runs.values()].every(r => r.status === 'failed')).toBe(true);
   });
 
+  it('re-drives a failed child whose workflow a newer rule refuses, and starts no new one', async () => {
+    const child = (body: string): string =>
+      `\nname: child-context\ndescription: fails once\nnodes:\n  - id: attempt\n    bash: "test -f context-marker || { touch context-marker; exit 3; }"\n${body}`;
+    await writeWorkflow('child-context', child(''));
+    await writeWorkflow(
+      'parent-context',
+      '\nname: parent-context\ndescription: parent\nnodes:\n  - id: sub\n    workflow: child-context\n'
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-context');
+    const drive = (options = {}): ReturnType<typeof executeWorkflow> =>
+      executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        options
+      );
+    await drive();
+    const [parentRun] = [...store.runs.values()].filter(r => r.workflow_name === 'parent-context');
+    // The child started before its workflow became one the loader refuses (#8977).
+    await writeWorkflow(
+      'child-context',
+      child('  - id: fix\n    prompt: "Fix this: $CONTEXT"\n    depends_on: [attempt]\n')
+    );
+    const resumed = await drive({ preCreatedRun: await store.resumeWorkflowRun(parentRun.id) });
+    expect(resumed.success).toBe(true);
+
+    const fresh = await drive();
+    expect(fresh.success).toBe(false);
+    const childRuns = [...store.runs.values()].filter(r => r.workflow_name === 'child-context');
+    expect(childRuns.map(r => r.status)).toEqual(['completed']);
+  });
+
   it('resume-through-parent re-drives a failed child once; a cancelled child fails the node', async () => {
     // Child fails on the first pass, succeeds on the second (marker file).
     await writeWorkflow(

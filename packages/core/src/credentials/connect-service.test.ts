@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery } from '../test/mocks/database';
+import { postgresDialect } from '../db/adapters/postgres';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 
@@ -15,7 +16,7 @@ registerCommunityProviders();
 const mockQuery = createMockQuery();
 mock.module('../db/connection', () => ({
   pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabase: () => {
     throw new Error('getDatabase is not used by a credential save');
   },

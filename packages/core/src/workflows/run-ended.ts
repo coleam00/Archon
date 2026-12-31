@@ -66,7 +66,6 @@ export {
   type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
-  onForm,
   readOnBindings,
   readTriggerFileHosts,
   readStartFiles,
@@ -74,8 +73,8 @@ export {
 } from './trigger-files';
 import {
   bindingReport,
+  fileOn,
   mayBindEnd,
-  onForm,
   readOnBindings,
   type OnBinding,
   type OnBindingFile,
@@ -239,7 +238,7 @@ export async function runEndStarts(
 ): Promise<Pick<RunEndedStarts, 'receipts' | 'linked'>> {
   const { run } = ended;
   const named = candidates.flatMap(candidate =>
-    'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
+    candidate.kind === 'runEnded' && candidate.trigger.workflowName === run.workflow_name
       ? [candidate]
       : []
   );
@@ -278,10 +277,10 @@ async function matchedStart(
     answersOnItem: () => Promise<ItemAnswers>;
   }
 ): Promise<{ receipt: SourceReceiptAcceptance } | { linked: LinkedRunEndedStart } | undefined> {
-  const link = candidate.runEnded.linked;
+  const link = candidate.trigger.linked;
   // The file is at fault whatever items hold the link, so it is refused once, on the ended
   // run's item: refused per holder, a run without one would say nothing.
-  if (link && refusedRunInputs(candidate.runEnded.inputs, ended))
+  if (link && refusedRunInputs(candidate.trigger.inputs, ended))
     return { receipt: await endedReceipt(candidate, ended, item, now, read) };
   if (link?.items !== undefined) {
     const named = namedLinkedStart(candidate, { ...link, items: link.items }, ended, item, now);
@@ -304,7 +303,7 @@ async function bindingMatches(
   // A binding that launches in another project is not about this item, even when a
   // workflow there has the same name.
   const launchProject = await bindingProjectKey(candidate, dependencies);
-  return bindsRunEnd(candidate.runEnded, launchProject, {
+  return bindsRunEnd(candidate.trigger, launchProject, {
     workflowName: ended.run.workflow_name,
     outcome: ended.outcome.value,
     projectKey: item.projectKey,
@@ -350,7 +349,7 @@ export function rebuiltStart(
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
     };
-  if (onForm(file).checkout !== undefined && stored.checkoutFrom === undefined)
+  if (file.trigger.checkout !== undefined && stored.checkoutFrom === undefined)
     return {
       refused: {
         reason: 'checkout_refused',
@@ -393,16 +392,16 @@ export async function rebuildRunEndedStart(
   const bound = await boundRunEnd(file, receipt, reads);
   if (bound === undefined) return noLongerBinds(file, runId, receipt.itemKey);
   const { run, item } = bound;
-  const sources = Object.values(file.runEnded.inputs ?? {});
+  const sources = Object.values(file.trigger.inputs ?? {});
   const result =
-    file.runEnded.linked?.items !== undefined || sources.some(source => 'result' in source)
+    file.trigger.linked?.items !== undefined || sources.some(source => 'result' in source)
       ? readCompletedRunResult(run, await reads.store.listWorkflowEvents(run.id))
       : undefined;
   const value = result?.kind === 'result' ? result.value : undefined;
   const selected = await linkedSelection(file, receipt.itemKey, { runId, item, value }, reads);
   if ('refused' in selected) return selected;
   const { entry } = selected;
-  const mapped = mappedInputs(file.runEnded.inputs, {
+  const mapped = mappedInputs(file.trigger.inputs, {
     ...(sources.some(readsRunInput) ? { runInputs: await recordedRunInputs(run, reads) } : {}),
     result: value,
     itemKey: item.key,
@@ -428,7 +427,7 @@ async function boundRunEnd(
     outcome: receipt.sourceActor?.display ?? '',
     projectKey: item.projectKey,
   };
-  return bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
+  return bindsRunEnd(file.trigger, await bindingProjectKey(file, reads), end)
     ? { run, item }
     : undefined;
 }
@@ -444,7 +443,7 @@ async function linkedSelection(
   ended: { runId: string; item: { id: string; key: string }; value: JsonValue | undefined },
   reads: RebuildReads
 ): Promise<{ entry?: JsonValue } | Extract<RebuiltStart, { refused: unknown }>> {
-  const { linked } = file.runEnded;
+  const { linked } = file.trigger;
   const entries =
     linked?.items === undefined ? undefined : linkedEntries(ended.value, linked.items);
   // A list that does not read refused the whole selection on the ended run's item, as
@@ -505,17 +504,17 @@ async function endedReceipt(
     answersOnItem: () => Promise<ItemAnswers>;
   }
 ): Promise<SourceReceiptAcceptance> {
-  const readsAnswers = Object.values(candidate.runEnded.inputs ?? {}).some(readsItemAnswers);
+  const readsAnswers = Object.values(candidate.trigger.inputs ?? {}).some(readsItemAnswers);
   return bindingReceipt(
     candidate,
     { deliveryId: ended.run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-    mappedInputs(candidate.runEnded.inputs, {
+    mappedInputs(candidate.trigger.inputs, {
       runInputs: ended,
       result: ended.result,
       itemKey: item.key,
       ...(readsAnswers ? { itemAnswers: await read.answersOnItem() } : {}),
     }),
-    candidate.runEnded.checkout === undefined ? undefined : await read.endedCheckout(),
+    candidate.trigger.checkout === undefined ? undefined : await read.endedCheckout(),
     now
   );
 }
@@ -555,7 +554,7 @@ function namedLinkedStart(
       acceptance: bindingReceipt(
         candidate,
         { deliveryId: ended.run.id, sourceActor, itemKey: key },
-        mappedInputs(candidate.runEnded.inputs, {
+        mappedInputs(candidate.trigger.inputs, {
           runInputs: ended,
           result: ended.result,
           itemKey: item.key,
@@ -790,13 +789,5 @@ export function triggerRevision(config: Pick<TriggerConfig, 'binding' | 'on'>): 
 
 /** `triggerRevision` of the file a binding with `on` was read from. */
 export function startRevision(candidate: OnBinding): string {
-  return triggerRevision({
-    binding: candidate.binding,
-    on:
-      'runEnded' in candidate
-        ? { runEnded: candidate.runEnded }
-        : 'runFailed' in candidate
-          ? { runFailed: candidate.runFailed }
-          : { asksSettled: candidate.asksSettled },
-  });
+  return triggerRevision({ binding: candidate.binding, on: fileOn(candidate) });
 }
