@@ -31,6 +31,15 @@ function render(run: Run, expanded = false): string {
   );
 }
 
+/** The classes of the card itself, not of anything inside it. */
+function cardClasses(html: string): string[] {
+  const document = new Window().document;
+  document.body.innerHTML = html;
+  const card = document.body.querySelector('article[data-run-id]');
+  if (card === null) throw new Error('no card was rendered');
+  return card.className.split(' ');
+}
+
 describe('a compact card', () => {
   test('leads with a titled item, its reference muted, and says where the run is on what', () => {
     const html = render(titledRun);
@@ -91,6 +100,7 @@ describe('a compact card', () => {
     expect(html).toContain('quiet 13m');
     expect(html).not.toContain('active 13m ago');
     expect(html).not.toContain('Running, but nothing has happened');
+    expect(cardClasses(html)).toContain('border-warning/50');
 
     const active = render({
       ...titledRun,
@@ -98,6 +108,7 @@ describe('a compact card', () => {
     });
     expect(active).toContain('active 9m ago');
     expect(active).not.toContain('quiet');
+    expect(cardClasses(active)).not.toContain('border-warning/50');
   });
 
   test('a run that has just started says so and keeps the strip as a placeholder', () => {
